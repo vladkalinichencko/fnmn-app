@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -64,7 +65,8 @@ def material_rows(library: dict, albums: dict[str, str]) -> list[dict]:
     ]
 
 
-def prepare(row: dict, output: Path, enrich_videos: bool = False, refetch: bool = False) -> tuple[str, str | None]:
+def prepare(row: dict, output: Path, enrich_videos: bool = False, refetch: bool = False,
+            delay: float = 0.0) -> tuple[str, str | None]:
     """Fetches one material. `refetch` reads a prepared web page again under the current rules; if the site
     no longer answers, or answers with less text than it gave before, the prepared delivery stays."""
     url = row["url"]
@@ -73,6 +75,8 @@ def prepare(row: dict, output: Path, enrich_videos: bool = False, refetch: bool 
         enrich_videos and video_id_from_url(url) and not read_delivery(destination).package.get("body")
     ) and not (refetch and not video_id_from_url(url)):
         return url, None
+    if delay:
+        time.sleep(delay)
     try:
         delivery = import_link(url, row["folders"], LIVE)
         if refetch:
@@ -192,6 +196,7 @@ def main() -> None:
     parser.add_argument("--links", action="store_true", help="Save every material not prepared yet as a link delivery, without fetching")
     parser.add_argument("--refetch", action="store_true", help="Read prepared web pages again; a page that fails keeps its delivery")
     parser.add_argument("--albums", type=Path, default=ALBUMS, help="url → album table; defaults to browser_albums.tsv")
+    parser.add_argument("--delay", type=float, default=0.0, help="Seconds to wait before each fetch; slows bulk runs past rate limits")
     args = parser.parse_args()
     library = json.loads(args.input.read_text(encoding="utf-8"))
     if library["review"] or library["errors"]:
@@ -219,7 +224,7 @@ def main() -> None:
     errors_path = args.output / ("errors.json" if args.kind == "all" else f"errors-{args.kind}.json")
     errors: dict[str, str] = json.loads(errors_path.read_text()) if errors_path.exists() else {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        jobs = {pool.submit(prepare, row, args.output, args.enrich_videos, args.refetch): row["url"] for row in selected}
+        jobs = {pool.submit(prepare, row, args.output, args.enrich_videos, args.refetch, args.delay): row["url"] for row in selected}
         for count, job in enumerate(as_completed(jobs), 1):
             url, error = job.result()
             if error is None:
