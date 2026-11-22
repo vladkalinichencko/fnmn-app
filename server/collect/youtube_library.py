@@ -61,7 +61,7 @@ def build(args: argparse.Namespace) -> tuple[dict, list[list[str]], dict[str, in
     for row in _csv_rows(args.playlists_csv):
         stats["rows"] += 1
         playlist = _clean(row.get("playlist") or "")
-        if playlist not in wanted:
+        if playlist not in wanted or row.get("status") == "unavailable":
             continue
         url = _canonical((row.get("video_url") or "").strip())
         video_id = video_id_from_url(url)
