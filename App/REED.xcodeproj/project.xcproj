@@ -140,6 +140,7 @@
         "DEVELOPMENT_TEAM": "3M733THGZZ",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "REED/Info.plist",
+        "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.productivity",
         "INFOPLIST_KEY_NSSupportsLiveActivities": "YES",
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
