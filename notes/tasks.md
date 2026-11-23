@@ -918,6 +918,14 @@ One branch, one PR, a commit per step.
 
 Гарды: `ReaderStateTests.testAKeptPlaceYieldsToTheFirstRealScroll`, `ImageFilesTests` (обе ориентации), серверные test_digest_refresh/test_service/test_digest_store.
 
+#### Статус (2026-11-23): пустая библиотека после переустановки
+
+Баг: после reinstall `LibraryDeliveries` стейджил все `addCloudDelivery` и публиковал snapshot только в `finish` — импорт ~2200 поставок шёл долго, библиотека всё это время была пустой, а прерывание теряло весь прогресс. Плюс `syncState == .waiting(n)` не считался «занято» на полке, и Shelf показывал «Nothing on the shelf».
+
+Сделано: `LibraryDeliveries` публикует staged snapshot контрольными точками каждые 10 архивов (`checkpointEvery`) и в `finish`; `publish()` очищает staged только после успешной записи. `ShelfScreen.Phase` получил `.waiting(Int)` — пустая полка при `syncState.waiting` говорит «Waiting for iCloud» с числом файлов вместо «Nothing on the shelf». Батчинг сохранён: save + rebuild + widget refresh идут раз в 10 архивов, а не на каждый.
+
+Гарды: `LibraryImporterTests.testTheStagedImportIsPublishedBeforeItFinishes` / `testAnInterruptedImportResumesAtTheLastCheckpoint` (доказано: без publish в `add` — publishes `[0, 5]` и все 5 архивов перечитываются), `ShelfScreenTests.testTheShelfSaysItWaitsForICloudInsteadOfClaimingItIsEmpty` (доказано: `.empty` вместо `.waiting(3)`); строки в AGENTS.md.
+
 Не сделано (осознанно, остаток для следующего захода):
 
 - Перф-хотпасsth: `rows/shown/textLines` в ObservationIgnored-box, `marks`/`findsByBlock` на модели, `PlateView.plainText` лениво, `MarginNote` conditional, glass shared container, `position.json` debounce 10 с, поиски `.task(id:)`+debounce, `refreshQueries` сплит structural/annotations, `ArrangedItems` memoize, `SpeedReader.sectionTitle` кэш, `LiveCropView` LRU, `VideoReaderView` onGeometryChange, `.scrollEdgeEffectStyle` решение владельца, `entry(_:)` public lookup, `DigestScreen.sections`/`ThreadScreen` сканы, WidgetSnapshotBuilder file I/O с MainActor, DigestSettings.save sync I/O.

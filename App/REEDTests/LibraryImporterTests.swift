@@ -91,6 +91,67 @@ final class LibraryImporterTests: XCTestCase {
         }
     }
 
+    func testTheStagedImportIsPublishedBeforeItFinishes() async throws {
+        let fixture = try await makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let archives = try makeDeliveries(in: fixture.cloud, count: 5)
+        let published = Published()
+        var publishedCounts: [Int] = []
+        let write: LibraryImporter.Write = { saving, next in
+            published.snapshot = try await next(published.snapshot)
+            if saving {
+                publishedCounts.append(published.snapshot.articles.count)
+            }
+        }
+        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+
+        let changed = try await target.changed(archives)
+        for (index, archive) in changed.enumerated() {
+            try await target.add(archive, index: index, total: changed.count)
+        }
+
+        XCTAssertEqual(published.snapshot.articles.count, 4)
+        try await target.finish(changed)
+        XCTAssertEqual(published.snapshot.articles.count, 5)
+        XCTAssertEqual(publishedCounts, [0, 2, 4, 5])
+    }
+
+    func testAnInterruptedImportResumesAtTheLastCheckpoint() async throws {
+        let fixture = try await makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let archives = try makeDeliveries(in: fixture.cloud, count: 5)
+        let published = Published()
+        let write: LibraryImporter.Write = { _, next in
+            published.snapshot = try await next(published.snapshot)
+        }
+        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+
+        let changed = try await target.changed(archives)
+        for (index, archive) in changed.prefix(3).enumerated() {
+            try await target.add(archive, index: index, total: changed.count)
+        }
+        XCTAssertEqual(published.snapshot.articles.count, 2)
+
+        let restarted = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let remaining = try await restarted.changed(archives)
+        XCTAssertEqual(remaining, Array(archives.suffix(3)))
+        for (index, archive) in remaining.enumerated() {
+            try await restarted.add(archive, index: index, total: remaining.count)
+        }
+        try await restarted.finish(remaining)
+        XCTAssertEqual(published.snapshot.articles.count, 5)
+    }
+
+    private func makeDeliveries(in cloud: URL, count: Int) throws -> [URL] {
+        let deliveries = cloud.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        return try (0..<count).map { index in
+            let archive = deliveries.appending(path: "delivery-\(index).tar")
+            try DeliveryArchive.write(ImportPackage.link(try link("https://example.com/\(index)")), files: [], to: archive)
+            return archive
+        }
+    }
+
     func testAPendingDeliveryIsNamedAndReadByTheNextSync() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "pending-\(UUID().uuidString)")
         let deliveries = root.appending(path: "deliveries")

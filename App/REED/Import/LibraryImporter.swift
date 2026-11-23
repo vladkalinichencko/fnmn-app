@@ -99,17 +99,23 @@ final class LibraryImporter {
 }
 
 @MainActor
-private final class LibraryDeliveries: DeliveryTarget {
+final class LibraryDeliveries: DeliveryTarget {
     let subfolder = "deliveries"
     private let file: LibraryFile
     private let write: LibraryImporter.Write
     private let onStep: @MainActor (ImportStep) -> Void
+    private let checkpointEvery: Int
     private var staged: LibrarySnapshot?
+    private var sinceCheckpoint = 0
 
-    init(file: LibraryFile, write: @escaping LibraryImporter.Write, onStep: @escaping @MainActor (ImportStep) -> Void) {
+    init(
+        file: LibraryFile, write: @escaping LibraryImporter.Write,
+        onStep: @escaping @MainActor (ImportStep) -> Void, checkpointEvery: Int = 10
+    ) {
         self.file = file
         self.write = write
         self.onStep = onStep
+        self.checkpointEvery = checkpointEvery
     }
 
     func changed(_ archives: [URL]) async throws -> [URL] {
@@ -129,13 +135,22 @@ private final class LibraryDeliveries: DeliveryTarget {
             self.staged = next
             return snapshot
         }
+        sinceCheckpoint += 1
+        if sinceCheckpoint >= checkpointEvery {
+            try await publish()
+        }
     }
 
     func finish(_ archives: [URL]) async throws {
+        try await publish()
+    }
+
+    private func publish() async throws {
         guard let staged else {
             return
         }
-        self.staged = nil
         try await write(true) { _ in staged }
+        self.staged = nil
+        sinceCheckpoint = 0
     }
 }

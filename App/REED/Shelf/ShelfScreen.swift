@@ -24,7 +24,7 @@ struct ShelfScreen: View {
         let annotations = AnnotationEntry.all(in: library.queries.annotationGroups(matching: ""))
             .sorted { ($0.annotation.updatedAt ?? .distantPast) > ($1.annotation.updatedAt ?? .distantPast) }
         let archived = library.queries.archivedItems
-        switch Self.phase(hasContent: !annotations.isEmpty || !archived.isEmpty, settling: settling) {
+        switch Self.phase(hasContent: !annotations.isEmpty || !archived.isEmpty, settling: settling, waiting: waiting) {
         case .content:
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.sectionGap * 1.4) {
@@ -53,6 +53,12 @@ struct ShelfScreen: View {
             .background(Tokens.canvas)
         case .settling:
             Loading()
+        case let .waiting(pending):
+            ContentUnavailableView {
+                Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
+            } description: {
+                Text("\(pending) \(pending == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
+            }
         case .empty:
             ContentUnavailableView("Nothing on the shelf", systemImage: "bookmark", description: Text("Highlights, notes and archived items appear here."))
         }
@@ -60,6 +66,13 @@ struct ShelfScreen: View {
 
     private var settling: Bool {
         library.syncState == .syncing || imports.jobs.contains { $0.isPreparing }
+    }
+
+    private var waiting: Int {
+        if case let .waiting(pending) = library.syncState {
+            return pending
+        }
+        return 0
     }
 
     private var annotatedIDs: Set<String> {
@@ -87,16 +100,19 @@ struct ShelfScreen: View {
         return [(title: "Annotations", hits: notes), (title: "Archive", hits: archive)].filter { !$0.hits.isEmpty }
     }
 
-    enum Phase {
-        case content, settling, empty
+    enum Phase: Equatable {
+        case content, settling, waiting(Int), empty
     }
 
-    static func phase(hasContent: Bool, settling: Bool) -> Phase {
+    static func phase(hasContent: Bool, settling: Bool, waiting: Int) -> Phase {
         if hasContent {
             return .content
         }
         if settling {
             return .settling
+        }
+        if waiting > 0 {
+            return .waiting(waiting)
         }
         return .empty
     }
