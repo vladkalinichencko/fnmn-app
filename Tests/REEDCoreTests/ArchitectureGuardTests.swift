@@ -102,6 +102,34 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertFalse(tap.contains("openURL("), "a context tap leaves the app; the external link stays in the card's menu")
     }
 
+    func testLibraryContainersOfferTheListLayout() throws {
+        let cards = ["ItemGrid(", "ArrangedItems(", "AlbumTile(", "PreparingTile("]
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard cards.contains(where: { source.contains($0) }) else {
+                continue
+            }
+            XCTAssertTrue(source.contains("ItemLayout"), "\(file.lastPathComponent) lays out library cards without the list layout")
+            XCTAssertTrue(source.contains("LayoutPicker("), "\(file.lastPathComponent) lays out library cards without a way to switch layouts")
+        }
+    }
+
+    func testMaterialContainersOfferSelection() throws {
+        let tiles = ["ItemGrid(", "ItemList(", "ItemTile(", "ItemRow("]
+        let components: Set<String> = ["ItemTile.swift", "ItemList.swift"]
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard tiles.contains(where: { source.contains($0) }) else {
+                continue
+            }
+            if components.contains(file.lastPathComponent) {
+                XCTAssertTrue(source.contains("\\.itemSelection"), "\(file.lastPathComponent) draws material cards without reading the selection")
+                continue
+            }
+            XCTAssertTrue(source.contains(".itemSelection("), "\(file.lastPathComponent) lays out material cards without multi-selection")
+        }
+    }
+
     func testWebViewsAppearOnlyInTheLiveCropAndThePlayer() throws {
         let allowed: Set<String> = ["LiveCropView.swift", "VideoReaderView.swift"]
         for file in try AppSources.files() {

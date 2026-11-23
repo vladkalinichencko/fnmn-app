@@ -16,11 +16,7 @@ struct AlbumTile: View {
     }
 
     private var route: Route {
-        switch album.grouping {
-        case .albums: .album(album.name)
-        case .publishers: .source(album.key)
-        case .types, .months: .group(album.grouping, album.key)
-        }
+        album.route
     }
 
     private func open() {
@@ -44,6 +40,65 @@ struct AlbumTile: View {
             .padding(.horizontal, 4)
         }
         .contentShape(.rect)
+    }
+}
+
+extension AlbumSummary {
+    var route: Route {
+        switch grouping {
+        case .albums: .album(name)
+        case .publishers: .source(key)
+        case .types, .months: .group(grouping, key)
+        }
+    }
+}
+
+struct AlbumList: View {
+    let albums: [AlbumSummary]
+    var pick: ((AlbumSummary) -> Void)?
+
+    var body: some View {
+        CardList(items: albums) { album in
+            AlbumRow(album: album, pick: pick)
+        }
+    }
+}
+
+private struct AlbumRow: View {
+    let album: AlbumSummary
+    var pick: ((AlbumSummary) -> Void)?
+    @Environment(WindowNavigation.self) private var navigation
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                AlbumFan(front: album.front)
+                    .frame(width: 44, height: 60)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(album.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text("^[\(album.count) item](inflect: true)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .modifier(AlbumTileBehavior(album: album))
+        .modifier(AlbumZoomSource(route: pick == nil ? album.route : nil))
+    }
+
+    private func open() {
+        if let pick {
+            pick(album)
+            return
+        }
+        navigation.open(album.route)
     }
 }
 
@@ -201,18 +256,24 @@ struct AlbumScreen: View {
 }
 
 struct AlbumPicker: View {
-    let itemID: String
+    let itemIDs: [String]
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
+    @AppStorage("itemLayout.albumPicker") private var layout = ItemLayout.grid
 
     var body: some View {
+        let candidates = library.queries.albumSummaries.filter { album in
+            itemIDs.contains { !library.snapshot.albums(of: $0).contains(album.name) }
+        }
         NavigationStack {
             ScrollView {
-                let current = Set(library.snapshot.albums(of: itemID))
-                CardColumns(items: library.queries.albumSummaries.filter { !current.contains($0.name) }, idealWidth: 170) { album in
-                    AlbumTile(album: album) {
-                        dialogs.send(.dismiss)
-                        Task { await library.apply(.addToCollection(album.name, itemIDs: [itemID])) }
+                Group {
+                    if layout == .grid {
+                        CardColumns(items: candidates, idealWidth: 170) { album in
+                            AlbumTile(album: album) { choose(album) }
+                        }
+                    } else {
+                        AlbumList(albums: candidates, pick: choose)
                     }
                 }
                 .padding(.horizontal, Tokens.gutter)
@@ -223,12 +284,24 @@ struct AlbumPicker: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dialogs.send(.dismiss) }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("View Options", systemImage: "eye") {
+                        Section("Layout") {
+                            LayoutPicker(selection: $layout)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Collection", systemImage: "plus") { dialogs.send(.nameAlbum(adding: itemID)) }
+                    Button("New Collection", systemImage: "plus") { dialogs.send(.nameAlbum(adding: itemIDs)) }
                 }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func choose(_ album: AlbumSummary) {
+        dialogs.send(.dismiss)
+        Task { await library.apply(.addToCollection(album.name, itemIDs: itemIDs)) }
     }
 }
 

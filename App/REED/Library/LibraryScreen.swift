@@ -7,6 +7,7 @@ struct LibraryScreen: View {
     @Environment(LibraryDialogs.self) private var dialogs
     @AppStorage("collectionGrouping") private var grouping = LibraryGrouping.albums
     @AppStorage("collectionSort") private var sort = GroupSort.standard
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
 
     var body: some View {
@@ -16,6 +17,7 @@ struct LibraryScreen: View {
                 .background(Tokens.canvas)
                 .searchResults(query: $query) { SearchResults(query: $0) }
                 .screenSearch($query)
+                .itemSelection()
             .navigationTitle("Library")
             .appRefresh(title: "Library")
             .toolbar {
@@ -39,14 +41,25 @@ struct LibraryScreen: View {
         VStack(alignment: .leading, spacing: Tokens.sectionGap) {
             let continued = library.queries.continueItems(library.progress)
             if !continued.isEmpty {
-                LibrarySection("Continue") { ItemGrid(items: continued) }
+                LibrarySection("Continue") {
+                    if layout == .grid {
+                        ItemGrid(items: continued)
+                    } else {
+                        ItemList(items: continued)
+                    }
+                }
             }
             UnsortedSection()
             LibrarySection("Collections") {
-                CollectionOptions(grouping: $grouping, sort: $sort)
+                CollectionOptions(grouping: $grouping, sort: $sort, layout: $layout)
             } content: {
-                CardColumns(items: library.queries.groups(by: grouping, sortedBy: sort, progress: library.progress), idealWidth: 170) { album in
-                    AlbumTile(album: album)
+                let albums = library.queries.groups(by: grouping, sortedBy: sort, progress: library.progress)
+                if layout == .grid {
+                    CardColumns(items: albums, idealWidth: 170) { album in
+                        AlbumTile(album: album)
+                    }
+                } else {
+                    AlbumList(albums: albums)
                 }
             }
         }
@@ -58,16 +71,27 @@ struct LibraryScreen: View {
 private struct UnsortedSection: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
         let preparing = imports.jobs.filter { $0.itemID == nil && !($0.readsLibraryFolder && $0.isPreparing) }
         let unsorted = library.queries.unsortedItems
-        if !preparing.isEmpty || !unsorted.isEmpty {
+        let entries = UnsortedEntry.all(preparing: preparing, unsorted: unsorted)
+        if !entries.isEmpty {
             LibrarySection("Unsorted") {
-                CardColumns(items: UnsortedEntry.all(preparing: preparing, unsorted: unsorted), idealWidth: 170) { entry in
-                    switch entry {
-                    case let .job(job): PreparingTile(job: job)
-                    case let .item(item): ItemTile(item: item)
+                if layout == .grid {
+                    CardColumns(items: entries, idealWidth: 170) { entry in
+                        switch entry {
+                        case let .job(job): PreparingTile(job: job)
+                        case let .item(item): ItemTile(item: item)
+                        }
+                    }
+                } else {
+                    CardList(items: entries) { entry in
+                        switch entry {
+                        case let .job(job): PreparingRow(job: job)
+                        case let .item(item): ItemRow(item: item)
+                        }
                     }
                 }
             }
@@ -123,9 +147,13 @@ extension LibrarySection where Accessory == EmptyView {
 private struct CollectionOptions: View {
     @Binding var grouping: LibraryGrouping
     @Binding var sort: GroupSort
+    @Binding var layout: ItemLayout
 
     var body: some View {
         Menu {
+            Section("Layout") {
+                LayoutPicker(selection: $layout)
+            }
             Section("Group By") {
                 Picker("Group By", selection: $grouping) {
                     ForEach(LibraryGrouping.allCases, id: \.self) { Text($0.title).tag($0) }

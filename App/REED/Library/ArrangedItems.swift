@@ -7,12 +7,14 @@ struct ArrangedItems: View {
     @Environment(LibraryModel.self) private var library
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
+    @AppStorage private var layout: ItemLayout
 
     init(items: [LibraryItem], album: String? = nil, scope: String) {
         self.items = items
         self.album = album
         _sort = AppStorage(wrappedValue: .newest, "itemSort.\(scope)")
         _grouping = AppStorage(wrappedValue: .none, "itemGrouping.\(scope)")
+        _layout = AppStorage(wrappedValue: .grid, "itemLayout.\(scope)")
     }
 
     var body: some View {
@@ -23,13 +25,21 @@ struct ArrangedItems: View {
                     if let title = section.title {
                         Text(title).font(.title2.weight(.black))
                     }
-                    ItemGrid(items: section.items, album: album)
+                    if layout == .grid {
+                        ItemGrid(items: section.items, album: album)
+                    } else {
+                        ItemList(items: section.items, album: album)
+                    }
                 }
             }
         }
+        .itemSelection(album: album)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("View Options", systemImage: "eye") {
+                    Section("Layout") {
+                        LayoutPicker(selection: $layout)
+                    }
                     Section("Sort By") {
                         Picker("Sort By", selection: $sort) {
                             ForEach(ItemSort.allCases, id: \.self) { Text($0.title).tag($0) }

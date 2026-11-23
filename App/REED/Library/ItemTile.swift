@@ -21,6 +21,7 @@ struct ItemTile: View {
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @Environment(\.openURL) private var openURL
+    @Environment(\.itemSelection) private var selection
 
     private var progress: Double? {
         library.progress.readings[item.id]?.progress
@@ -32,31 +33,36 @@ struct ItemTile: View {
 
     var body: some View {
         let job = job
-        Button(action: open) {
-            if let cover = item.cover {
-                coverTile(cover, job: job)
-            } else {
-                TileCard(progress: job?.fraction ?? progress, color: job == nil ? .accentColor : .secondary) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        header(job)
-                        title
-                        if let excerpt = item.excerpt {
-                            marked(excerpt)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(job == nil ? 6 : 3)
-                                .multilineTextAlignment(.leading)
+        Button(action: tap) {
+            Group {
+                if let cover = item.cover {
+                    coverTile(cover, job: job)
+                } else {
+                    TileCard(progress: job?.fraction ?? progress, color: job == nil ? .accentColor : .secondary) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            header(job)
+                            title
+                            if let excerpt = item.excerpt {
+                                itemText(excerpt, matching: query)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(job == nil ? 6 : 3)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 0)
+                            if let job {
+                                JobStatus(phase: job.phase)
+                            }
                         }
-                        Spacer(minLength: 0)
-                        if let job { JobStatus(phase: job.phase) }
                     }
                 }
             }
+            .overlay(alignment: .topTrailing) { SelectionMark(itemID: item.id) }
         }
         .buttonStyle(.plain)
         .zoomSource(of: item.id)
         .draggable(item.id)
-        .contextMenu { ItemActions(item: item, album: album) }
+        .contextMenu { ItemActions(items: [item], album: album) }
     }
 
     private func coverTile(_ cover: Cover, job: ImportJob?) -> some View {
@@ -91,17 +97,10 @@ struct ItemTile: View {
     }
 
     private var title: some View {
-        marked(item.title)
+        itemText(item.title, matching: query)
             .font(.title3.weight(.black))
             .lineLimit(4)
             .multilineTextAlignment(.leading)
-    }
-
-    private func marked(_ text: String) -> Text {
-        guard !query.isEmpty else {
-            return Text(text)
-        }
-        return Text(AttributedString.highlighted(text, spans: ReadingSearch.spans(of: query, in: text)))
     }
 
     private func header(_ job: ImportJob?) -> some View {
@@ -121,6 +120,25 @@ struct ItemTile: View {
     }
 
     private func open() {
+        ItemOpener(library: library, navigation: navigation, openURL: openURL).open(item)
+    }
+
+    private func tap() {
+        if let selection, selection.isSelecting {
+            selection.toggle(item.id)
+        } else {
+            open()
+        }
+    }
+}
+
+@MainActor
+struct ItemOpener {
+    let library: LibraryModel
+    let navigation: WindowNavigation
+    let openURL: OpenURLAction
+
+    func open(_ item: LibraryItem) {
         if item.kind == .link {
             switch library.original(of: item.id, page: item.originalURL) {
             case let .web(url)?: openURL(url)
@@ -133,56 +151,144 @@ struct ItemTile: View {
     }
 }
 
+struct MenuEntry: Equatable {
+    var id: String
+    var kind: LibraryItem.Kind
+    var originalURL: URL?
+
+    init(_ item: LibraryItem) {
+        id = item.id
+        kind = item.kind
+        originalURL = item.originalURL
+    }
+
+    init(id: String, kind: LibraryItem.Kind, originalURL: URL?) {
+        self.id = id
+        self.kind = kind
+        self.originalURL = originalURL
+    }
+}
+
+struct ItemMenuFacts: Equatable {
+    var job: ImportJob? = nil
+    var hasOriginal = false
+    var status: ItemStatus = .unread
+    var archived = false
+    var removable = false
+}
+
+struct ItemMenuPlan: Equatable {
+    var jobs: [ImportJob] = []
+    var formattable: [MenuEntry] = []
+    var readable: [MenuEntry] = []
+    var started: [MenuEntry] = []
+    var markRead = false
+    var removable: [MenuEntry] = []
+    var archive = false
+    var single: MenuEntry?
+}
+
+func itemMenuPlan(items: [MenuEntry], facts: (MenuEntry) -> ItemMenuFacts) -> ItemMenuPlan {
+    var plan = ItemMenuPlan()
+    plan.jobs = items.compactMap { facts($0).job }
+    plan.formattable = items.filter { item in
+        let fact = facts(item)
+        return item.kind == .link && fact.hasOriginal && fact.job == nil
+    }
+    plan.readable = items.filter { $0.kind != .link }
+    plan.started = plan.readable.filter { facts($0).status.isStarted }
+    plan.markRead = !plan.readable.isEmpty && !plan.readable.allSatisfy { facts($0).status.isRead }
+    plan.removable = items.filter { facts($0).removable }
+    plan.archive = !items.isEmpty && !items.allSatisfy { facts($0).archived }
+    plan.single = items.count == 1 ? items[0] : nil
+    return plan
+}
+
 struct ItemActions: View {
-    let item: LibraryItem
+    let items: [LibraryItem]
     var album: String?
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(LibraryDialogs.self) private var dialogs
 
     var body: some View {
-        if let job = imports.job(of: item.id) {
+        let plan = itemMenuPlan(items: items.map(MenuEntry.init)) { entry in
+            ItemMenuFacts(
+                job: imports.job(of: entry.id),
+                hasOriginal: library.original(of: entry.id, page: entry.originalURL) != nil,
+                status: library.progress.status(of: entry.id),
+                archived: library.snapshot.isArchived(entry.id),
+                removable: album.map { library.snapshot.albums(of: entry.id).contains($0) } ?? false
+            )
+        }
+        ForEach(plan.jobs) { job in
             JobActions(job: job)
             Divider()
-        } else if item.kind == .link, let original = library.original(of: item.id, page: item.originalURL) {
+        }
+        if !plan.formattable.isEmpty {
             Button("Format Again", systemImage: "arrow.clockwise") {
-                switch original {
-                case let .web(url): imports.send(.submit(.link(url), id: UUID()))
-                case let .file(url): imports.send(.submit(.file(url), id: UUID()))
+                for item in plan.formattable {
+                    formatAgain(item)
                 }
             }
             Divider()
         }
         Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
-            dialogs.send(.pickAlbum(itemID: item.id))
+            dialogs.send(.pickAlbum(itemIDs: items.map(\.id)))
         }
-        if let album {
+        if let album, !plan.removable.isEmpty {
             Button("Remove from Collection", systemImage: "rectangle.stack.badge.minus") {
-                Task { await library.apply(.removeFromCollection(album, itemID: item.id)) }
-            }
-        }
-        if item.kind != .link {
-            let status = library.progress.status(of: item.id)
-            Button(status.isRead ? "Mark as Unread" : "Mark as Read", systemImage: status.isRead ? "circle" : "checkmark.circle") {
-                library.apply(.setRead(!status.isRead, itemID: item.id))
-                Task { await library.apply(.setArchived(!status.isRead, itemID: item.id)) }
-            }
-            if status.isStarted {
-                Button("Remove from Continue", systemImage: "arrow.counterclockwise") {
-                    library.apply(.reset(itemID: item.id))
+                Task {
+                    for item in plan.removable {
+                        await library.apply(.removeFromCollection(album, itemID: item.id))
+                    }
                 }
             }
         }
-        if let url = item.originalURL {
+        if !plan.readable.isEmpty {
+            Button(plan.markRead ? "Mark as Read" : "Mark as Unread", systemImage: plan.markRead ? "checkmark.circle" : "circle") {
+                for item in plan.readable {
+                    library.apply(.setRead(plan.markRead, itemID: item.id))
+                }
+                Task {
+                    for item in plan.readable {
+                        await library.apply(.setArchived(plan.markRead, itemID: item.id))
+                    }
+                }
+            }
+            if !plan.started.isEmpty {
+                Button("Remove from Continue", systemImage: "arrow.counterclockwise") {
+                    for item in plan.started {
+                        library.apply(.reset(itemID: item.id))
+                    }
+                }
+            }
+        }
+        if let entry = plan.single, let url = entry.originalURL {
             ShareLink(item: url)
         }
-        OpenOriginalButton(itemID: item.id, page: item.originalURL)
-        let archived = library.snapshot.isArchived(item.id)
-        Button(archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
-            Task { await library.apply(.setArchived(!archived, itemID: item.id)) }
+        if let entry = plan.single {
+            OpenOriginalButton(itemID: entry.id, page: entry.originalURL)
+        }
+        Button(plan.archive ? "Archive" : "Unarchive", systemImage: "archivebox") {
+            Task {
+                for item in items {
+                    await library.apply(.setArchived(plan.archive, itemID: item.id))
+                }
+            }
         }
         Button("Delete", systemImage: "trash", role: .destructive) {
-            dialogs.sendAfterMenu(.confirmDelete(itemID: item.id))
+            dialogs.sendAfterMenu(.confirmDelete(itemIDs: items.map(\.id)))
+        }
+    }
+
+    private func formatAgain(_ entry: MenuEntry) {
+        guard let original = library.original(of: entry.id, page: entry.originalURL) else {
+            return
+        }
+        switch original {
+        case let .web(url): imports.send(.submit(.link(url), id: UUID()))
+        case let .file(url): imports.send(.submit(.file(url), id: UUID()))
         }
     }
 }
@@ -268,11 +374,19 @@ struct TileCard<Content: View>: View {
 struct CoverImage: View {
     let cover: Cover
     var cornerRadius: CGFloat = Tokens.concentric(Tokens.tileRadius, inset: Tokens.tilePadding)
+    var side: CGFloat?
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
+        if let side {
+            picture.frame(width: side, height: side)
+        } else {
+            picture.frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
+        }
+    }
+
+    private var picture: some View {
         Color.clear
-            .frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
             .background(Color.secondary.opacity(0.1))
             .overlay {
                 switch cover {

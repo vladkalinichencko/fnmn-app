@@ -22,4 +22,19 @@ final class LibraryDialogsTests: XCTestCase {
         XCTAssertEqual(dialogReduce(.none, .typeAlbumName("X")), .none)
         XCTAssertEqual(dialogReduce(.pickingFile, .typeAlbumName("X")), .pickingFile)
     }
+
+    func testBatchActionsCarryEverySelectedItem() {
+        XCTAssertEqual(
+            dialogReduce(.none, .pickAlbum(itemIDs: ["a", "b"])),
+            .pickingAlbum(itemIDs: ["a", "b"])
+        )
+        XCTAssertEqual(
+            dialogReduce(.none, .confirmDelete(itemIDs: ["a", "b"])),
+            .confirmingDelete(itemIDs: ["a", "b"])
+        )
+        XCTAssertEqual(
+            dialogReduce(.none, .nameAlbum(adding: ["a", "b"])),
+            .namingAlbum(adding: ["a", "b"], draft: "")
+        )
+    }
 }

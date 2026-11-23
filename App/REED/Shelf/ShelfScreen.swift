@@ -11,6 +11,7 @@ struct ShelfScreen: View {
         @Bindable var navigation = navigation
         RouteStack(path: $navigation.shelf) {
             shelfContent
+                .itemSelection()
                 .searchResults(query: $query) { SearchResults(query: $0, include: self.shelfHit, groups: self.shelfGroups) }
                 .screenSearch($query)
                 .navigationTitle("Shelf")
@@ -170,16 +171,34 @@ struct AnnotationsScreen: View {
 struct ArchiveScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @AppStorage("itemLayout.archive") private var layout = ItemLayout.grid
 
     var body: some View {
         let found = library.queries.search(query, in: library.queries.archivedItems)
         ScrollView {
-            ItemGrid(items: found, query: query).padding(.horizontal, Tokens.gutter)
+            Group {
+                if layout == .grid {
+                    ItemGrid(items: found, query: query)
+                } else {
+                    ItemList(items: found, query: query)
+                }
+            }
+            .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
         .noResults(for: query, when: found.isEmpty)
         .screenSearch($query)
         .navigationTitle("Archive")
+        .itemSelection()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("View Options", systemImage: "eye") {
+                    Section("Layout") {
+                        LayoutPicker(selection: $layout)
+                    }
+                }
+            }
+        }
     }
 }
 
