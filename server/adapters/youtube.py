@@ -48,6 +48,8 @@ def read(url: str, web: Web, report: Report) -> Video:
     try:
         cues = _download_cues(watch_url, language)
     except Exception as error:
+        if os.environ.get("REED_YT_LENIENT_CAPTIONS"):
+            return Video(video_id, title, author)
         raise ImportFailure("fetchingAssets", f"captions: {error}") from error
     return Video(video_id, title, author, cues)
 
