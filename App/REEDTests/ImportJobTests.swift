@@ -54,6 +54,12 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(video.first?.phase, .preparing(.sending, on: .card("video:1")))
     }
 
+    func testARefreshStartsOnItsCard() {
+        let refresh = importReduce([], .submit(.refresh(itemID: "youtube:1", url: url), id: id))
+        XCTAssertEqual(refresh.first?.phase, .preparing(.sending, on: .card("youtube:1")))
+        XCTAssertEqual(refresh.first?.itemID, "youtube:1")
+    }
+
     func testDeletingTheCardStopsTheJob() {
         var jobs = importReduce([], .submit(.link(url), id: id))
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))

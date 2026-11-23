@@ -28,6 +28,10 @@ struct VideoReaderView: View {
         imports.jobs.first { if case let .videoFile(itemID, _) = $0.input { itemID == materialID } else { false } }
     }
 
+    private var refresh: ImportJob? {
+        imports.jobs.first { if case let .refresh(itemID, _) = $0.input { itemID == materialID } else { false } }
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let sideBySide = geometry.size.width > geometry.size.height
@@ -101,7 +105,27 @@ struct VideoReaderView: View {
                 imports.send(.submit(.videoFile(itemID: materialID, url: page), id: UUID()))
             }
         }
+        if !hasCaptions, let page = package.material.sourceURL, YouTube.videoID(in: page) != nil {
+            refreshSubtitles(page: page)
+        }
         OpenOriginalButton(itemID: materialID, page: package.material.sourceURL)
+    }
+
+    @ViewBuilder
+    private func refreshSubtitles(page: URL) -> some View {
+        if let refresh {
+            switch refresh.phase {
+            case let .preparing(step, _):
+                Text(step.text)
+            case let .failed(message, _):
+                Button("Try Again", systemImage: "arrow.clockwise") { imports.send(.retry(refresh.id)) }
+                Text(message)
+            }
+        } else {
+            Button("Reload Subtitles", systemImage: "captions.bubble") {
+                imports.send(.submit(.refresh(itemID: materialID, url: page), id: UUID()))
+            }
+        }
     }
 
     private var stage: some View {

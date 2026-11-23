@@ -9,6 +9,7 @@ struct ImportJob: Identifiable, Equatable {
         case file(URL)
         case libraryFolder(URL)
         case videoFile(itemID: String, url: URL)
+        case refresh(itemID: String, url: URL)
     }
 
     enum Place: Equatable {
@@ -39,7 +40,7 @@ struct ImportJob: Identifiable, Equatable {
         case let .link(url): url.host() ?? url.absoluteString
         case let .file(url): url.lastPathComponent
         case let .libraryFolder(url): "The \(url.lastPathComponent) folder"
-        case let .videoFile(_, url): url.absoluteString
+        case let .videoFile(_, url), let .refresh(_, url): url.absoluteString
         }
     }
 
@@ -153,6 +154,7 @@ final class ImportJobs {
             case let .file(url): try await addFile(url, job: job)
             case let .libraryFolder(folder): try await library.linkLibraryFolder(folder) { self.send(.progressed(job.id, $0)) }
             case let .videoFile(itemID, url): try await downloadVideo(url, itemID: itemID, jobID: job.id)
+            case let .refresh(_, url): try await prepareOnServer(jobID: job.id) { try await self.server.port.startJob(url: url, connection: $0) }
             }
             send(.finished(job.id))
         } catch where !Task.isCancelled {
@@ -264,14 +266,17 @@ extension ImportJob.Input {
 
     var firstStep: ImportStep {
         switch self {
-        case .link, .videoFile: .sending
+        case .link, .videoFile, .refresh: .sending
         case .file: .downloadingFromCloud
         case .libraryFolder: .readingLibraryFolder
         }
     }
 
     var itemID: String? {
-        if case let .videoFile(itemID, _) = self { itemID } else { nil }
+        switch self {
+        case let .videoFile(itemID, _), let .refresh(itemID, _): itemID
+        default: nil
+        }
     }
 }
 
