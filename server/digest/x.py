@@ -401,15 +401,21 @@ def _card(payload: dict, post_id: str, web: Web, store, fetch=None) -> dict | No
 
 
 def _video_file(item: dict, post_id: str, web: Web, store, fetch=None, index: int = 0) -> dict | None:
-    """The best mp4 variant of the tweet's video, as a file the digest carries."""
-    variants = [
-        variant for variant in (item.get("video_info") or {}).get("variants") or []
-        if variant.get("content_type") == "video/mp4" and variant.get("url")
-    ]
-    if not variants:
-        return None
-    best = max(variants, key=lambda variant: variant.get("bitrate") or 0)
-    return save_video(web, store, post_id, f"{index}-video", best["url"], fetch)
+    """The best mp4 variant of the tweet's video that actually downloads, as a file the digest carries:
+    the top bitrate can be too large for the fetch, so the next smaller ones get their turn."""
+    variants = sorted(
+        (
+            variant for variant in (item.get("video_info") or {}).get("variants") or []
+            if variant.get("content_type") == "video/mp4" and variant.get("url")
+        ),
+        key=lambda variant: variant.get("bitrate") or 0,
+        reverse=True,
+    )
+    for variant in variants:
+        saved = save_video(web, store, post_id, f"{index}-video", variant["url"], fetch)
+        if saved is not None:
+            return saved
+    return None
 
 
 def _context(payload: dict) -> dict | None:

@@ -241,12 +241,19 @@ def _cli_video(player, post_id: str, index: int, store, link: str = "") -> dict 
         return None
     channel, message_id = match.group(1), match.group(2)
     with tempfile.TemporaryDirectory(prefix="reed-tg-") as scratch:
-        try:
-            done = subprocess.run(
-                [cli, "download", f"@{channel}", message_id, "-o", scratch, "--json"],
-                capture_output=True, timeout=600, text=True,
-            )
-        except Exception:
+        done = None
+        for _ in range(2):
+            try:
+                attempt = subprocess.run(
+                    [cli, "download", f"@{channel}", message_id, "-o", scratch, "--json"],
+                    capture_output=True, timeout=600, text=True,
+                )
+            except Exception:
+                continue
+            done = attempt
+            if _downloaded(attempt.stdout):
+                break
+        if done is None:
             return None
         for path in _downloaded(done.stdout):
             try:

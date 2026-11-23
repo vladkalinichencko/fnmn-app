@@ -255,20 +255,26 @@ def _save_attachment(web: Web, store, post_id: str, index: int, spec: dict, fetc
 
 
 def _shortcode_node(markup: str) -> dict | None:
-    """The post's `xdt_shortcode_media` object out of the page's embedded JSON; the page writes it with
-    HTML-escaped quotes, which the decoder reads back as they were."""
+    """The post's media object out of the page's embedded JSON: the older pages carry it as
+    `xdt_shortcode_media`, the newer ones as `xig_polaris_media` with the fields under
+    `if_not_gated_logged_out`. The page writes quotes HTML-escaped, which the decoder reads back."""
     text = markup.replace("&quot;", '"')
-    at = text.find('"xdt_shortcode_media"')
-    if at < 0:
-        return None
-    start = text.find("{", at)
-    if start < 0:
-        return None
-    try:
-        node, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
-        return None
-    return node if isinstance(node, dict) else None
+    for key in ('"xdt_shortcode_media"', '"xig_polaris_media"'):
+        at = text.find(key)
+        if at < 0:
+            continue
+        start = text.find("{", at)
+        if start < 0:
+            continue
+        try:
+            node, _ = json.JSONDecoder().raw_decode(text[start:])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(node, dict):
+            continue
+        inner = node.get("if_not_gated_logged_out")
+        return inner if isinstance(inner, dict) else node
+    return None
 
 
 def _owner(markup: str) -> str | None:
@@ -289,21 +295,23 @@ def _best_image(item: dict) -> str | None:
         area = (candidate.get("width") or 0) * (candidate.get("height") or 0)
         if area > best_area:
             best_url, best_area = url, area
-    return best_url or item.get("display_url")
+    return best_url or item.get("display_url") or item.get("display_uri")
 
 
 def _best_video(item: dict) -> str | None:
     versions = item.get("video_versions") or []
-    best_url, best_area = None, 0
+    best_url, best_area, first_url = None, 0, None
     for version in versions:
         url = version.get("url")
         if not url:
             continue
+        first_url = first_url or url
         area = (version.get("width") or 0) * (version.get("height") or 0)
         if area > best_area:
             best_url, best_area = url, area
-    if best_url is not None:
-        return _unescape(best_url)
+    url = best_url or first_url
+    if url is not None:
+        return _unescape(url)
     video_url = item.get("video_url")
     return _unescape(video_url) if video_url else None
 
@@ -319,16 +327,18 @@ def _page_video(markup: str) -> str | None:
         end = section.find("]")
         if end > 0:
             section = section[:end]
-        best_url, best_area = None, 0
+        best_url, best_area, first_url = None, 0, None
         for item in re.findall(r"\{[^{}]*\}", section):
             url = _json_string(item, "url")
             if url is None:
                 continue
+            first_url = first_url or url
             area = _json_int(item, "width") * _json_int(item, "height")
             if area > best_area:
                 best_url, best_area = url, area
-        if best_url is not None:
-            return best_url
+        url = best_url or first_url
+        if url is not None:
+            return url
     match = re.search(r'"video_url"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
     return _unescape(match.group(1)) if match else None
 

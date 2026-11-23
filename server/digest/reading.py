@@ -118,10 +118,18 @@ MAX_VIDEO_BYTES = 400 * 1024 * 1024
 
 
 def save_video(web: Web, store, post_id: str, index: int | str, url: str, fetch: Callable[[str], bytes] | None = None) -> dict | None:
-    """One video file of a post. A refused or oversized file is left out like a refused picture."""
-    try:
-        data = fetch(url) if fetch is not None else web.bytes(url)
-    except (OSError, httpx.HTTPError):
+    """One video file of a post. A refused or oversized file is left out like a refused picture; a
+    dropped connection gets one more try before the file is given up."""
+    data = None
+    for _ in range(2):
+        try:
+            data = fetch(url) if fetch is not None else web.bytes(url)
+        except ValueError:
+            return None
+        except (OSError, httpx.HTTPError):
+            continue
+        break
+    if data is None:
         return None
     if not data or len(data) > MAX_VIDEO_BYTES:
         return None

@@ -8,7 +8,7 @@ import httpx
 from lxml import html
 
 from digest import instagram, telegram, x
-from digest.reading import mark_threads, save_photo
+from digest.reading import mark_threads, save_photo, save_video
 from digest.store import Store
 from tests import fakes
 from tests.test_digest_store import png
@@ -254,6 +254,33 @@ class XTests(unittest.TestCase):
             self.assertEqual(
                 len([a for a in post.attachments if a["kind"] == "image"]), 6,
             )
+
+    def test_a_video_tries_the_next_variant_when_the_top_one_is_too_large(self):
+        payload = {
+            "id_str": "100",
+            "user": {"screen_name": "karpathy", "name": "Andrej Karpathy"},
+            "created_at": "2026-11-07T09:30:00.000Z",
+            "text": "clip",
+            "mediaDetails": [{
+                "type": "video",
+                "media_url_https": "https://pbs.twimg.com/media/poster.jpg",
+                "video_info": {"variants": [
+                    {"content_type": "video/mp4", "bitrate": 20000000, "url": "https://video.twimg.com/big.mp4"},
+                    {"content_type": "video/mp4", "bitrate": 800000, "url": "https://video.twimg.com/small.mp4"},
+                ]},
+            }],
+        }
+
+        def data(url):
+            if "big.mp4" in url:
+                raise ValueError("the answer is larger than the 524288000 byte limit")
+            return b"\x00" * 64
+
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            post = x._post(payload, "karpathy", source(), fake_web(bytes=data), store, ["ml"])
+            video = next(a for a in post.attachments if a["kind"] == "video")
+            self.assertTrue(video["file"]["path"].endswith(".mp4"))
 
     def test_the_syndication_request_names_the_status(self):
         seen = []
@@ -764,6 +791,66 @@ class InstagramTests(unittest.TestCase):
             self.assertTrue(video["file"]["path"].endswith(".mp4"))
             self.assertIsNotNone(video["poster"])
 
+    def test_a_polaris_reel_reads_its_video_and_poster(self):
+        """Current pages carry the media as `xig_polaris_media` with the fields under
+        `if_not_gated_logged_out`, and its `video_versions` name no width or height — the first
+        entry is still the playable file."""
+        markup = (
+            '<html><head>'
+            '<meta property="og:title" content="Studio on Instagram: &quot;A reel&quot;">'
+            '<meta property="og:description" content="1,234 likes, 56 comments - Studio (@studio) on March 3, 2026: &quot;A reel&quot;">'
+            '</head><body><article>'
+            '<script type="application/json">{"xig_polaris_media":{'
+            '"__typename":"XIGPolarisVideoMedia","code":"CxYzAbCdEfG",'
+            '"if_not_gated_logged_out":{"__typename":"XIGPolarisVideoMedia","media_type":2,'
+            '"video_versions":[{"type":101,"url":"https:\\/\\/scontent.cdninstagram.com\\/clip.mp4"}],'
+            '"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/poster.jpg","width":640,"height":1136}]}'
+            '}}}</script>'
+            '<time datetime="2026-03-03T10:00:00.000Z">March 3, 2026</time>'
+            '</article></body></html>'
+        )
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            post = instagram._post(
+                FakePage(markup), "studio", "reel", "CxYzAbCdEfG",
+                {"id": "instagram/studio", "network": "instagram", "handle": "studio", "folders": ["design"]},
+                fake_web(), store, ["design"],
+            )
+            video = next((a for a in post.attachments if a["kind"] == "video"), None)
+            self.assertIsNotNone(video)
+            self.assertTrue(video["file"]["path"].endswith(".mp4"))
+            self.assertIsNotNone(video["poster"])
+
+    def test_a_polaris_carousel_keeps_its_children_in_order(self):
+        markup = (
+            '<html><head>'
+            '<meta property="og:title" content="Studio on Instagram: &quot;A carousel&quot;">'
+            '<meta property="og:description" content="1,234 likes, 56 comments - Studio (@studio) on March 3, 2026: &quot;A carousel&quot;">'
+            '</head><body><article>'
+            '<script type="application/json">{"xig_polaris_media":{'
+            '"__typename":"XIGPolarisCarouselMedia","code":"CxYzAbCdEfG",'
+            '"if_not_gated_logged_out":{"__typename":"XIGPolarisCarouselMedia","media_type":8,'
+            '"carousel_media":['
+            '{"media_type":1,"display_uri":"https://scontent.cdninstagram.com/one.jpg",'
+            '"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/one.jpg","width":1080,"height":1350}]}},'
+            '{"media_type":2,"display_uri":"https://scontent.cdninstagram.com/two.jpg",'
+            '"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/two.jpg","width":1080,"height":1920}]},'
+            '"video_versions":[{"type":101,"url":"https:\\/\\/scontent.cdninstagram.com\\/clip.mp4"}]}'
+            ']}}}</script>'
+            '<time datetime="2026-03-03T10:00:00.000Z">March 3, 2026</time>'
+            '</article></body></html>'
+        )
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            post = instagram._post(
+                FakePage(markup), "studio", "p", "CxYzAbCdEfG",
+                {"id": "instagram/studio", "network": "instagram", "handle": "studio", "folders": ["design"]},
+                fake_web(), store, ["design"],
+            )
+            kinds = [a["kind"] for a in post.attachments]
+            self.assertEqual(kinds, ["image", "video"])
+            self.assertTrue(post.attachments[1]["file"]["path"].endswith(".mp4"))
+
     def test_one_shortcode_under_two_guessed_authors_is_one_post(self):
         from digest.store import Post
 
@@ -818,6 +905,31 @@ class InstagramTests(unittest.TestCase):
                 fake_web(), store, ["design"],
             )
             self.assertEqual(page.urls, ["https://www.instagram.com/studio/reel/CxYzAbCdEfG/"])
+
+
+class VideoFetchTests(unittest.TestCase):
+    def test_an_oversized_video_is_left_out_not_raised(self):
+        def refuse(url):
+            raise ValueError("the answer is larger than the 524288000 byte limit")
+
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            self.assertIsNone(save_video(fake_web(bytes=refuse), store, "x/1", "0-video", "https://v.twimg.com/big.mp4"))
+
+    def test_a_dropped_video_fetch_retries_once(self):
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise OSError("connection reset")
+            return b"\x00" * 64
+
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            saved = save_video(fake_web(bytes=flaky), store, "x/1", "0-video", "https://v.twimg.com/v.mp4")
+            self.assertIsNotNone(saved)
+            self.assertEqual(len(calls), 2)
 
 
 class SourceTableTests(unittest.TestCase):

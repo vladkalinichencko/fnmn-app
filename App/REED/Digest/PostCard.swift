@@ -198,24 +198,30 @@ struct PostCard: View {
     }
 
     @ViewBuilder private func poster(_ video: DigestPackage.Post.Video) -> some View {
-        let poster = ZStack {
-            if let poster = video.poster {
-                FileImage(url: digest.url(of: poster.path), contentMode: .fill)
+        let ratio = CGFloat(video.poster?.width ?? 16) / CGFloat(max(video.poster?.height ?? 9, 1))
+        if let file = video.file {
+            let poster = ZStack {
+                if let poster = video.poster {
+                    FileImage(url: digest.url(of: poster.path), contentMode: .fill)
+                    Image(systemName: "play.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 54, height: 54)
+                        .background(.black.opacity(0.35), in: Circle())
+                }
+            }
+            .aspectRatio(ratio, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
+            poster.opensMedia(digest.url(of: file.path))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: mediaRadius, style: .continuous)
+                    .fill(Tokens.plateTint)
                 Image(systemName: "play.fill")
                     .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 54, height: 54)
-                    .background(.black.opacity(0.35), in: Circle())
+                    .foregroundStyle(.secondary)
             }
-        }
-        .aspectRatio(CGFloat(video.poster?.width ?? 16) / CGFloat(max(video.poster?.height ?? 9, 1)), contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
-        if let file = video.file {
-            poster.opensMedia(digest.url(of: file.path))
-        } else if let media = video.poster {
-            poster.opensMedia(digest.url(of: media.path))
-        } else {
-            poster
+            .aspectRatio(ratio, contentMode: .fit)
         }
     }
 
