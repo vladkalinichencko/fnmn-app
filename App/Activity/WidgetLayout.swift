@@ -5,6 +5,7 @@ enum WidgetLayout {
     static let spacing: CGFloat = 4
     static let gap: CGFloat = 8
     static let headerHeight: CGFloat = 16
+    static let coverRadius: CGFloat = 10
 
     struct ContinuePlan: Equatable {
         var featured: Bool

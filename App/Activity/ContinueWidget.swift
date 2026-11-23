@@ -325,9 +325,11 @@ private struct WidgetCover: View {
                 .frame(maxHeight: .infinity)
                 .background(Color.secondary.opacity(0.12))
                 .overlay {
-                    FileImage(url: url, contentMode: .fill)
+                    if let image = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
                 }
-                .clipShape(.rect(cornerRadius: WidgetLayout.spacing))
+                .clipShape(.rect(cornerRadius: WidgetLayout.coverRadius, style: .continuous))
         }
     }
 }

@@ -84,7 +84,8 @@ enum WidgetStore {
         guard let name, let coversFolder else {
             return nil
         }
-        return coversFolder.appending(path: name)
+        let url = coversFolder.appending(path: name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     static func pruneCovers(keeping names: Set<String>) {

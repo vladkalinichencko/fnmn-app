@@ -113,9 +113,9 @@ struct ItemRow: View {
     private var thumb: some View {
         Group {
             if let cover = item.cover {
-                CoverImage(cover: cover, cornerRadius: 10, side: 48)
+                CoverImage(cover: cover, cornerRadius: WidgetLayout.coverRadius, side: 48)
             } else {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: WidgetLayout.coverRadius, style: .continuous)
                     .fill(.quaternary)
                     .overlay {
                         Image(systemName: item.kind.badge ?? "doc.text")
@@ -165,7 +165,7 @@ struct PreparingRow: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .frame(width: 48, height: 48)
-                .background(.quaternary, in: .rect(cornerRadius: 10))
+                .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.title)
                     .font(.headline)
