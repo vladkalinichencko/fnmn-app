@@ -116,6 +116,27 @@ final class LibraryImporterTests: XCTestCase {
         XCTAssertEqual(publishedCounts, [0, 2, 4, 5])
     }
 
+    func testAnAnnotationMadeDuringAStagedImportSurvivesTheCheckpoint() async throws {
+        let fixture = try await makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let archives = try makeDeliveries(in: fixture.cloud, count: 2)
+        let published = Published()
+        let write: LibraryImporter.Write = { _, next in
+            published.snapshot = try await next(published.snapshot)
+        }
+        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let changed = try await target.changed(archives)
+        try await target.add(changed[0], index: 0, total: changed.count)
+        let annotation = AnnotationTarget(materialID: "article:concurrent", piece: 0, text: "Keep me")
+        try await write(true) { snapshot in
+            try snapshot.applying(.mark(.highlight, annotation))
+        }
+
+        try await target.add(changed[1], index: 1, total: changed.count)
+
+        XCTAssertEqual(published.snapshot.annotations.map(\.materialID), ["article:concurrent"])
+    }
+
     func testAnInterruptedImportResumesAtTheLastCheckpoint() async throws {
         let fixture = try await makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -170,6 +191,26 @@ final class LibraryImporterTests: XCTestCase {
         let finished = await DeliverySync.run(target, in: root) { _ in }
         XCTAssertTrue(finished.pending.isEmpty)
         XCTAssertEqual(target.added, [archive])
+    }
+
+    func testTheDefaultSyncDoesNotWaitForAnICloudDelivery() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "pending-\(UUID().uuidString)")
+        let deliveries = root.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = deliveries.appending(path: "article.tar")
+        try Data("placeholder".utf8).write(to: deliveries.appending(path: ".article.tar.icloud"))
+        let target = PendingTarget()
+        let clock = ContinuousClock()
+        let started = clock.now
+
+        let result = await DeliverySync.run(target, in: root)
+
+        XCTAssertLessThan(clock.now - started, .seconds(1))
+
+        XCTAssertTrue(target.added.isEmpty)
+        XCTAssertEqual(result.pending, [archive])
+        XCTAssertTrue(result.failures.isEmpty)
     }
 
     @MainActor

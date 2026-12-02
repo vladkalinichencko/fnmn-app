@@ -122,7 +122,11 @@ final class LibrarySync {
         } else {
             journal.commit(applied: read.applied)
         }
-        return read.waiting.count
+        let all = try await file.unreadJournalEvents(except: "", sync: JournalKnowledge())
+        try await host.write(true) { snapshot in
+            self.journal.replayingAnnotations(all.events, into: snapshot)
+        }
+        return Set(read.waiting + all.waiting).count
     }
 
     private func readCatalog(host: Host) async throws -> Int {

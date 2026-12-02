@@ -105,8 +105,7 @@ final class LibraryDeliveries: DeliveryTarget {
     private let write: LibraryImporter.Write
     private let onStep: @MainActor (ImportStep) -> Void
     private let checkpointEvery: Int
-    private var staged: LibrarySnapshot?
-    private var sinceCheckpoint = 0
+    private var pending: [(archive: URL, index: Int, total: Int)] = []
 
     init(
         file: LibraryFile, write: @escaping LibraryImporter.Write,
@@ -130,13 +129,9 @@ final class LibraryDeliveries: DeliveryTarget {
 
     func add(_ archive: URL, index: Int, total: Int) async throws {
         onStep(.reading(index, of: total))
-        try await write(false) { snapshot in
-            let next = try await self.file.addCloudDelivery(archive, into: self.staged ?? snapshot)
-            self.staged = next
-            return snapshot
-        }
-        sinceCheckpoint += 1
-        if sinceCheckpoint >= checkpointEvery {
+        try await file.validateDelivery(archive)
+        pending.append((archive, index, total))
+        if pending.count >= checkpointEvery {
             try await publish()
         }
     }
@@ -146,11 +141,17 @@ final class LibraryDeliveries: DeliveryTarget {
     }
 
     private func publish() async throws {
-        guard let staged else {
+        guard !pending.isEmpty else {
             return
         }
-        try await write(true) { _ in staged }
-        self.staged = nil
-        sinceCheckpoint = 0
+        let pending = self.pending
+        try await write(true) { snapshot in
+            var next = snapshot
+            for item in pending {
+                next = try await self.file.addCloudDelivery(item.archive, into: next)
+            }
+            return next
+        }
+        self.pending = []
     }
 }

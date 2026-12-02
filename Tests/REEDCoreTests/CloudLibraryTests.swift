@@ -105,6 +105,16 @@ private func twoDevices() async throws -> (phone: LibraryFile, pad: LibraryFile,
     #expect(try await pad.changedDeliveries(deliveries, in: library).deliveries.isEmpty)
 }
 
+@Test func anOlderVersionOfTheSameDeliveryDoesNotReplaceTheNewerOne() async throws {
+    let (_, pad, deliveries, _) = try await twoDevices()
+    let library = try await pad.addCloudDelivery(deliveries[0], into: LibrarySnapshot())
+    try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-86_400)], ofItemAtPath: deliveries[0].path)
+
+    let found = try await pad.changedDeliveries(deliveries, in: library)
+
+    #expect(found.deliveries.isEmpty)
+}
+
 @Test func anOlderDuplicateDeliveryDoesNotComeBackButANewerOneDoes() async throws {
     let (_, pad, deliveries, root) = try await twoDevices()
     let cloud = root.appending(path: "REED/deliveries")

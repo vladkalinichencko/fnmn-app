@@ -21,7 +21,7 @@ enum DeliverySync {
     static func run(
         _ target: some DeliveryTarget,
         in folder: URL?,
-        download: @escaping (URL) async throws -> Void = { try await CloudFolder.download($0) }
+        download: @escaping (URL) async throws -> Void = { try await CloudFolder.requestDownload($0) }
     ) async -> (failures: [String], pending: [URL]) {
         let archives: [URL]
         do {

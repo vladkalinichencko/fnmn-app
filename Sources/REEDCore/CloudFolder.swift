@@ -2,12 +2,18 @@ import Foundation
 
 public enum CloudFolder {
     @concurrent
+    public static func requestDownload(_ item: URL) async throws {
+        let pending = missing(in: item)
+        start(pending)
+        guard pending.isEmpty else {
+            throw CloudFolderError.notDownloaded(count: pending.count, name: pending.count == 1 ? pending[0].lastPathComponent : nil)
+        }
+    }
+
+    @concurrent
     public static func download(_ item: URL, timeout: Duration = .seconds(600)) async throws {
         var pending = missing(in: item)
-        for file in pending {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
-            try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder(of: file))
-        }
+        start(pending)
         let deadline = ContinuousClock.now + timeout
         var pause = Duration.milliseconds(500)
         while !pending.isEmpty {
@@ -41,6 +47,13 @@ public enum CloudFolder {
             .map(downloadedName)
             .filter { pathExtension == nil ? !$0.lastPathComponent.hasPrefix(".") : $0.pathExtension == pathExtension }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func start(_ files: [URL]) {
+        for file in files {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder(of: file))
+        }
     }
 
     private static func missing(in item: URL) -> [URL] {

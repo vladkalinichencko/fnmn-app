@@ -53,6 +53,23 @@ public func compacted(_ events: [JournalEvent]) -> [JournalEvent] {
         .sorted { $0.time < $1.time }
 }
 
+public func replayingAnnotations(_ events: [JournalEvent], into snapshot: LibrarySnapshot) -> LibrarySnapshot {
+    let annotations = events.filter { event in
+        guard case let .library(change) = event.change else {
+            return false
+        }
+        switch change {
+        case .mark, .unmark, .note, .removeAnnotation:
+            return true
+        default:
+            return false
+        }
+    }
+    var empty = snapshot
+    empty.annotations = []
+    return merge(annotations, into: empty, ReadingProgress(), sync: JournalKnowledge()).catalog
+}
+
 public struct JournalKnowledge: Codable, Equatable, Sendable {
     public var applied: [String: Int] = [:]
     public var clock: [String: Date] = [:]

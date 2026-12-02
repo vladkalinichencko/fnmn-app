@@ -66,6 +66,10 @@ final class JournalSync {
         merge(events, into: snapshot, progress, sync: known)
     }
 
+    func replayingAnnotations(_ events: [JournalEvent], into snapshot: LibrarySnapshot) -> LibrarySnapshot {
+        REEDCore.replayingAnnotations(events + pending, into: snapshot)
+    }
+
     func commit(_ sync: JournalKnowledge? = nil, applied: [String: Int]) {
         known.applied = applied
         for (key, date) in sync?.clock ?? [:] {

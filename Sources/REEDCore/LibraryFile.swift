@@ -278,7 +278,12 @@ public actor LibraryFile {
         }
     }
 
-    public func addCloudDelivery(_ archive: URL, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {        let cover = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    public func validateDelivery(_ archive: URL) throws {
+        _ = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _: String) in nil }
+    }
+
+    public func addCloudDelivery(_ archive: URL, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
+        let cover = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cover) }
         var hasCover = false
         let package = try DeliveryArchive(url: archive).unpack { (package: ImportPackage, path: String) in
@@ -317,7 +322,7 @@ public actor LibraryFile {
         let changed = files.filter { file in
             let changedAt = Self.changeDate(of: file)
             switch read[file.lastPathComponent] {
-            case let readAt??: return changedAt.map { $0 != readAt } ?? false
+            case let readAt??: return changedAt.map { $0 > readAt } ?? false
             case .some(nil): return false
             case nil:
                 guard let deletedAt = deleted[file.lastPathComponent] else {

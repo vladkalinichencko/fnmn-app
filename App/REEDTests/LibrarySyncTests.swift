@@ -123,6 +123,32 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertFalse(pair.pad.snapshot.albums(of: ghostID).contains("Suggested"))
     }
 
+    func testAnnotationsAreRestoredAfterLocalCatalogLossEvenWhenTheirJournalsWereRead() async throws {
+        let pair = try await makePair()
+        defer {
+            try? FileManager.default.removeItem(at: pair.root)
+            UserDefaults.standard.removeObject(forKey: "deviceID")
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+        let url = try XCTUnwrap(URL(string: "https://example.com/annotated"))
+        try await pair.phone.storeLink(url)
+        let itemID = try XCTUnwrap(pair.phone.snapshot.articles.first?.material.id)
+        let target = AnnotationTarget(materialID: itemID, piece: 0, text: "Still in iCloud")
+        await pair.phone.apply(.mark(.highlight, target))
+        await pair.phone.saveProgress()
+        await pair.pad.syncWithOtherDevices()
+        XCTAssertEqual(pair.pad.snapshot.annotations.count, 1)
+        for name in ["state.json", "articles.json"] {
+            try FileManager.default.removeItem(at: pair.pad.storageURL.appending(path: name))
+        }
+
+        UserDefaults.standard.set("pad", forKey: "deviceID")
+        let restored = LibraryModel(storageURL: pair.pad.storageURL, cacheURL: pair.root.appending(path: "pad-cache"))
+        await restored.load()
+
+        XCTAssertEqual(restored.snapshot.annotations.map(\.text), ["Still in iCloud"])
+    }
+
     func testTheCatalogRefreshesOnSync() async throws {
         let pair = try await makePair()
         defer {
@@ -140,6 +166,18 @@ final class LibrarySyncTests: XCTestCase {
         try Data(changed.utf8).write(to: pair.cloud.appending(path: "catalog.json"))
         await pair.pad.syncWithOtherDevices()
         XCTAssertEqual(pair.pad.snapshot.browserCatalog?.collections.map(\.name), ["Theory", "Design"])
+    }
+
+    func testAnAnnotationNotFlushedYetSurvivesAReplay() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = JournalSync(file: LibraryFile(url: root))
+        let target = AnnotationTarget(materialID: "article:pending", piece: 0, text: "Not flushed")
+        journal.record(.library(.mark(.highlight, target)))
+
+        let restored = journal.replayingAnnotations([], into: LibrarySnapshot())
+
+        XCTAssertEqual(restored.annotations.map(\.text), ["Not flushed"])
     }
 
     private func writeDelivery(_ package: ImportPackage, to url: URL) throws {
