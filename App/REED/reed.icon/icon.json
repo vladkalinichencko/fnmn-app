@@ -4,29 +4,16 @@
     {
       "layers" : [
         {
-          "blend-mode-specializations" : [
-            {
-              "value" : "hard-light"
-            },
-            {
-              "appearance" : "dark",
-              "value" : "hard-light"
-            },
-            {
-              "appearance" : "tinted",
-              "value" : "normal"
-            }
-          ],
           "glass" : false,
           "hidden" : false,
-          "image-name" : "Mask group.svg",
-          "name" : "Mask group",
-          "opacity-specializations" : [
-            {
-              "appearance" : "dark",
-              "value" : 1
-            }
-          ]
+          "image-name" : "Mask group 3.svg",
+          "name" : "Mask group 3"
+        },
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "Rectangle 16 3.svg",
+          "name" : "Rectangle 16 3"
         },
         {
           "fill-specializations" : [

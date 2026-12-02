@@ -10,11 +10,11 @@
 </g>
 <defs>
 <linearGradient id="paint0_linear_2013_9" x1="512" y1="0" x2="512" y2="283" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FF001A" stop-opacity="0"/>
-<stop offset="0.2" stop-color="#FF001A" stop-opacity="0.25"/>
-<stop offset="0.500518" stop-color="#FF001A"/>
-<stop offset="0.8" stop-color="#FF001A" stop-opacity="0.25"/>
-<stop offset="1" stop-color="#FF001A" stop-opacity="0"/>
+<stop stop-color="#FF001A" stop-opacity="0.05"/>
+<stop offset="0.25" stop-color="#FF001A" stop-opacity="0.15"/>
+<stop offset="0.500518" stop-color="#FF001A" stop-opacity="0.2"/>
+<stop offset="0.745192" stop-color="#FF001A" stop-opacity="0.15"/>
+<stop offset="1" stop-color="#FF001A" stop-opacity="0.05"/>
 </linearGradient>
 </defs>
 </svg>
