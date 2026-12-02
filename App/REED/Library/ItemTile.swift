@@ -210,6 +210,7 @@ struct ItemActions: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(LibraryDialogs.self) private var dialogs
+    @Environment(\.itemSelection) private var selection
 
     var body: some View {
         let plan = itemMenuPlan(items: items.map(MenuEntry.init)) { entry in
@@ -221,6 +222,12 @@ struct ItemActions: View {
                 removable: album.map { library.snapshot.albums(of: entry.id).contains($0) } ?? false
             )
         }
+        if items.count == 1, let selection, let item = items.first {
+            Button(selection.contains(item.id) ? "Deselect" : "Select Multiple", systemImage: selection.contains(item.id) ? "circle" : "checkmark.circle") {
+                selection.toggleFromMenu(item.id)
+            }
+            Divider()
+        }
         ForEach(plan.jobs) { job in
             JobActions(job: job)
             Divider()
@@ -230,11 +237,13 @@ struct ItemActions: View {
                 for item in plan.formattable {
                     formatAgain(item)
                 }
+                finishBatch()
             }
             Divider()
         }
         Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
             dialogs.send(.pickAlbum(itemIDs: items.map(\.id)))
+            finishBatch()
         }
         if let album, !plan.removable.isEmpty {
             Button("Remove from Collection", systemImage: "rectangle.stack.badge.minus") {
@@ -242,6 +251,7 @@ struct ItemActions: View {
                     for item in plan.removable {
                         await library.apply(.removeFromCollection(album, itemID: item.id))
                     }
+                    finishBatch()
                 }
             }
         }
@@ -254,6 +264,7 @@ struct ItemActions: View {
                     for item in plan.readable {
                         await library.apply(.setArchived(plan.markRead, itemID: item.id))
                     }
+                    finishBatch()
                 }
             }
             if !plan.started.isEmpty {
@@ -261,6 +272,7 @@ struct ItemActions: View {
                     for item in plan.started {
                         library.apply(.reset(itemID: item.id))
                     }
+                    finishBatch()
                 }
             }
         }
@@ -275,10 +287,18 @@ struct ItemActions: View {
                 for item in items {
                     await library.apply(.setArchived(plan.archive, itemID: item.id))
                 }
+                finishBatch()
             }
         }
         Button("Delete", systemImage: "trash", role: .destructive) {
             dialogs.sendAfterMenu(.confirmDelete(itemIDs: items.map(\.id)))
+            finishBatch()
+        }
+    }
+
+    private func finishBatch() {
+        if items.count > 1 {
+            selection?.end()
         }
     }
 

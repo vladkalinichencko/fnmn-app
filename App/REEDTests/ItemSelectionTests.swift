@@ -11,19 +11,26 @@ final class ItemSelectionTests: XCTestCase {
         XCTAssertFalse(selection.isSelecting)
         XCTAssertTrue(selection.ids.isEmpty)
 
-        selection.begin()
+        selection.toggleFromMenu("a")
         XCTAssertTrue(selection.isSelecting)
-        XCTAssertTrue(selection.ids.isEmpty)
-
-        selection.toggle("a")
-        selection.toggle("b")
-        XCTAssertEqual(selection.ids, ["a", "b"])
-        selection.toggle("a")
-        XCTAssertEqual(selection.ids, ["b"])
+        XCTAssertEqual(selection.ids, ["a"])
 
         selection.end()
         XCTAssertFalse(selection.isSelecting)
         XCTAssertTrue(selection.ids.isEmpty)
+    }
+
+    func testTheContextMenuStartsWithTheChosenItemAndCanAddAnother() {
+        let selection = ItemSelection()
+
+        selection.toggleFromMenu("a")
+        XCTAssertTrue(selection.isSelecting)
+        XCTAssertEqual(selection.ids, ["a"])
+
+        selection.toggleFromMenu("b")
+        XCTAssertEqual(selection.ids, ["a", "b"])
+        selection.toggleFromMenu("a")
+        XCTAssertEqual(selection.ids, ["b"])
     }
 
     func testASingleUnreadArticleOffersReadArchiveAndItself() {

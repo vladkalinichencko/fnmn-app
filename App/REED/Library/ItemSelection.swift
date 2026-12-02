@@ -12,12 +12,20 @@ final class ItemSelection {
         selected ?? []
     }
 
-    func begin() {
-        selected = []
+    func toggleFromMenu(_ id: String) {
+        withAnimation(.snappy) {
+            if selected == nil {
+                selected = [id]
+            } else {
+                toggle(id)
+            }
+        }
     }
 
     func end() {
-        selected = nil
+        withAnimation(.snappy) {
+            selected = nil
+        }
     }
 
     func contains(_ id: String) -> Bool {
@@ -69,11 +77,7 @@ private struct ItemSelectionModifier: ViewModifier {
                         Button("Cancel") { selection.end() }
                     }
                 }
-                if !selection.isSelecting {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Select", systemImage: "checkmark.circle") { selection.begin() }
-                    }
-                }
+
             }
     }
 }
