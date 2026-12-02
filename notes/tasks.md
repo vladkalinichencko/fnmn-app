@@ -938,3 +938,13 @@ One branch, one PR, a commit per step.
 - Архитектура: view→queries миграция (`snapshot.articles.first`, `snapshot.source(of:)`), единый trigger-owner для `digests.sync` (частично — re-queue есть, владельца нет), `dismissFailure`/`closePreview` методы, виджетные URL без fallback, journal byte-offsets (миграция `applied` line→bytes — отложено как рискованное), `changedDeliveries` changeDate-кэш, `ServerClient.finished` deadline/backoff + session config, `DigestModel` кэш packages, folder pre-download у journalFolder, `materialHead` 4 МБ чтение.
 - Сервер-архитектура: X-модуль дедуп (adapters/x.py vs digest/x.py — ~30 строк, низкий приоритет), `_collect` слияние monitor/refresh, `prepare_browser_library`/`reparse_library` (разовые миграции — не трогаем), `pdf-book` пакетизация (откачено — ломает dynamic test loading), `build.main` стадии, `digest/x.py::_entry` сплит.
 - Мелочи: `reed://continue` без цели — тихий no-op (нужен UX-канал для feedback), `videoReduce .jumped` bounds, SpeedReader boundary buttons, `reindex` unused?, annotation delete confirm, ChatGPT handoff unify, `print` leftovers, `DigestSettings.hours` normalize.
+
+#### Статус (2026-12-03): восстановление аннотаций, надёжный импорт и выбор материалов
+
+- Аннотации восстанавливаются полным replay событий `mark`, `unmark`, `note`, `removeAnnotation` из всех журналов, даже если их смещения уже прочитаны. Незаписанные события устройства добавляются к replay. Пользовательские журналы iCloud не изменялись при расследовании.
+- Контрольная точка staged import применяет партию к свежему снимку внутри `LibraryModel.write`; изменения во время импорта больше не затираются. Повреждённые архивы называются до постановки в партию, а старая копия уже принятого материала пропускается по дате изменения.
+- Фоновый обход iCloud только запрашивает отсутствующие архивы и сразу возвращает их как `pending`; ожидание остаётся только при явном открытии материала.
+- Все операции `ServerClient` повторяют сетевые обрывы и временные HTTP 408/429/500/502/503/504 с паузами 2 и 5 секунд. HTTP-чтение страницы на сервере после сетевой ошибки переходит на Chrome. Сервер сохраняет состояние задач атомарно, восстанавливает готовые результаты и перезапускает прерванные задачи при старте.
+- Кнопка `Select` удалена из тулбара. `Select Multiple` в контекстном меню сразу выбирает текущий материал, дальше тап переключает выбор; вход и выход анимируются, пакетные действия завершают выбор. Отрицательный вертикальный интервал подписей коллекций заменён на обычный.
+
+Проверка: `python3 scripts/guards.py --app` — все проверки прошли; SwiftLint без нарушений, сервер 253 теста, REEDCore 228 Swift Testing + 16 XCTest, приложение собрано, 148 app-тестов прошли (1 пропущен).
