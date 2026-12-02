@@ -45,6 +45,11 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
 app = FastAPI(title="REED server", dependencies=[Depends(require_token)])
 
 
+@app.on_event("startup")
+def restore_jobs() -> None:
+    jobs.restore()
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}

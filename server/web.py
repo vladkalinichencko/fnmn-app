@@ -49,6 +49,13 @@ def _page(url: str) -> str:
     return with_base(_decode(data, charset), final)
 
 
+def _resilient_page(url: str) -> str:
+    try:
+        return _page(url)
+    except (httpx.HTTPError, OSError):
+        return _rendered(url)
+
+
 def _rendered(url: str) -> str:
     """Open the page in the reader browser on its own `web` profile: a real Chrome window that hides
     itself while it works, so a site that refuses headless Chrome sees the ordinary browser it is.
@@ -68,7 +75,7 @@ def _rendered(url: str) -> str:
 LIVE = Web(
     text=_text,
     bytes=_bytes,
-    page=_page,
+    page=_resilient_page,
     rendered=_rendered,
 )
 

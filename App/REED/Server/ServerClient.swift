@@ -71,13 +71,20 @@ struct ImportStep: Equatable {
 }
 
 struct ServerClient: ServerPort {
+    var session: URLSession = .shared
+    var pauses: [Duration] = [.seconds(2), .seconds(5)]
+
     func check(connection: ServerConnection) async throws {
         var request = authorizedRequest(path: "health", connection: connection)
         request.timeoutInterval = 10
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try accept(response, data: data)
-        let health = try JSONDecoder().decode(Health.self, from: data)
-        guard health.status == "ok" else { throw URLError(.badServerResponse) }
+        let health = try await repeatingDrops {
+            let (data, response) = try await session.data(for: request)
+            try accept(response, data: data)
+            return try JSONDecoder().decode(Health.self, from: data)
+        }
+        guard health.status == "ok" else {
+            throw URLError(.badServerResponse)
+        }
     }
 
     func startJob(url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -85,7 +92,7 @@ struct ServerClient: ServerPort {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(JobRequest(url: url, folders: []))
-        return try await decoded(ServerJob.self, for: request)
+        return try await repeatingDrops { try await decoded(ServerJob.self, for: request) }
     }
 
     func startFileJob(file: URL, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> ServerJob {
@@ -94,9 +101,11 @@ struct ServerClient: ServerPort {
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 600
-        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file, delegate: Transfer(.sending, onStep: onStep))
-        try accept(response, data: data)
-        return try JSONDecoder().decode(ServerJob.self, from: data)
+        return try await repeatingDrops {
+            let (data, response) = try await session.upload(for: request, fromFile: file, delegate: Transfer(.sending, onStep: onStep))
+            try accept(response, data: data)
+            return try JSONDecoder().decode(ServerJob.self, from: data)
+        }
     }
 
     func job(_ id: String, connection: ServerConnection) async throws -> ServerJob {
@@ -107,7 +116,7 @@ struct ServerClient: ServerPort {
         var request = authorizedRequest(path: "jobs/\(id)/package", connection: connection)
         request.timeoutInterval = 600
         let (file, response) = try await repeatingDrops {
-            try await URLSession.shared.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
         }
         try accept(response, data: Data())
         return file
@@ -116,8 +125,11 @@ struct ServerClient: ServerPort {
     func forget(_ id: String, connection: ServerConnection) async throws {
         var request = authorizedRequest(path: "jobs/\(id)", connection: connection)
         request.httpMethod = "DELETE"
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try accept(response, data: data)
+        _ = try await repeatingDrops {
+            let (data, response) = try await session.data(for: request)
+            try accept(response, data: data)
+            return data
+        }
     }
 
     func startVideoDownload(url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -125,14 +137,14 @@ struct ServerClient: ServerPort {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(VideoRequest(url: url))
-        return try await decoded(ServerJob.self, for: request)
+        return try await repeatingDrops { try await decoded(ServerJob.self, for: request) }
     }
 
     func videoFile(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL {
         var request = authorizedRequest(path: "jobs/\(id)/file", connection: connection)
         request.timeoutInterval = 600
         let (download, response) = try await repeatingDrops {
-            try await URLSession.shared.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
         }
         try accept(response, data: Data())
         let name = response.suggestedFilename.map { URL(filePath: $0).pathExtension } ?? ""
@@ -143,18 +155,20 @@ struct ServerClient: ServerPort {
     }
 
     private func decoded<Value: Decodable>(_ type: Value.Type, for request: URLRequest) async throws -> Value {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         try accept(response, data: data)
         return try JSONDecoder().decode(type, from: data)
     }
 
     private func repeatingDrops<Value>(_ request: () async throws -> Value) async throws -> Value {
-        let dropped: Set<URLError.Code> = [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet]
-        for pause in [2, 5] {
+        let dropped: Set<URLError.Code> = [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost]
+        for pause in pauses {
             do {
                 return try await request()
             } catch let error as URLError where dropped.contains(error.code) {
-                try await Task.sleep(for: .seconds(pause))
+                try await Task.sleep(for: pause)
+            } catch ServerError.unavailable {
+                try await Task.sleep(for: pause)
             }
         }
         return try await request()
@@ -170,7 +184,11 @@ struct ServerClient: ServerPort {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard 200 ..< 300 ~= http.statusCode else {
             let detail = (try? JSONDecoder().decode(FailureBody.self, from: data))?.detail
-            throw ServerError.rejected(detail ?? "The server returned HTTP \(http.statusCode).")
+            let message = detail ?? "The server returned HTTP \(http.statusCode)."
+            if [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
+                throw ServerError.unavailable(message)
+            }
+            throw ServerError.rejected(message)
         }
     }
 
@@ -223,9 +241,12 @@ private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Senda
 
 enum ServerError: Error, LocalizedError {
     case rejected(String)
+    case unavailable(String)
 
     var errorDescription: String? {
-        guard case let .rejected(message) = self else { return nil }
-        return message
+        switch self {
+        case let .rejected(message), let .unavailable(message):
+            return message
+        }
     }
 }

@@ -1,0 +1,82 @@
+import XCTest
+@testable import REED
+
+private enum StubReply {
+    case response(status: Int, body: String)
+    case failure(URLError.Code)
+}
+
+private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) private static var replies: [StubReply] = []
+    private static let lock = NSLock()
+
+    static func respond(with replies: [StubReply]) {
+        lock.lock()
+        self.replies = replies
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let reply = Self.replies.isEmpty ? nil : Self.replies.removeFirst()
+        Self.lock.unlock()
+        guard let reply, let client else {
+            return
+        }
+        switch reply {
+        case let .failure(code):
+            client.urlProtocol(self, didFailWithError: URLError(code))
+        case let .response(status, body):
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(self, didLoad: Data(body.utf8))
+            client.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {
+    }
+}
+
+@MainActor
+final class ServerClientTests: XCTestCase {
+    func testStartingAnImportRetriesADroppedConnection() async throws {
+        StubURLProtocol.respond(with: [
+            .failure(.networkConnectionLost),
+            .response(status: 200, body: #"{"id":"one","phase":"done"}"#),
+        ])
+        let client = try makeClient()
+
+        let job = try await client.startJob(url: try XCTUnwrap(URL(string: "https://example.com")), connection: connection())
+
+        XCTAssertEqual(job.id, "one")
+    }
+
+    func testCheckingTheServerRetriesATemporaryUnavailableResponse() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 503, body: #"{"detail":"unavailable"}"#),
+            .response(status: 200, body: #"{"status":"ok"}"#),
+        ])
+        let client = try makeClient()
+
+        try await client.check(connection: connection())
+    }
+
+    private func makeClient() throws -> ServerClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        return ServerClient(session: URLSession(configuration: configuration), pauses: [.milliseconds(1)])
+    }
+
+    private func connection() throws -> ServerConnection {
+        try ServerConnection(address: "https://server.example.com", token: "secret")
+    }
+}

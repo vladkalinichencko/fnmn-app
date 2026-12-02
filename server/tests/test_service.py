@@ -3,8 +3,10 @@ import io
 import json
 import os
 import tarfile
+import tempfile
 import threading
 import time
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -175,6 +177,37 @@ class ServiceTests(unittest.TestCase):
         response = self.client.get(f"/jobs/{job['id']}/file")
         self.assertEqual((response.status_code, response.content), (200, b"mp4"))
         self.assertEqual(response.headers["content-type"], "video/mp4")
+
+    def test_a_finished_job_survives_a_service_restart(self):
+        delivery = Delivery({"material": {"sourceURL": "https://example.com/restored"}}, {})
+        with tempfile.TemporaryDirectory() as folder, patch("jobs._FILES", Path(folder)), patch.dict(jobs._JOBS, {}, clear=True), patch("jobs.import_link", return_value=delivery):
+            job = jobs.submit("https://example.com/restored", [])
+            while job.phase in ("queued", "running"):
+                time.sleep(0.01)
+            archive = job.file
+            jobs._JOBS.clear()
+
+            jobs.restore()
+
+            restored = jobs.find(job.id)
+            self.assertEqual(restored.status()["phase"], "done")
+            self.assertEqual(restored.file, archive)
+            self.assertTrue(restored.file.exists())
+
+    def test_an_unfinished_job_runs_again_after_a_service_restart(self):
+        delivery = Delivery({"material": {"sourceURL": "https://example.com/resumed"}}, {})
+        with tempfile.TemporaryDirectory() as folder, patch("jobs._FILES", Path(folder)), patch.dict(jobs._JOBS, {}, clear=True), patch("jobs.import_link", return_value=delivery) as imported:
+            job = jobs.Job("interrupted", "https://example.com/resumed", [], phase="running", key=("import", "https://example.com/resumed", (), None))
+            jobs._save(job)
+            jobs._JOBS.clear()
+
+            jobs.restore()
+
+            restored = jobs.find(job.id)
+            while restored.phase in ("queued", "running"):
+                time.sleep(0.01)
+            self.assertEqual(restored.phase, "done")
+            imported.assert_called_once()
 
 
 if __name__ == "__main__":
