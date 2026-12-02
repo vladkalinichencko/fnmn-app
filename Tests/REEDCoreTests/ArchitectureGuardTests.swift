@@ -130,6 +130,15 @@ final class ArchitectureGuardTests: XCTestCase {
         }
     }
 
+    func testLibraryLabelsDoNotOverlapTheirCards() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for line in source.components(separatedBy: .newlines) where line.contains("VStack(") && line.contains("spacing: -") {
+                XCTFail("\(file.lastPathComponent) uses negative vertical spacing: \(line)")
+            }
+        }
+    }
+
     func testWebViewsAppearOnlyInTheLiveCropAndThePlayer() throws {
         let allowed: Set<String> = ["LiveCropView.swift", "VideoReaderView.swift"]
         for file in try AppSources.files() {

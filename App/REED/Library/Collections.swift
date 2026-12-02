@@ -28,7 +28,7 @@ struct AlbumTile: View {
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: -4) {
+        VStack(alignment: .leading, spacing: 4) {
             AlbumFan(front: album.front)
                 .aspectRatio(Tokens.tileAspect, contentMode: .fit)
             HStack(alignment: .firstTextBaseline) {
