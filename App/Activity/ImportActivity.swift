@@ -109,7 +109,11 @@ enum ImportActivity {
 
     private static func request(id: String, title: String, step: ImportStep) -> Bool {
         #if targetEnvironment(macCatalyst)
-        return false
+        let task = MacImportActivityTask(title: title)
+        Task { @MainActor in
+            state = state.send(.adopt(task: task, id: id))
+        }
+        return true
         #else
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
@@ -144,7 +148,30 @@ enum ImportActivity {
     #endif
 }
 
-#if !targetEnvironment(macCatalyst)
+#if targetEnvironment(macCatalyst)
+@MainActor
+private final class MacImportActivityTask: ImportActivityTask {
+    private var token: (any NSObjectProtocol)?
+
+    init(title: String) {
+        token = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .suddenTerminationDisabled, .automaticTerminationDisabled],
+            reason: "REED import: \(title)"
+        )
+    }
+
+    func report(_ step: ImportStep) {
+    }
+
+    func setTaskCompleted(success: Bool) {
+        guard let active = token else {
+            return
+        }
+        token = nil
+        ProcessInfo.processInfo.endActivity(active)
+    }
+}
+#else
 extension BGContinuedProcessingTask: ImportActivityTask {
     func report(_ step: ImportStep) {
         progress.totalUnitCount = 100

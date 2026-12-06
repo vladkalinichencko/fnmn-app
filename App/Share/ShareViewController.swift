@@ -31,6 +31,9 @@ final class ShareViewController: UIViewController {
         guard let url = URL(string: "reed://inbox") else {
             return
         }
+        #if targetEnvironment(macCatalyst)
+        extensionContext?.open(url, completionHandler: nil)
+        #else
         var responder: UIResponder? = self
         while let current = responder {
             if let application = current as? UIApplication {
@@ -39,6 +42,7 @@ final class ShareViewController: UIViewController {
             }
             responder = current.next
         }
+        #endif
     }
 
     private func dropFirstItem(into inbox: CaptureInbox) async -> Bool {

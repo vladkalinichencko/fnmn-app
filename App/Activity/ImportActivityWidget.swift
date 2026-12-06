@@ -1,7 +1,10 @@
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
+#endif
 import SwiftUI
 import WidgetKit
 
+#if !targetEnvironment(macCatalyst)
 struct ImportActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ImportActivityAttributes.self) { context in
@@ -70,11 +73,14 @@ private struct Ring: View {
         .padding(1.5)
     }
 }
+#endif
 
 @main
 struct ImportActivityBundle: WidgetBundle {
     var body: some Widget {
+        #if !targetEnvironment(macCatalyst)
         ImportActivityWidget()
+        #endif
         ContinueWidget()
         DigestWidget()
     }
