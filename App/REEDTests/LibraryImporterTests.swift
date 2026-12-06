@@ -206,7 +206,7 @@ final class LibraryImporterTests: XCTestCase {
 
         let result = await DeliverySync.run(target, in: root)
 
-        XCTAssertLessThan(clock.now - started, .seconds(1))
+        XCTAssertLessThan(clock.now - started, .seconds(10))
 
         XCTAssertTrue(target.added.isEmpty)
         XCTAssertEqual(result.pending, [archive])

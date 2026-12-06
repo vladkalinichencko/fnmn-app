@@ -139,6 +139,12 @@ final class ArchitectureGuardTests: XCTestCase {
         }
     }
 
+    func testDeliverySyncRequestsDownloadsWithoutPolling() throws {
+        let source = try String(contentsOf: AppSources.file(named: "DeliverySync.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("CloudFolder.requestDownload("), "DeliverySync must request evicted iCloud files without blocking")
+        XCTAssertFalse(source.contains("CloudFolder.download("), "DeliverySync must not call the polling CloudFolder.download")
+    }
+
     func testWebViewsAppearOnlyInTheLiveCropAndThePlayer() throws {
         let allowed: Set<String> = ["LiveCropView.swift", "VideoReaderView.swift"]
         for file in try AppSources.files() {

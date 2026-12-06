@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from net import chrome
@@ -108,6 +110,8 @@ class ChromeTests(unittest.TestCase):
     def test_spawn_timeout_terminates_the_leaked_chrome_process(self):
         fake_process = MagicMock()
         with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("net.chrome.PROFILES", Path(folder)),
             patch("net.chrome.subprocess.Popen", return_value=fake_process),
             patch("net.chrome._wait_for_endpoint", side_effect=BrowserError("timed out")),
             patch("net.chrome._terminate_process") as terminate,
