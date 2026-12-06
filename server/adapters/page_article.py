@@ -13,8 +13,8 @@ PROSE = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "tab
 _BLOCKS = PROSE | {"figure", "div", "section", "img", "video", "iframe"}
 _SECTIONS = {"article", "main", "header", "footer", "aside", "nav"}
 _SCORE_TAGS = {"section", "h2", "h3", "h4", "h5", "h6", "p", "td", "pre"}
-_POSITIVE = re.compile(r"article|body|content|entry|main|page|post|text|blog|story", re.I)
-NEGATIVE = re.compile(r"banner|comment|consent|cookie|disqus|footer|header|menu|nav|onetrust|related|sidebar|sponsor", re.I)
+_POSITIVE = re.compile(r"article|body|content|entry|main|page|post|text|blog|story", re.IGNORECASE)
+NEGATIVE = re.compile(r"banner|comment|consent|cookie|disqus|footer|header|menu|nav|onetrust|related|sidebar|sponsor", re.IGNORECASE)
 _TEX = './/*[local-name()="annotation"][@encoding="application/x-tex"]'
 _MARK = "reedblock"
 _MEDIA = {"img", "picture", "video", "audio", "iframe", "canvas", "math", "object", "embed"}
@@ -45,7 +45,7 @@ def main_content(document):
     if not owners:
         return None
     marked = copy.deepcopy(document)
-    copies = dict(zip(document.iter(), marked.iter()))
+    copies = dict(zip(document.iter(), marked.iter(), strict=True))
     for owner, number in owners.items():
         twin = copies[owner]
         holder = next((child for child in twin if (child.tail or "").strip()), None)
@@ -139,9 +139,9 @@ def _open_at(root, heading) -> None:
     for node in list(root.iter()):
         if node is heading:
             passed = True
-        elif not passed and header and node not in above and node.getparent() is not None:
-            node.drop_tree()
-        elif passed and node.tag in {"h1", "h2", "h3"} and _heading_text(node).casefold() == text:
+        elif (not passed and header and node not in above and node.getparent() is not None) or (
+            passed and node.tag in {"h1", "h2", "h3"} and _heading_text(node).casefold() == text
+        ):
             node.drop_tree()
     if header:
         for figure in [node for node in above if node.tag == "figure" and root in node.iterancestors()]:

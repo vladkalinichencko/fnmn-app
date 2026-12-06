@@ -1,4 +1,9 @@
-"""A web page as one Markdown document with its pictures and videos as files."""
+"""A web page as one Markdown document with its pictures and videos as files.
+
+Fetches plain HTTP first and escalates to Chrome only when HTTP is refused with a
+bot-block or server error, or when the HTML is an empty script shell without prose.
+DNS failures and 404/410 responses never open Chrome.
+"""
 
 from __future__ import annotations
 
@@ -7,16 +12,18 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urldefrag
 
 from lxml import html
+from lxml.etree import LxmlError
 
 from adapters.html_markdown import article_markdown
 from markdown import page_title
+from net.errors import FetchError
+from net.web import Web
 from package import Document, ImportFailure, Report
 from publisher import publisher_of
 from sources import source_kind
-from web import Web
 
 _FRAME_DEPTH = 2
-"""A page inside a frame inside a frame is still followed; deeper than that it is an embed, not an article."""
+_ERROR_TITLE = re.compile(r"^(?:[45]\d\d(?:\s|$)|not found$|page not found$)", re.IGNORECASE)
 
 
 def read(url: str, web: Web, report: Report) -> Document:
@@ -29,23 +36,20 @@ def read(url: str, web: Web, report: Report) -> Document:
     return content
 
 
-_ERROR_TITLE = re.compile(r"^(?:[45]\d\d(?:\s|$)|not found$|page not found$)", re.I)
-
-
 def _is_error_page(content: Document) -> bool:
-    title = (content.title or "").strip()
-    return bool(_ERROR_TITLE.match(title)) and len(content.markdown.strip()) < 500
+    title_text = (content.title or "").strip()
+    return bool(_ERROR_TITLE.match(title_text)) and len(content.markdown.strip()) < 500
 
 
 def title(url: str, web: Web) -> str | None:
     """The page's own name for a link that stays a link; a page that does not answer leaves it nameless."""
     try:
         source = web.page(url)
-        document = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
-    except Exception:
+        parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
+    except (OSError, ValueError, LxmlError):
         return None
-    found = next(iter(document.xpath("//meta[@property='og:title']/@content")), "").strip()
-    found = found or document.xpath("string(//title)").strip()
+    found = next(iter(parsed.xpath("//meta[@property='og:title']/@content")), "").strip()
+    found = found or parsed.xpath("string(//title)").strip()
     cleaned = page_title(found)
     return None if _ERROR_TITLE.match(cleaned) else cleaned or None
 
@@ -56,39 +60,55 @@ def document(source: str, markdown: str, assets: dict[str, str], web: Web, repor
     report("fetchingAssets", 0, len(assets))
     files: dict[str, bytes] = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        fetched = {path: pool.submit(web.bytes, url) for path, url in assets.items()}
+        fetched = {path: pool.submit(web.bytes, asset_url) for path, asset_url in assets.items()}
         for done, (path, future) in enumerate(fetched.items(), 1):
             try:
                 files[path] = future.result()
-            except Exception as error:
+            except (OSError, ValueError) as error:
                 markdown = _without_asset(markdown, path, error)
             report("fetchingAssets", done, len(assets))
-    document = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
-    title = document.xpath("string(//title)").strip() or None
-    author = next(iter(document.xpath("//meta[@name='author']/@content")), None)
-    return Document(markdown, title, author, files)
+    parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
+    page_heading = parsed.xpath("string(//title)").strip() or None
+    author = next(iter(parsed.xpath("//meta[@name='author']/@content")), None)
+    return Document(markdown, page_heading, author, files)
 
 
 def _readable_page(url: str, web: Web, depth: int = 0) -> tuple[str, str, dict[str, str]]:
-    """Read the page as Chrome shows it once its scripts ran, since many sites send only a shell, or a section's
-    blurb, before that; a page Chrome cannot open is read over plain HTTP. A page that is only a frame around
-    another page is that other page."""
-    try:
-        source = web.rendered(url)
-    except Exception as refusal:
-        try:
-            source = web.page(url)
-        except Exception as error:
-            raise ImportFailure("fetchingPage", f"Chrome: {refusal}; {error}") from error
-    markdown, assets = article_markdown(source, url)
+    """Read over plain HTTP first; open Chrome only on HTTP refusal or an empty JS shell.
+    A page that is only a frame around another page is read from that inner page."""
+    source, markdown, assets = _fetch_readable(url, web)
     if not _has_prose(markdown) and (framed := _inside_frame(source, url, web, depth)):
         return framed
     return source, markdown, assets
 
 
+def _fetch_readable(url: str, web: Web) -> tuple[str, str, dict[str, str]]:
+    try:
+        source = web.page(url)
+    except OSError as http_error:
+        if isinstance(http_error, FetchError) and not http_error.may_need_browser:
+            raise ImportFailure("fetchingPage", str(http_error)) from http_error
+        try:
+            source = web.rendered(url)
+        except OSError as browser_error:
+            raise ImportFailure("fetchingPage", f"{http_error}; Chrome: {browser_error}") from browser_error
+        markdown, assets = article_markdown(source, url)
+        return source, markdown, assets
+
+    markdown, assets = article_markdown(source, url)
+    if _has_prose(markdown):
+        return source, markdown, assets
+    try:
+        rendered = web.rendered(url)
+    except OSError:
+        return source, markdown, assets
+    rendered_markdown, rendered_assets = article_markdown(rendered, url)
+    if _has_prose(rendered_markdown):
+        return rendered, rendered_markdown, rendered_assets
+    return source, markdown, assets
+
+
 def _inside_frame(source: str, url: str, web: Web, depth: int) -> tuple[str, str, dict[str, str]] | None:
-    """What a Hugging Face Space or any other page that holds its article in one frame is made of: the frame's
-    page, read as a page of its own, so its pictures and live figures are found at the address they come from."""
     if depth >= _FRAME_DEPTH:
         return None
     address = _page_frame(source, url)
@@ -102,9 +122,9 @@ def _inside_frame(source: str, url: str, web: Web, depth: int) -> tuple[str, str
 
 def _page_frame(source: str, url: str) -> str | None:
     """The first frame that shows another web page to the reader: not a hidden tracker, not a video player."""
-    document = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1), base_url=url)
-    document.make_links_absolute(url, resolve_base_href=True, handle_failures="ignore")
-    for frame in document.iter("iframe"):
+    parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1), base_url=url)
+    parsed.make_links_absolute(url, resolve_base_href=True, handle_failures="ignore")
+    for frame in parsed.iter("iframe"):
         address = (frame.get("src") or "").strip()
         if source_kind(address) != "web" or urldefrag(address).url == urldefrag(url).url:
             continue
@@ -124,7 +144,7 @@ def _hidden(frame) -> bool:
 
 
 def _has_prose(markdown: str) -> bool:
-    text = re.sub(r"```.*?```", "", markdown, flags=re.S)
+    text = re.sub(r"```.*?```", "", markdown, flags=re.DOTALL)
     return any(line.strip() and not line.startswith("#") for line in text.splitlines())
 
 

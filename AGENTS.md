@@ -147,9 +147,38 @@ The server and the app model different things. To the server a page is `claude`,
 - Do not write `LibraryQueries(` in `App/REED` outside `LibraryModel.swift`.
 - `SearchIndex` (`Sources/REEDCore/SearchIndex.swift`) is the full-text read side. Building it folds every search body, so only `LibraryModel` builds it, once per launch and after each reindex, off the main thread; screens call `library.search(_:)`, which awaits it.
 
+## Server architecture
+
+The live Python server under `server/` follows a strict top-down dependency hierarchy enforced by `server/tests/test_architecture.py`, `ruff` (`pyproject.toml`), and `pyright`:
+
+```text
+Layer 4  service.py          FastAPI routes, bearer auth, lifespan (never on_event)
+           |
+Layer 3  jobs.py             Job state machine, durable store under ~/Library/Application Support/REED/jobs, worker pool
+         importer.py         URL/file dispatch -> adapter -> Delivery
+           |
+Layer 2  adapters/           One module per source/platform: read(url, web, report) -> Document | Video
+         sources.py          Declarative SPECS table and URL classifier
+         markdown.py         Markdown normalization
+         publisher.py        Publisher resolution
+         package.py          Delivery + USTAR tar wire contract
+           |
+Layer 1  net/errors.py       Typed FetchError hierarchy (DnsError, NetworkError, HttpStatusError, SizeLimitError, BrowserError)
+         net/http.py         Bounded httpx client; the only module in the live server or digest that imports httpx
+         net/chrome.py       Thread-safe CDP client and single-owner Chrome lifecycle; the only module that imports websocket
+         net/web.py          The one Web port (pure HTTP page, explicit rendered, profile browser)
+```
+
+Rules for server changes:
+
+- **One place per platform.** `sources.SPECS` declares every known source's hosts and suffixes; `adapters/registry.py` binds every importable spec to its adapter; shared platform parsing rules live in `adapters/<platform>.py` and are reused by `digest/<platform>.py` (for example `adapters/x.py` owns `HOME`, `SYNDICATION`, `fetch_tweet`, `permalink`, `expand_urls`, and `best_video_stream`).
+- **No silent transport fallbacks or blind excepts.** `net/web.py` exposes pure HTTP (`page`) and explicit browser (`rendered`, `browser`) with no hidden fallback loop. Adapters own escalation explicitly and catch only typed `FetchError` / `OSError` / `ValueError`, never blind `except Exception`.
+- **Thread-safe, leak-free Chrome.** Every CDP roundtrip holds the connection lock; `Browser.close()` closes the WebSocket unconditionally and terminates/kills any process it started; a dropped connection evicts its pooled session immediately regardless of refcount.
+- **Restart after server edits.** `local.reed.service` runs a persistent `uvicorn` process; run `server/reed-server.sh on` (or reload the launchd agent) after changing server code so the live daemon picks up the edits.
+
 ## Runtime state stays out of the repo
 
-The Xcode project references the repository root as a local package (`"path": ".."`), so Xcode watches every file in the tree. Any process that writes inside the repo — logs, caches, browser profiles, collected data — makes Xcode rebuild on every write. Runtime state lives in `~/Library/Application Support/REED/` and reaches the code through a symlink at its old path (`server/digest/out`, `server/digest/profiles`); never add a new runtime directory inside the repo. Build artifacts (`.build/`, DerivedData) are fine — they are toolchain-owned and gitignored.
+The Xcode project references the repository root as a local package (`"path": ".."`), so Xcode watches every file in the tree. Any process that writes inside the repo — logs, caches, browser profiles, collected data — makes Xcode rebuild on every write. Runtime state lives in `~/Library/Application Support/REED/` (including `jobs/`, `Tailscale/`, and symlinked `server/digest/out` and `server/digest/profiles`); never add a new runtime directory inside the repo. Build artifacts (`.build/`, DerivedData) are fine — they are toolchain-owned and gitignored.
 
 ## Pipeline
 
@@ -172,7 +201,7 @@ A bug never skips step 2, and a fix never skips step 5. When a step cannot be do
 Run from the repository root:
 
 ```sh
-python3 scripts/guards.py --app   # diff checks, swiftlint --strict, lint self-test, swift test, REED app build and its unit tests
+python3 scripts/guards.py --app   # diff checks, source checks, ruff, pyright, swiftlint --strict, swift test, server tests, REED app build and unit tests
 ```
 
 Without `--app` the build and the app unit tests are skipped. CI runs the same command with `--app` on each pull request.
@@ -278,3 +307,8 @@ Each defect below is closed by the check in the last column.
 | 2026-12-03 | An HTTP page-read failure had no Chrome fallback, and server jobs vanished or stayed interrupted after a service restart | `PageFallbackTests` pins the browser fallback without opening Chrome after a successful HTTP read; `ServiceTests.test_a_finished_job_survives_a_service_restart` and `test_an_unfinished_job_runs_again_after_a_service_restart` pin restore and resume; all were red before the fallback and persistent job state |
 | 2026-12-03 | Negative vertical spacing drew collection labels into the cards beneath them | `ArchitectureGuardTests.testLibraryLabelsDoNotOverlapTheirCards` rejects negative `VStack` spacing across app sources; proven by the original `spacing: -4` |
 | 2026-12-03 | Selection from a context menu began with no selected material, so the next tap did not have a stable initial set | `ItemSelectionTests.testSelectionStartsOnlyWhenAskedAndToggleFillsIt` and `testTheContextMenuStartsWithTheChosenItemAndCanAddAnother`; proven by replacing `toggleFromMenu` with an empty selection, which produced four assertion failures |
+| 2026-12-06 | Concurrent worker threads shared one unguarded Chrome CDP WebSocket, `Browser.close()` leaked attached sockets, a dead session stayed cached while `users > 1`, `document_status()` read `response["type"]` instead of CDP `params["type"]`, and spawn timeouts leaked Chrome processes | `server/net/chrome.py` locks CDP roundtrips, evicts broken sessions immediately, closes WebSockets unconditionally, and reads `params["type"]`; `test_chrome.py` pins every case; proven by reverting the lock, `params["type"]`, and `_evict` and watching each test fail |
+| 2026-12-06 | `chatgpt.py` called `/share/<id>` first with no error handling and crashed on Cloudflare 503 before reaching `/backend-api/share/<id>` | `adapters/chatgpt.py` tries `backend-api/share` first, then HTML share, then Chrome on `FetchError`; `test_adapters.py` pins all three paths; proven by removing `backend-api` from the candidate list and watching the 503 test fail |
+| 2026-12-06 | `article.py` opened Chrome first for every web page, stacked three Chrome launches on dead URLs through `_resilient_page`, hid DNS failures behind a Chrome prefix, and swallowed `AssertionError` via blind `except Exception` | `net/web.py` keeps `page` pure HTTP; `net/http.py` maps DNS failures to `DnsError` (`may_need_browser = False`); `adapters/article.py` reads HTTP first and escalates to Chrome at most once; `test_article.py` and `test_web.py` pin DNS/404/503 and pure HTTP; proven by disabling the `may_need_browser` check and watching `test_dns_failure_stops_immediately_without_opening_chrome` fail |
+| 2026-12-06 | Server Python had flat cross-layer imports (`httpx` and `reader` leaked into adapters and digest), blind `except Exception` handlers, and no Python linter or type checker in CI | `server/tests/test_architecture.py` enforces the 4-layer AST dependency DAG, `httpx`/`websocket` isolation, zero blind `except Exception`, and `sources.SPECS` <-> `adapters.registry.ADAPTERS` parity; `pyproject.toml` adds strict `ruff` (`BLE001`, `S110`, `S112`) and `pyright` to `guards.py` and `.github/workflows/tests.yml`; proven by planting an `httpx` import, a blind `except`, and a missing registry adapter |
+| 2026-12-06 | `ServerClient.delivery` and `ServerClient.videoFile` called `accept` outside `repeatingDrops`, so HTTP 502/503/504 responses on package or video downloads were not retried | `ServerClient.swift` runs `accept` inside `repeatingDrops`; `ServerClientTests` pins 503 retries for both `delivery` and `videoFile` |

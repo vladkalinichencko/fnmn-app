@@ -11,9 +11,10 @@ import pymupdf
 from adapters.arxiv import paper_id
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
+from net.errors import HttpStatusError
 from package import Document, ImportFailure, Video, package
-from tests import fakes
 from sources import source_kind
+from tests import fakes
 
 
 def archive(files: dict[str, bytes]) -> bytes:
@@ -140,9 +141,7 @@ class AdapterTests(unittest.TestCase):
             self.assertIn("cdn.syndication.twimg.com/tweet-result?id=2117642301442752692", url)
             return payload
 
-        with patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
-            delivery = import_link("https://x.com/ravfogel/status/2117642301442752692", [], fakes.web(fetch_text, lambda url: b"jpg-bytes"))
+        delivery = import_link("https://x.com/ravfogel/status/2117642301442752692", [], fakes.web(fetch_text, lambda url: b"jpg-bytes"))
         package = delivery.package
         self.assertEqual(package["material"]["byline"], "Shauli Ravfogel")
         self.assertIn("So how can Astra read neural network weights?", package["body"])
@@ -162,9 +161,7 @@ class AdapterTests(unittest.TestCase):
         def fetch_text(url):
             return json.dumps(root) if "id=2117642301442752692" in url else json.dumps(reply)
 
-        with patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
-            delivery = import_link("https://x.com/ravfogel/status/2118000000000000001", [], fakes.web(fetch_text, lambda url: b""))
+        delivery = import_link("https://x.com/ravfogel/status/2118000000000000001", [], fakes.web(fetch_text, lambda url: b""))
         body = delivery.package["body"]
         self.assertLess(body.index("So how can Astra read"), body.index("Part two of the thread"))
         self.assertIn("[thread on X](https://x.com/ravfogel/status/2117642301442752692)", body)
@@ -199,16 +196,12 @@ class AdapterTests(unittest.TestCase):
         def fetch_text(url):
             return json.dumps(root) if "id=2117642301442752692" in url else json.dumps(reply)
 
-        with patch("adapters.x.reader.job") as job:
-            job.side_effect = OSError("no browser here")
-            delivery = import_link("https://x.com/ravfogel/status/2118000000000000001", [], fakes.web(fetch_text, lambda url: b"jpg"))
+        delivery = import_link("https://x.com/ravfogel/status/2118000000000000001", [], fakes.web(fetch_text, lambda url: b"jpg"))
         self.assertIn("Part two of the thread", delivery.package["body"])
 
     def test_a_video_post_stays_a_post_with_the_video_linked(self):
         payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text(encoding="utf-8")
-        with patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
-            delivery = import_link("https://x.com/ryolu_/status/2119586846657454152", [], fakes.web(lambda url: payload, lambda url: b""))
+        delivery = import_link("https://x.com/ryolu_/status/2119586846657454152", [], fakes.web(lambda url: payload, lambda url: b""))
         material = delivery.package["material"]
         self.assertEqual(material["kind"], "article")
         self.assertEqual(material["sourceURL"], "https://x.com/ryolu_/status/2119586846657454152")
@@ -221,8 +214,7 @@ class AdapterTests(unittest.TestCase):
                 "entities": {"urls": [{"url": "https://t.co/aaaa",
                                        "expanded_url": "https://x.com/i/article/2094832549705179136"}]}}
 
-        with self.assertRaises(ImportFailure) as caught, patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
+        with self.assertRaises(ImportFailure) as caught:
             import_link("https://x.com/betatomorrow/status/2094833633983107384", [], fakes.web(lambda url: json.dumps(post), lambda url: b""))
         self.assertIn("article", str(caught.exception).lower())
 
@@ -232,9 +224,7 @@ class AdapterTests(unittest.TestCase):
                 "entities": {"urls": [{"url": "https://t.co/ciKubFvBK8",
                                        "expanded_url": "https://x.com/i/article/2089772224790319104"}]}}
 
-        with patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
-            delivery = import_link("https://x.com/kepano/status/2089785345240129576", [], fakes.web(lambda url: json.dumps(post), lambda url: b""))
+        delivery = import_link("https://x.com/kepano/status/2089785345240129576", [], fakes.web(lambda url: json.dumps(post), lambda url: b""))
         self.assertIn("Read this.", delivery.package["body"])
         self.assertIn("https://x.com/i/article/2089772224790319104", delivery.package["body"])
 
@@ -244,8 +234,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("not a single post", str(caught.exception))
 
     def test_x_article_url_needs_the_reader_browser(self):
-        with self.assertRaises(ImportFailure) as caught, patch("adapters.x.reader.job") as no_reader:
-            no_reader.side_effect = OSError("no browser in tests")
+        with self.assertRaises(ImportFailure) as caught:
             import_link("https://x.com/i/article/2076946210397552640", [], fakes.web(lambda url: "", lambda url: b""))
         self.assertIn("article", str(caught.exception).lower())
 
@@ -279,7 +268,7 @@ class AdapterTests(unittest.TestCase):
         }
 
         def fetch_text(url):
-            self.assertEqual(url, "https://chatgpt.com/share/abc-1")
+            self.assertEqual(url, "https://chatgpt.com/backend-api/share/abc-1")
             return json.dumps(payload)
 
         package = import_link("https://chatgpt.com/share/abc-1", [], fakes.web(fetch_text, lambda url: b"")).package
@@ -380,6 +369,59 @@ class AdapterTests(unittest.TestCase):
         self.assertRegex(path, r"^assets/interactive-[0-9a-f]{16}\.html$")
         self.assertIn(f"```reed-interactive\n{path}\n```", body)
         self.assertIn('<div id="d" class="p-2">1 < 2</div>', delivery.files[path].decode())
+
+    def test_chatgpt_share_uses_backend_api_when_html_page_returns_503(self):
+        payload = {
+            "title": "From backend api",
+            "linear_conversation": [
+                {"message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Recovered."]}}},
+            ],
+        }
+
+        def fetch_text(url):
+            if "/backend-api/share/" in url:
+                return json.dumps(payload)
+            raise HttpStatusError(503, url)
+
+        delivered = import_link("https://chatgpt.com/share/6b043e62-09b0-83ea-9aeb-3e1623c7c821", [], fakes.web(fetch_text)).package
+        self.assertEqual(delivered["material"]["title"], "From backend api")
+        self.assertIn("Recovered.", delivered["body"])
+
+    def test_chatgpt_share_falls_back_to_html_when_backend_api_fails(self):
+        payload = {
+            "title": "From html fallback",
+            "linear_conversation": [
+                {"message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Via page."]}}},
+            ],
+        }
+
+        def fetch_text(url):
+            if "/backend-api/share/" in url:
+                raise HttpStatusError(503, url)
+            return json.dumps(payload)
+
+        delivered = import_link("https://chatgpt.com/share/abc-4", [], fakes.web(fetch_text)).package
+        self.assertEqual(delivered["material"]["title"], "From html fallback")
+        self.assertIn("Via page.", delivered["body"])
+
+    def test_chatgpt_share_falls_back_to_chrome_when_both_http_endpoints_return_503(self):
+        payload = {
+            "title": "From Chrome",
+            "linear_conversation": [
+                {"message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Rendered."]}}},
+            ],
+        }
+
+        def fail_503(url):
+            raise HttpStatusError(503, url)
+
+        delivered = import_link(
+            "https://chatgpt.com/share/abc-5",
+            [],
+            fakes.web(fail_503, rendered=lambda url: json.dumps(payload)),
+        ).package
+        self.assertEqual(delivered["material"]["title"], "From Chrome")
+        self.assertIn("Rendered.", delivered["body"])
 
     def test_claude_share_keeps_both_sides_and_drops_thinking_and_tools(self):
         share = "0a1b2c3d-0000-4000-8000-000000000001"

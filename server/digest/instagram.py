@@ -10,10 +10,10 @@ from datetime import datetime
 
 from lxml import html
 
-from package import Report
 from digest.reading import SourceFailure, SourceResult, page_fetch, save_photo, save_video
 from digest.store import Post, iso
-from web import Web
+from net.web import Web
+from package import Report
 
 HOME = "https://www.instagram.com"
 LINK = re.compile(r"/(?:([A-Za-z0-9._]+)/)?(p|reel)/([A-Za-z0-9_-]+)")

@@ -14,6 +14,7 @@ import argparse
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tokenize
@@ -22,6 +23,20 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 SCOPE = ["App", "Sources", "Tests", "AGENTS.md", ".swiftlint.yml", ".github"]
+SERVER_LINT_PATHS = [
+    "server/net",
+    "server/adapters",
+    "server/service.py",
+    "server/jobs.py",
+    "server/importer.py",
+    "server/sources.py",
+    "server/package.py",
+    "server/markdown.py",
+    "server/publisher.py",
+    "server/tests/test_architecture.py",
+    "server/tests/test_web.py",
+    "server/tests/test_chrome.py",
+]
 
 CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 ONE_LINE_BLOCK = re.compile(
@@ -104,16 +119,16 @@ def browser_sandbox(root=ROOT):
     a Chrome window on the owner's screen; `--no-sandbox` is a flag Chrome reports to every page; without
     `--disable-blink-features=AutomationControlled` Chrome 136+ names itself webdriver to every page; a
     fixed debugging port would sit in the logs of every run."""
-    path = root / "server" / "reader.py"
+    path = root / "server" / "net" / "chrome.py"
     if not path.exists():
         return []
     source = path.read_text(encoding="utf-8")
     problems = []
     if "--no-sandbox" in source:
-        problems.append("server/reader.py launches Chrome with --no-sandbox")
+        problems.append("server/net/chrome.py launches Chrome with --no-sandbox")
     for flag in ("--headless=new", "--disable-blink-features=AutomationControlled", "--remote-debugging-port=0"):
         if flag not in source:
-            problems.append(f"server/reader.py lost the {flag} flag")
+            problems.append(f"server/net/chrome.py lost the {flag} flag")
     return problems
 
 
@@ -212,14 +227,14 @@ def source_self_test():
             sys.exit("FAILED: the shadowing check missed a module named like a root module")
     with TemporaryDirectory() as folder:
         root = Path(folder)
-        (root / "server").mkdir(parents=True)
-        (root / "server" / "reader.py").write_text('FLAGS = ["--no-sandbox"]\n')
+        (root / "server" / "net").mkdir(parents=True)
+        (root / "server" / "net" / "chrome.py").write_text('FLAGS = ["--no-sandbox"]\n')
         if not browser_sandbox(root):
             sys.exit("FAILED: the browser check missed a Chrome launch with --no-sandbox")
     with TemporaryDirectory() as folder:
         root = Path(folder)
-        (root / "server").mkdir(parents=True)
-        (root / "server" / "reader.py").write_text('FLAGS = ["--remote-debugging-port=9222"]\n')
+        (root / "server" / "net").mkdir(parents=True)
+        (root / "server" / "net" / "chrome.py").write_text('FLAGS = ["--remote-debugging-port=9222"]\n')
         if not browser_sandbox(root):
             sys.exit("FAILED: the browser check missed a reader with a fixed debugging port")
     with TemporaryDirectory() as folder:
@@ -269,6 +284,20 @@ def server_python() -> str:
     """The repository's server environment when it is there; CI installs the same packages for python3."""
     venv = ROOT / ".venv/bin/python"
     return str(venv) if venv.exists() else sys.executable
+
+
+def find_tool(name: str) -> str:
+    candidates = [
+        ROOT / ".venv/bin" / name,
+        Path.home() / ".local/share/python/shared/bin" / name,
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    found = shutil.which(name)
+    if found:
+        return found
+    sys.exit(f"FAILED: required tool {name!r} is not installed")
 
 
 def diff_self_test():
@@ -335,6 +364,8 @@ def main():
     print("==> lint self-test", flush=True)
     diff_self_test()
     lint_self_test()
+    step("ruff check", [find_tool("ruff"), "check", *SERVER_LINT_PATHS])
+    step("pyright", [find_tool("pyright"), "--pythonpath", server_python()])
     step("swiftlint --strict", ["swiftlint", "--strict"])
     step("swift test", ["swift", "test"])
     step(

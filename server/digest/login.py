@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sys
 
-import reader
+from net import chrome
 
 LOGIN = {
     "x": "https://x.com/login",
@@ -27,14 +27,14 @@ def main(argv: list[str]) -> int:
         print("usage: python -m digest.login x|instagram|telegram")
         return 2
     network = argv[0]
-    session = reader.ensure(network, headed=True)
+    session = chrome.ensure(network, headed=True)
     tab = session.tab()
     tab.goto(LOGIN[network])
     print(f"Opening {LOGIN[network]} in a Chrome window.")
     print("Log in there, then press Enter here.")
     input()
     session.close()
-    print(f"The {network} profile is kept in {reader.profile(network)}; the next reader job runs headless on it.")
+    print(f"The {network} profile is kept in {chrome.profile(network)}; the next reader job runs headless on it.")
     return 0
 
 

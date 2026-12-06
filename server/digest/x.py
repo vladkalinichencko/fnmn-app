@@ -13,15 +13,13 @@ import re
 import time
 from datetime import datetime
 
-import httpx
-
-from package import Report
+from adapters.x import HOME, SYNDICATION, expand_urls, fetch_tweet, permalink
 from digest.reading import SourceFailure, SourceResult, page_fetch, save_photo, save_video
 from digest.store import Post, iso
-from web import Web
+from net.errors import HttpStatusError
+from net.web import Web
+from package import Report
 
-HOME = "https://x.com"
-SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
 STATUS = re.compile(r"/status/(\d+)")
 REQUEST_PAUSE = 0.4
 TOP_DISCUSSED = 3
@@ -49,8 +47,8 @@ def collect(source: dict, web: Web, store, folders: list[str], report: Report, p
         try:
             payload = _tweet(web, status_id)
             entry = _entry(payload, handle, source, web, store, folders, fetch, page) if payload else []
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code == 429:
+        except HttpStatusError as error:
+            if error.status == 429:
                 note = "X rate-limited the reader"
                 break
             continue
@@ -122,14 +120,11 @@ def _feed(tab) -> list[str]:
 
 
 def _tweet(web: Web, status_id: str) -> dict | None:
-    payload = json.loads(web.text(f"{SYNDICATION}?id={status_id}&token=a&lang=en"))
-    return payload if payload.get("__typename") == "Tweet" else None
+    return fetch_tweet(web, status_id)
 
 
 def _permalink(payload: dict) -> str:
-    user = payload.get("user") or {}
-    handle = user.get("screen_name") or "x"
-    return f"{HOME}/{handle}/status/{payload['id_str']}"
+    return permalink(payload)
 
 
 def _reply_parent_id(payload: dict) -> str | None:
@@ -149,16 +144,11 @@ def _note_full(payload: dict) -> str | None:
     return None
 
 
-_TRAILING_LINK = re.compile(r"(?:\s*https://t\.co/\w+)+\s*$")
-
-
 def _payload_text(payload: dict) -> str | None:
     text = _note_full(payload) or ((payload.get("text") or "").strip() or None)
     if text is None:
         return None
-    for entity in (payload.get("entities") or {}).get("urls") or []:
-        text = text.replace(entity.get("url") or "", entity.get("expanded_url") or entity.get("url") or "")
-    return _TRAILING_LINK.sub("", text).strip() or None
+    return expand_urls(text, payload) or None
 
 
 def _entry(payload: dict, handle: str, source: dict, web: Web, store, folders: list[str], fetch, page) -> list[Post]:
@@ -181,7 +171,7 @@ def _entry(payload: dict, handle: str, source: dict, web: Web, store, folders: l
     for ancestor_id in ancestor_ids[-CHAIN_LIMIT:]:
         try:
             ancestor = _tweet(web, ancestor_id)
-        except (httpx.HTTPStatusError, OSError):
+        except OSError:
             continue
         if ancestor is None or not ancestor.get("id_str"):
             continue

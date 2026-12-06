@@ -13,8 +13,9 @@ import re
 from urllib.parse import urlparse, urlunparse
 
 from lxml import html
+from lxml.etree import LxmlError
 
-from web import Web
+from net.web import Web
 
 _SECTIONS_TRIED = 2
 _OWNED_KINDS = {"huggingface.co": {"spaces", "datasets"}}
@@ -44,7 +45,7 @@ def publisher_of(url: str, source: str, web: Web) -> dict | None:
 def site_name(source: str) -> str | None:
     try:
         document = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
-    except Exception:
+    except (ValueError, LxmlError):
         return None
     for query in _NAMES:
         for value in document.xpath(query):
@@ -77,5 +78,5 @@ def _address(parsed, path: str) -> str:
 def _answers(address: str, web: Web) -> bool:
     try:
         return bool(web.text(address).strip())
-    except Exception:
+    except (OSError, ValueError):
         return False

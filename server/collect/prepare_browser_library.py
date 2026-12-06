@@ -36,7 +36,7 @@ from package import (
     write_delivery,
     write_if_changed,
 )
-from web import LIVE
+from net.web import LIVE
 
 ALBUMS = Path(__file__).parent / "browser_albums.tsv"
 COLLECTION_ALBUMS = {"UX/UI": "Design"}

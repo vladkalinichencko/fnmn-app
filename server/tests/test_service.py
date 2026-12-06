@@ -170,7 +170,7 @@ class ServiceTests(unittest.TestCase):
             file.write_bytes(b"mp4")
             return file
 
-        with patch("jobs.youtube.download", fake_download):
+        with patch("jobs.download_video", fake_download):
             job = self.client.post("/videos", json={"url": "https://youtu.be/abcdefghijk"}).json()
             while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] != "done":
                 time.sleep(0.05)
@@ -208,6 +208,15 @@ class ServiceTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(restored.phase, "done")
             imported.assert_called_once()
+
+    def test_job_files_persist_under_application_support_not_tmp(self):
+        self.assertEqual(jobs._FILES.parts[-3:], ("Application Support", "REED", "jobs"))
+
+    def test_service_lifespan_restores_saved_jobs_on_startup(self):
+        with patch("service.jobs.restore") as restore:
+            with TestClient(app, headers={"Authorization": "Bearer test-token"}) as client:
+                self.assertEqual(client.get("/health").status_code, 200)
+        restore.assert_called_once()
 
 
 if __name__ == "__main__":

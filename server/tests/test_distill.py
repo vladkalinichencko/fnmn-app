@@ -1,3 +1,4 @@
+import os
 import unittest
 from urllib.parse import urljoin
 
@@ -50,6 +51,7 @@ def _crops(markdown: str) -> list[tuple[str, str | None]]:
     return crops
 
 
+@unittest.skipUnless(os.environ.get("REED_LIVE_TESTS"), "set REED_LIVE_TESTS=1 to run live distill.pub checks")
 class DistillTests(unittest.TestCase):
     def test_both_articles_keep_text_and_point_figures_at_the_live_page(self):
         for url, title, phrase, formula in PAGES:

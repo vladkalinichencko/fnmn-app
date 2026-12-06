@@ -7,15 +7,16 @@ from urllib.parse import urlparse
 
 from adapters.chatgpt import normalize_copied_math
 from adapters.conversation import turn
+from net.errors import FetchError
+from net.web import Web
 from package import Document, ImportFailure, Report, asset_path
-from web import Web
 
 _SHARE = re.compile(r"/share/([0-9A-Fa-f-]{36})")
 _SNAPSHOT = "https://claude.ai/api/chat_snapshots/{}?rendering_mode=messages&render_all_tools=true"
-_PRE = re.compile(r"<pre[^>]*>([\s\S]*?)</pre>", re.I)
+_PRE = re.compile(r"<pre[^>]*>([\s\S]*?)</pre>", re.IGNORECASE)
 _SENDERS = {"human", "assistant"}
 _FENCE = re.compile(r"(```[\s\S]*?```)")
-_HEADING = re.compile(r"^(#{1,4}) ", re.M)
+_HEADING = re.compile(r"^(#{1,4}) ", re.MULTILINE)
 _LANGUAGES = {"application/vnd.ant.mermaid": "mermaid", "application/vnd.ant.react": "jsx"}
 
 _PAGE = """<!doctype html>
@@ -59,11 +60,13 @@ def _conversation(url: str, web: Web) -> dict:
         if (payload := _snapshot(web.text(url))) is not None:
             return payload
         refusal = "no conversation in the answer"
-    except Exception as error:
+    except OSError as error:
+        if isinstance(error, FetchError) and not error.may_need_browser:
+            raise ImportFailure("fetchingPage", str(error)) from error
         refusal = str(error)
     try:
         shown = _PRE.search(web.rendered(url))
-    except Exception as error:
+    except OSError as error:
         raise ImportFailure("fetchingPage", f"{refusal}; Chrome: {error}") from error
     if shown is None or (payload := _snapshot(unescape(shown.group(1)))) is None:
         raise ImportFailure("fetchingPage", f"{refusal}; Chrome: no conversation on the page")
@@ -120,7 +123,8 @@ def _artifact(spec: dict, artifacts: dict[str, dict], files: dict[str, bytes]) -
         return "".join(part if part.startswith("```") else _HEADING.sub(r"##\1 ", part) for part in _FENCE.split(normalize_copied_math(content)))
     if kind in {"text/html", "image/svg+xml"}:
         return _page(content, files)
-    return _fenced(content, _LANGUAGES.get(kind) or artifact.get("language") or "")
+    mapped = _LANGUAGES.get(kind) if isinstance(kind, str) else None
+    return _fenced(content, mapped or artifact.get("language") or "")
 
 
 def _page(content: str, files: dict[str, bytes]) -> str:

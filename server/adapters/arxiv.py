@@ -9,8 +9,8 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from adapters import pdf
+from net.web import Web
 from package import Document, Report, asset_path
-from web import Web
 
 _PAPER = re.compile(
     r"/(?:abs|pdf|html|src|e-print)/"
@@ -91,7 +91,7 @@ def _metadata(fetch_text, paper: str) -> tuple[str | None, str | None]:
         payload = fetch_text(
             "https://export.arxiv.org/api/query?id_list=" + quote(paper, safe="/")
         )
-    except Exception:
+    except OSError:
         return None, None
     try:
         root = ET.fromstring(payload)
@@ -110,24 +110,23 @@ def _from_tar(data: bytes) -> tuple[dict[str, str], dict[str, bytes]]:
     texts: dict[str, str] = {}
     images: dict[str, bytes] = {}
     try:
-        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+            count = 0
+            for member in archive:
+                if not member.isfile():
+                    continue
+                count += 1
+                if count > 400:
+                    raise ValueError("arXiv source has too many files")
+                name = _safe_name(member.name)
+                if name is None:
+                    continue
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    continue
+                _store(name, extracted.read(8_000_000), texts, images)
     except tarfile.TarError:
         return texts, images
-    with archive:
-        count = 0
-        for member in archive:
-            if not member.isfile():
-                continue
-            count += 1
-            if count > 400:
-                raise ValueError("arXiv source has too many files")
-            name = _safe_name(member.name)
-            if name is None:
-                continue
-            extracted = archive.extractfile(member)
-            if extracted is None:
-                continue
-            _store(name, extracted.read(8_000_000), texts, images)
     return texts, images
 
 
@@ -198,7 +197,7 @@ def _resolve(base: str, target: str, texts: dict[str, str]) -> str | None:
 
 
 def _document_body(tex: str) -> str:
-    match = re.search(r"\\begin\{document\}(.*)\\end\{document\}", tex, re.S)
+    match = re.search(r"\\begin\{document\}(.*)\\end\{document\}", tex, re.DOTALL)
     return match.group(1) if match else tex
 
 

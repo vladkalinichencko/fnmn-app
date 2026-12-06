@@ -13,8 +13,8 @@ from urllib.parse import quote
 
 from adapters import article, pdf
 from adapters.html_markdown import article_markdown
+from net.web import Web
 from package import Document, ImportFailure, Report
-from web import Web
 
 TEXT = {".md", ".markdown", ".txt"}
 PAGES = {".html", ".htm"}

@@ -1,18 +1,37 @@
+"""Declarative URL classification table: one source of truth for every platform the server knows."""
+
 from __future__ import annotations
 
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
-NAMES = {
-    "web": "Web",
-    "arxiv": "arXiv",
-    "youtube": "YouTube",
-    "x": "X",
-    "substack": "Substack",
-    "chatgpt": "ChatGPT",
-    "claude": "Claude",
-    "pdf": "PDF",
-    "notebook": "Jupyter notebook",
-}
+
+@dataclass(frozen=True)
+class SourceSpec:
+    kind: str
+    name: str
+    hosts: tuple[str, ...] = ()
+    suffixes: tuple[str, ...] = ()
+    importable: bool = True
+
+
+SPECS: tuple[SourceSpec, ...] = (
+    SourceSpec("youtube", "YouTube", hosts=("youtu.be", "youtube.com")),
+    SourceSpec("arxiv", "arXiv", hosts=("arxiv.org",)),
+    SourceSpec("x", "X", hosts=("x.com", "twitter.com")),
+    SourceSpec("substack", "Substack", hosts=("substack.com",)),
+    SourceSpec("chatgpt", "ChatGPT", hosts=("chatgpt.com", "chat.openai.com")),
+    SourceSpec("claude", "Claude", hosts=("claude.ai",)),
+    SourceSpec("pdf", "PDF", suffixes=(".pdf",)),
+    SourceSpec("notebook", "Jupyter notebook", suffixes=(".ipynb",), importable=False),
+    SourceSpec("web", "Web"),
+)
+
+NAMES: dict[str, str] = {spec.kind: spec.name for spec in SPECS}
+
+
+def _matches_host(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
 
 
 def source_kind(url: str) -> str | None:
@@ -22,20 +41,10 @@ def source_kind(url: str) -> str | None:
     host = (parsed.hostname or "").lower()
     if not host:
         return None
-    if host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com"):
-        return "youtube"
-    if host == "arxiv.org" or host.endswith(".arxiv.org"):
-        return "arxiv"
-    if host in {"x.com", "twitter.com"} or host.endswith(".x.com") or host.endswith(".twitter.com"):
-        return "x"
-    if host == "substack.com" or host.endswith(".substack.com"):
-        return "substack"
-    if host == "chatgpt.com" or host.endswith(".chatgpt.com") or host == "chat.openai.com":
-        return "chatgpt"
-    if host == "claude.ai" or host.endswith(".claude.ai"):
-        return "claude"
-    if parsed.path.lower().endswith(".pdf"):
-        return "pdf"
-    if parsed.path.lower().endswith(".ipynb"):
-        return "notebook"
+    path = parsed.path.lower()
+    for spec in SPECS:
+        if spec.hosts and _matches_host(host, spec.hosts):
+            return spec.kind
+        if spec.suffixes and path.endswith(spec.suffixes):
+            return spec.kind
     return "web"

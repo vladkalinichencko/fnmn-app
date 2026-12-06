@@ -15,13 +15,12 @@ import io
 import json
 import shutil
 import tarfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 from urllib.parse import urlparse
 
 from markdown import material_title, normalize
-
 
 Report = Callable[[str, int | None, int | None], None]
 """stage, done, total: e.g. ("ocr", 40, 380) or ("fetchingPage", None, None)."""

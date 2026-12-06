@@ -2,9 +2,10 @@ import unittest
 from pathlib import Path
 
 from adapters import article
+from net.errors import DnsError, HttpStatusError
+from net.http import with_base
 from package import ImportFailure, package
 from tests import fakes
-from web import with_base
 
 
 def imported_article(url, text, bytes, folders, rendered=None):
@@ -219,7 +220,46 @@ class ArticleTests(unittest.TestCase):
         with self.assertRaises(ImportFailure) as caught:
             imported_article("https://example.com/notes", fail("403 Forbidden"), lambda url: b"", [], fail("HTTP 403"))
         self.assertEqual(caught.exception.phase, "fetchingPage")
-        self.assertIn("Chrome: HTTP 403; 403 Forbidden", str(caught.exception))
+        self.assertIn("403 Forbidden; Chrome: HTTP 403", str(caught.exception))
+
+    def test_dns_failure_stops_immediately_without_opening_chrome(self):
+        def dns_fail(url):
+            raise DnsError("minjunes.ai", "nodename nor servname provided")
+
+        def no_chrome(url):
+            raise AssertionError("Chrome should never open for a DNS failure")
+
+        with self.assertRaises(ImportFailure) as caught:
+            imported_article("https://minjunes.ai/posts/sleep/index.html", dns_fail, lambda url: b"", [], no_chrome)
+        self.assertEqual(caught.exception.phase, "fetchingPage")
+        self.assertIn("minjunes.ai", str(caught.exception))
+
+    def test_http_404_stops_immediately_without_opening_chrome(self):
+        def not_found(url):
+            raise HttpStatusError(404, url)
+
+        def no_chrome(url):
+            raise AssertionError("Chrome should never open for HTTP 404")
+
+        with self.assertRaises(ImportFailure) as caught:
+            imported_article("https://example.com/missing", not_found, lambda url: b"", [], no_chrome)
+        self.assertEqual(caught.exception.phase, "fetchingPage")
+        self.assertIn("404", str(caught.exception))
+
+    def test_http_503_escalates_to_chrome_at_most_once(self):
+        chrome_calls = 0
+
+        def unavailable(url):
+            raise HttpStatusError(503, url)
+
+        def broken_chrome(url):
+            nonlocal chrome_calls
+            chrome_calls += 1
+            raise OSError("browser failed")
+
+        with self.assertRaises(ImportFailure):
+            imported_article("https://example.com/blocked", unavailable, lambda url: b"", [], broken_chrome)
+        self.assertEqual(chrome_calls, 1)
 
     def test_heading_with_math_stays_one_section(self):
         source = """

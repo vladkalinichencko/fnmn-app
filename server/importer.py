@@ -1,22 +1,14 @@
-"""Turn one link or file into an REED delivery: find its kind, read it with that kind's adapter, package it."""
+"""Turn one link or file into a REED delivery: classify it, read it with its adapter, package it."""
 
 from __future__ import annotations
 
-from adapters import article, arxiv, chatgpt, claude, file, pdf, x, youtube
+from pathlib import Path
+
+from adapters import article, file, youtube
+from adapters.registry import ADAPTERS
+from net.web import Web
 from package import Delivery, ImportFailure, Report, package, package_file
 from sources import NAMES, source_kind
-from web import Web
-
-ADAPTERS = {
-    "web": article.read,
-    "substack": article.read,
-    "arxiv": arxiv.read,
-    "pdf": pdf.read,
-    "x": x.read,
-    "chatgpt": chatgpt.read,
-    "claude": claude.read,
-    "youtube": youtube.read,
-}
 
 
 def import_link(url: str, folders: list[str], web: Web, report: Report = lambda *_: None) -> Delivery:
@@ -31,7 +23,7 @@ def import_link(url: str, folders: list[str], web: Web, report: Report = lambda 
         raise
     except ValueError as error:
         raise ImportFailure("saving", str(error)) from error
-    except Exception as error:
+    except OSError as error:
         raise ImportFailure("fetchingPage", str(error)) from error
     try:
         return package(url, content, folders)
@@ -44,9 +36,17 @@ def import_file(name: str, data: bytes, web: Web, report: Report = lambda *_: No
         content = file.read(name, data, web, report)
     except ImportFailure:
         raise
-    except Exception as error:
+    except (OSError, ValueError) as error:
         raise ImportFailure("saving", str(error)) from error
     try:
         return package_file(name, data, content)
     except ValueError as error:
         raise ImportFailure("saving", str(error)) from error
+
+
+def link_title(url: str, web: Web) -> str | None:
+    return article.title(url, web)
+
+
+def download_video(url: str, folder: Path, report: Report) -> Path:
+    return youtube.download(url, folder, report)

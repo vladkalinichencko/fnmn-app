@@ -4,15 +4,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import httpx
 from lxml import html
 
 from digest import instagram, telegram, x
 from digest.reading import mark_threads, save_photo, save_video
 from digest.store import Store
+from net.errors import HttpStatusError
+from net.web import Web
 from tests import fakes
 from tests.test_digest_store import png
-from web import Web
 
 FIXTURES = Path(__file__).resolve().parent.parent / "digest" / "fixtures"
 
@@ -627,8 +627,7 @@ class TelegramTimeTests(unittest.TestCase):
 class PictureTests(unittest.TestCase):
     def test_a_picture_the_network_refuses_is_left_out(self):
         def refuse(url):
-            request = httpx.Request("GET", url)
-            raise httpx.HTTPStatusError("403", request=request, response=httpx.Response(403, request=request))
+            raise HttpStatusError(403, url)
 
         with TemporaryDirectory() as folder:
             store = Store(Path(folder))

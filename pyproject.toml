@@ -1,0 +1,35 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "BLE001", "S110", "S112", "RUF", "PERF", "FURB"]
+ignore = ["E501", "RUF001", "RUF002"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["adapters", "collect", "digest", "importer", "jobs", "markdown", "net", "package", "publisher", "service", "sources", "tests"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+extraPaths = ["server", "server/pdf-book"]
+include = [
+    "server/net",
+    "server/service.py",
+    "server/jobs.py",
+    "server/importer.py",
+    "server/sources.py",
+    "server/publisher.py",
+    "server/adapters/registry.py",
+    "server/adapters/article.py",
+    "server/adapters/chatgpt.py",
+    "server/adapters/claude.py",
+    "server/adapters/conversation.py",
+    "server/adapters/file.py",
+    "server/adapters/pdf.py",
+    "server/adapters/x.py",
+    "server/adapters/youtube.py",
+    "server/adapters/arxiv.py",
+]

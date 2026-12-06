@@ -70,6 +70,36 @@ final class ServerClientTests: XCTestCase {
         try await client.check(connection: connection())
     }
 
+    func testDownloadingADeliveryRetriesATemporaryUnavailableResponse() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 503, body: #"{"detail":"unavailable"}"#),
+            .response(status: 200, body: "tar-bytes"),
+        ])
+        let client = try makeClient()
+
+        let file = try await client.delivery(of: "one", connection: connection()) { _ in }
+        defer {
+            try? FileManager.default.removeItem(at: file)
+        }
+
+        XCTAssertEqual(try Data(contentsOf: file), Data("tar-bytes".utf8))
+    }
+
+    func testDownloadingAVideoFileRetriesATemporaryUnavailableResponse() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 503, body: #"{"detail":"unavailable"}"#),
+            .response(status: 200, body: "mp4-bytes"),
+        ])
+        let client = try makeClient()
+
+        let file = try await client.videoFile(of: "one", connection: connection()) { _ in }
+        defer {
+            try? FileManager.default.removeItem(at: file)
+        }
+
+        XCTAssertEqual(try Data(contentsOf: file), Data("mp4-bytes".utf8))
+    }
+
     private func makeClient() throws -> ServerClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]

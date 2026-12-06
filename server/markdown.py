@@ -13,13 +13,13 @@ CONTINUATION = re.compile(r"^(?:[a-zа-яё,;.)]|(?:where|which|with|and|or|so|t
 
 
 SITE_HEADER = re.compile(r"\A\s*#{1,6} \[[^\]]+\]\([^)]*\)[ \t]*\n+")
-BYLINE = re.compile(r"\A((?:\s*#{1,6} .+\n+|\s*!\[[^\]]*\]\([^)]*\)\n+)*)\s*[*_]?By [^\n]{1,60}?[*_]?\n\n", re.I)
+BYLINE = re.compile(r"\A((?:\s*#{1,6} .+\n+|\s*!\[[^\]]*\]\([^)]*\)\n+)*)\s*[*_]?By [^\n]{1,60}?[*_]?\n\n", re.IGNORECASE)
 
 
-HEADING = re.compile(r"^(#{1,6}) (.+)$", re.M)
+HEADING = re.compile(r"^(#{1,6}) (.+)$", re.MULTILINE)
 LONG_HEADING = 200
-CODE = re.compile(r"(```.*?```)", re.S)
-INLINE_CODE_OR_MATH = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\$\$.*?\$\$|(?<!\\)\$[^$\n]+?\$", re.S)
+CODE = re.compile(r"(```.*?```)", re.DOTALL)
+INLINE_CODE_OR_MATH = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\$\$.*?\$\$|(?<!\\)\$[^$\n]+?\$", re.DOTALL)
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 STARS = re.compile(r"\*{3,}")
 JOINED_BOLD = re.compile(r"([^\s*])\*{4}(?=[^\s*])")
@@ -162,10 +162,10 @@ def tex_delimiters(markdown: str) -> str:
     """Turns `\\[ … \\]` into `$$ … $$` and `\\( … \\)` into `$ … $`, leaving code and existing `$` math untouched.
     A line break `\\\\[4pt]` inside LaTeX is not an opening bracket. A `$…$` written inside the brackets, as in
     `\\text{for $x$}`, would end the formula early, so its dollars go and the text stays."""
-    pieces = re.split(r"(```.*?```|`[^`\n]*`|\$\$.*?\$\$)", markdown, flags=re.S)
+    pieces = re.split(r"(```.*?```|`[^`\n]*`|\$\$.*?\$\$)", markdown, flags=re.DOTALL)
     for index in range(0, len(pieces), 2):
-        piece = re.sub(r"(?<!\\)\\\[(.+?)(?<!\\)\\\]", lambda m: f"$${_without_dollars(m.group(1))}$$", pieces[index], flags=re.S)
-        pieces[index] = re.sub(r"(?<!\\)\\\((.+?)(?<!\\)\\\)", lambda m: f"${_without_dollars(m.group(1)).strip()}$", piece, flags=re.S)
+        piece = re.sub(r"(?<!\\)\\\[(.+?)(?<!\\)\\\]", lambda m: f"$${_without_dollars(m.group(1))}$$", pieces[index], flags=re.DOTALL)
+        pieces[index] = re.sub(r"(?<!\\)\\\((.+?)(?<!\\)\\\)", lambda m: f"${_without_dollars(m.group(1)).strip()}$", piece, flags=re.DOTALL)
     return "".join(pieces)
 
 

@@ -1,12 +1,10 @@
-"""X posts, threads and articles.
+"""X posts, threads, articles, and shared X parsing primitives.
 
-Every read starts with the public syndication payload: the post's text, author, photos, video, quoted
-post and the messages above it. What the public payload cannot give — the author's continuation of a
-thread and a long-form article's body — is read in the reader browser, the hidden Chrome on the
-logged-in profile, and parsed from the page it renders. Without the reader a thread still imports as
-the post and the messages above it, and an article refuses with its reason.
-
-    read(url, web, report) -> Document
+Every read starts with the public syndication payload: the post's text, author, photos,
+video, quoted post, and ancestors. Thread continuations and long-form articles read
+through `web.browser("x")`, never importing Chrome or httpx directly. `digest/x.py`
+reuses `HOME`, `SYNDICATION`, `fetch_tweet`, `permalink`, `expand_urls`, and
+`best_video_stream` from here so X parsing rules live in one place.
 """
 
 from __future__ import annotations
@@ -15,12 +13,10 @@ import json
 import re
 from urllib.parse import urlparse
 
-import httpx
 from lxml import html
 
+from net.web import Web
 from package import Document, Report, asset_path
-import reader
-from web import Web
 
 SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
 HOME = "https://x.com"
@@ -30,26 +26,54 @@ _TRAILING_LINK = re.compile(r"(?:\s*https://t\.co/\w+)+\s*$")
 THREAD_LIMIT = 25
 
 
+def fetch_tweet(web: Web, status_id: str) -> dict | None:
+    payload = json.loads(web.text(f"{SYNDICATION}?id={status_id}&token=a&lang=en"))
+    return payload if isinstance(payload, dict) and payload.get("__typename") == "Tweet" else None
+
+
+def permalink(post: dict) -> str:
+    handle = (post.get("user") or {}).get("screen_name") or "x"
+    return f"{HOME}/{handle}/status/{post['id_str']}"
+
+
+def expand_urls(text: str, post: dict) -> str:
+    for entity in (post.get("entities") or {}).get("urls") or []:
+        text = text.replace(entity.get("url") or "", entity.get("expanded_url") or entity.get("url") or "")
+    return _TRAILING_LINK.sub("", text).strip()
+
+
+def plain_text(post: dict) -> str:
+    return expand_urls(post.get("text") or "", post)
+
+
+def best_video_stream(item: dict) -> str | None:
+    """The playable address the syndication payload carries: adaptive HLS first, then the largest mp4."""
+    variants = ((item.get("video_info") or {}).get("variants")) or []
+    hls = next(
+        (v.get("url") for v in variants if v.get("content_type") == "application/x-mpegURL" and v.get("url")),
+        None,
+    )
+    if hls:
+        return hls
+    mp4s = [v for v in variants if v.get("content_type") == "video/mp4" and v.get("url")]
+    return max(mp4s, key=lambda v: v.get("bitrate") or 0).get("url") if mp4s else None
+
+
 def read(url: str, web: Web, report: Report) -> Document:
     report("fetchingPage", None, None)
     path = urlparse(url).path
     if _ARTICLE.search(path):
-        return _article(url, report)
+        return _article(url, web, report)
     match = _STATUS.search(path)
     if match is None:
         raise ValueError("X link is not a single post")
-    post = _tweet(web, match.group(1))
+    post = fetch_tweet(web, match.group(1))
+    if post is None:
+        raise ValueError("X did not return the post")
     article = _article_link(post)
     if article is not None:
-        return _article(article, report)
-    return _thread(post, url, web, report)
-
-
-def _tweet(web: Web, status_id: str) -> dict:
-    payload = json.loads(web.text(f"{SYNDICATION}?id={status_id}&token=a&lang=en"))
-    if payload.get("__typename") != "Tweet":
-        raise ValueError("X did not return the post")
-    return payload
+        return _article(article, web, report)
+    return _thread(post, web, report)
 
 
 def _article_link(post: dict) -> str | None:
@@ -57,26 +81,16 @@ def _article_link(post: dict) -> str | None:
     for entity in (post.get("entities") or {}).get("urls") or []:
         expanded = entity.get("expanded_url") or ""
         if _ARTICLE.search(urlparse(expanded).path):
-            remainder = _plain(post).replace(expanded, "").replace(entity.get("url") or "", "").strip(" 🧵")
+            remainder = plain_text(post).replace(expanded, "").replace(entity.get("url") or "", "").strip(" 🧵")
             if not remainder:
                 return expanded
     return None
 
 
-def _stream(item: dict) -> str | None:
-    """The playable address the syndication payload carries: adaptive HLS first, then the largest mp4."""
-    variants = ((item.get("video_info") or {}).get("variants")) or []
-    hls = next((v.get("url") for v in variants if v.get("content_type") == "application/x-mpegURL" and v.get("url")), None)
-    if hls:
-        return hls
-    mp4s = [v for v in variants if v.get("content_type") == "video/mp4" and v.get("url")]
-    return max(mp4s, key=lambda v: v.get("bitrate") or 0).get("url") if mp4s else None
-
-
-def _article(url: str, report: Report) -> Document:
+def _article(url: str, web: Web, report: Report) -> Document:
     """A long-form article renders only for the logged-in reader; its body is the article view's draft blocks."""
     try:
-        with reader.job("x") as tab:
+        with web.browser("x") as tab:
             markup = tab.render(url)
             title, author, paragraphs, images = _article_parts(markup)
             files: dict[str, bytes] = {}
@@ -86,10 +100,10 @@ def _article(url: str, report: Report) -> Document:
                 path = asset_path(source, f"-{index}.jpg")
                 try:
                     files[path] = tab.fetch(source)
-                except (httpx.HTTPError, OSError, ValueError, reader.ReaderError):
+                except (OSError, ValueError):
                     continue
                 lines.append(f"![{index + 1}]({path})")
-    except (reader.ReaderError, OSError) as error:
+    except OSError as error:
         raise ValueError(f"the article needs the reader browser: {error}") from error
     return Document("# " + title + "\n\n" + "\n\n".join(lines) + "\n", title, author, files=files)
 
@@ -110,39 +124,40 @@ def _article_parts(markup: str) -> tuple[str, str | None, list[str], list[str]]:
     return title, author, [p for p in paragraphs if p], images
 
 
-def _thread(post: dict, url: str, web: Web, report: Report) -> Document:
-    """The post and the messages above it come from the syndication payload; the author's continuation
-    below it, when the reader browser is there, from the conversation the permalink page renders.
-    The thread is one author's run of posts, so the text stands without names or dates; the link
-    at the end opens the thread's first post on X."""
+def _thread(post: dict, web: Web, report: Report) -> Document:
+    """The post and ancestors come from syndication; continuations below come from `web.browser('x')`."""
     files: dict[str, bytes] = {}
     user = post.get("user") or {}
     handle = (user.get("screen_name") or "").strip()
     name = (user.get("name") or "").strip() or "X"
-    ancestors = _ancestors(web, post)
-    messages = [_plain(ancestor) for ancestor in ancestors]
+    ancestors = _ancestors(post)
+    messages = [plain_text(ancestor) for ancestor in ancestors]
     messages.append(_message_markdown(post, web, files, report))
     quoted = post.get("quoted_tweet")
     if quoted:
-        messages.append(f"> {_plain(quoted)}")
-    try:
-        with reader.job("x") as tab:
-            tab.goto(_permalink(post))
-            tab.crawl(4)
-            continuation, media = _continuations(tab.html(), handle, post["id_str"], tab.fetch)
-            messages += continuation
-            files.update(media)
-    except (reader.ReaderError, OSError):
-        pass
+        messages.append(f"> {plain_text(quoted)}")
+    continuation, media = _read_continuation(post, handle, web)
+    messages += continuation
+    files.update(media)
     root = ancestors[0] if ancestors else post
     body = "# " + name + "\n\n" + "\n\n".join(part for part in messages if part)
-    body += f"\n\n[thread on X]({_permalink(root)})\n"
+    body += f"\n\n[thread on X]({permalink(root)})\n"
     return Document(body, name, (user.get("name") or "").strip() or None, files=files)
 
 
-def _ancestors(web: Web, post: dict) -> list[dict]:
+def _read_continuation(post: dict, handle: str, web: Web) -> tuple[list[str], dict[str, bytes]]:
+    try:
+        with web.browser("x") as tab:
+            tab.goto(permalink(post))
+            tab.crawl(4)
+            return _continuations(tab.html(), handle, post["id_str"], tab.fetch)
+    except OSError:
+        return [], {}
+
+
+def _ancestors(post: dict) -> list[dict]:
     """The messages above the post, root first; `parent` rides inside each syndication payload."""
-    messages = []
+    messages: list[dict] = []
     current = post
     while len(messages) < THREAD_LIMIT:
         parent = current.get("parent")
@@ -170,7 +185,7 @@ def _continuations(markup: str, handle: str, focal_id: str, fetch) -> tuple[list
                 continue
             try:
                 files[path] = fetch(source)
-            except (httpx.HTTPError, OSError, ValueError):
+            except (OSError, ValueError):
                 continue
             parts.append(f"![{index + 1}]({path})")
         sections.append("\n\n".join(parts))
@@ -199,7 +214,7 @@ def _conversation(markup: str) -> list[dict]:
 
 
 def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Report) -> str:
-    parts = [_plain(post)]
+    parts = [plain_text(post)]
     index = 0
     for item in post.get("mediaDetails") or []:
         if item.get("type") == "photo":
@@ -212,7 +227,7 @@ def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Rep
                 report("fetchingAssets", len(files), None)
                 try:
                     files[path] = web.bytes(f"{source}?name=large")
-                except (httpx.HTTPError, OSError, ValueError):
+                except (OSError, ValueError):
                     continue
             parts.append(f"![{index}]({path})")
         elif item.get("type") in ("video", "animated_gif"):
@@ -224,23 +239,11 @@ def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Rep
                     report("fetchingAssets", len(files), None)
                     try:
                         files[path] = web.bytes(poster)
-                    except (httpx.HTTPError, OSError, ValueError):
-                        pass
+                    except (OSError, ValueError):
+                        poster = None
                 if path in files:
                     parts.append(f"![{index}]({path})")
-            stream = _stream(item) or item.get("expanded_url")
+            stream = best_video_stream(item) or item.get("expanded_url")
             if stream:
                 parts.append(f"[video]({stream})")
     return "\n\n".join(part for part in parts if part)
-
-
-def _permalink(post: dict) -> str:
-    handle = (post.get("user") or {}).get("screen_name") or "x"
-    return f"{HOME}/{handle}/status/{post['id_str']}"
-
-
-def _plain(post: dict) -> str:
-    text = post.get("text") or ""
-    for entity in (post.get("entities") or {}).get("urls") or []:
-        text = text.replace(entity.get("url") or "", entity.get("expanded_url") or entity.get("url") or "")
-    return _TRAILING_LINK.sub("", text).strip()

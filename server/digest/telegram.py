@@ -18,10 +18,10 @@ from pathlib import Path
 
 from lxml import html
 
-from package import Report
 from digest.reading import MAX_VIDEO_BYTES, SourceFailure, SourceResult, page_fetch, save_photo, save_video
 from digest.store import Post, iso
-from web import Web
+from net.web import Web
+from package import Report
 
 PAGE = "https://t.me/s/{channel}"
 MORE = re.compile(r"before=(\d+)")

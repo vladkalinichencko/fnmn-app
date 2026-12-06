@@ -12,8 +12,9 @@
 from __future__ import annotations
 
 import hmac
-import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -21,7 +22,6 @@ from pydantic import BaseModel
 
 import jobs
 
-_LOG = logging.getLogger(__name__)
 MAX_UPLOAD = 500 * 1024 * 1024
 
 
@@ -42,12 +42,13 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(401, "invalid bearer token")
 
 
-app = FastAPI(title="REED server", dependencies=[Depends(require_token)])
-
-
-@app.on_event("startup")
-def restore_jobs() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     jobs.restore()
+    yield
+
+
+app = FastAPI(title="REED server", dependencies=[Depends(require_token)], lifespan=lifespan)
 
 
 @app.get("/health")
@@ -62,7 +63,7 @@ def start_job(request: ImportRequest) -> dict:
 
 @app.post("/files", status_code=202)
 async def start_file(request: Request, name: str) -> dict:
-    chunks = []
+    chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)

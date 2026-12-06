@@ -15,17 +15,17 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pymupdf
 
+from net.web import Web
 from package import Document, ImportFailure, Report
-from web import Web
 
 _PIPELINE = Path(__file__).resolve().parents[1] / "pdf-book"
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv-ocr" / "bin" / "python"
-_HEADING = re.compile(r"^(#+) (.+)$", re.M)
+_HEADING = re.compile(r"^(#+) (.+)$", re.MULTILINE)
 _OCR = threading.Lock()
 
 
@@ -54,8 +54,9 @@ def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Repor
         source.write_bytes(pdf)
         with pymupdf.open(source) as document:
             pages = len(document)
-            title = title or (document.metadata.get("title") or "").strip() or None
-            authors = authors or (document.metadata.get("author") or "").strip() or None
+            metadata = document.metadata or {}
+            title = title or (metadata.get("title") or "").strip() or None
+            authors = authors or (metadata.get("author") or "").strip() or None
         ocr, book = root / "ocr", root / "book.md"
         _step(report, "ocr", pages, lambda: _count(ocr, r"page-\d+\.json"), "run-ocr2.py", source, ocr)
         _first_assembly(report, source, ocr, book)

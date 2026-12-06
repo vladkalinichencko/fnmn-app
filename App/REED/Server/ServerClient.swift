@@ -115,11 +115,11 @@ struct ServerClient: ServerPort {
     func delivery(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL {
         var request = authorizedRequest(path: "jobs/\(id)/package", connection: connection)
         request.timeoutInterval = 600
-        let (file, response) = try await repeatingDrops {
-            try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+        return try await repeatingDrops {
+            let (file, response) = try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            try accept(response, data: Data())
+            return file
         }
-        try accept(response, data: Data())
-        return file
     }
 
     func forget(_ id: String, connection: ServerConnection) async throws {
@@ -144,9 +144,10 @@ struct ServerClient: ServerPort {
         var request = authorizedRequest(path: "jobs/\(id)/file", connection: connection)
         request.timeoutInterval = 600
         let (download, response) = try await repeatingDrops {
-            try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            let (file, response) = try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            try accept(response, data: Data())
+            return (file, response)
         }
-        try accept(response, data: Data())
         let name = response.suggestedFilename.map { URL(filePath: $0).pathExtension } ?? ""
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             .appendingPathExtension(name.isEmpty ? "mp4" : name)

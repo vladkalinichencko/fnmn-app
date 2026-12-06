@@ -1,0 +1,22 @@
+"""Single binding from each source kind in `sources.SPECS` to its adapter reader."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from adapters import article, arxiv, chatgpt, claude, pdf, x, youtube
+from net.web import Web
+from package import Document, Report, Video
+
+AdapterReader = Callable[[str, Web, Report], Document | Video]
+
+ADAPTERS: dict[str, AdapterReader] = {
+    "web": article.read,
+    "substack": article.read,
+    "arxiv": arxiv.read,
+    "pdf": pdf.read,
+    "x": x.read,
+    "chatgpt": chatgpt.read,
+    "claude": claude.read,
+    "youtube": youtube.read,
+}

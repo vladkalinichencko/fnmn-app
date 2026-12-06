@@ -11,18 +11,15 @@ instead of pretending the run was complete.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Callable, Iterator
-
-import httpx
-
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from digest.store import Post
-from web import Web
-import reader
+from net import chrome
+from net.web import Web
 
 BROWSER = {"x", "instagram", "telegram"}
 """The networks read through a logged-in profile; Telegram also has a public page."""
@@ -70,7 +67,7 @@ class SourceFailure(Exception):
 
 
 def profile(network: str) -> Path:
-    return reader.profile(network)
+    return chrome.profile(network)
 
 
 def needs_browser(network: str) -> bool:
@@ -78,9 +75,9 @@ def needs_browser(network: str) -> bool:
 
 
 @contextmanager
-def browser(network: str) -> Iterator[reader.Tab]:
+def browser(network: str) -> Iterator[chrome.Tab]:
     """The logged-in profile of one network, in the reader browser."""
-    with reader.job(network) as tab:
+    with chrome.job(network) as tab:
         yield tab
 
 
@@ -93,7 +90,7 @@ def page_fetch(tab) -> Callable[[str], bytes]:
     def fetch_url(url: str) -> bytes:
         try:
             response = tab.context.request.get(url, timeout=30_000)
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError) as error:
             raise OSError(str(error)) from error
         if response.status >= 400:
             raise OSError(f"the picture returned HTTP {response.status}")
@@ -107,7 +104,7 @@ def save_photo(web: Web, store, post_id: str, index: int | str, url: str, fetch:
     the post instead of stopping it: the card then shows the text without that picture."""
     try:
         data = fetch(url) if fetch is not None else web.bytes(url)
-    except (OSError, httpx.HTTPError):
+    except OSError:
         return None
     extension = "png" if url.split("?")[0].lower().endswith(".png") else "jpg"
     return store.save_media(post_id, index, data, extension)
@@ -126,7 +123,7 @@ def save_video(web: Web, store, post_id: str, index: int | str, url: str, fetch:
             data = fetch(url) if fetch is not None else web.bytes(url)
         except ValueError:
             return None
-        except (OSError, httpx.HTTPError):
+        except OSError:
             continue
         break
     if data is None:

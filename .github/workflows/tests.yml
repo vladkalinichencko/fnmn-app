@@ -19,6 +19,6 @@ jobs:
       - name: Install SwiftLint
         run: brew install swiftlint
       - name: Install the server's Python packages
-        run: python3 -m pip install -r server/requirements.txt
+        run: python3 -m pip install -r server/requirements.txt ruff pyright
       - name: Run the guards
         run: python3 scripts/guards.py --app --base "origin/${{ github.base_ref || 'master' }}"

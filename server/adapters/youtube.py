@@ -12,20 +12,21 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from net.web import Web
 from package import ImportFailure, Report, Video
-from web import Web
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _OPTIONS = {"skip_download": True, "noplaylist": True, "quiet": True, "noprogress": True,
             "js_runtimes": {"node": {"path": "node"}}}
 
 
-def _options() -> dict:
+def _options() -> dict[str, Any]:
     """Bulk playlist imports can trip YouTube's bot check; REED_YT_COOKIES points yt-dlp at a
     cookies.txt export when plain requests start failing."""
-    options = dict(_OPTIONS)
+    options: dict[str, Any] = dict(_OPTIONS)
     cookies = os.environ.get("REED_YT_COOKIES")
     if cookies:
         options["cookiefile"] = cookies
@@ -47,7 +48,7 @@ def read(url: str, web: Web, report: Report) -> Video:
     report("fetchingAssets", None, None)
     try:
         cues = _download_cues(watch_url, language)
-    except Exception as error:
+    except (OSError, ValueError, RuntimeError) as error:
         if os.environ.get("REED_YT_LENIENT_CAPTIONS"):
             return Video(video_id, title, author)
         raise ImportFailure("fetchingAssets", f"captions: {error}") from error
@@ -66,7 +67,7 @@ def download(url: str, folder: Path, report: Report) -> Path:
             total = state.get("total_bytes") or state.get("total_bytes_estimate")
             report("downloadingVideo", int(state.get("downloaded_bytes") or 0) >> 20, int(total) >> 20 if total else None)
 
-    options = {
+    options: Any = {
         **_options(),
         "skip_download": False,
         "format": "bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[ext=mp4][height<=720]/b[ext=mp4]",
@@ -144,14 +145,15 @@ def _clean(text: str) -> str:
     return " ".join(plain.replace("\n", " ").split())
 
 
-def _info(url: str) -> dict:
+def _info(url: str) -> dict[str, Any]:
     import yt_dlp
 
-    with yt_dlp.YoutubeDL(_options()) as ydl:
+    options: Any = _options()
+    with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=False)
     if not isinstance(info, dict):
         raise ValueError("yt-dlp returned no video")
-    return info
+    return dict(info)
 
 
 def _caption_language(info: dict) -> str | None:
@@ -177,11 +179,21 @@ def _caption_language(info: dict) -> str | None:
 
 def _download_cues(url: str, language: str) -> list[tuple[float, str]]:
     import yt_dlp
+    from yt_dlp.utils import YoutubeDLError
 
     with tempfile.TemporaryDirectory() as directory:
-        options = {**_options(), "writesubtitles": True, "writeautomaticsub": True, "subtitleslangs": [language],
-                   "subtitlesformat": "vtt", "outtmpl": str(Path(directory) / "%(id)s")}
-        with yt_dlp.YoutubeDL(options) as ydl:
-            ydl.extract_info(url, download=True)
+        options: Any = {
+            **_options(),
+            "writesubtitles": True,
+            "writeautomaticsub": True,
+            "subtitleslangs": [language],
+            "subtitlesformat": "vtt",
+            "outtmpl": str(Path(directory) / "%(id)s"),
+        }
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.extract_info(url, download=True)
+        except YoutubeDLError as error:
+            raise OSError(str(error)) from error
         files = sorted(Path(directory).glob("*.vtt"))
         return cues_from_timedtext(files[0].read_text(encoding="utf-8")) if files else []

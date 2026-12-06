@@ -1,3 +1,9 @@
+"""Public ChatGPT share conversations.
+
+Tries the clean JSON backend API first (`backend-api/share/<id>`), then the share
+page HTML, then headless Chrome if Cloudflare blocks plain HTTP.
+"""
+
 from __future__ import annotations
 
 import json
@@ -5,13 +11,15 @@ import re
 from urllib.parse import urlparse
 
 from adapters.conversation import turn
-from package import Document, Report, asset_path
-from web import Web
+from net.errors import DnsError, FetchError
+from net.web import Web
+from package import Document, ImportFailure, Report, asset_path
 
 _SHARE = re.compile(r"/share/([A-Za-z0-9-]+)")
-_ENTITY = re.compile("\ue200([a-z_]+)\ue202(.*?)\ue201", re.S)
+_BACKEND_SHARE = "https://chatgpt.com/backend-api/share/{}"
+_ENTITY = re.compile("\ue200([a-z_]+)\ue202(.*?)\ue201", re.DOTALL)
 _WIKI = re.compile(r"\[\[([^\[\]]+)\]\]")
-_DISPLAY = re.compile(r"\\\[(.*?)\\\]", re.S)
+_DISPLAY = re.compile(r"\\\[(.*?)\\\]", re.DOTALL)
 _INLINE = re.compile(r"\\\((.+?)\\\)")
 _FENCE = re.compile(r"(```[\s\S]*?```)")
 
@@ -50,11 +58,7 @@ def read(url: str, web: Web, report: Report) -> Document:
     match = _SHARE.search(urlparse(url).path)
     if match is None:
         raise ValueError("ChatGPT link is not a public share")
-    payload = _conversation(web.text(url))
-    if payload is None:
-        payload = _conversation(web.text(f"https://chatgpt.com/backend-api/share/{match.group(1)}"))
-    if payload is None:
-        raise ValueError("ChatGPT did not return the conversation")
+    payload = _fetch_conversation(url, match.group(1), web)
     title = (payload.get("title") or "").strip() or "ChatGPT"
     files: dict[str, bytes] = {}
     parts = [text for message in _messages(payload) if (text := _visible(message, files))]
@@ -63,13 +67,46 @@ def read(url: str, web: Web, report: Report) -> Document:
     return Document(f"# {title}\n\n" + "\n\n".join(parts) + "\n", title, "ChatGPT", files=files)
 
 
+def _fetch_conversation(url: str, share_id: str, web: Web) -> dict:
+    errors: list[str] = []
+    candidates = (
+        ("api", lambda: web.text(_BACKEND_SHARE.format(share_id))),
+        ("page", lambda: web.text(url)),
+    )
+    should_try_browser = False
+    for label, fetch in candidates:
+        try:
+            payload = _conversation(fetch())
+        except DnsError as error:
+            raise ImportFailure("fetchingPage", str(error)) from error
+        except OSError as error:
+            errors.append(f"{label}: {error}")
+            if not isinstance(error, FetchError) or error.may_need_browser:
+                should_try_browser = True
+            continue
+        if payload is not None:
+            return payload
+    if should_try_browser:
+        try:
+            payload = _conversation(web.rendered(url))
+        except OSError as error:
+            errors.append(f"Chrome: {error}")
+        else:
+            if payload is not None:
+                return payload
+    reason = "; ".join(errors) if errors else "ChatGPT did not return the conversation"
+    if errors:
+        raise ImportFailure("fetchingPage", reason)
+    raise ValueError(reason)
+
+
 def normalize_copied_math(text: str) -> str:
     return "".join(part if part.startswith("```") else _normalize_chunk(part) for part in _FENCE.split(text))
 
 
 def _conversation(raw: str) -> dict | None:
     stripped = raw.lstrip()
-    if stripped.startswith("{") or stripped.startswith("["):
+    if stripped.startswith(("{", "[")):
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from importer import import_link
 from package import Delivery, delivery_name, read_delivery, write_delivery
-from web import LIVE
+from net.web import LIVE
 
 _KEPT_CHANGES = {"setRead", "note", "mark", "span", "delete"}
 

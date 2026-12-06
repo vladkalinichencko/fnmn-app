@@ -35,7 +35,7 @@ def article_markdown(source: str, page_url: str) -> tuple[str, dict[str, str]]:
     if found := main_content(document):
         root, title = found
         text = _flow(root, page_url, downloads)
-        if title and not re.search(rf"^#+ {re.escape(title)}\s*$", text, re.M):
+        if title and not re.search(rf"^#+ {re.escape(title)}\s*$", text, re.MULTILINE):
             text = f"# {title}\n\n{text}" if text else f"# {title}"
         return text, downloads
     text = _flow(article_root(document), page_url, downloads)

@@ -15,8 +15,8 @@ from pathlib import Path
 from digest import instagram, settings as digest_settings, subscriptions, telegram, x
 from digest.reading import SourceFailure, SourceResult, browser, mark_threads, needs_browser
 from digest.store import Store, iso
-from web import LIVE
-import reader
+from net import chrome
+from net.web import LIVE
 
 SOURCES = {"x": x, "telegram": telegram, "instagram": instagram}
 
@@ -116,8 +116,8 @@ def _warm_x(source: dict, verbose: bool) -> bool:
     """One headed visit to x.com: Cloudflare issues the cf_clearance the headless profile then reuses."""
     print(f"{source['id']}: x refused headless; warming the profile")
     try:
-        session = reader.ensure("x", headed=True)
-    except Exception as error:
+        session = chrome.ensure("x", headed=True)
+    except OSError as error:
         if verbose:
             print(f"{source['id']}: the warmup browser did not open: {error}")
         return False
@@ -131,8 +131,8 @@ def _warm_x(source: dict, verbose: bool) -> bool:
             warmed = "x.com" in tab.url
         finally:
             tab.close()
-    except Exception:
-        pass
+    except OSError:
+        warmed = False
     finally:
         session.close()
     return warmed
