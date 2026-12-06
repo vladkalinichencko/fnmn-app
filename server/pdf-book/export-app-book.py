@@ -121,6 +121,9 @@ def main():
         errors.append('footnote_links')
     if '\n\n\n' in text:
         errors.append('excess_blank_lines')
+    outside_code = re.sub(r'```.*?```', '', text, flags=re.S)
+    if re.search(r'<table\b', outside_code, re.I):
+        errors.append('raw_html_tables')
     errors.extend(math_delimiter_errors(text))
     validation = {'headings': len(toc), 'images': len(images), 'errors': errors}
     (options.output / 'validation.json').write_text(json.dumps(validation, indent=2) + '\n')

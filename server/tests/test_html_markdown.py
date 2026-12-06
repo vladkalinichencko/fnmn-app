@@ -193,6 +193,39 @@ class HtmlMarkdownTests(unittest.TestCase):
         self.assertIn("$a+b$", markdown)
         self.assertNotIn("ab", markdown)
 
+    def test_ads_trackers_code_figures_and_image_wrappers_do_not_become_live_crops(self):
+        source = """
+        <html><body><article>
+          <h1>Visual Post</h1>
+          <p>Long enough opening paragraph about visual systems so trafilatura keeps the article intact.</p>
+          <iframe src="https://www.googletagmanager.com/ns.html?id=GTM-123" width="0" height="0"></iframe>
+          <div id="inline-ad-1"></div>
+          <div id="gladlyChat_container"></div>
+          <div id="batBeacon824031014801"></div>
+          <div class="wix-card">
+            <img alt="Vote 1" src="https://example.com/vote1.jpg" width="600" height="400">
+            <div id="comp-spacer-1"></div>
+            <svg id="zoom-icon" width="16" height="16"></svg>
+          </div>
+          <div data-breakout="normal"><div id="viewer-b154t6566"><span><br role="presentation"></span></div></div>
+          <figure><pre><code>print("hi")</code></pre></figure>
+          <figure><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></figure>
+          <figure id="real-sim"><canvas></canvas></figure>
+          <p>Long enough closing paragraph explaining what the interactive canvas above demonstrates.</p>
+        </article></body></html>
+        """
+        markdown, downloads = article_markdown(source, PAGE)
+        self.assertTrue(any(url.endswith("vote1.jpg") for url in downloads.values()))
+        self.assertIn("![Vote 1](", markdown)
+        self.assertIn('print("hi")', markdown)
+        self.assertIn("| A | B |", markdown)
+        self.assertNotIn("googletagmanager", markdown)
+        self.assertNotIn("inline-ad-1", markdown)
+        self.assertNotIn("gladlyChat_container", markdown)
+        self.assertNotIn("batBeacon", markdown)
+        self.assertEqual(markdown.count("```reed-interactive"), 1)
+        self.assertIn("#real-sim", markdown)
+
 
 class AssetNameTests(unittest.TestCase):
     PAGE_WITH = (

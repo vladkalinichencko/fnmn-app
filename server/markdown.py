@@ -6,7 +6,9 @@ sentence must stay attached to the text around it by single newlines.
 
 from __future__ import annotations
 
+import html
 import re
+from html.parser import HTMLParser
 
 SENTENCE_END = re.compile(r"[.!?»\")\]]\s*$")
 CONTINUATION = re.compile(r"^(?:[a-zа-яё,;.)]|(?:where|which|with|and|or|so|then|for|in|is|are|since|because|that)\b)")
@@ -28,12 +30,183 @@ CLOSING_PUNCTUATION = "»”’)]}.,:;!?…"
 
 
 RULE = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*")
+HTML_TABLE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
+PERMALINK_LINK = re.compile(r"\[[\s#¶§🔗⚓\u200b\u2060\ufeff]*\]\([^)]*\)")
+FRAGMENT_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]*#[^)\s]+)\)")
+LEGACY_FENCE = re.compile(r"^```fnmn-(interactive|video)[ \t]*$", re.MULTILINE)
+GLUED_OPEN_LINK = re.compile(r"([A-Za-zА-Яа-яёЁ])(\[(?![\d^]+\])[^\]\n]+\]\(https?://[^)\n]+\))")
+GLUED_CLOSE_LINK = re.compile(r"(\[[^\]\n]+\]\(https?://[^)\n]+\))([A-Za-zА-Яа-яёЁ])")
+INLINE_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
+INLINE_SUP = re.compile(r"<sup\b[^>]*>([^<]+)</sup>", re.IGNORECASE)
+INLINE_SUB = re.compile(r"<sub\b[^>]*>([^<]+)</sub>", re.IGNORECASE)
+INLINE_STRONG = re.compile(r"<(?:strong|b)\b[^>]*>([^<]+)</(?:strong|b)>", re.IGNORECASE)
+INLINE_EM = re.compile(r"<(?:em|i)\b[^>]*>([^<]+)</(?:em|i)>", re.IGNORECASE)
+SAFE_ENTITIES = re.compile(
+    r"&(?:#0*39|#x0*27|apos|quot|amp|nbsp|mdash|ndash|hellip|lsquo|rsquo|ldquo|rdquo);",
+    re.IGNORECASE,
+)
+_SUPERSCRIPTS = str.maketrans("0123456789+-=()", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾")
+_SUBSCRIPTS = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
 
 
 def normalize(markdown: str) -> str:
+    upgraded = upgrade_fences(without_page_chrome(markdown))
     return join_display_math(
-        tex_delimiters(_outside_code(without_page_chrome(markdown), lambda text: bold_runs(headings(without_rules(text)))))
+        tex_delimiters(
+            _outside_code(
+                upgraded,
+                lambda text: bold_runs(
+                    spaced_links(
+                        headings(
+                            without_rules(
+                                inline_html(html_tables(text))
+                            )
+                        )
+                    )
+                ),
+            )
+        )
     )
+
+
+def upgrade_fences(markdown: str) -> str:
+    return LEGACY_FENCE.sub(r"```reed-\1", markdown)
+
+
+class _TableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+        self._colspan = 1
+        self._sup = False
+        self._sub = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.lower()
+        if name == "tr":
+            self._row = []
+        elif name in {"td", "th"}:
+            self._cell = []
+            span = dict(attrs).get("colspan") or "1"
+            self._colspan = int(span) if span.isdigit() and int(span) > 0 else 1
+        elif self._cell is not None:
+            if name == "br":
+                self._cell.append(" ")
+            elif name == "sup":
+                self._sup = True
+            elif name == "sub":
+                self._sub = True
+            elif name in {"strong", "b"}:
+                self._cell.append("**")
+            elif name in {"em", "i"}:
+                self._cell.append("*")
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name == "tr" and self._row is not None:
+            if self._row:
+                self.rows.append(self._row)
+            self._row = None
+        elif name in {"td", "th"} and self._cell is not None and self._row is not None:
+            value = " ".join("".join(self._cell).split()).replace("|", "\\|")
+            self._row.append(value)
+            for _ in range(self._colspan - 1):
+                self._row.append("")
+            self._cell = None
+            self._colspan = 1
+        elif self._cell is not None:
+            if name == "sup":
+                self._sup = False
+            elif name == "sub":
+                self._sub = False
+            elif name in {"strong", "b"}:
+                self._cell.append("**")
+            elif name in {"em", "i"}:
+                self._cell.append("*")
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is None:
+            return
+        if self._sup:
+            self._cell.append(_format_sup(data))
+        elif self._sub:
+            self._cell.append(_format_sub(data))
+        else:
+            self._cell.append(data)
+
+
+def _format_sup(text: str) -> str:
+    stripped = text.strip()
+    if stripped and all(ch in "0123456789+-=()" for ch in stripped):
+        return stripped.translate(_SUPERSCRIPTS)
+    return f"^{stripped}" if stripped else ""
+
+
+def _format_sub(text: str) -> str:
+    stripped = text.strip()
+    if stripped and all(ch in "0123456789+-=()" for ch in stripped):
+        return stripped.translate(_SUBSCRIPTS)
+    return f"_{stripped}" if stripped else ""
+
+
+def html_tables(markdown: str) -> str:
+    """Turns raw HTML tables (such as OCR output from DeepSeek-OCR-2) into GFM pipe tables."""
+
+    def convert(match: re.Match) -> str:
+        parser = _TableParser()
+        parser.feed(match.group(0))
+        parser.close()
+        if not parser.rows:
+            return ""
+        width = max(len(row) for row in parser.rows)
+        padded = [row + [""] * (width - len(row)) for row in parser.rows]
+        lines = ["| " + " | ".join(row) + " |" for row in padded]
+        lines.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
+        return "\n\n" + "\n".join(lines) + "\n\n"
+
+    converted = HTML_TABLE.sub(convert, markdown)
+    return re.sub(r"\n{3,}", "\n\n", converted).strip("\n") if converted != markdown else markdown
+
+
+def inline_html(markdown: str) -> str:
+    """Rewrites stray inline HTML tags and typographic entities outside inline code and math."""
+    result: list[str] = []
+    pos = 0
+    for match in INLINE_CODE_OR_MATH.finditer(markdown):
+        result.append(_clean_inline_html_chunk(markdown[pos : match.start()]))
+        result.append(match.group(0))
+        pos = match.end()
+    result.append(_clean_inline_html_chunk(markdown[pos:]))
+    return "".join(result)
+
+
+def _clean_inline_html_chunk(text: str) -> str:
+    text = INLINE_BR.sub("\n", text)
+    text = INLINE_SUP.sub(lambda m: _format_sup(m.group(1)), text)
+    text = INLINE_SUB.sub(lambda m: _format_sub(m.group(1)), text)
+    text = INLINE_STRONG.sub(lambda m: f"**{m.group(1).strip()}**" if m.group(1).strip() else "", text)
+    text = INLINE_EM.sub(lambda m: f"*{m.group(1).strip()}*" if m.group(1).strip() else "", text)
+    text = SAFE_ENTITIES.sub(lambda m: " " if m.group(0).lower() == "&nbsp;" else html.unescape(m.group(0)), text)
+    return text
+
+
+def spaced_links(markdown: str) -> str:
+    """Restores a missing space when a word is glued straight to an inline link outside code and math."""
+    result: list[str] = []
+    pos = 0
+    for match in INLINE_CODE_OR_MATH.finditer(markdown):
+        result.append(_space_links_chunk(markdown[pos : match.start()]))
+        result.append(match.group(0))
+        pos = match.end()
+    result.append(_space_links_chunk(markdown[pos:]))
+    return "".join(result)
+
+
+def _space_links_chunk(text: str) -> str:
+    text = GLUED_OPEN_LINK.sub(r"\1 \2", text)
+    return GLUED_CLOSE_LINK.sub(r"\1 \2", text)
 
 
 def without_rules(markdown: str) -> str:
@@ -51,15 +224,31 @@ def _outside_code(markdown: str, change) -> str:
 
 
 def headings(markdown: str) -> str:
-    """A heading is bold already, so bold marks inside it go. One as long as a paragraph is a paragraph:
-    sites set a lead in `<h4>` for its size."""
+    """A heading is bold already, so bold marks inside it go; permalink anchors (`#`, `¶`, `§`, invisible
+    word-joiners) and same-page fragment links unwrap cleanly; duplicated anchor text collapses; empty
+    headings drop; and a heading as long as a paragraph becomes a paragraph."""
 
     def plain(match: re.Match) -> str:
-        text = match.group(2).replace("**", "")
+        text = match.group(2).replace("\xa0", " ").replace("**", "")
+        text = PERMALINK_LINK.sub("", text)
+        text = re.sub(r"\]\([^)\s]*#[^)\s]+\)\[", lambda _: "](__sep__)[", text)
+        text = text.replace("](__sep__)[", "](https://local/#s) [")
+        first_fragment = FRAGMENT_LINK.match(text.strip())
+        if first_fragment:
+            label = first_fragment.group(1).strip()
+            rest = text.strip()[first_fragment.end() :].strip()
+            if label and rest:
+                plain_rest = re.sub(r"\$[^$]+\$", "", rest)
+                if rest.casefold() == label.casefold() or re.sub(r"\s+", " ", plain_rest).strip().casefold() == re.sub(r"\s+", " ", label).strip().casefold():
+                    text = rest
+        text = FRAGMENT_LINK.sub(r"\1", text)
         text = re.sub(r"\s{2,}", " ", text).strip()
+        if not text:
+            return ""
         return text if len(plain_title(text)) > LONG_HEADING else f"{match.group(1)} {text}"
 
-    return HEADING.sub(plain, markdown)
+    cleaned = re.sub(r"^(#{1,6})[ \t]*(.*)$", plain, markdown, flags=re.MULTILINE)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip("\n") if cleaned != markdown else markdown
 
 
 def bold_runs(markdown: str) -> str:

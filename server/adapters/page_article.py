@@ -14,7 +14,21 @@ _BLOCKS = PROSE | {"figure", "div", "section", "img", "video", "iframe"}
 _SECTIONS = {"article", "main", "header", "footer", "aside", "nav"}
 _SCORE_TAGS = {"section", "h2", "h3", "h4", "h5", "h6", "p", "td", "pre"}
 _POSITIVE = re.compile(r"article|body|content|entry|main|page|post|text|blog|story", re.IGNORECASE)
-NEGATIVE = re.compile(r"banner|comment|consent|cookie|disqus|footer|header|menu|nav|onetrust|related|sidebar|sponsor", re.IGNORECASE)
+NEGATIVE = re.compile(
+    r"banner|comment|consent|cookie|disqus|footer|header|menu|nav|onetrust|related|sidebar|sponsor"
+    r"|gladly|beacon|intercom|adslot|branded-content|inline-ad|tracker|tracking|recaptcha|captcha"
+    r"|newsletter|subscribe|signup|sign-up|popup|modal|snackbar|toast|tooltip|overlay|spacer|placeholder|backdrop"
+    r"|(?:^|[-_\s])(?:ad|ads|advert|comp|chat|share|social|pixel|promo|gtm)(?:$|[-_\s0-9])",
+    re.IGNORECASE,
+)
+_TRACKER_IFRAME = re.compile(
+    r"googletagmanager\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com"
+    r"|bat\.bing\.com|clarity\.ms|hotjar\.com|facebook\.com/tr|recaptcha|hcaptcha"
+    r"|challenges\.cloudflare\.com|^about:blank$|^javascript:",
+    re.IGNORECASE,
+)
+_HIDDEN_STYLE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE)
+_PERMALINK_CLASS = re.compile(r"headerlink|anchor|permalink|sr-only|visually-hidden", re.IGNORECASE)
 _TEX = './/*[local-name()="annotation"][@encoding="application/x-tex"]'
 _MARK = "reedblock"
 _MEDIA = {"img", "picture", "video", "audio", "iframe", "canvas", "math", "object", "embed"}
@@ -338,25 +352,97 @@ def _inert(node) -> bool:
     return node.tag == "template" or (len(node) > 0 and all(child.tag == "template" for child in node))
 
 
+def is_hidden(node) -> bool:
+    if not isinstance(node.tag, str):
+        return False
+    if node.get("hidden") is not None or (node.get("aria-hidden") or "").lower() == "true":
+        return True
+    style = node.get("style") or ""
+    if style and _HIDDEN_STYLE.search(style):
+        return True
+    return node.tag == "iframe" and any(
+        size in {"0", "1"} for size in ((node.get("width") or "").strip(), (node.get("height") or "").strip())
+    )
+
+
+def is_tracker_iframe(address: str) -> bool:
+    return not address or bool(_TRACKER_IFRAME.search(address))
+
+
+def is_heading_anchor(node) -> bool:
+    if not isinstance(node.tag, str) or node.tag != "a":
+        return False
+    if (node.get("aria-hidden") or "").lower() == "true":
+        return True
+    classes = node.get("class") or ""
+    text = "".join(node.itertext()).strip()
+    return bool(_PERMALINK_CLASS.search(classes) and (not text or text in {"#", "¶", "§", "🔗", "⚓", "\u2060", "\u200b"}))
+
+
+def _is_icon_size(node) -> bool:
+    return any(int(size) <= 64 for size in (node.get("width"), node.get("height")) if size and size.isdigit())
+
+
+def _is_real_image(node) -> bool:
+    return isinstance(node.tag, str) and node.tag == "img" and not _is_icon_size(node)
+
+
+def _has_active_widget(node) -> bool:
+    for candidate in node.iter():
+        if not isinstance(candidate.tag, str) or math_source(candidate) is not None or is_hidden(candidate):
+            continue
+        if candidate.tag in {"canvas", "script", "template"}:
+            return True
+    return False
+
+
 def live_figure(node) -> bool:
     """A figure the page draws itself, read as a crop of the live page with its caption. A figure of a picture,
-    of an embedded video or of a pull quote reads as what it holds."""
-    return node.tag == "figure" and not picture(node) and not node.xpath(".//iframe | ./blockquote")
+    of an embedded video, of a code block, of a table or of a pull quote reads as what it holds."""
+    return (
+        node.tag == "figure"
+        and not is_hidden(node)
+        and not picture(node)
+        and not node.xpath(".//iframe | ./blockquote | .//pre | .//table")
+    )
 
 
 def picture(node) -> bool:
-    return bool(node.xpath(".//img")) and not widget(node)
+    return any(_is_real_image(img) for img in node.iter("img")) and not _has_active_widget(node)
 
 
 def widget(node) -> bool:
+    if is_hidden(node):
+        return False
+    if any(_is_real_image(img) for img in node.iter("img")) and not _has_active_widget(node):
+        return False
+    parent = node.getparent()
+    if (
+        node.tag == "div"
+        and not " ".join(node.text_content().split())
+        and parent is not None
+        and any(_is_real_image(child) for child in parent)
+        and not _has_active_widget(parent)
+    ):
+        return False
     for candidate in node.iter():
-        if not isinstance(candidate.tag, str) or math_source(candidate) is not None:
+        if not isinstance(candidate.tag, str) or math_source(candidate) is not None or is_hidden(candidate):
             continue
         if candidate.tag == "canvas":
             return True
         if candidate.tag == "script":
             return True
-        if candidate.tag in {"div", "svg"} and candidate.get("id") and not " ".join(candidate.text_content().split()):
+        if candidate.tag == "svg" and candidate.get("id") and not " ".join(candidate.text_content().split()):
+            if _is_icon_size(candidate):
+                continue
+            name = f"{candidate.get('id') or ''} {candidate.get('class') or ''}"
+            if NEGATIVE.search(name):
+                continue
+            return True
+        if candidate.tag == "div" and len(candidate) == 0 and candidate.get("id") and not (candidate.text or "").strip():
+            name = f"{candidate.get('id') or ''} {candidate.get('class') or ''}"
+            if NEGATIVE.search(name):
+                continue
             return True
     return False
 

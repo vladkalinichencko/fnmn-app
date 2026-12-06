@@ -539,6 +539,42 @@ class AdapterTests(unittest.TestCase):
         video = next(block for block in delivered["blocks"] if block["kind"] == "video")
         self.assertEqual(video["mediaURL"], "https://www.youtube.com/embed/abcdefghijk")
 
+    def test_youtube_rolling_auto_captions_do_not_duplicate_phrases(self):
+        payload = """WEBVTT
+Kind: captions
+Language: en
+
+00:01:01.600 --> 00:01:03.590 align:start position:0%
+2. You have a lecture at 4:15 on
+
+00:01:03.590 --> 00:01:03.600 align:start position:0%
+You have a lecture at 4:15 on
+
+00:01:03.600 --> 00:01:06.000 align:start position:0%
+You have a lecture at 4:15 on
+deforestation<00:01:04.200><c> in the Amazon rainforest.</c>
+
+00:01:06.000 --> 00:01:06.010 align:start position:0%
+deforestation in the Amazon rainforest.
+
+00:01:06.010 --> 00:01:08.500 align:start position:0%
+deforestation in the Amazon rainforest.
+>> Right.
+
+00:01:40.000 --> 00:01:42.000 align:start position:0%
+>> Right.
+"""
+        cues = cues_from_timedtext(payload)
+        self.assertEqual(
+            cues,
+            [
+                (61.6, "2. You have a lecture at 4:15 on"),
+                (63.6, "deforestation in the Amazon rainforest."),
+                (66.01, ">> Right."),
+                (100.0, ">> Right."),
+            ],
+        )
+
     def test_youtube_link_is_read_by_the_youtube_adapter(self):
         video = Video("abcdefghijk", "Fixture talk")
         with patch.dict("importer.ADAPTERS", {"youtube": lambda url, web, report: video}):

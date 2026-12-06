@@ -16,6 +16,9 @@ from adapters.page_article import (
     block,
     contains_prose,
     holds_templates,
+    is_heading_anchor,
+    is_hidden,
+    is_tracker_iframe,
     live_figure,
     main_content,
     math_source,
@@ -57,13 +60,13 @@ def _render(node, page_url: str, downloads: dict[str, str]) -> str:
         return f"$$\n{source}\n$$" if display else f"${source}$"
     if node.tag == "style" or node.get("type") == "text/front-matter":
         return ""
-    if node.tag in {"script", "template", "nav"}:
+    if node.tag in {"script", "template", "nav"} or is_hidden(node):
         return ""
     if holds_templates(node):
         return _crop(page_url, selector(node))
     if node.tag == "iframe":
         address = _absolute(page_url, node.get("src") or "")
-        return _crop(address, None) if address else ""
+        return "" if is_tracker_iframe(address) else _crop(address, None)
     if live_figure(node):
         return _crop(page_url, selector(node))
     if widget(node) and not contains_prose(node):
@@ -74,7 +77,7 @@ def _render(node, page_url: str, downloads: dict[str, str]) -> str:
         return "\n\n".join(_render(child, page_url, downloads) for child in node)
     tag = node.tag.lower()
     if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-        title = _inline(node, page_url, downloads)
+        title = _heading_inline(node, page_url, downloads)
         return f"{'#' * int(tag[1])} {title}" if title else ""
     if tag in {"ul", "ol"}:
         return _list(node, ordered=tag == "ol", page_url=page_url, downloads=downloads)
@@ -188,6 +191,26 @@ def _absolute(page_url: str, src: str) -> str:
 
 def _inline(node, page_url: str, downloads: dict[str, str]) -> str:
     return _inline_spaced(node, page_url, downloads).strip()
+
+
+def _heading_inline(node, page_url: str, downloads: dict[str, str]) -> str:
+    parts: list[str | _Emphasis] = [node.text or ""]
+    for child in node:
+        if is_heading_anchor(child):
+            parts.append(child.tail or "")
+            continue
+        piece = _piece(child, page_url, downloads)
+        if (
+            isinstance(piece, str)
+            and piece.startswith("[")
+            and parts
+            and isinstance(parts[-1], str)
+            and parts[-1].endswith(")")
+        ):
+            parts.append(" ")
+        parts.append(piece)
+        parts.append(child.tail or "")
+    return _joined(parts).strip()
 
 
 def _inline_spaced(node, page_url: str, downloads: dict[str, str]) -> str:

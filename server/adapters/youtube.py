@@ -124,11 +124,56 @@ def _cues_from_vtt(payload: str) -> list[tuple[float, str]]:
         timing = next((line for line in lines if "-->" in line), None)
         if timing is None:
             continue
-        start = timing.split("-->", 1)[0].strip()
-        text = _clean(" ".join(line for line in lines if line != timing and not line.isdigit()))
-        if text:
-            cues.append((_vtt_seconds(start), text))
-    return cues
+        start_stamp, end_stamp = (part.strip().split()[0] for part in timing.split("-->", 1))
+        start = _vtt_seconds(start_stamp)
+        end = _vtt_seconds(end_stamp)
+        content_lines = [_clean(line) for line in lines if line != timing and not line.isdigit()]
+        content_lines = [line for line in content_lines if line]
+        if not content_lines:
+            continue
+        text = " ".join(content_lines)
+        if end - start <= 0.05 and cues and (text == cues[-1][1] or cues[-1][1].endswith(" " + text)):
+            continue
+        cues.append((start, text))
+    return deduplicate_cues(cues)
+
+
+def deduplicate_cues(cues: list[tuple[float, str]]) -> list[tuple[float, str]]:
+    """Collapses YouTube's rolling auto-caption window so each spoken phrase appears once at its first timestamp."""
+    cleaned: list[tuple[float, str]] = []
+    previous_words: list[str] = []
+    previous_time: float | None = None
+    for start, raw_text in cues:
+        text = " ".join(raw_text.split())
+        if not text:
+            continue
+        words = text.split()
+        overlap = _rolling_overlap(previous_words, words, previous_time, start)
+        if overlap == len(words):
+            continue
+        if overlap > 0:
+            words = words[overlap:]
+            text = " ".join(words)
+        cleaned.append((start, text))
+        previous_words = words
+        previous_time = start
+    return cleaned
+
+
+def _rolling_overlap(previous: list[str], current: list[str], previous_time: float | None, current_time: float) -> int:
+    if not previous or not current:
+        return 0
+    if previous_time is not None and current_time - previous_time > 15.0:
+        return 0
+    if previous == current:
+        return len(current)
+    max_overlap = min(len(previous), len(current))
+    for size in range(max_overlap, 0, -1):
+        if previous[-size:] == current[:size] and (
+            size == len(current) or size == len(previous) or size >= 2 or len(" ".join(current[:size])) >= 10
+        ):
+            return size
+    return 0
 
 
 def _vtt_seconds(stamp: str) -> float:

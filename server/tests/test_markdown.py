@@ -74,6 +74,65 @@ class MarkdownTests(unittest.TestCase):
         text = "# Title\n\nOne paragraph.\n\nTwo paragraph."
         self.assertEqual(normalize(text), text)
 
+    def test_raw_html_table_from_ocr_becomes_gfm_pipe_table(self):
+        raw = (
+            "Table 3.1\n\n"
+            "<table><tr><td>Tool</td><td>Notes</td></tr>"
+            "<tr><td>Grammarly<sup>1</sup></td><td>Grammar &amp; style<br>check | fast</td></tr>"
+            "<tr><td>Isaac<sup>2</sup></td><td>Free tier</td></tr></table>\n\n"
+            "```html\n<table><tr><td>kept</td></tr></table>\n```"
+        )
+        normalized = normalize(raw)
+        self.assertIn("| Tool | Notes |", normalized)
+        self.assertIn("| --- | --- |", normalized)
+        self.assertIn("| Grammarly¹ | Grammar & style check \\| fast |", normalized)
+        self.assertIn("| Isaac² | Free tier |", normalized)
+        self.assertIn("```html\n<table><tr><td>kept</td></tr></table>\n```", normalized)
+        outside = normalized.split("```html")[0]
+        self.assertNotIn("<table", outside)
+
+    def test_headings_strip_permalinks_unwrap_same_page_anchors_and_deduplicate(self):
+        raw = (
+            "## Descent on the Metric[#](https://example.com/p#descent)\n\n"
+            "## Case 1[§](https://example.com/p#c1)\n\n"
+            "## Design debt is real[\u2060](https://linear.app/p#debt)\n\n"
+            "## [1](https://example.com/p#intro)[Introduction](https://example.com/p#intro)\n\n"
+            "## [Введение](https://education.yandex.ru/p#vvedenie)Введение\n\n"
+            "###   \n\n"
+            "Body text."
+        )
+        normalized = normalize(raw)
+        self.assertEqual(
+            normalized,
+            "## Descent on the Metric\n\n"
+            "## Case 1\n\n"
+            "## Design debt is real\n\n"
+            "## 1 Introduction\n\n"
+            "## Введение\n\n"
+            "Body text.",
+        )
+
+    def test_glued_links_and_inline_html_normalize_without_touching_code_or_math(self):
+        raw = (
+            "An extremely[important idea](https://example.com/a)and more, "
+            "word[1](https://example.com/fn1), "
+            "it&#039;s <em>fast</em><sup>2</sup> with $a < b$ and `<em>raw</em>`."
+        )
+        normalized = normalize(raw)
+        self.assertEqual(
+            normalized,
+            "An extremely [important idea](https://example.com/a) and more, "
+            "word[1](https://example.com/fn1), "
+            "it's *fast*² with $a < b$ and `<em>raw</em>`.",
+        )
+
+    def test_legacy_fnmn_fences_upgrade_to_reed(self):
+        raw = "```fnmn-interactive\nhttps://distill.pub/2021/gnn-intro\n#fig-1\n```\n\n```fnmn-video\nassets/a.mp4\n```"
+        self.assertEqual(
+            normalize(raw),
+            "```reed-interactive\nhttps://distill.pub/2021/gnn-intro\n#fig-1\n```\n\n```reed-video\nassets/a.mp4\n```",
+        )
+
 
 class MaterialTitleTests(unittest.TestCase):
     def test_the_page_title_wins_and_loses_the_site(self):
