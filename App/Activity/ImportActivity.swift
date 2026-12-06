@@ -1,4 +1,7 @@
+#if !targetEnvironment(macCatalyst)
 import BackgroundTasks
+#endif
+import Foundation
 
 @MainActor
 protocol ImportActivityTask: AnyObject {
@@ -105,6 +108,9 @@ enum ImportActivity {
     }
 
     private static func request(id: String, title: String, step: ImportStep) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
                 adopt(task, id: id)
@@ -117,8 +123,10 @@ enum ImportActivity {
         request.strategy = .fail
         Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }
         return true
+        #endif
     }
 
+    #if !targetEnvironment(macCatalyst)
     private static func adopt(_ task: BGTask, id: String) {
         guard let task = task as? BGContinuedProcessingTask else {
             return
@@ -133,8 +141,10 @@ enum ImportActivity {
         }
         state = state.send(.adopt(task: task, id: id))
     }
+    #endif
 }
 
+#if !targetEnvironment(macCatalyst)
 extension BGContinuedProcessingTask: ImportActivityTask {
     func report(_ step: ImportStep) {
         progress.totalUnitCount = 100
@@ -142,3 +152,4 @@ extension BGContinuedProcessingTask: ImportActivityTask {
         updateTitle(title, subtitle: step.text)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
 
 struct ImportActivityAttributes: ActivityAttributes {
@@ -8,3 +9,4 @@ struct ImportActivityAttributes: ActivityAttributes {
 
     var title: String
 }
+#endif

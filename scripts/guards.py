@@ -388,6 +388,14 @@ def main():
             ],
         )
         step(
+            "build REED Mac Catalyst app",
+            [
+                "xcodebuild", "-project", "App/REED.xcodeproj", "-scheme", "REED",
+                "-destination", "generic/platform=macOS,variant=Mac Catalyst", "-configuration", "Debug",
+                "build", "CODE_SIGNING_ALLOWED=NO",
+            ],
+        )
+        step(
             "test REED app",
             [
                 "xcodebuild", "-project", "App/REED.xcodeproj", "-scheme", "REED",

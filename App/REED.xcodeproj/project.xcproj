@@ -41,8 +41,8 @@
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/REED.app", "id": "D6A411717639703C556A3A9B", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/Share.appex", "id": "A1SHARE00000000000000004", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "REED/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
-        { "path": "<PRODUCTS>/Activity.appex", "id": "A1ACT000000000000000014", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "REED/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
+        { "path": "<PRODUCTS>/Share.appex", "id": "A1SHARE00000000000000004", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "REED/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy", "platforms": [ "ios" ] } ] },
+        { "path": "<PRODUCTS>/Activity.appex", "id": "A1ACT000000000000000014", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "REED/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy", "platforms": [ "ios" ] } ] },
         { "path": "<PRODUCTS>/REEDTests.xctest", "id": "A1TEST000000000000000001", "type": "wrapper.cfbundle", "index": false },
       ],
     }, {
@@ -104,8 +104,8 @@
       "product": "Products/REED.app",
       "product-type": "application",
       "dependencies": [
-        "Share",
-        "Activity",
+        { "target": "Share", "platforms": [ "ios" ] },
+        { "target": "Activity", "platforms": [ "ios" ] },
       ],
       "build-phases": [
         "compile-sources",
@@ -137,6 +137,7 @@
         "CLANG_ENABLE_OBJC_WEAK": "NO",
         "CODE_SIGN_ENTITLEMENTS": "REED.entitlements",
         "CURRENT_PROJECT_VERSION": "1",
+        "DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER": "NO",
         "DEVELOPMENT_TEAM": "3M733THGZZ",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "REED/Info.plist",
@@ -150,11 +151,14 @@
           "@executable_path/Frameworks",
         ],
         "MARKETING_VERSION": "1.0",
+        "MACOSX_DEPLOYMENT_TARGET": "27.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "local.reed.reader",
         "PRODUCT_NAME": "REED",
         "SDKROOT": "iphoneos",
+        "SUPPORTS_MACCATALYST": "YES",
+        "SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD": "NO",
         "SWIFT_VERSION": "6.0",
-        "TARGETED_DEVICE_FAMILY": "1,2",
+        "TARGETED_DEVICE_FAMILY": "1,2,6",
         "VALIDATE_PRODUCT[config=Release]": "YES",
       },
     }, {
