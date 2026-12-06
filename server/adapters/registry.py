@@ -6,9 +6,9 @@ from collections.abc import Callable
 
 from adapters import article, arxiv, chatgpt, claude, pdf, x, youtube
 from net.web import Web
-from package import Document, Report, Video
+from package import Document, Hub, Report, Video
 
-AdapterReader = Callable[[str, Web, Report], Document | Video]
+AdapterReader = Callable[[str, Web, Report], Document | Video | Hub]
 
 ADAPTERS: dict[str, AdapterReader] = {
     "web": article.read,

@@ -48,7 +48,7 @@ extension AlbumSummary {
         switch grouping {
         case .albums: .album(name)
         case .publishers: .source(key)
-        case .types, .months: .group(grouping, key)
+        case .authors, .types, .months: .group(grouping, key)
         }
     }
 }

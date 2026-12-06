@@ -1,16 +1,39 @@
 import Foundation
 
 public struct LibraryItem: Identifiable, Hashable, Sendable {
-    public enum Kind: Hashable, Sendable { case article, video, book, link }
+    public enum Kind: Hashable, Sendable { case article, video, book, link, hub }
 
     public let id: String
     public let kind: Kind
     public let title: String
+    public let byline: String?
     public let source: SourceRef?
     public let originalURL: URL?
     public let addedAt: Date?
     public let excerpt: String?
     public let cover: Cover?
+
+    public init(
+        id: String,
+        kind: Kind,
+        title: String,
+        byline: String? = nil,
+        source: SourceRef?,
+        originalURL: URL?,
+        addedAt: Date?,
+        excerpt: String?,
+        cover: Cover?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.byline = byline
+        self.source = source
+        self.originalURL = originalURL
+        self.addedAt = addedAt
+        self.excerpt = excerpt
+        self.cover = cover
+    }
 }
 
 public struct SourceRef: Hashable, Identifiable, Sendable {
@@ -27,6 +50,7 @@ extension LibraryItem.Kind {
         case .video: .video
         case .book: .book
         case .link: .link
+        case .hub: .hub
         }
     }
 }
@@ -51,7 +75,7 @@ public enum Cover: Codable, Hashable, Sendable {
 }
 
 public enum LibraryGrouping: String, CaseIterable, Hashable, Sendable {
-    case albums, publishers, types, months
+    case albums, publishers, authors, types, months
 }
 
 public enum GroupSort: String, CaseIterable, Hashable, Sendable {
@@ -63,12 +87,13 @@ public enum ItemSort: String, CaseIterable, Hashable, Sendable {
 }
 
 public enum ItemGrouping: String, CaseIterable, Hashable, Sendable {
-    case none, publishers, types, months
+    case none, publishers, authors, types, months
 
     var grouping: LibraryGrouping? {
         switch self {
         case .none: nil
         case .publishers: .publishers
+        case .authors: .authors
         case .types: .types
         case .months: .months
         }

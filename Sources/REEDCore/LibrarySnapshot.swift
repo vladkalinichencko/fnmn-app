@@ -44,7 +44,9 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public mutating func importPackage(_ package: ImportPackage, at date: Date, delivery: String? = nil, deliveredAt: Date? = nil) throws {
         guard package.version == 1 else { throw LibraryError.unsupportedVersion(package.version) }
         let hasBody = !(package.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasBody || !package.blocks.isEmpty || package.material.kind == .link else { throw LibraryError.emptyDocument }
+        guard hasBody || !package.blocks.isEmpty || package.material.kind == .link || package.material.kind == .hub else {
+            throw LibraryError.emptyDocument
+        }
         let id = package.material.id
         if try !replaceLinks(to: package.material) {
             deletedAt[id] = deliveredAt ?? date

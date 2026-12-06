@@ -54,6 +54,14 @@ class Video:
 
 
 @dataclass
+class Hub:
+    title: str
+    url: str
+    author: str | None = None
+    publisher: dict | None = None
+
+
+@dataclass
 class Delivery:
     package: dict
     """The app's `ImportPackage`."""
@@ -64,9 +72,11 @@ class Delivery:
 PACKAGE_NAME = "package.json"
 
 
-def package(url: str, content: Document | Video, folders: list[str]) -> Delivery:
+def package(url: str, content: Document | Video | Hub, folders: list[str]) -> Delivery:
     if isinstance(content, Video):
         return Delivery(_video_package(content, folders))
+    if isinstance(content, Hub):
+        return Delivery(_hub_package(content, folders))
     fallback = urlparse(url).netloc
     return Delivery(_document_package(stable_id("article", url), url, content, folders, fallback), content.files)
 
@@ -292,6 +302,26 @@ def _video_package(video: Video, folders: list[str]) -> dict:
         "blocks": blocks,
         "folders": folders,
         "body": "\n\n".join(text for _, text in video.cues),
+    }
+
+
+def _hub_package(hub: Hub, folders: list[str]) -> dict:
+    material_id = stable_id("hub", hub.url)
+    publisher = hub.publisher or {"name": hub.title, "homepage": hub.url}
+    return {
+        "version": 1,
+        "material": {
+            "id": material_id,
+            "kind": "hub",
+            "title": hub.title,
+            "sourceURL": hub.url,
+            "byline": hub.author,
+            "source": publisher,
+        },
+        "sections": [],
+        "blocks": [],
+        "folders": folders,
+        "body": None,
     }
 
 

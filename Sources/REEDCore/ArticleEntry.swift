@@ -15,7 +15,7 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         self.deliveredAt = deliveredAt
         excerpt = switch package.material.kind {
         case .video: package.material.byline
-        case .link: package.material.sourceURL?.host()
+        case .link, .hub: package.material.sourceURL?.host()
         case .article, .book: ArticleBody.excerpt(package.body)
         }
         self.delivery = delivery

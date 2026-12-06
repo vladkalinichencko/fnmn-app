@@ -16,13 +16,15 @@ from urllib.parse import urlparse
 from lxml import html
 
 from net.web import Web
-from package import Document, Report, asset_path
+from package import Document, Hub, Report, asset_path
 
 SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
 HOME = "https://x.com"
 _STATUS = re.compile(r"/status(?:es)?/(\d+)")
 _ARTICLE = re.compile(r"/i/article/(\d+)")
 _TRAILING_LINK = re.compile(r"(?:\s*https://t\.co/\w+)+\s*$")
+_RESERVED_PATHS = {"home", "explore", "notifications", "messages", "search", "settings", "compose", "i", "login", "intent", "share"}
+_HANDLE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 THREAD_LIMIT = 25
 
 
@@ -59,13 +61,27 @@ def best_video_stream(item: dict) -> str | None:
     return max(mp4s, key=lambda v: v.get("bitrate") or 0).get("url") if mp4s else None
 
 
-def read(url: str, web: Web, report: Report) -> Document:
+def _profile_handle(path: str) -> str | None:
+    parts = [part for part in path.split("/") if part]
+    if len(parts) != 1:
+        return None
+    candidate = parts[0]
+    if candidate.lower() in _RESERVED_PATHS or not _HANDLE.match(candidate):
+        return None
+    return candidate
+
+
+def read(url: str, web: Web, report: Report) -> Document | Hub:
     report("fetchingPage", None, None)
     path = urlparse(url).path
     if _ARTICLE.search(path):
         return _article(url, web, report)
     match = _STATUS.search(path)
     if match is None:
+        handle = _profile_handle(path)
+        if handle is not None:
+            profile_url = f"{HOME}/{handle}"
+            return Hub(title=f"@{handle}", url=profile_url, author=f"@{handle}", publisher={"name": f"@{handle}", "homepage": profile_url})
         raise ValueError("X link is not a single post")
     post = fetch_tweet(web, match.group(1))
     if post is None:

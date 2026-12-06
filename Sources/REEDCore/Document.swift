@@ -108,7 +108,7 @@ extension ImportPackage {
 }
 
 public struct Material: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case article, video, book, link }
+    public enum Kind: String, Codable, Sendable { case article, video, book, link, hub }
     public let id: String
     public let kind: Kind
     public let title: String

@@ -956,3 +956,57 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     let arranged = LibraryQueries.arrange(queries.items, sortedBy: .opened, groupedBy: .none, opened: opened)
     #expect(arranged.first?.items.map(\.id) == ["a", "c", "b"])
 }
+
+@Test func authorsGroupingIncludesArchivedMaterialsAndHubsStayInSources() throws {
+    var library = LibrarySnapshot()
+    let activeArticle = ImportPackage(
+        material: Material(
+            id: "article:one",
+            kind: .article,
+            title: "First",
+            sourceURL: URL(string: "https://example.com/1")!,
+            byline: "Andrej Karpathy"
+        ),
+        sections: article.sections,
+        blocks: article.blocks
+    )
+    let archivedVideo = ImportPackage(
+        material: Material(
+            id: "youtube:two",
+            kind: .video,
+            title: "Second",
+            sourceURL: URL(string: "https://www.youtube.com/watch?v=abcdefghijk")!,
+            byline: "Andrej Karpathy"
+        ),
+        sections: article.sections,
+        blocks: article.blocks
+    )
+    let hubURL = URL(string: "https://www.youtube.com/playlist?list=PL123")!
+    let stub = ImportPackage.link(hubURL)
+    let hub = ImportPackage(
+        material: Material(
+            id: "hub:playlist",
+            kind: .hub,
+            title: "Zero to Hero",
+            sourceURL: hubURL,
+            byline: "Andrej Karpathy",
+            source: PageSource(name: "Zero to Hero", homepage: hubURL)
+        ),
+        sections: [],
+        blocks: []
+    )
+    try library.importPackage(activeArticle, at: Date(timeIntervalSince1970: 100))
+    try library.importPackage(archivedVideo, at: Date(timeIntervalSince1970: 200))
+    library = try library.applying(.setArchived(true, itemID: archivedVideo.material.id))
+    try library.importPackage(stub, at: Date(timeIntervalSince1970: 250))
+    try library.importPackage(hub, at: Date(timeIntervalSince1970: 300))
+
+    let queries = LibraryQueries(library)
+    let authors = queries.groups(by: .authors, sortedBy: .standard)
+    #expect(authors.map(\.name) == ["Andrej Karpathy"])
+    #expect(authors.first?.count == 3)
+    #expect(Set(queries.items(in: .authors, key: authors[0].key).map(\.id)) == ["article:one", "youtube:two", "hub:playlist"])
+    #expect(queries.hubItems.map(\.id) == ["hub:playlist"])
+    #expect(!queries.unsortedItems.contains { $0.id == "hub:playlist" })
+    #expect(queries.groups(by: .types, sortedBy: .name).map(\.name) == ["Articles", "Sources"])
+}

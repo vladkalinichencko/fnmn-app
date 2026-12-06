@@ -228,9 +228,17 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("Read this.", delivery.package["body"])
         self.assertIn("https://x.com/i/article/2089772224790319104", delivery.package["body"])
 
-    def test_x_without_a_status_stops(self):
+    def test_x_profile_becomes_a_hub_and_reserved_paths_stop(self):
+        delivered = import_link("https://x.com/ada", [], fakes.web(lambda url: "", lambda url: b""))
+        material = delivered.package["material"]
+        self.assertEqual(material["kind"], "hub")
+        self.assertEqual(material["title"], "@ada")
+        self.assertEqual(material["byline"], "@ada")
+        self.assertEqual(material["source"], {"name": "@ada", "homepage": "https://x.com/ada"})
+        self.assertIsNone(delivered.package["body"])
+
         with self.assertRaises(ImportFailure) as caught:
-            import_link("https://x.com/ada", [], fakes.web(lambda url: "", lambda url: b""))
+            import_link("https://x.com/home", [], fakes.web(lambda url: "", lambda url: b""))
         self.assertIn("not a single post", str(caught.exception))
 
     def test_x_article_url_needs_the_reader_browser(self):
@@ -612,3 +620,54 @@ deforestation in the Amazon rainforest.
         self.assertEqual(package["material"]["sourceURL"], "https://name.substack.com/p/hello")
         self.assertIn("body", package)
         self.assertTrue(package["body"].strip())
+
+    def test_youtube_playlist_and_channel_become_hubs_without_crawling_items(self):
+        playlist_html = "<html><head><title>Neural Networks: Zero to Hero - YouTube</title></head><body></body></html>"
+        delivered = import_link(
+            "https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ",
+            ["ML"],
+            fakes.web(lambda url: playlist_html, lambda url: b""),
+        )
+        material = delivered.package["material"]
+        self.assertEqual(material["kind"], "hub")
+        self.assertEqual(material["title"], "Neural Networks: Zero to Hero")
+        self.assertEqual(delivered.package["folders"], ["ML"])
+        self.assertIsNone(delivered.package["body"])
+
+        channel_html = "<html><head><meta property='og:title' content='3Blue1Brown'></head><body></body></html>"
+        channel = import_link(
+            "https://www.youtube.com/@3blue1brown",
+            [],
+            fakes.web(lambda url: channel_html, lambda url: b""),
+        )
+        self.assertEqual(channel.package["material"]["kind"], "hub")
+        self.assertEqual(channel.package["material"]["title"], "3Blue1Brown")
+        self.assertEqual(channel.package["material"]["byline"], "@3blue1brown")
+
+    def test_blog_index_becomes_a_hub_while_root_essay_stays_an_article(self):
+        index_html = """
+        <html><head><title>All Posts — My Blog</title></head><body><main>
+          <h1>All Posts</h1>
+          <ul>
+            <li><a href="https://example.com/posts/1">First post</a></li>
+            <li><a href="https://example.com/posts/2">Second post</a></li>
+            <li><a href="https://example.com/posts/3">Third post</a></li>
+            <li><a href="https://example.com/posts/4">Fourth post</a></li>
+            <li><a href="https://example.com/posts/5">Fifth post</a></li>
+          </ul>
+        </main></body></html>
+        """
+        hub = import_link("https://example.com/blog/", [], fakes.web(lambda url: index_html, lambda url: b""))
+        self.assertEqual(hub.package["material"]["kind"], "hub")
+        self.assertEqual(hub.package["material"]["title"], "All Posts")
+
+        essay_html = """
+        <html><head><title>A Single Essay</title></head><body><article>
+          <h1>A Single Essay</h1>
+          <p>This is a full-length essay published directly at the root of a custom domain, with real prose and explanations.</p>
+          <p>It explains its mechanism step by step in multiple paragraphs rather than listing links to other articles.</p>
+        </article></body></html>
+        """
+        article_pkg = import_link("https://essay.example/", [], fakes.web(lambda url: essay_html, lambda url: b""))
+        self.assertEqual(article_pkg.package["material"]["kind"], "article")
+        self.assertIn("full-length essay", article_pkg.package["body"])

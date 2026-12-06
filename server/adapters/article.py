@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urldefrag
+from urllib.parse import urldefrag, urlparse
 
 from lxml import html
 from lxml.etree import LxmlError
@@ -18,17 +18,52 @@ from adapters.html_markdown import article_markdown
 from markdown import page_title
 from net.errors import FetchError
 from net.web import Web
-from package import Document, ImportFailure, Report
+from package import Document, Hub, ImportFailure, Report
 from publisher import publisher_of
 from sources import source_kind
 
 _FRAME_DEPTH = 2
 _ERROR_TITLE = re.compile(r"^(?:[45]\d\d(?:\s|$)|not found$|page not found$)", re.IGNORECASE)
+_HUB_SEGMENTS = {"blog", "posts", "articles", "essays", "writing", "archive", "notes", "publications"}
 
 
-def read(url: str, web: Web, report: Report) -> Document:
+def is_hub_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    parts = [part for part in parsed.path.split("/") if part]
+    if not parts:
+        return True
+    if host.endswith("substack.com") and len(parts) == 1 and parts[0].startswith("@"):
+        return True
+    return len(parts) == 1 and parts[0].lower() in _HUB_SEGMENTS
+
+
+def _looks_like_hub(url: str, markdown: str) -> bool:
+    if not is_hub_url(url):
+        return False
+    stripped = markdown.strip()
+    if not stripped or not _has_prose(stripped):
+        return True
+    lines = [line.strip() for line in stripped.splitlines() if line.strip() and not line.strip().startswith("#")]
+    if not lines:
+        return True
+    link_lines = sum(1 for line in lines if re.search(r"\[[^\]]+\]\(https?://", line))
+    return len(lines) >= 4 and link_lines / len(lines) >= 0.7
+
+
+def read(url: str, web: Web, report: Report) -> Document | Hub:
     report("fetchingPage", None, None)
     source, markdown, assets = _readable_page(url, web)
+    if _looks_like_hub(url, markdown):
+        parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
+        raw_title = next(iter(parsed.xpath("//meta[@property='og:title']/@content")), "").strip()
+        raw_title = raw_title or parsed.xpath("string(//title)").strip()
+        cleaned = page_title(raw_title) if raw_title else ""
+        if cleaned and _ERROR_TITLE.match(cleaned):
+            raise ImportFailure("fetchingPage", f"the page answers with an error page: {cleaned}")
+        host = urlparse(url).netloc
+        name = cleaned or host
+        return Hub(title=name, url=url, publisher={"name": name, "homepage": url})
     content = document(source, markdown, assets, web, report)
     if _is_error_page(content):
         raise ImportFailure("fetchingPage", f"the page answers with an error page: {content.title}")

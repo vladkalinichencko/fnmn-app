@@ -10,7 +10,7 @@ struct ItemScreen: View {
     var body: some View {
         Group {
             if let entry = library.snapshot.articles.first(where: { $0.material.id == itemID }) {
-                if entry.material.kind == .link {
+                if entry.material.kind == .link || entry.material.kind == .hub {
                     LinkScreen(itemID: itemID)
                 } else {
                     ArticleOpener(itemID: itemID, startPiece: startPiece, startSeconds: startSeconds)

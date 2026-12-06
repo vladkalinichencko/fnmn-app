@@ -139,7 +139,7 @@ struct ItemOpener {
     let openURL: OpenURLAction
 
     func open(_ item: LibraryItem) {
-        if item.kind == .link {
+        if item.kind == .link || item.kind == .hub {
             switch library.original(of: item.id, page: item.originalURL) {
             case let .web(url)?: openURL(url)
             case let .file(url)?: Task { await library.preview(url) }
@@ -195,7 +195,7 @@ func itemMenuPlan(items: [MenuEntry], facts: (MenuEntry) -> ItemMenuFacts) -> It
         let fact = facts(item)
         return item.kind == .link && fact.hasOriginal && fact.job == nil
     }
-    plan.readable = items.filter { $0.kind != .link }
+    plan.readable = items.filter { $0.kind != .link && $0.kind != .hub }
     plan.started = plan.readable.filter { facts($0).status.isStarted }
     plan.markRead = !plan.readable.isEmpty && !plan.readable.allSatisfy { facts($0).status.isRead }
     plan.removable = items.filter { facts($0).removable }
@@ -440,6 +440,7 @@ extension LibraryItem.Kind {
         case .video: "play.fill"
         case .book: "book.closed"
         case .link: "arrow.up.right"
+        case .hub: "rectangle.stack"
         }
     }
 }

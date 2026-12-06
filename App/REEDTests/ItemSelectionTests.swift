@@ -130,6 +130,7 @@ private extension Material.Kind {
         case .video: .video
         case .book: .book
         case .link: .link
+        case .hub: .hub
         }
     }
 }

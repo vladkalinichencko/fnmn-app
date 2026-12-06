@@ -5,6 +5,7 @@ public struct LibraryQueries: Sendable {
     public let items: [LibraryItem]
     public let archivedItems: [LibraryItem]
     public let unsortedItems: [LibraryItem]
+    public let hubItems: [LibraryItem]
     public let albumSummaries: [AlbumSummary]
     public let annotationGroups: [AnnotationGroup]
     private let snapshot: LibrarySnapshot
@@ -15,7 +16,8 @@ public struct LibraryQueries: Sendable {
         allItems = Self.collect(snapshot)
         items = allItems.filter { !snapshot.isArchived($0.id) }
         archivedItems = allItems.filter { snapshot.isArchived($0.id) }
-        unsortedItems = items.filter { snapshot.albums(of: $0.id).isEmpty }
+        hubItems = items.filter { $0.kind == .hub }
+        unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
         annotationGroups = Self.annotationGroups(snapshot: snapshot, items: allItems)
         byID = Dictionary(allItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -53,7 +55,8 @@ public struct LibraryQueries: Sendable {
         if grouping == .albums {
             summaries = albumSummaries
         } else {
-            summaries = OrderedGroups.of(items, by: { Self.group(of: $0, by: grouping) }).map { group in
+            let sourceItems = grouping == .authors ? allItems : items
+            summaries = OrderedGroups.of(sourceItems, by: { Self.group(of: $0, by: grouping) }).map { group in
                 AlbumSummary(
                     grouping: grouping,
                     key: group.key,
@@ -86,7 +89,8 @@ public struct LibraryQueries: Sendable {
             summaries.sort { newest($0) != newest($1) ? newest($0) > newest($1) : byName($0, $1) }
         case .opened:
             var opened = progress.groupsOpened
-            for item in items {
+            let sourceItems = grouping == .authors ? allItems : items
+            for item in sourceItems {
                 guard let date = progress.readings[item.id]?.openedAt else {
                     continue
                 }
@@ -106,7 +110,8 @@ public struct LibraryQueries: Sendable {
         if grouping == .albums {
             return items(inAlbum: key)
         }
-        return items.filter { Self.group(of: $0, by: grouping)?.key == key }
+        let sourceItems = grouping == .authors ? allItems : items
+        return sourceItems.filter { Self.group(of: $0, by: grouping)?.key == key }
     }
 
     public func groupName(_ grouping: LibraryGrouping, key: String) -> String {
@@ -228,6 +233,11 @@ public struct LibraryQueries: Sendable {
             return nil
         case .publishers:
             return item.source.map { ($0.id, $0.name) }
+        case .authors:
+            guard let byline = item.byline else {
+                return nil
+            }
+            return (TextFold.folded(byline), byline)
         case .types:
             switch item.kind {
             case .article:
@@ -238,6 +248,8 @@ public struct LibraryQueries: Sendable {
                 return ("book", "Books")
             case .link:
                 return ("link", "Links")
+            case .hub:
+                return ("hub", "Sources")
             }
         case .months:
             guard let date = item.addedAt else {
@@ -252,10 +264,12 @@ public struct LibraryQueries: Sendable {
         var sources = SourceIndex(catalog: snapshot.browserCatalog, declared: snapshot.articles.compactMap(\.material.source))
         return snapshot.articles.map { article in
             let material = article.material
+            let byline = material.byline?.trimmingCharacters(in: .whitespacesAndNewlines)
             return LibraryItem(
                 id: material.id,
                 kind: LibraryItem.Kind(material.kind),
                 title: material.title,
+                byline: byline?.isEmpty == false ? byline : nil,
                 source: material.declaredSource ?? material.sourceURL.map { sources.source(for: $0) } ?? material.authors,
                 originalURL: material.sourceURL,
                 addedAt: article.deliveredAt ?? snapshot.addedAt[material.id],

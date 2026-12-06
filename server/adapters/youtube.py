@@ -15,8 +15,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from lxml import html as lxml_html
+from lxml.etree import LxmlError
+
+from markdown import page_title
 from net.web import Web
-from package import ImportFailure, Report, Video
+from package import Hub, ImportFailure, Report, Video
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _OPTIONS = {"skip_download": True, "noplaylist": True, "quiet": True, "noprogress": True,
@@ -33,9 +37,12 @@ def _options() -> dict[str, Any]:
     return options
 
 
-def read(url: str, web: Web, report: Report) -> Video:
+def read(url: str, web: Web, report: Report) -> Video | Hub:
     video_id = video_id_from_url(url)
     if video_id is None:
+        if is_hub_url(url):
+            report("fetchingPage", None, None)
+            return _hub(url, web)
         raise ValueError("YouTube address has no video id")
     watch_url = f"https://www.youtube.com/watch?v={video_id}"
     report("fetchingPage", None, None)
@@ -89,6 +96,38 @@ def download(url: str, folder: Path, report: Report) -> Path:
     if not file.exists():
         raise ImportFailure("downloadingVideo", "yt-dlp did not produce an mp4")
     return file
+
+
+def is_hub_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host != "youtube.com" and not host.endswith(".youtube.com"):
+        return False
+    query = parse_qs(parsed.query)
+    parts = [part for part in parsed.path.split("/") if part]
+    if parts and parts[0] == "playlist" and query.get("list"):
+        return True
+    return bool(parts and (parts[0].startswith("@") or parts[0] in {"channel", "c", "user"}))
+
+
+def _hub(url: str, web: Web) -> Hub:
+    parsed = urlparse(url)
+    parts = [part for part in parsed.path.split("/") if part]
+    fallback = parts[0] if parts and parts[0].startswith("@") else (parts[1] if len(parts) > 1 else parsed.netloc)
+    title = fallback
+    try:
+        raw = web.page(url)
+        doc = lxml_html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", raw, count=1))
+        found = next(iter(doc.xpath("//meta[@property='og:title']/@content")), "").strip()
+        found = found or doc.xpath("string(//title)").strip()
+        cleaned = re.sub(r"\s*[-–—]\s*YouTube\s*$", "", found, flags=re.IGNORECASE).strip()
+        cleaned = page_title(cleaned) if cleaned else ""
+        if cleaned and cleaned.lower() != "youtube":
+            title = cleaned
+    except (OSError, ValueError, LxmlError):
+        pass
+    author = parts[0] if parts and parts[0].startswith("@") else title
+    return Hub(title=title, url=url, author=author, publisher={"name": title, "homepage": url})
 
 
 def video_id_from_url(url: str) -> str | None:

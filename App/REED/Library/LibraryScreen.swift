@@ -50,6 +50,16 @@ struct LibraryScreen: View {
                 }
             }
             UnsortedSection()
+            let hubs = library.queries.hubItems
+            if !hubs.isEmpty {
+                LibrarySection("Sources") {
+                    if layout == .grid {
+                        ItemGrid(items: hubs)
+                    } else {
+                        ItemList(items: hubs)
+                    }
+                }
+            }
             LibrarySection("Collections") {
                 CollectionOptions(grouping: $grouping, sort: $sort, layout: $layout)
             } content: {
@@ -183,6 +193,7 @@ private extension LibraryGrouping {
         switch self {
         case .albums: "My Collections"
         case .publishers: "Publishers"
+        case .authors: "Authors"
         case .types: "Types"
         case .months: "Month Added"
         }

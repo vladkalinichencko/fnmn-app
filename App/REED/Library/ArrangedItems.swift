@@ -74,6 +74,7 @@ private extension ItemGrouping {
         switch self {
         case .none: "None"
         case .publishers: "Publisher"
+        case .authors: "Author"
         case .types: "Type"
         case .months: "Month Added"
         }

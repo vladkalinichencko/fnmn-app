@@ -10,7 +10,7 @@ enum WidgetSnapshotBuilder {
         snapshot.items = library.queries.continueItems(library.progress).prefix(8).map { item(for: $0, library: library) }
         let stale = Date.now.timeIntervalSince(snapshot.sparesChosenAt) > 43_200
         if snapshot.spares.isEmpty || stale {
-            snapshot.spares = library.queries.items.shuffled().prefix(12).map { item(for: $0, library: library) }
+            snapshot.spares = library.queries.items.filter { $0.kind != .hub }.shuffled().prefix(12).map { item(for: $0, library: library) }
             snapshot.sparesChosenAt = .now
         }
         snapshot.digest = digests.current.map { digest in
@@ -39,6 +39,7 @@ enum WidgetSnapshotBuilder {
         case .video: "video"
         case .book: "book"
         case .link: "link"
+        case .hub: "hub"
         }
         return WidgetItem(
             id: item.id,
