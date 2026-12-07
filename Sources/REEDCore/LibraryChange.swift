@@ -13,6 +13,22 @@ public enum LibraryChange: Codable, Equatable, Sendable {
     case removeAnnotation(UUID)
     case renameMaterial(itemID: String, title: String)
     case delete(itemID: String)
+
+    public var isAnnotationOnly: Bool {
+        switch self {
+        case .mark, .unmark, .note, .removeAnnotation:
+            true
+        case .setArchived,
+             .createCollection,
+             .renameCollection,
+             .deleteCollection,
+             .addToCollection,
+             .removeFromCollection,
+             .renameMaterial,
+             .delete:
+            false
+        }
+    }
 }
 
 extension LibrarySnapshot {

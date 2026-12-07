@@ -206,7 +206,7 @@ struct VideoReaderView: View {
                 } catch is CancellationError {
                 } catch {
                     downloadFailure = file
-                    library.failure = Failure(title: "Couldn’t download", message: error.localizedDescription)
+                    library.reportFailure(title: "Couldn’t download", message: error.localizedDescription)
                 }
             }
         case let .local(file):

@@ -43,20 +43,6 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         return (matchingArticles.first { $0.material.kind != .link } ?? matchingArticles.first)?.material.id
     }
 
-    public func source(of itemID: String) -> SourceRef? {
-        guard let article = articles.first(where: { $0.material.id == itemID }) else {
-            return nil
-        }
-        if let declaredSource = article.material.declaredSource {
-            return declaredSource
-        }
-        guard let sourceURL = article.material.sourceURL else {
-            return article.material.authors
-        }
-        var sourceIndex = SourceIndex(catalog: browserCatalog, declared: articles.compactMap(\.material.source))
-        return sourceIndex.source(for: sourceURL)
-    }
-
     public mutating func importPackage(
         _ package: ImportPackage,
         at date: Date,

@@ -29,7 +29,7 @@ struct ShelfScreen: View {
 
     @ViewBuilder
     private var shelfContent: some View {
-        let annotationGroups = library.queries.annotationGroups(matching: "")
+        let annotationGroups = library.queries.annotationGroups
         let archivedItems = library.queries.archivedItems(library.progress)
         let currentPhase = Self.phase(
             hasContent: !annotationGroups.isEmpty || !archivedItems.isEmpty,
@@ -182,9 +182,12 @@ private struct ShelfSection<Content: View>: View {
 struct AnnotationsScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var debouncedQuery = ""
 
     var body: some View {
-        let annotationGroups = library.queries.annotationGroups(matching: query)
+        let annotationGroups = debouncedQuery.isEmpty
+            ? library.queries.annotationGroups
+            : library.queries.annotationGroups(matching: debouncedQuery)
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.sectionGap) {
                 ForEach(annotationGroups) { annotationGroup in
@@ -195,8 +198,9 @@ struct AnnotationsScreen: View {
             .padding(.vertical, Tokens.gap)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: annotationGroups.isEmpty)
+        .noResults(for: debouncedQuery, when: annotationGroups.isEmpty)
         .screenSearch($query)
+        .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle("Annotations")
     }
 }
@@ -247,27 +251,29 @@ private struct AnnotationGroupSection: View {
 struct ArchiveScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var debouncedQuery = ""
     @AppStorage("itemLayout.archive") private var layout = ItemLayout.grid
 
     var body: some View {
         let filteredArchivedItems = library.queries.search(
-            query,
+            debouncedQuery,
             in: library.queries.archivedItems(library.progress)
         )
 
         ScrollView {
             Group {
                 if layout == .grid {
-                    ItemGrid(items: filteredArchivedItems, query: query, dimmed: true)
+                    ItemGrid(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
                 } else {
-                    ItemList(items: filteredArchivedItems, query: query, dimmed: true)
+                    ItemList(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
                 }
             }
             .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: filteredArchivedItems.isEmpty)
+        .noResults(for: debouncedQuery, when: filteredArchivedItems.isEmpty)
         .screenSearch($query)
+        .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle("Archive")
         .itemSelection()
         .toolbar {

@@ -19,6 +19,24 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertTrue(hits.isEmpty, "The catalog is built in view code:\n\(hits.joined(separator: "\n"))")
     }
 
+    func testViewsDoNotScanSnapshotArticlesDirectly() throws {
+        let files = try AppSources.files()
+            .filter { $0.lastPathComponent != Self.allowed }
+
+        var hits: [String] = []
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated()
+            where line.contains("snapshot.articles.first") || line.contains("snapshot.articles.contains") {
+                hits.append("\(file.lastPathComponent):\(index + 1) — \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        XCTAssertTrue(
+            hits.isEmpty,
+            "View code scans snapshot.articles instead of reading library.queries:\n\(hits.joined(separator: "\n"))"
+        )
+    }
+
     func testAppDoesNotGroupDictionariesInViewCode() throws {
         var hits: [String] = []
         for file in try AppSources.files() {

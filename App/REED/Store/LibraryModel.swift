@@ -46,8 +46,8 @@ final class LibraryModel {
 
     private(set) var cloudFolder: URL?
     private(set) var originals: [String: URL] = [:]
-    var previewedOriginal: URL?
-    var failure: Failure?
+    private(set) var previewedOriginal: URL?
+    private(set) var failure: Failure?
     let storageURL: URL
     private let file: LibraryFile
     private let importer: LibraryImporter
@@ -76,6 +76,18 @@ final class LibraryModel {
         journal.device
     }
 
+    func reportFailure(title: String, message: String) {
+        failure = Failure(title: title, message: message)
+    }
+
+    func dismissFailure() {
+        failure = nil
+    }
+
+    func closePreview() {
+        previewedOriginal = nil
+    }
+
     func load() async {
         switch loadState {
         case .loading, .ready:
@@ -100,7 +112,7 @@ final class LibraryModel {
 
             let corruptPackageNames = await file.corruptPackageNames
             if !corruptPackageNames.isEmpty {
-                failure = Failure(
+                reportFailure(
                     title: "Library partially unreadable",
                     message: "Couldn’t read \(corruptPackageNames.joined(separator: ", ")). The rest of the library is open."
                 )
@@ -113,7 +125,7 @@ final class LibraryModel {
     func apply(_ change: LibraryChange) async {
         let deletedTarget = deletedMaterial(in: change)
         do {
-            try await write(saving: true) { currentSnapshot in
+            try await performWrite(saving: true, annotationsOnly: change.isAnnotationOnly) { currentSnapshot in
                 try currentSnapshot.applying(change)
             }
             journal.record(.library(change))
@@ -122,7 +134,7 @@ final class LibraryModel {
                 await removeDeleted(deletedTarget)
             }
         } catch {
-            failure = Failure(title: "Couldn’t save the change", message: error.localizedDescription)
+            reportFailure(title: "Couldn’t save the change", message: error.localizedDescription)
         }
     }
 
@@ -162,7 +174,7 @@ final class LibraryModel {
             try await journal.flush()
         } catch {
             progressUnsaved = true
-            failure = Failure(title: "Couldn’t save the change", message: error.localizedDescription)
+            reportFailure(title: "Couldn’t save the change", message: error.localizedDescription)
         }
     }
 
@@ -222,13 +234,14 @@ final class LibraryModel {
             SyncLog.library.log("Sync finished")
         case let .failed(errorMessage):
             syncState = .idle
-            failure = Failure(title: "Sync failed", message: errorMessage)
+            reportFailure(title: "Sync failed", message: errorMessage)
             SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
         default:
             syncState = .idle
         }
 
         logLocalState()
+        reindex?.cancel()
         reindex = Task {
             await reindexSearch()
         }
@@ -247,6 +260,9 @@ final class LibraryModel {
         }
 
         for materialEntry in snapshot.articles {
+            guard !Task.isCancelled else {
+                return
+            }
             guard materialEntry.material.kind != .video,
                   await !file.hasSearchBody(materialEntry.material.id) else {
                 continue
@@ -254,6 +270,9 @@ final class LibraryModel {
             _ = try? await article(materialEntry.material.id)
         }
 
+        guard !Task.isCancelled else {
+            return
+        }
         searchIndex = nil
     }
 
@@ -331,7 +350,7 @@ final class LibraryModel {
         do {
             try await file.removeOriginal(originalURL)
         } catch {
-            failure = Failure(title: "Couldn’t remove the download", message: error.localizedDescription)
+            reportFailure(title: "Couldn’t remove the download", message: error.localizedDescription)
         }
         await readOriginals()
     }
@@ -349,7 +368,7 @@ final class LibraryModel {
             guard requestGeneration == previewGeneration else {
                 return
             }
-            failure = Failure(
+            reportFailure(
                 title: "Couldn’t download",
                 message: CloudFolderError.notDownloaded(count: 1, name: original.lastPathComponent).localizedDescription
             )
@@ -357,7 +376,7 @@ final class LibraryModel {
             guard requestGeneration == previewGeneration else {
                 return
             }
-            failure = Failure(title: "Couldn’t download", message: error.localizedDescription)
+            reportFailure(title: "Couldn’t download", message: error.localizedDescription)
         }
     }
 
@@ -462,12 +481,20 @@ final class LibraryModel {
         do {
             try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
         } catch {
-            failure = Failure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
+            reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
         }
     }
 
     private func write(
         saving: Bool,
+        _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
+    ) async throws {
+        try await performWrite(saving: saving, annotationsOnly: false, next)
+    }
+
+    private func performWrite(
+        saving: Bool,
+        annotationsOnly: Bool,
         _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
     ) async throws {
         let previousWriteTask = lastWrite
@@ -482,7 +509,11 @@ final class LibraryModel {
                 try await file.save(updatedSnapshot, previous: currentSnapshot)
             }
             snapshot = updatedSnapshot
-            refreshQueries()
+            if annotationsOnly {
+                queries = queries.updatingAnnotations(from: updatedSnapshot)
+            } else {
+                refreshQueries()
+            }
             for progressChange in updatedSnapshot.progressChanges(since: currentSnapshot) {
                 apply(progressChange)
             }

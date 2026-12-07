@@ -28,6 +28,17 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(item("video:one", piece: nil).deepLink.absoluteString, "reed://item?id=video:one")
     }
 
+    func testAWidgetItemWithSpecialCharactersRoundTripsItsID() {
+        let specialID = "article:https://example.com/a?x=1&y=2#frag & more"
+        let link = item(specialID, piece: 7).deepLink
+
+        XCTAssertEqual(link.scheme, "reed")
+        XCTAssertEqual(link.host, "item")
+        let components = URLComponents(url: link, resolvingAgainstBaseURL: false)
+        XCTAssertEqual(components?.queryItems?.first { $0.name == "id" }?.value, specialID)
+        XCTAssertEqual(components?.queryItems?.first { $0.name == "piece" }?.value, "7")
+    }
+
     func testADigestPostOpensTheDigestAtThatPost() {
         let post = WidgetPost(id: "x/123", text: "hi", author: "a", network: "X")
         let link = post.deepLink

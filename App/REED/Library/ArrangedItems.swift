@@ -8,6 +8,14 @@ struct ArrangedItems: View {
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
     @AppStorage private var layout: ItemLayout
+    @State private var arrangedSections: [ItemSection] = []
+
+    private struct ArrangeKey: Equatable {
+        let items: [LibraryItem]
+        let sort: ItemSort
+        let grouping: ItemGrouping
+        let opened: [String: Date]
+    }
 
     init(items: [LibraryItem], album: String? = nil, scope: String) {
         self.items = items
@@ -17,16 +25,17 @@ struct ArrangedItems: View {
         _layout = AppStorage(wrappedValue: .grid, "itemLayout.\(scope)")
     }
 
-    var body: some View {
-        let openedDatesByItemID = sort == .opened
-            ? library.progress.readings.compactMapValues(\.openedAt)
-            : [:]
-        let arrangedSections = LibraryQueries.arrange(
-            items,
-            sortedBy: sort,
-            groupedBy: grouping,
-            opened: openedDatesByItemID
+    private var arrangeKey: ArrangeKey {
+        ArrangeKey(
+            items: items,
+            sort: sort,
+            grouping: grouping,
+            opened: sort == .opened ? library.progress.readings.compactMapValues(\.openedAt) : [:]
         )
+    }
+
+    var body: some View {
+        let currentKey = arrangeKey
 
         VStack(alignment: .leading, spacing: Tokens.sectionGap) {
             ForEach(arrangedSections) { section in
@@ -42,6 +51,14 @@ struct ArrangedItems: View {
                     }
                 }
             }
+        }
+        .onChange(of: currentKey, initial: true) { _, updatedKey in
+            arrangedSections = LibraryQueries.arrange(
+                updatedKey.items,
+                sortedBy: updatedKey.sort,
+                groupedBy: updatedKey.grouping,
+                opened: updatedKey.opened
+            )
         }
         .itemSelection(album: album)
         .toolbar {

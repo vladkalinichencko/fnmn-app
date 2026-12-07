@@ -6,6 +6,20 @@ extension View {
         searchable(text: query, placement: .navigationBarDrawer(displayMode: .automatic))
     }
 
+    func debouncedSearch(_ query: String, into debouncedQuery: Binding<String>) -> some View {
+        task(id: query) {
+            if query.isEmpty {
+                debouncedQuery.wrappedValue = ""
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else {
+                return
+            }
+            debouncedQuery.wrappedValue = query
+        }
+    }
+
     func noResults(for query: String, when empty: Bool) -> some View {
         overlay {
             let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)

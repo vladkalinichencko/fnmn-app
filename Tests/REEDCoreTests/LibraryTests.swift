@@ -396,7 +396,6 @@ private let laterArticle = ImportPackage(
     #expect(item.kind == .book)
     #expect(item.source?.name == "Daniel A. Roberts")
     #expect(item.originalURL == nil)
-    #expect(library.source(of: item.id)?.name == "Daniel A. Roberts")
 }
 
 private func page(_ address: String, source: PageSource? = nil) -> ImportPackage {
@@ -447,7 +446,6 @@ private func blog(_ name: String?, _ address: String) -> PageSource {
     #expect(queries.items(fromSource: shape.id).count == 2)
     let older = try #require(queries.item("article:https://alexzhang13.github.io/blog/2025/older/")?.source)
     #expect(older == shape)
-    #expect(library.source(of: "article:https://alexzhang13.github.io/blog/2025/older/") == shape)
     #expect(queries.item("article:https://alexzhang13.github.io/projects/rlm/")?.source?.name == "alexzhang13")
 }
 
@@ -1084,4 +1082,44 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     #expect(Set(bookAnnotations.keys) == [1])
     #expect(bookAnnotations[1]?.map(\.note) == ["book note"])
     #expect(queries.annotations(for: "missing").isEmpty)
+}
+
+@Test func updatingAnnotationsMatchesFullQueriesAndPreservesCatalog() throws {
+    var library = LibrarySnapshot()
+    try library.importPackage(namedArticle, at: Date(timeIntervalSince1970: 100))
+    try library.importPackage(namedBook, at: Date(timeIntervalSince1970: 200))
+    let initialQueries = LibraryQueries(library)
+
+    let articleID = namedArticle.material.id
+    let bookID = namedBook.material.id
+    library = try library.applying(
+        .mark(.highlight, AnnotationTarget(materialID: articleID, piece: 0, text: "first quote")),
+        at: Date(timeIntervalSince1970: 300)
+    )
+    library = try library.applying(
+        .note("book note", AnnotationTarget(materialID: bookID, piece: 1, text: "plain")),
+        at: Date(timeIntervalSince1970: 400)
+    )
+
+    let updatedQueries = initialQueries.updatingAnnotations(from: library)
+    let fullQueries = LibraryQueries(library)
+
+    #expect(updatedQueries.allItems == initialQueries.allItems)
+    #expect(updatedQueries.items == initialQueries.items)
+    #expect(updatedQueries.archivedItems == initialQueries.archivedItems)
+    #expect(updatedQueries.unsortedItems == initialQueries.unsortedItems)
+    #expect(updatedQueries.hubItems == initialQueries.hubItems)
+    #expect(updatedQueries.albumSummaries == initialQueries.albumSummaries)
+    #expect(updatedQueries.annotationGroups == fullQueries.annotationGroups)
+    #expect(updatedQueries.annotations(for: articleID) == fullQueries.annotations(for: articleID))
+    #expect(updatedQueries.annotations(for: bookID) == fullQueries.annotations(for: bookID))
+
+    let annotationID = try #require(library.annotations.first?.id)
+    library = try library.applying(.removeAnnotation(annotationID))
+    let afterRemoval = updatedQueries.updatingAnnotations(from: library)
+    let fullAfterRemoval = LibraryQueries(library)
+
+    #expect(afterRemoval.annotationGroups == fullAfterRemoval.annotationGroups)
+    #expect(afterRemoval.annotations(for: articleID) == fullAfterRemoval.annotations(for: articleID))
+    #expect(afterRemoval.annotations(for: bookID) == fullAfterRemoval.annotations(for: bookID))
 }

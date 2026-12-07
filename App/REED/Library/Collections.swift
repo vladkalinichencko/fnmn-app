@@ -237,10 +237,11 @@ struct GroupScreen: View {
     let key: String
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var debouncedQuery = ""
 
     var body: some View {
         let matchingItems = library.queries.search(
-            query,
+            debouncedQuery,
             in: library.queries.items(in: grouping, key: key)
         )
 
@@ -249,8 +250,9 @@ struct GroupScreen: View {
                 .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: matchingItems.isEmpty)
+        .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
+        .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle(library.queries.groupName(grouping, key: key))
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(grouping, key)))
@@ -263,10 +265,11 @@ struct AlbumScreen: View {
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
     @State private var query = ""
+    @State private var debouncedQuery = ""
 
     var body: some View {
         let matchingItems = library.queries.search(
-            query,
+            debouncedQuery,
             in: library.queries.items(inAlbum: name)
         )
 
@@ -277,12 +280,13 @@ struct AlbumScreen: View {
                         .padding(.horizontal, Tokens.gutter)
                 }
                 .background(Tokens.canvas)
-                .noResults(for: query, when: matchingItems.isEmpty)
+                .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
             } else {
                 ContentUnavailableView("This collection is gone", systemImage: "rectangle.stack.badge.minus")
             }
         }
         .screenSearch($query)
+        .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle(name)
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(.albums, name)))
@@ -369,18 +373,20 @@ struct SourceScreen: View {
     let id: String
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var debouncedQuery = ""
 
     var body: some View {
         let sourceItems = library.queries.items(fromSource: id)
-        let matchingItems = library.queries.search(query, in: sourceItems)
+        let matchingItems = library.queries.search(debouncedQuery, in: sourceItems)
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "source:\(id)")
                 .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: matchingItems.isEmpty)
+        .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
+        .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle(sourceItems.first?.source?.name ?? "")
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(.publishers, id)))

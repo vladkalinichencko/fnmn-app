@@ -9,8 +9,8 @@ struct ItemScreen: View {
 
     var body: some View {
         Group {
-            if let libraryEntry = library.snapshot.articles.first(where: { $0.material.id == itemID }) {
-                if libraryEntry.material.kind == .link || libraryEntry.material.kind == .hub {
+            if let libraryItem = library.queries.item(itemID) {
+                if libraryItem.kind == .link || libraryItem.kind == .hub {
                     LinkScreen(itemID: itemID)
                 } else {
                     ArticleOpener(
@@ -97,7 +97,7 @@ private struct ArticleOpener: View {
                 VideoReaderView(video: video)
             }
         }
-        .task(id: library.snapshot.articles.first { $0.material.id == itemID }?.textDigest) {
+        .task(id: library.queries.item(itemID)?.textDigest) {
             let signpostInterval = Signposts.library.beginInterval("Open material")
             defer { Signposts.library.endInterval("Open material", signpostInterval) }
 
@@ -140,7 +140,7 @@ private struct ArticleOpener: View {
             document: document,
             materialID: itemID,
             title: displayTitle,
-            source: library.snapshot.source(of: itemID),
+            source: library.queries.item(itemID)?.source,
             baseURL: baseURL,
             kind: package.material.kind,
             place: initialPiece,

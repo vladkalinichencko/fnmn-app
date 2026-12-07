@@ -5,31 +5,43 @@ import WidgetKit
 
 @MainActor
 enum WidgetSnapshotBuilder {
-    static func refresh(library: LibraryModel, digests: DigestModel) async {
-        var widgetSnapshot = WidgetStore.read() ?? WidgetSnapshot()
+    private struct ItemInput: Sendable {
+        let id: String
+        let title: String
+        let source: String?
+        let progress: Double
+        let piece: Int?
+        let coverMaterialID: String?
+        let kind: String
+    }
 
-        widgetSnapshot.items = library.queries
+    static func refresh(library: LibraryModel, digests: DigestModel) async {
+        let existingSnapshot = await readSnapshot()
+        let widgetSnapshot = existingSnapshot ?? WidgetSnapshot()
+
+        let continueInputs = library.queries
             .continueItems(library.progress)
             .prefix(8)
             .map { continueMaterial in
-                widgetItem(for: continueMaterial, library: library)
+                itemInput(for: continueMaterial, library: library)
             }
 
         let sparesNeedRefresh = Date.now.timeIntervalSince(widgetSnapshot.sparesChosenAt) > 43_200
-        if widgetSnapshot.spares.isEmpty || sparesNeedRefresh {
-            widgetSnapshot.spares = library.queries.items
+        let spareInputs: [ItemInput]? = if widgetSnapshot.spares.isEmpty || sparesNeedRefresh {
+            library.queries.items
                 .filter { materialItem in
                     materialItem.kind != .hub
                 }
                 .shuffled()
                 .prefix(12)
                 .map { materialItem in
-                    widgetItem(for: materialItem, library: library)
+                    itemInput(for: materialItem, library: library)
                 }
-            widgetSnapshot.sparesChosenAt = .now
+        } else {
+            nil
         }
 
-        widgetSnapshot.digest = digests.current.map { latestDigest in
+        let digestSnapshot = digests.current.map { latestDigest in
             WidgetDigest(
                 id: latestDigest.id,
                 deliveredAt: latestDigest.package.window.to,
@@ -48,17 +60,50 @@ enum WidgetSnapshotBuilder {
             )
         }
 
-        widgetSnapshot.generatedAt = .now
-        WidgetStore.write(widgetSnapshot)
-
-        let referencedCoverFileNames = Set((widgetSnapshot.items + widgetSnapshot.spares).compactMap(\.cover))
-        WidgetStore.pruneCovers(keeping: referencedCoverFileNames)
+        await writeSnapshot(
+            base: widgetSnapshot,
+            continueInputs: continueInputs,
+            spareInputs: spareInputs,
+            digest: digestSnapshot,
+            storageURL: library.storageURL
+        )
 
         WidgetCenter.shared.reloadTimelines(ofKind: "REEDContinue")
         WidgetCenter.shared.reloadTimelines(ofKind: "REEDDigest")
     }
 
-    private static func widgetItem(for material: LibraryItem, library: LibraryModel) -> WidgetItem {
+    @concurrent
+    private static func readSnapshot() async -> WidgetSnapshot? {
+        WidgetStore.read()
+    }
+
+    @concurrent
+    private static func writeSnapshot(
+        base: WidgetSnapshot,
+        continueInputs: [ItemInput],
+        spareInputs: [ItemInput]?,
+        digest: WidgetDigest?,
+        storageURL: URL
+    ) async {
+        var widgetSnapshot = base
+        widgetSnapshot.items = continueInputs.map {
+            widgetItem(from: $0, storageURL: storageURL)
+        }
+        if let spareInputs {
+            widgetSnapshot.spares = spareInputs.map {
+                widgetItem(from: $0, storageURL: storageURL)
+            }
+            widgetSnapshot.sparesChosenAt = .now
+        }
+        widgetSnapshot.digest = digest
+        widgetSnapshot.generatedAt = .now
+        WidgetStore.write(widgetSnapshot)
+
+        let referencedCoverFileNames = Set((widgetSnapshot.items + widgetSnapshot.spares).compactMap(\.cover))
+        WidgetStore.pruneCovers(keeping: referencedCoverFileNames)
+    }
+
+    private static func itemInput(for material: LibraryItem, library: LibraryModel) -> ItemInput {
         let kindName = switch material.kind {
         case .article: "article"
         case .video: "video"
@@ -67,28 +112,54 @@ enum WidgetSnapshotBuilder {
         case .hub: "hub"
         }
 
-        return WidgetItem(
+        let coverMaterialID: String? = if case let .stored(materialID) = material.cover {
+            materialID
+        } else {
+            nil
+        }
+
+        return ItemInput(
             id: material.id,
             title: material.title,
             source: material.source?.name,
             progress: library.progress.readings[material.id]?.progress ?? 0,
             piece: library.position(of: material.id)?.pieceIndex,
-            cover: coverFileName(for: material, library: library),
+            coverMaterialID: coverMaterialID,
             kind: kindName
         )
     }
 
-    private static func coverFileName(for material: LibraryItem, library: LibraryModel) -> String? {
-        guard case let .stored(materialID) = material.cover else {
+    private nonisolated static func widgetItem(from input: ItemInput, storageURL: URL) -> WidgetItem {
+        WidgetItem(
+            id: input.id,
+            title: input.title,
+            source: input.source,
+            progress: input.progress,
+            piece: input.piece,
+            cover: coverFileName(
+                itemID: input.id,
+                coverMaterialID: input.coverMaterialID,
+                storageURL: storageURL
+            ),
+            kind: input.kind
+        )
+    }
+
+    private nonisolated static func coverFileName(
+        itemID: String,
+        coverMaterialID: String?,
+        storageURL: URL
+    ) -> String? {
+        guard let coverMaterialID else {
             return nil
         }
 
-        let sourceCoverURL = LibraryFile.coverFile(root: library.storageURL, materialID: materialID)
+        let sourceCoverURL = LibraryFile.coverFile(root: storageURL, materialID: coverMaterialID)
         guard FileManager.default.fileExists(atPath: sourceCoverURL.path) else {
             return nil
         }
 
-        let hashedCoverFileName = SHA256.hash(data: Data(material.id.utf8))
+        let hashedCoverFileName = SHA256.hash(data: Data(itemID.utf8))
             .map { byte in
                 String(format: "%02x", byte)
             }

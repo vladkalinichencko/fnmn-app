@@ -13,24 +13,66 @@ public struct LibraryQueries: Sendable {
     private let annotationsByMaterial: [String: [Int: [Annotation]]]
 
     public init(_ snapshot: LibrarySnapshot) {
+        let collectedItems = Self.collect(snapshot)
+        let itemsByID = Dictionary(collectedItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
         self.snapshot = snapshot
-        allItems = Self.collect(snapshot)
-        items = allItems.filter { !snapshot.isArchived($0.id) }
+        allItems = collectedItems
+        items = collectedItems.filter { !snapshot.isArchived($0.id) }
 
         let archivedIndexByID = Dictionary(
             snapshot.archived.enumerated().map { ($0.element, $0.offset) },
             uniquingKeysWith: { _, last in last }
         )
-        archivedItems = allItems
+        archivedItems = collectedItems
             .filter { snapshot.isArchived($0.id) }
             .sorted { (archivedIndexByID[$0.id] ?? -1) > (archivedIndexByID[$1.id] ?? -1) }
 
         hubItems = items.filter { $0.kind == .hub }
         unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
-        annotationGroups = Self.annotationGroups(snapshot: snapshot, items: allItems)
-        byID = Dictionary(allItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        annotationGroups = Self.annotationGroups(snapshot: snapshot, itemsByID: itemsByID)
+        byID = itemsByID
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
+    }
+
+    private init(
+        allItems: [LibraryItem],
+        items: [LibraryItem],
+        archivedItems: [LibraryItem],
+        unsortedItems: [LibraryItem],
+        hubItems: [LibraryItem],
+        albumSummaries: [AlbumSummary],
+        annotationGroups: [AnnotationGroup],
+        snapshot: LibrarySnapshot,
+        byID: [String: LibraryItem],
+        annotationsByMaterial: [String: [Int: [Annotation]]]
+    ) {
+        self.allItems = allItems
+        self.items = items
+        self.archivedItems = archivedItems
+        self.unsortedItems = unsortedItems
+        self.hubItems = hubItems
+        self.albumSummaries = albumSummaries
+        self.annotationGroups = annotationGroups
+        self.snapshot = snapshot
+        self.byID = byID
+        self.annotationsByMaterial = annotationsByMaterial
+    }
+
+    public func updatingAnnotations(from snapshot: LibrarySnapshot) -> LibraryQueries {
+        LibraryQueries(
+            allItems: allItems,
+            items: items,
+            archivedItems: archivedItems,
+            unsortedItems: unsortedItems,
+            hubItems: hubItems,
+            albumSummaries: albumSummaries,
+            annotationGroups: Self.annotationGroups(snapshot: snapshot, itemsByID: byID),
+            snapshot: snapshot,
+            byID: byID,
+            annotationsByMaterial: Self.indexAnnotations(snapshot.annotations)
+        )
     }
 
     public func item(_ id: String) -> LibraryItem? {
@@ -221,9 +263,11 @@ public struct LibraryQueries: Sendable {
         }
     }
 
-    private static func annotationGroups(snapshot: LibrarySnapshot, items: [LibraryItem]) -> [AnnotationGroup] {
+    private static func annotationGroups(
+        snapshot: LibrarySnapshot,
+        itemsByID: [String: LibraryItem]
+    ) -> [AnnotationGroup] {
         let annotationsByItem = Dictionary(grouping: snapshot.annotations, by: \.materialID)
-        let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let groupedAnnotations = annotationsByItem.compactMap { itemID, itemAnnotations -> AnnotationGroup? in
             guard let item = itemsByID[itemID] else {
                 return nil
@@ -346,7 +390,8 @@ public struct LibraryQueries: Sendable {
                 originalURL: material.sourceURL,
                 addedAt: article.deliveredAt ?? snapshot.addedAt[material.id],
                 excerpt: article.excerpt,
-                cover: article.cover
+                cover: article.cover,
+                textDigest: article.textDigest
             )
         }
         .sorted { leftItem, rightItem in

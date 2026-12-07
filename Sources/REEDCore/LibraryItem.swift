@@ -18,6 +18,7 @@ public struct LibraryItem: Identifiable, Hashable, Sendable {
     public let addedAt: Date?
     public let excerpt: String?
     public let cover: Cover?
+    public let textDigest: String
 
     public init(
         id: String,
@@ -28,7 +29,8 @@ public struct LibraryItem: Identifiable, Hashable, Sendable {
         originalURL: URL?,
         addedAt: Date?,
         excerpt: String?,
-        cover: Cover?
+        cover: Cover?,
+        textDigest: String = ""
     ) {
         self.id = id
         self.kind = kind
@@ -39,6 +41,7 @@ public struct LibraryItem: Identifiable, Hashable, Sendable {
         self.addedAt = addedAt
         self.excerpt = excerpt
         self.cover = cover
+        self.textDigest = textDigest
     }
 }
 
@@ -130,7 +133,7 @@ public struct AlbumSummary: Identifiable, Hashable, Sendable {
     }
 }
 
-public struct AnnotationGroup: Identifiable, Sendable {
+public struct AnnotationGroup: Identifiable, Equatable, Sendable {
     public let item: LibraryItem
     public let annotations: [Annotation]
 

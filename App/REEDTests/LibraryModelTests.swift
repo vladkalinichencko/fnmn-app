@@ -186,4 +186,24 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertTrue(model.snapshot.articles.isEmpty)
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: deliveries.path).isEmpty)
     }
+
+    func testReportFailureDismissFailureAndClosePreviewUpdateModelState() async throws {
+        let (model, root) = makeModel()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        model.reportFailure(title: "Couldn’t download", message: "Timed out")
+        XCTAssertEqual(model.failure, Failure(title: "Couldn’t download", message: "Timed out"))
+
+        model.dismissFailure()
+        XCTAssertNil(model.failure)
+
+        let originalFile = root.appending(path: "sample.pdf")
+        try Data("pdf".utf8).write(to: originalFile)
+        await model.preview(originalFile)
+        XCTAssertEqual(model.previewedOriginal, originalFile)
+
+        model.closePreview()
+        XCTAssertNil(model.previewedOriginal)
+    }
 }

@@ -44,7 +44,7 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-enum WidgetStore {
+nonisolated enum WidgetStore {
     static let group = "group.local.reed.reader"
 
     static var container: URL? {
@@ -117,10 +117,15 @@ extension WidgetItem {
         if let piece {
             components.queryItems?.append(URLQueryItem(name: "piece", value: String(piece)))
         }
-        return components.url ?? URL(string: "reed://continue")!
+        if let url = components.url {
+            return url
+        }
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedID = id.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        let pieceQuery = piece.map { "&piece=\($0)" } ?? ""
+        return URL(string: "reed://item?id=\(encodedID)\(pieceQuery)")!
     }
 }
-
 
 extension WidgetPost {
     var deepLink: URL {

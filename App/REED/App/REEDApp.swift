@@ -62,7 +62,16 @@ private struct WindowRoot: View {
         .progressViewStyle(GraySpinner())
         .environment(navigation)
         .environment(dialogs)
-        .quickLookPreview(Bindable(library).previewedOriginal)
+        .quickLookPreview(
+            Binding(
+                get: { library.previewedOriginal },
+                set: { updatedURL in
+                    if updatedURL == nil {
+                        library.closePreview()
+                    }
+                }
+            )
+        )
         .task { await library.load() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -148,13 +157,13 @@ private struct WindowRoot: View {
                 get: { library.failure != nil },
                 set: { isPresented in
                     if !isPresented {
-                        library.failure = nil
+                        library.dismissFailure()
                     }
                 }
             )
         ) {
             Button("OK") {
-                library.failure = nil
+                library.dismissFailure()
             }
         } message: {
             Text(library.failure?.message ?? "")
