@@ -11,6 +11,7 @@ public enum LibraryChange: Codable, Equatable, Sendable {
     case unmark(TextMark, AnnotationTarget)
     case note(String, AnnotationTarget)
     case removeAnnotation(UUID)
+    case renameMaterial(itemID: String, title: String)
     case delete(itemID: String)
 }
 
@@ -46,6 +47,15 @@ extension LibrarySnapshot {
             next.annotations = next.annotations.noting(text, at: target, date: date)
         case let .removeAnnotation(id):
             next.annotations.removeAll { $0.id == id }
+        case let .renameMaterial(itemID, title):
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else {
+                throw LibraryError.emptyMaterialTitle
+            }
+            next.titles[itemID] = title
+            if let index = next.articles.firstIndex(where: { $0.material.id == itemID }) {
+                next.articles[index] = next.articles[index].renamed(to: title)
+            }
         case let .delete(itemID):
             let page = articles.first { $0.material.id == itemID }?.material.sourceURL.map(SourceIndex.key)
             next.articles.removeAll { $0.material.id == itemID }
@@ -54,6 +64,7 @@ extension LibrarySnapshot {
             next.archived.removeAll { $0 == itemID }
             next.addedAt[itemID] = nil
             next.articleRevisions[itemID] = nil
+            next.titles[itemID] = nil
             next.deletedAt[itemID] = date
             if let page {
                 next.deletedAt["page:\(page)"] = date

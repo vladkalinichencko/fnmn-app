@@ -62,6 +62,7 @@ enum ReaderAction {
     case scrolled(Int)
     case plate(PlateAction)
     case toggleSection(Int)
+    case jumpToHeading(Int)
     case foldAll(Bool)
     case mark(AnnotationCommand, AnnotationTarget)
     case note(String, AnnotationTarget)
@@ -103,6 +104,15 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
     case let .toggleSection(index):
         guard document.holdsBlocks(index) else { return state }
         if state.folded.remove(index) == nil { state.folded.insert(index) }
+    case let .jumpToHeading(piece):
+        guard document.blocks.indices.contains(piece),
+              piece != document.repeatedTitle,
+              case .heading = document.blocks[piece] else {
+            return state
+        }
+        state.folded.subtract(document.headings(holding: piece))
+        state.folded.remove(piece)
+        state.column = .jumping(to: piece, hiding: false)
     case let .foldAll(closed):
         state.folded = closed ? document.lowestHeadings : []
     case let .readThrough(piece):
@@ -228,6 +238,16 @@ final class ReaderCoordinator {
         state.scrollID.flatMap { document.heading(before: $0) }.flatMap { $0.index == document.repeatedTitle ? nil : $0 }
     }
 
+    var activeHeading: Int? {
+        if let passed = passedHeading {
+            return passed.index
+        }
+        if let top = state.scrollID, document.headings.contains(where: { $0.piece == top }) {
+            return top
+        }
+        return nil
+    }
+
     func current(in visible: [Int]) -> Int? {
         readingPlaceTarget(place: state.place, visible: visible)
     }
@@ -337,7 +357,7 @@ final class ReaderCoordinator {
     private func animation(for action: ReaderAction) -> Animation? {
         switch action {
         case .plate: .snappy
-        case .toggleSection, .foldAll, .opened, .scrolled, .mark, .note, .readThrough, .showLine, .moveLine, .settleLine, .ask, .copyPrompt, .speedReading, .speedRead, .find, .findQuery, .findStep, .found: nil
+        case .toggleSection, .jumpToHeading, .foldAll, .opened, .scrolled, .mark, .note, .readThrough, .showLine, .moveLine, .settleLine, .ask, .copyPrompt, .speedReading, .speedRead, .find, .findQuery, .findStep, .found: nil
         }
     }
 
@@ -385,6 +405,19 @@ final class ReaderCoordinator {
             library.apply(.fold(next.folded.sorted(), itemID: materialID))
             if let place = next.place, !visible.contains(place), let target = current(in: visible) {
                 scroll(target)
+            }
+        case .jumpToHeading:
+            guard next != before else {
+                return
+            }
+            if next.folded != before.folded {
+                library.apply(.fold(next.folded.sorted(), itemID: materialID))
+            }
+            if next.opening != nil {
+                Task {
+                    await Task.yield()
+                    self.send(.opened)
+                }
             }
         case .speedReading:
             break

@@ -37,4 +37,16 @@ final class LibraryDialogsTests: XCTestCase {
             .namingAlbum(adding: ["a", "b"], draft: "")
         )
     }
+
+    func testRenamingAMaterialKeepsItsIDAndDraftAndIgnoresOtherDialogs() {
+        let dialog = dialogReduce(.none, .renameMaterial(itemID: "item:1", title: "Old Title"))
+        XCTAssertEqual(dialog, .renamingMaterial(itemID: "item:1", title: "Old Title", draft: "Old Title"))
+
+        let typed = dialogReduce(dialog, .typeMaterialTitle("New Title"))
+        XCTAssertEqual(typed, .renamingMaterial(itemID: "item:1", title: "Old Title", draft: "New Title"))
+
+        XCTAssertEqual(dialogReduce(.none, .typeMaterialTitle("X")), .none)
+        XCTAssertEqual(dialogReduce(.renamingAlbum(name: "A", draft: "A"), .typeMaterialTitle("X")), .renamingAlbum(name: "A", draft: "A"))
+        XCTAssertEqual(dialogReduce(typed, .dismiss), .none)
+    }
 }

@@ -201,12 +201,40 @@ class AdapterTests(unittest.TestCase):
 
     def test_a_video_post_stays_a_post_with_the_video_linked(self):
         payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text(encoding="utf-8")
-        delivery = import_link("https://x.com/ryolu_/status/2119586846657454152", [], fakes.web(lambda url: payload, lambda url: b""))
+        delivery = import_link("https://x.com/ryolu_/status/2119586846657454152", [], fakes.web(lambda url: payload, lambda url: b"jpg"))
         material = delivery.package["material"]
         self.assertEqual(material["kind"], "article")
         self.assertEqual(material["sourceURL"], "https://x.com/ryolu_/status/2119586846657454152")
-        self.assertIn("[video](https://video.twimg.com/amplify_video/2119584955290595328/pl/P0UJr2qw4OHDc1BT.m3u8?v=c99)",
-                      delivery.package["body"])
+        self.assertEqual(len(delivery.files), 1)
+        poster_path = next(iter(delivery.files))
+        self.assertIn(
+            f"```reed-video\nhttps://video.twimg.com/amplify_video/2119584955290595328/pl/P0UJr2qw4OHDc1BT.m3u8?v=c99\n{poster_path}\n```",
+            delivery.package["body"],
+        )
+
+    def test_a_video_post_without_stream_falls_back_to_link(self):
+        post = {
+            "__typename": "Tweet",
+            "id_str": "2119586846657454199",
+            "text": "Watch this clip",
+            "created_at": "2026-11-12T10:00:00.000Z",
+            "user": {"name": "tester", "screen_name": "tester"},
+            "entities": {"urls": []},
+            "mediaDetails": [
+                {
+                    "type": "video",
+                    "expanded_url": "https://x.com/tester/status/2119586846657454199/video/1",
+                    "video_info": {"variants": []},
+                }
+            ],
+        }
+        delivery = import_link(
+            "https://x.com/tester/status/2119586846657454199",
+            [],
+            fakes.web(lambda url: json.dumps(post), lambda url: b""),
+        )
+        self.assertNotIn("```reed-video", delivery.package["body"])
+        self.assertIn("[video](https://x.com/tester/status/2119586846657454199/video/1)", delivery.package["body"])
 
     def test_a_post_that_is_only_an_article_card_reads_the_article(self):
         post = {"__typename": "Tweet", "id_str": "2094833633983107384", "text": "https://t.co/aaaa",

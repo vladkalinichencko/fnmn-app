@@ -37,6 +37,7 @@ public struct JournalEvent: Codable, Equatable, Sendable {
         case let .library(.addToCollection(name, itemIDs)) where itemIDs.count == 1: "placement:\(itemIDs[0]):\(name)"
         case let .library(.removeFromCollection(name, itemID)): "placement:\(itemID):\(name)"
         case let .library(.removeAnnotation(id)): "removed:\(id)"
+        case let .library(.renameMaterial(itemID, _)): "title:\(itemID)"
         default: nil
         }
     }

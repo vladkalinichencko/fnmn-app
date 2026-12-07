@@ -67,7 +67,7 @@ struct VideoReaderView: View {
             .animation(.smooth, value: showsCaptions)
         }
         .modifier(ReaderAppearanceModifier())
-        .navigationTitle(package.material.title)
+        .navigationTitle(library.queries.item(package.material.id)?.title ?? package.material.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Toggle(

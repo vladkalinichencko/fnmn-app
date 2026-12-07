@@ -30,6 +30,54 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         textDigest = Self.digest(package)
     }
 
+    private init(
+        material: Material,
+        excerpt: String?,
+        cover: Cover?,
+        searchText: String,
+        textDigest: String,
+        delivery: String?,
+        deliveredAt: Date?
+    ) {
+        self.material = material
+        self.excerpt = excerpt
+        self.cover = cover
+        self.searchText = searchText
+        self.textDigest = textDigest
+        self.delivery = delivery
+        self.deliveredAt = deliveredAt
+    }
+
+    public func renamed(to title: String) -> ArticleEntry {
+        let updatedMaterial = Material(
+            id: material.id,
+            kind: material.kind,
+            title: title,
+            sourceURL: material.sourceURL,
+            byline: material.byline,
+            source: material.source
+        )
+        let oldFolded = TextFold.folded(material.title)
+        let newFolded = TextFold.folded(title)
+        let updatedSearchText: String
+        if searchText.hasPrefix(oldFolded + "\n") {
+            updatedSearchText = newFolded + String(searchText.dropFirst(oldFolded.count))
+        } else if searchText == oldFolded {
+            updatedSearchText = newFolded
+        } else {
+            updatedSearchText = newFolded + "\n" + searchText
+        }
+        return ArticleEntry(
+            material: updatedMaterial,
+            excerpt: excerpt,
+            cover: cover,
+            searchText: updatedSearchText,
+            textDigest: textDigest,
+            delivery: delivery,
+            deliveredAt: deliveredAt
+        )
+    }
+
     private static func digest(_ package: ImportPackage) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

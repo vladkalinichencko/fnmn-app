@@ -5,19 +5,30 @@ public struct ReaderDocument: Equatable, Sendable {
     public let repeatedTitle: Int?
     public let lead: Int?
     public let sections: [Int: HeadingSection]
+    public let headings: [ArticleHeading]
     public let plates: [Int]
 
     public init(markdown: String, title: String) {
         let blocks = ArticleBody.blocks(in: markdown)
         self.blocks = blocks
-        repeatedTitle = blocks.firstIndex { block in
-            if case let .heading(_, heading) = block { heading == title } else { false }
+        let repeatedTitle = blocks.firstIndex { block in
+            if case let .heading(_, heading) = block {
+                return heading == title
+            }
+            return false
         }
+        self.repeatedTitle = repeatedTitle
         let lead = blocks.firstIndex { if case .heading = $0 { false } else { true } }.flatMap { index in
             if case .image = blocks[index] { index } else { nil }
         }
         self.lead = lead
         sections = Self.sections(blocks)
+        headings = blocks.enumerated().compactMap { index, block in
+            guard index != repeatedTitle, case let .heading(level, headingTitle) = block else {
+                return nil
+            }
+            return ArticleHeading(level: level, title: headingTitle, piece: index)
+        }
         plates = blocks.indices.filter { index in
             if case .heading = blocks[index] { false } else { index != lead }
         }

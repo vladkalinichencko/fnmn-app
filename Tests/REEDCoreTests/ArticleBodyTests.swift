@@ -137,6 +137,11 @@ import Testing
     #expect(document.heading(before: 5)?.title == "Deeper")
     #expect(document.heading(before: 7)?.title == "Two")
     #expect(document.heading(before: 6)?.title == "Deeper")
+    #expect(document.headings == [
+        ArticleHeading(level: 2, title: "One", piece: 2),
+        ArticleHeading(level: 3, title: "Deeper", piece: 4),
+        ArticleHeading(level: 2, title: "Two", piece: 6)
+    ])
 }
 
 @Test func packageWithoutBodyStillDecodes() throws {
@@ -146,6 +151,27 @@ import Testing
     let package = try JSONDecoder().decode(ImportPackage.self, from: Data(json.utf8))
     #expect(package.body == nil)
     #expect(package.blocks.count == 1)
+}
+
+@Test func videoBlocksSupportRemoteStreamsPostersAndLegacyVideoLinks() {
+    let hls = "https://video.twimg.com/amplify_video/1/pl/stream.m3u8?v=c99"
+    let mp4 = "https://video.twimg.com/ext_tw_video/2/pu/vid/clip.mp4?tag=12"
+    let page = "https://x.com/user/status/1/video/1"
+    let markdown = [
+        "Intro paragraph.",
+        "```reed-video\n\(hls)\nassets/poster.jpg\n```",
+        "[video](\(mp4))",
+        "[video](\(page))"
+    ].joined(separator: "\n\n")
+    let blocks = ArticleBody.blocks(in: markdown)
+    #expect(blocks == [
+        .text("Intro paragraph."),
+        .video(path: hls, poster: "assets/poster.jpg"),
+        .video(path: mp4, poster: nil),
+        .text("[video](\(page))")
+    ])
+    #expect(ArticleBody.firstImagePath(markdown) == "assets/poster.jpg")
+    #expect(ArticleBody.imagePaths(in: markdown) == ["assets/poster.jpg"])
 }
 
 private extension DocumentBlock {

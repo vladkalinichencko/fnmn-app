@@ -161,17 +161,20 @@ struct ItemOpener {
 struct MenuEntry: Equatable {
     var id: String
     var kind: LibraryItem.Kind
+    var title: String
     var originalURL: URL?
 
     init(_ item: LibraryItem) {
         id = item.id
         kind = item.kind
+        title = item.title
         originalURL = item.originalURL
     }
 
-    init(id: String, kind: LibraryItem.Kind, originalURL: URL?) {
+    init(id: String, kind: LibraryItem.Kind, title: String = "", originalURL: URL?) {
         self.id = id
         self.kind = kind
+        self.title = title
         self.originalURL = originalURL
     }
 }
@@ -281,6 +284,11 @@ struct ItemActions: View {
                     }
                     finishBatch()
                 }
+            }
+        }
+        if let entry = plan.single {
+            Button("Rename", systemImage: "pencil") {
+                dialogs.sendAfterMenu(.renameMaterial(itemID: entry.id, title: entry.title))
             }
         }
         if let entry = plan.single, let url = entry.originalURL {

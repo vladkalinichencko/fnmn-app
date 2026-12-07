@@ -20,13 +20,14 @@ public actor LibraryFile {
         var addedAt: [String: Date] = [:]
         var articleRevisions: [String: String] = [:]
         var deletedAt: [String: Date]?
+        var titles: [String: String] = [:]
         var legacyVideoFiles: [String: String] = [:]
         var browserCatalog: BrowserCatalog?
         var legacyNotes: [Note] = []
         var legacyPackages: [ImportPackage]?
 
         enum CodingKeys: String, CodingKey {
-            case albums, placements, annotations, archived, addedAt, articleRevisions, deletedAt, videoFiles, browserCatalog
+            case albums, placements, annotations, archived, addedAt, articleRevisions, deletedAt, titles, videoFiles, browserCatalog
             case folders, highlights, notes, packages, positions, readThrough, readings
         }
 
@@ -38,6 +39,7 @@ public actor LibraryFile {
             addedAt = snapshot.addedAt
             articleRevisions = snapshot.articleRevisions
             deletedAt = snapshot.deletedAt
+            titles = snapshot.titles
             browserCatalog = snapshot.browserCatalog
         }
 
@@ -59,6 +61,7 @@ public actor LibraryFile {
             addedAt = try container.decodeIfPresent([String: Date].self, forKey: .addedAt) ?? [:]
             articleRevisions = try container.decodeIfPresent([String: String].self, forKey: .articleRevisions) ?? [:]
             deletedAt = try container.decodeIfPresent([String: Date].self, forKey: .deletedAt)
+            titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
             legacyVideoFiles = try container.decodeIfPresent([String: String].self, forKey: .videoFiles) ?? [:]
             browserCatalog = try container.decodeIfPresent(BrowserCatalog.self, forKey: .browserCatalog)
             legacyNotes = try container.decodeIfPresent([Note].self, forKey: .notes) ?? []
@@ -74,6 +77,9 @@ public actor LibraryFile {
             try container.encode(addedAt, forKey: .addedAt)
             try container.encode(articleRevisions, forKey: .articleRevisions)
             try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
+            if !titles.isEmpty {
+                try container.encode(titles, forKey: .titles)
+            }
             if !legacyVideoFiles.isEmpty { try container.encode(legacyVideoFiles, forKey: .videoFiles) }
             try container.encodeIfPresent(browserCatalog, forKey: .browserCatalog)
         }
@@ -86,6 +92,7 @@ public actor LibraryFile {
             snapshot.addedAt = addedAt
             snapshot.articleRevisions = articleRevisions
             snapshot.deletedAt = deletedAt ?? [:]
+            snapshot.titles = titles
             snapshot.browserCatalog = browserCatalog
         }
     }

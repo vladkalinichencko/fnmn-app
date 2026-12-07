@@ -10,8 +10,23 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public var addedAt: [String: Date] = [:]
     public var articleRevisions: [String: String] = [:]
     public var deletedAt: [String: Date] = [:]
+    public var titles: [String: String] = [:]
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        articles = try container.decodeIfPresent([ArticleEntry].self, forKey: .articles) ?? []
+        browserCatalog = try container.decodeIfPresent(BrowserCatalog.self, forKey: .browserCatalog)
+        albums = try container.decodeIfPresent([String].self, forKey: .albums) ?? []
+        placements = try container.decodeIfPresent([String: [String]].self, forKey: .placements) ?? [:]
+        annotations = try container.decodeIfPresent([Annotation].self, forKey: .annotations) ?? []
+        archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
+        addedAt = try container.decodeIfPresent([String: Date].self, forKey: .addedAt) ?? [:]
+        articleRevisions = try container.decodeIfPresent([String: String].self, forKey: .articleRevisions) ?? [:]
+        deletedAt = try container.decodeIfPresent([String: Date].self, forKey: .deletedAt) ?? [:]
+        titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
+    }
 
     public func isArchived(_ materialID: String) -> Bool {
         archived.contains(materialID)
@@ -53,7 +68,8 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             return
         }
         deletedAt[id] = nil
-        let entry = ArticleEntry(package, delivery: delivery, deliveredAt: deliveredAt)
+        let imported = ArticleEntry(package, delivery: delivery, deliveredAt: deliveredAt)
+        let entry = titles[id].map { imported.renamed(to: $0) } ?? imported
         if let index = articles.firstIndex(where: { $0.material.id == id }) {
             if articles[index].textDigest != entry.textDigest {
                 forgetMarks(of: id, before: deliveredAt)
@@ -80,6 +96,9 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             }
             if isArchived(linkID), !isArchived(material.id) { archived.append(material.id) }
             if addedAt[material.id] == nil { addedAt[material.id] = addedAt[linkID] }
+            if titles[material.id] == nil, let customTitle = titles[linkID] {
+                titles[material.id] = customTitle
+            }
             self = try applying(.delete(itemID: linkID))
         }
         return true
@@ -120,6 +139,7 @@ public enum LibraryError: Error, Equatable {
     case escapedPath
     case albumNameTaken(String)
     case emptyAlbumName
+    case emptyMaterialTitle
     case cloudFolderMissing
     case catalogSyncing
     case catalogMalformed(String)
@@ -133,6 +153,7 @@ extension LibraryError: LocalizedError {
         case .escapedPath: "A file path points outside the library."
         case let .albumNameTaken(name): "A collection named “\(name)” already exists."
         case .emptyAlbumName: "Enter a collection name."
+        case .emptyMaterialTitle: "Enter a title."
         case .cloudFolderMissing: "This item lives in the REED folder in iCloud Drive. Choose that folder again with + → File."
         case .catalogSyncing: "The folder’s catalog is still syncing from iCloud. Try again in a moment."
         case let .catalogMalformed(detail): "catalog.json could not be read: \(detail)"

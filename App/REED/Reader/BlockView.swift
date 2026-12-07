@@ -29,8 +29,8 @@ struct BlockView: View, Equatable {
             )
         case let .image(alt, path):
             StandaloneImage(url: resolve(path), alt: alt)
-        case let .video(path):
-            ArticleVideo(url: resolve(path))
+        case let .video(path, poster):
+            ArticleVideo(url: resolve(path), posterURL: poster.map(resolve))
         case let .interactive(url, selector):
             LiveCropView(url: resolve(url.absoluteString), selector: selector)
         }
@@ -494,6 +494,8 @@ private struct StandaloneImage: View {
 
 struct ArticleVideo: View {
     let url: URL
+    var posterURL: URL?
+    @State private var isPlaying = false
     @State private var poster = Poster.loading
 
     private enum Poster {
@@ -503,28 +505,68 @@ struct ArticleVideo: View {
     }
 
     var body: some View {
-        Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay {
-                switch poster {
-                case .loading: Loading()
-                case let .frame(frame): Image(uiImage: frame).resizable().scaledToFit()
-                case .none: EmptyView()
-                }
+        Group {
+            if isPlaying {
+                InlineVideoPlayer(url: url)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+            } else {
+                preview
             }
-            .overlay {
-                if case .loading = poster {} else {
-                    Image(systemName: "play.fill")
-                        .font(.title)
-                        .foregroundStyle(.white)
-                        .padding(18)
-                        .glassEffect(.regular, in: .circle)
+        }
+        .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
+        .plate(cornerRadius: Tokens.plateRadius)
+    }
+
+    private var preview: some View {
+        Button {
+            isPlaying = true
+        } label: {
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    posterView
                 }
+                .overlay {
+                    if case .loading = poster, posterURL == nil {
+                        EmptyView()
+                    } else {
+                        Image(systemName: "play.fill")
+                            .font(.title)
+                            .foregroundStyle(.white)
+                            .padding(18)
+                            .glassEffect(.regular, in: .circle)
+                    }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .task(id: url) {
+            guard posterURL == nil else {
+                poster = .none
+                return
             }
-            .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
-            .plate(cornerRadius: Tokens.plateRadius)
-            .opensMedia(url)
-            .task { poster = await Self.firstFrame(of: url).map(Poster.frame) ?? .none }
+            guard url.isFileURL else {
+                poster = .none
+                return
+            }
+            poster = await Self.firstFrame(of: url).map(Poster.frame) ?? .none
+        }
+    }
+
+    @ViewBuilder
+    private var posterView: some View {
+        if let posterURL, posterURL.isFileURL {
+            FileImage(url: posterURL, contentMode: .fill)
+        } else {
+            switch poster {
+            case .loading:
+                Loading()
+            case let .frame(frame):
+                Image(uiImage: frame).resizable().scaledToFit()
+            case .none:
+                EmptyView()
+            }
+        }
     }
 
     @concurrent
@@ -532,7 +574,31 @@ struct ArticleVideo: View {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1200, height: 1200)
-        guard let (image, _) = try? await generator.image(at: .zero) else { return nil }
+        guard let (image, _) = try? await generator.image(at: .zero) else {
+            return nil
+        }
         return UIImage(cgImage: image)
+    }
+}
+
+private struct InlineVideoPlayer: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        let player = AVPlayer(url: url)
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.allowsPictureInPicturePlayback = true
+        player.play()
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+    }
+
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: ()) {
+        controller.player?.pause()
+        controller.player = nil
     }
 }

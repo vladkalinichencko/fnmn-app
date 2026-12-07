@@ -247,6 +247,7 @@ def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Rep
                     continue
             parts.append(f"![{index}]({path})")
         elif item.get("type") in ("video", "animated_gif"):
+            poster_path = None
             poster = item.get("media_url_https")
             if poster:
                 path = asset_path(poster, f"-{index}.jpg")
@@ -258,8 +259,14 @@ def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Rep
                     except (OSError, ValueError):
                         poster = None
                 if path in files:
-                    parts.append(f"![{index}]({path})")
-            stream = best_video_stream(item) or item.get("expanded_url")
+                    poster_path = path
+            stream = best_video_stream(item)
             if stream:
-                parts.append(f"[video]({stream})")
+                lines = f"{stream}\n{poster_path}" if poster_path else stream
+                parts.append(f"```reed-video\n{lines}\n```")
+            else:
+                if poster_path:
+                    parts.append(f"![{index}]({poster_path})")
+                if item.get("expanded_url"):
+                    parts.append(f"[video]({item['expanded_url']})")
     return "\n\n".join(part for part in parts if part)

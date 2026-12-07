@@ -1025,3 +1025,40 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
         .applying(.open(itemID: "third"), at: Date(timeIntervalSince1970: 500))
     #expect(queries.archivedItems(progress).map(\.id) == ["first", "third", "second"])
 }
+
+@Test func renamingAMaterialUpdatesTitleSearchAndSurvivesReimport() async throws {
+    let original = ImportPackage(
+        material: Material(
+            id: "article:rename-test",
+            kind: .article,
+            title: "Original Monograph",
+            sourceURL: URL(string: "https://example.com/post")!
+        ),
+        sections: [],
+        blocks: [],
+        body: "Body text."
+    )
+    var library = LibrarySnapshot()
+    try library.importPackage(original, at: .now)
+    #expect(throws: LibraryError.emptyMaterialTitle) {
+        _ = try library.applying(.renameMaterial(itemID: original.material.id, title: "   "))
+    }
+    library = try library.applying(.renameMaterial(itemID: original.material.id, title: "  Custom Name  "))
+    #expect(library.articles.first?.material.title == "Custom Name")
+    let queries = LibraryQueries(library)
+    #expect(queries.items(matching: "custom").map(\.id) == [original.material.id])
+    #expect(queries.items(matching: "Monograph").isEmpty)
+
+    try library.importPackage(original, at: .now)
+    #expect(library.articles.first?.material.title == "Custom Name")
+
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let file = LibraryFile(url: directory)
+    try await file.save(library)
+    let loaded = try await file.load().catalog
+    #expect(loaded.titles[original.material.id] == "Custom Name")
+    #expect(loaded.articles.first?.material.title == "Custom Name")
+
+    let deleted = try loaded.applying(.delete(itemID: original.material.id))
+    #expect(deleted.titles[original.material.id] == nil)
+}

@@ -13,6 +13,7 @@ enum LibraryDialog: Equatable {
     case pickingFile
     case namingAlbum(adding: [String]?, draft: String)
     case renamingAlbum(name: String, draft: String)
+    case renamingMaterial(itemID: String, title: String, draft: String)
     case pickingAlbum(itemIDs: [String])
     case confirmingDelete(itemIDs: [String])
     case confirmingAlbumDelete(String)
@@ -25,6 +26,8 @@ enum DialogAction {
     case nameAlbum(adding: [String]?)
     case renameAlbum(String)
     case typeAlbumName(String)
+    case renameMaterial(itemID: String, title: String)
+    case typeMaterialTitle(String)
     case pickAlbum(itemIDs: [String])
     case confirmDelete(itemIDs: [String])
     case confirmAlbumDelete(String)
@@ -43,6 +46,15 @@ func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDia
         case let .namingAlbum(adding, _): .namingAlbum(adding: adding, draft: text)
         case let .renamingAlbum(name, _): .renamingAlbum(name: name, draft: text)
         default: dialog
+        }
+    case let .renameMaterial(itemID, title):
+        .renamingMaterial(itemID: itemID, title: title, draft: title)
+    case let .typeMaterialTitle(text):
+        switch dialog {
+        case let .renamingMaterial(itemID, title, _):
+            .renamingMaterial(itemID: itemID, title: title, draft: text)
+        default:
+            dialog
         }
     case let .pickAlbum(itemIDs): .pickingAlbum(itemIDs: itemIDs)
     case let .confirmDelete(itemIDs): .confirmingDelete(itemIDs: itemIDs)
@@ -129,6 +141,20 @@ private struct LibraryDialogsModifier: ViewModifier {
                 Button("Rename") { rename(name) }
                 Button("Cancel", role: .cancel) { dialogs.send(.dismiss) }
             }
+            .alert("Rename Material", isPresented: dialogs.isShowing {
+                if case .renamingMaterial = $0 {
+                    return true
+                }
+                return false
+            }, presenting: dialogs.dialog.renamedMaterial) { itemID in
+                TextField("Title", text: materialTitleBinding)
+                Button("Rename") {
+                    renameMaterial(itemID)
+                }
+                Button("Cancel", role: .cancel) {
+                    dialogs.send(.dismiss)
+                }
+            }
             .confirmationDialog(
                 dialogs.dialog.deletedItems?.count == 1 ? "Delete this item?" : "Delete these items?",
                 isPresented: dialogs.isShowing { if case .confirmingDelete = $0 { true } else { false } },
@@ -172,6 +198,13 @@ private struct LibraryDialogsModifier: ViewModifier {
         Binding(get: { dialogs.dialog.draft }, set: { dialogs.send(.typeAlbumName($0)) })
     }
 
+    private var materialTitleBinding: Binding<String> {
+        Binding(
+            get: { dialogs.dialog.draft },
+            set: { dialogs.send(.typeMaterialTitle($0)) }
+        )
+    }
+
     private func createAlbum(adding itemIDs: [String]?) {
         let name = dialogs.dialog.draft
         Task {
@@ -186,12 +219,19 @@ private struct LibraryDialogsModifier: ViewModifier {
         let newName = dialogs.dialog.draft
         Task { await library.apply(.renameCollection(name, to: newName)) }
     }
+
+    private func renameMaterial(_ itemID: String) {
+        let newTitle = dialogs.dialog.draft
+        Task {
+            await library.apply(.renameMaterial(itemID: itemID, title: newTitle))
+        }
+    }
 }
 
 private extension LibraryDialog {
     var draft: String {
         switch self {
-        case let .namingAlbum(_, draft), let .renamingAlbum(_, draft): draft
+        case let .namingAlbum(_, draft), let .renamingAlbum(_, draft), let .renamingMaterial(_, _, draft): draft
         default: ""
         }
     }
@@ -206,6 +246,13 @@ private extension LibraryDialog {
     var renamedAlbum: String? {
         if case let .renamingAlbum(name, _) = self {
             return name
+        }
+        return nil
+    }
+
+    var renamedMaterial: String? {
+        if case let .renamingMaterial(itemID, _, _) = self {
+            return itemID
         }
         return nil
     }

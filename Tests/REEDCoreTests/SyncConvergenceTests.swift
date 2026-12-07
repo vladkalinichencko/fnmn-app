@@ -131,3 +131,27 @@ private func mergeLibrary(_ events: [JournalEvent], into snapshot: LibrarySnapsh
     #expect(forward.placements == backward.placements)
     #expect(forward.placements[id] == ["Reading"])
 }
+
+@Test func aMaterialRenameConvergesAcrossOrderGhostDeliveryAndLinkReplacement() throws {
+    let url = try #require(URL(string: "https://example.com/renamed-post"))
+    let id = "article:renamed"
+    let earlier = libraryEvent(5, .renameMaterial(itemID: id, title: "Early"))
+    let later = libraryEvent(10, .renameMaterial(itemID: id, title: "Final"))
+    var forward = mergeLibrary([earlier, later], into: LibrarySnapshot())
+    var backward = mergeLibrary([later, earlier], into: LibrarySnapshot())
+    #expect(forward.titles[id] == "Final")
+    #expect(backward.titles[id] == "Final")
+
+    try forward.importPackage(package(id: id, folders: [], source: url), at: .now)
+    try backward.importPackage(package(id: id, folders: [], source: url), at: .now)
+    #expect(forward.articles.first?.material.title == "Final")
+    #expect(backward.articles.first?.material.title == "Final")
+
+    var linkFlow = LibrarySnapshot()
+    try linkFlow.importPackage(.link(url), at: .now)
+    let linkID = "link:\(url.absoluteString)"
+    linkFlow = try linkFlow.applying(.renameMaterial(itemID: linkID, title: "Handcrafted"))
+    try linkFlow.importPackage(package(id: id, folders: [], source: url), at: .now)
+    #expect(linkFlow.articles.first?.material.title == "Handcrafted")
+    #expect(linkFlow.titles[linkID] == nil)
+}

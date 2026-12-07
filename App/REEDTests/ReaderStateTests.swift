@@ -104,4 +104,27 @@ final class ReaderStateTests: XCTestCase {
         state = readerReduce(state, .found([TextMatch(piece: 3, span: TextSpan(start: 0, length: 2))], query: "text"), document: document)
         XCTAssertNil(readerReduce(state, .find(false), document: document).find)
     }
+
+    func testJumpingToAHeadingUnfoldsItsParentAndSelfAndStartsAJump() {
+        let nested = ReaderDocument(
+            markdown: "# Book\n\n## Part\n\n### Inner\n\nBody.",
+            title: "Book"
+        )
+        var state = ReaderState(place: nil)
+        state.folded = [1, 2]
+
+        let jumped = readerReduce(state, .jumpToHeading(2), document: nested)
+        XCTAssertTrue(jumped.folded.isEmpty)
+        XCTAssertEqual(jumped.column, .jumping(to: 2, hiding: false))
+
+        XCTAssertEqual(readerReduce(state, .jumpToHeading(0), document: nested), state)
+        XCTAssertEqual(readerReduce(state, .jumpToHeading(3), document: nested), state)
+        XCTAssertEqual(readerReduce(state, .jumpToHeading(99), document: nested), state)
+    }
+
+    func testMediaViewerClassifiesHLSAndMP4StreamsAsVideo() throws {
+        XCTAssertTrue(MediaViewer.isVideo(try XCTUnwrap(URL(string: "https://video.twimg.com/pl/stream.m3u8?v=c99"))))
+        XCTAssertTrue(MediaViewer.isVideo(try XCTUnwrap(URL(string: "https://video.twimg.com/clip.mp4?tag=12"))))
+        XCTAssertFalse(MediaViewer.isVideo(try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/photo.jpg"))))
+    }
 }

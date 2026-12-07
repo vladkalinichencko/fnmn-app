@@ -109,10 +109,11 @@ private struct ArticleOpener: View {
         let document = await Self.document(of: package)
         let place = (showsLine ? library.progress.lines[itemID]?.piece : nil)
             ?? library.progress.openingPiece(of: itemID, place: library.position(of: itemID)?.pieceIndex, count: document.blocks.count)
+        let displayTitle = library.queries.item(itemID)?.title ?? package.material.title
         let reader = ReaderCoordinator(
             document: document,
             materialID: itemID,
-            title: package.material.title,
+            title: displayTitle,
             source: library.snapshot.source(of: itemID),
             baseURL: baseURL,
             kind: package.material.kind,

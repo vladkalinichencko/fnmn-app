@@ -4,7 +4,7 @@ public enum DocumentBlock: Equatable, Sendable {
     case heading(level: Int, title: String)
     case text(String)
     case image(alt: String, path: String)
-    case video(path: String)
+    case video(path: String, poster: String? = nil)
     case interactive(url: URL, selector: String?)
 }
 
@@ -71,7 +71,16 @@ public enum ArticleBody {
     }
 
     public static func imagePaths(in markdown: String) -> [String] {
-        markdown.matches(of: /!\[[^\]]*\]\(([^)\s]+)\)/).map { String($0.1) }
+        var paths: [String] = []
+        for match in markdown.matches(of: /!\[[^\]]*\]\(([^)\s]+)\)/) {
+            paths.append(String(match.1))
+        }
+        for block in blocks(in: markdown) {
+            if case let .video(_, poster?) = block {
+                paths.append(poster)
+            }
+        }
+        return paths
     }
 
     public static func headings(in markdown: String) -> [ArticleHeading] {
@@ -126,12 +135,29 @@ public enum ArticleBody {
     }
 
     public static func firstImagePath(_ body: String) -> String? {
-        for match in body.prefix(40_000).matches(of: /!\[[^\]]*\]\(([^)\s]+)\)/) {
+        let prefix = String(body.prefix(40_000))
+        for match in prefix.matches(of: /!\[[^\]]*\]\(([^)\s]+)\)/) {
             let path = String(match.1)
-            let kind = (path as NSString).pathExtension.lowercased()
-            if !path.hasPrefix("http"), ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains(kind) { return path }
+            if isLocalImagePath(path) {
+                return path
+            }
+        }
+        for block in blocks(in: prefix) {
+            if case let .video(_, poster?) = block, isLocalImagePath(poster) {
+                return poster
+            }
         }
         return nil
+    }
+
+    public static func isPlayableVideoURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return ["m3u8", "mp4", "mov", "m4v"].contains(ext)
+    }
+
+    private static func isLocalImagePath(_ path: String) -> Bool {
+        let kind = (path as NSString).pathExtension.lowercased()
+        return !path.hasPrefix("http") && ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains(kind)
     }
 
     private static func block(_ text: String) -> DocumentBlock {
@@ -144,12 +170,18 @@ public enum ArticleBody {
                 return .interactive(url: url, selector: body.dropFirst().first)
             }
             if kind == "reed-video", let path = body.first {
-                return .video(path: path)
+                return .video(path: path, poster: body.dropFirst().first)
             }
             return .text(text)
         }
         if let match = text.wholeMatch(of: /!\[([^\]]*)\]\(([^)\s]+)\)/) {
             return .image(alt: String(match.1), path: String(match.2))
+        }
+        if let match = text.wholeMatch(of: /\[video\]\(([^)\s]+)\)/),
+           let url = URL(string: String(match.1)),
+           url.scheme == "http" || url.scheme == "https",
+           isPlayableVideoURL(url) {
+            return .video(path: url.absoluteString, poster: nil)
         }
         return .text(text)
     }

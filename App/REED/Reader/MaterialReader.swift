@@ -19,7 +19,9 @@ struct MaterialReader: View {
             .modifier(ReaderAppearanceModifier())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { SectionTitle(heading: reader.passedHeading) }
+                ToolbarItem(placement: .principal) {
+                    SectionTitle(reader: reader)
+                }
                 ToolbarItem(placement: .primaryAction) { ReaderMenu(reader: reader, page: sourceURL) }
             }
             .fullScreenCover(isPresented: Binding(
@@ -36,9 +38,42 @@ struct MaterialReader: View {
 }
 
 private struct SectionTitle: View {
-    let heading: (index: Int, title: String)?
+    let reader: ReaderCoordinator
+    @State private var showsContents = false
+
+    private var heading: (index: Int, title: String)? {
+        reader.passedHeading
+    }
 
     var body: some View {
+        if reader.document.headings.isEmpty {
+            plainTitle
+        } else {
+            Button {
+                showsContents.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    titleText
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showsContents ? 180 : 0))
+                        .animation(.snappy(duration: 0.2), value: showsContents)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showsContents, arrowEdge: .top) {
+                ContentsPopover(reader: reader) {
+                    showsContents = false
+                }
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private var plainTitle: some View {
         ZStack(alignment: .leading) {
             if let heading {
                 Text(MarkedMarkdown.plainText(heading.title, baseURL: nil))
@@ -50,5 +85,74 @@ private struct SectionTitle: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.smooth(duration: 0.35), value: heading?.index)
+    }
+
+    private var titleText: some View {
+        let label = heading.map { MarkedMarkdown.plainText($0.title, baseURL: nil) } ?? reader.title
+        let transitionID = heading?.index ?? -1
+        return ZStack(alignment: .leading) {
+            Text(label)
+                .font(.headline)
+                .lineLimit(1)
+                .id(transitionID)
+                .transition(.blurReplace)
+        }
+        .animation(.smooth(duration: 0.35), value: transitionID)
+    }
+}
+
+private struct ContentsPopover: View {
+    let reader: ReaderCoordinator
+    let dismiss: () -> Void
+
+    private var minLevel: Int {
+        reader.document.headings.map(\.level).min() ?? 1
+    }
+
+    var body: some View {
+        let active = reader.activeHeading
+        let baseLevel = minLevel
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(reader.document.headings) { heading in
+                        let isCurrent = heading.piece == active
+                        let indent = CGFloat(max(heading.level - baseLevel, 0)) * 14
+                        Button {
+                            dismiss()
+                            reader.send(.jumpToHeading(heading.piece))
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(MarkedMarkdown.plainText(heading.title, baseURL: nil))
+                                    .font(heading.level == baseLevel ? .subheadline.weight(.semibold) : .subheadline)
+                                    .foregroundStyle(isCurrent ? Tokens.accent : .primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if isCurrent {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Tokens.accent)
+                                }
+                            }
+                            .padding(.leading, 12 + indent)
+                            .padding(.trailing, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .id(heading.piece)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            .onAppear {
+                if let active {
+                    proxy.scrollTo(active, anchor: .center)
+                }
+            }
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 420)
     }
 }

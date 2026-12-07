@@ -1,4 +1,5 @@
 import AVKit
+import REEDCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -68,9 +69,16 @@ private struct MediaPresenterCover: ViewModifier {
 struct MediaViewer: View {
     let url: URL
 
+    static func isVideo(_ url: URL) -> Bool {
+        if ArticleBody.isPlayableVideoURL(url) {
+            return true
+        }
+        return UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
+    }
+
     var body: some View {
         NavigationStack {
-            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
+            if Self.isVideo(url) {
                 VideoViewer(url: url)
             } else {
                 ImageViewer(url: url)
