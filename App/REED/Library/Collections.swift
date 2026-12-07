@@ -121,6 +121,7 @@ private struct AlbumFan: View {
                             card(item, place: place(index))
                         }
                     }
+                    .drawingGroup()
                 }
             }
     }
@@ -147,7 +148,11 @@ private struct AlbumFan: View {
                 .scaleEffect(place.scale)
                 .rotationEffect(.degrees(place.degrees))
                 .offset(place.offset)
-                .background { Color.clear.padding(3).plate(in: turned) }
+                .background {
+                    turned
+                        .fill(Tokens.plateTint)
+                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                }
         } else {
             Text(item.title)
                 .font(.headline.weight(.black))
@@ -158,7 +163,12 @@ private struct AlbumFan: View {
                 .scaleEffect(place.scale)
                 .rotationEffect(.degrees(place.degrees))
                 .offset(place.offset)
-                .plate(in: turned)
+                .background {
+                    turned
+                        .fill(Tokens.plateTint)
+                        .overlay(turned.stroke(.primary.opacity(0.08), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                }
         }
     }
 
@@ -251,6 +261,7 @@ struct AlbumScreen: View {
                 Button("Rename", systemImage: "pencil") { dialogs.send(.renameAlbum(name)) }
                 Button("Delete Collection", systemImage: "trash", role: .destructive) { dialogs.sendAfterMenu(.confirmAlbumDelete(name)) }
             }
+            .tint(.primary)
         }
     }
 }
@@ -282,7 +293,10 @@ struct AlbumPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dialogs.send(.dismiss) }
+                    Button("Cancel", systemImage: "xmark") {
+                        dialogs.send(.dismiss)
+                    }
+                    .tint(.primary)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("View Options", systemImage: "eye") {
@@ -290,9 +304,13 @@ struct AlbumPicker: View {
                             LayoutPicker(selection: $layout)
                         }
                     }
+                    .tint(.primary)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Collection", systemImage: "plus") { dialogs.send(.nameAlbum(adding: itemIDs)) }
+                    Button("New Collection", systemImage: "plus") {
+                        dialogs.send(.nameAlbum(adding: itemIDs))
+                    }
+                    .tint(.primary)
                 }
             }
         }

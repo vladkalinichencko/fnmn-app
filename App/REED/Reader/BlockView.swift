@@ -43,15 +43,22 @@ struct BlockView: View, Equatable {
 }
 
 extension View {
+    @ViewBuilder
     func grayed(_ readShare: Double) -> some View {
-        mask {
-            GeometryReader { geometry in
-                VStack(spacing: 0) {
-                    Color.black.opacity(Tokens.readOpacity)
-                        .frame(height: geometry.size.height * min(max(readShare, 0), 1))
-                    Color.black
+        if readShare <= 0 {
+            self
+        } else if readShare >= 1 {
+            opacity(Tokens.readOpacity)
+        } else {
+            mask {
+                GeometryReader { geometry in
+                    VStack(spacing: 0) {
+                        Color.black.opacity(Tokens.readOpacity)
+                            .frame(height: geometry.size.height * min(max(readShare, 0), 1))
+                        Color.black
+                    }
+                    .transaction(value: readShare) { $0.animation = nil }
                 }
-                .transaction(value: readShare) { $0.animation = nil }
             }
         }
     }
@@ -185,7 +192,7 @@ struct PlateView: View {
 
     private var readButton: some View {
         let pull = max(offset, 0)
-        return Color.accentColor
+        return Tokens.accent
             .overlay {
                 VStack(spacing: 3) {
                     Image(systemName: markedReadThrough ? "arrow.uturn.backward" : "checkmark")

@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum Tokens {
+    static let accent = Color.red
     static let gutter: CGFloat = 16
     static let gap: CGFloat = 14
     static let sectionGap: CGFloat = 28

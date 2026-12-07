@@ -10,7 +10,7 @@ Reads the playlist export (playlist, playlist_url, video_title, channel, video_u
 Watch Later URL list, keeps only videos not already in the catalog, canonicalizes every
 address to youtube.com/watch?v=<id> so a video in two playlists or under two URL forms is
 one material, and emits what prepare_browser_library needs: a catalog.json with the new
-videos grouped under their playlist sources, and an albums table with album = channel.
+videos grouped under their playlist sources, and an albums table with album = playlist.
 Rerunning after a partial import adds only what is missing. Videos stream in the app;
 only title, channel and the caption track are fetched.
 """
@@ -28,6 +28,7 @@ from collect.prepare_browser_library import ALBUMS as DEFAULT_ALBUMS
 
 WATCH_LATER = "Watch later"
 WATCH_LATER_URL = "https://www.youtube.com/playlist?list=WL"
+PLAYLIST_ALBUMS = {WATCH_LATER: "Watch Later", "Туториалы": "Tutorials"}
 
 
 def _canonical(url: str) -> str:
@@ -105,12 +106,15 @@ def build(args: argparse.Namespace) -> tuple[dict, list[list[str]], dict[str, in
         new_materials += len(materials)
 
     albums = [line.split("\t") for line in args.albums_source_text.splitlines()[1:] if line.strip()]
-    have = {row[4] for row in albums if len(row) == 5}
-    for url, video in videos.items():
-        if url in have:
-            continue
-        channel = video["channel"] or "Watch Later"
-        albums.append([_clean(channel) or "Watch Later", "", "YouTube", video["title"], url])
+    have = {(row[0], row[4]) for row in albums if len(row) == 5}
+    for playlist, urls in members.items():
+        album = PLAYLIST_ALBUMS.get(playlist, playlist)
+        for url in urls:
+            if (album, url) in have:
+                continue
+            video = videos[url]
+            albums.append([album, "", "YouTube", video["title"], url])
+            have.add((album, url))
     return catalog, albums, stats, new_materials
 
 

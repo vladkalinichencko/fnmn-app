@@ -19,26 +19,37 @@ private struct AppRefresh: ViewModifier {
             }
             .toolbarTitleDisplayMode(.automatic)
             .toolbar {
+                #if targetEnvironment(macCatalyst)
+                ToolbarItem(placement: .topBarTrailing) {
+                    syncIndicator
+                }
+                #else
                 ToolbarItem(placement: .largeTitle) {
                     HStack(spacing: 10) {
                         Text(title)
                             .font(.largeTitle.weight(.bold))
                             .lineLimit(1)
-                        if library.syncState == .syncing || digests.syncState == .syncing {
-                            ProgressView()
-                                .controlSize(.regular)
-                                .progressViewStyle(GraySpinner())
-                        } else if case let .waiting(pending) = library.syncState {
-                            CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
-                        } else if !digests.pendingDownloads.isEmpty {
-                            CloudStatusIcon(label: "Waiting for \(digests.pendingDownloads.count) digest files in iCloud")
-                        } else if digests.deliveryFailed {
-                            CloudStatusIcon(label: "Digest delivery failed", failed: true)
-                        }
+                        syncIndicator
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                #endif
             }
+    }
+
+    @ViewBuilder
+    private var syncIndicator: some View {
+        if library.syncState == .syncing || digests.syncState == .syncing {
+            ProgressView()
+                .controlSize(.regular)
+                .progressViewStyle(GraySpinner())
+        } else if case let .waiting(pending) = library.syncState {
+            CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
+        } else if !digests.pendingDownloads.isEmpty {
+            CloudStatusIcon(label: "Waiting for \(digests.pendingDownloads.count) digest files in iCloud")
+        } else if digests.deliveryFailed {
+            CloudStatusIcon(label: "Digest delivery failed", failed: true)
+        }
     }
 }
 

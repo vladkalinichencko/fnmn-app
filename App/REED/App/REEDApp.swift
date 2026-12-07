@@ -26,7 +26,7 @@ struct REEDApp: App {
                 .environment(server)
                 .environment(imports)
                 .environment(digests)
-                .tint(.red)
+                .tint(Tokens.accent)
         }
     }
 }

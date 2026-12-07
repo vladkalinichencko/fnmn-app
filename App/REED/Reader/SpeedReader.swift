@@ -214,6 +214,7 @@ struct SpeedReader: View {
         }
         .padding(.horizontal, Tokens.gutter)
         .background(background.canvas)
+        .tint(Tokens.accent)
         .environment(reader)
         .task {
             player.wordsPerMinute = wordsPerMinute
@@ -426,7 +427,7 @@ struct ReaderProgressBar: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule().fill(.secondary.opacity(0.25))
-                Capsule().fill(Color.accentColor)
+                Capsule().fill(Tokens.accent)
                     .frame(width: geometry.size.width * min(max(share, 0), 1))
             }
         }
@@ -448,7 +449,7 @@ private struct PivotWord: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.15)
                 .fontWeight(.bold)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Tokens.accent)
             Text(Self.attributed(suffix: wordSuffix, after: after))
                 .lineLimit(1)
                 .minimumScaleFactor(0.15)

@@ -158,4 +158,23 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
     }
+
+    func testAppUsesSingleRedAccentInsteadOfSystemAccentColor() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(
+                source.contains(".accentColor"),
+                "\(file.lastPathComponent) uses .accentColor instead of Tokens.accent, which falls back to system blue without an AccentColor asset"
+            )
+        }
+    }
+
+    func testAlbumFanDoesNotNestGlassPlates() throws {
+        let source = try contents(of: "Collections.swift")
+        let fan = try XCTUnwrap(body(of: "private struct AlbumFan", in: source))
+        XCTAssertFalse(
+            fan.contains(".plate(in:"),
+            "AlbumFan nests Liquid Glass plates on its three mini-cards, which stalls sheet scrolling on macOS"
+        )
+    }
 }

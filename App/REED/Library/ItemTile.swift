@@ -5,10 +5,11 @@ struct ItemGrid: View {
     let items: [LibraryItem]
     var album: String?
     var query = ""
+    var dimmed = false
 
     var body: some View {
         CardColumns(items: items, idealWidth: 170) { item in
-            ItemTile(item: item, album: album, query: query)
+            ItemTile(item: item, album: album, query: query, dimmed: dimmed)
         }
     }
 }
@@ -17,6 +18,7 @@ struct ItemTile: View {
     let item: LibraryItem
     var album: String?
     var query = ""
+    var dimmed = false
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
@@ -38,7 +40,7 @@ struct ItemTile: View {
                 if let cover = item.cover {
                     coverTile(cover, job: job)
                 } else {
-                    TileCard(progress: job?.fraction ?? progress, color: job == nil ? .accentColor : .secondary) {
+                    TileCard(progress: job?.fraction ?? progress, color: job == nil ? Tokens.accent : .secondary) {
                         VStack(alignment: .leading, spacing: 8) {
                             header(job)
                             title
@@ -69,7 +71,11 @@ struct ItemTile: View {
         let progress = job?.fraction ?? progress
         return Color.clear
             .aspectRatio(Tokens.tileAspect, contentMode: .fit)
-            .overlay { CoverImage(cover: cover, cornerRadius: 0) }
+            .overlay {
+                CoverImage(cover: cover, cornerRadius: 0)
+                    .saturation(dimmed ? 0.4 : 1)
+                    .opacity(dimmed ? 0.78 : 1)
+            }
             .overlay {
                 LinearGradient(stops: Self.fade, startPoint: .center, endPoint: .bottom)
                     .allowsHitTesting(false)
@@ -83,7 +89,7 @@ struct ItemTile: View {
                 .padding(Tokens.tilePadding - 2)
                 .padding(.bottom, (progress ?? 0) > 0 ? ProgressLine.clearance - (Tokens.tilePadding - 2) : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .progressLine(progress, cornerRadius: Tokens.captionRadius, color: job == nil ? .accentColor : .secondary)
+                .progressLine(progress, cornerRadius: Tokens.captionRadius, color: job == nil ? Tokens.accent : .secondary)
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.captionRadius, style: .continuous))
                 .padding(Tokens.captionInset)
             }
@@ -99,6 +105,7 @@ struct ItemTile: View {
     private var title: some View {
         itemText(item.title, matching: query)
             .font(.title3.weight(.black))
+            .foregroundStyle(dimmed ? .secondary : .primary)
             .lineLimit(4)
             .multilineTextAlignment(.leading)
     }
@@ -374,7 +381,7 @@ struct TileCard<Content: View>: View {
     let color: Color
     let content: Content
 
-    init(progress: Double? = nil, color: Color = .accentColor, @ViewBuilder content: () -> Content) {
+    init(progress: Double? = nil, color: Color = Tokens.accent, @ViewBuilder content: () -> Content) {
         self.progress = progress
         self.color = color
         self.content = content()

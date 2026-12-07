@@ -67,7 +67,7 @@ enum WidgetLayout {
 
 struct ProgressLine: View {
     let progress: Double?
-    var color: Color = .accentColor
+    var color: Color = .red
 
     static let inset: CGFloat = 9
     static let thickness: CGFloat = 5
@@ -89,7 +89,7 @@ struct ProgressLine: View {
 }
 
 extension View {
-    func progressLine(_ progress: Double?, cornerRadius: CGFloat, color: Color = .accentColor) -> some View {
+    func progressLine(_ progress: Double?, cornerRadius: CGFloat, color: Color = .red) -> some View {
         overlay(alignment: .bottom) {
             if let progress, progress > 0 {
                 ProgressLine(progress: progress, color: color)

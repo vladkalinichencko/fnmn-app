@@ -48,10 +48,11 @@ struct ItemList: View {
     let items: [LibraryItem]
     var album: String?
     var query = ""
+    var dimmed = false
 
     var body: some View {
         CardList(items: items) { item in
-            ItemRow(item: item, album: album, query: query)
+            ItemRow(item: item, album: album, query: query, dimmed: dimmed)
         }
     }
 }
@@ -60,6 +61,7 @@ struct ItemRow: View {
     let item: LibraryItem
     var album: String?
     var query = ""
+    var dimmed = false
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
@@ -82,6 +84,7 @@ struct ItemRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     itemText(item.title, matching: query)
                         .font(.headline)
+                        .foregroundStyle(dimmed ? .secondary : .primary)
                         .lineLimit(2)
                     meta(job)
                     if let job {
@@ -94,7 +97,7 @@ struct ItemRow: View {
                             .lineLimit(2)
                     }
                     if let shown = job?.fraction ?? progress, shown > 0 {
-                        ProgressLine(progress: shown, color: job == nil ? .accentColor : .secondary)
+                        ProgressLine(progress: shown, color: job == nil ? Tokens.accent : .secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,6 +117,8 @@ struct ItemRow: View {
         Group {
             if let cover = item.cover {
                 CoverImage(cover: cover, cornerRadius: WidgetLayout.coverRadius, side: 48)
+                    .saturation(dimmed ? 0.4 : 1)
+                    .opacity(dimmed ? 0.78 : 1)
             } else {
                 RoundedRectangle(cornerRadius: WidgetLayout.coverRadius, style: .continuous)
                     .fill(.quaternary)

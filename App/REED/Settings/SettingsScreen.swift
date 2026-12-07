@@ -84,7 +84,10 @@ struct SettingsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dialogs.send(.dismiss) }
+                    Button("Close", systemImage: "xmark") {
+                        dialogs.send(.dismiss)
+                    }
+                    .tint(.primary)
                 }
                 if pane == .library {
                     ToolbarItem(placement: .confirmationAction) {
@@ -144,6 +147,7 @@ struct SettingsScreen: View {
                 try await server.port.check(connection: connection)
                 try server.save(connection)
                 check = check.send(.checkPassed)
+                dialogs.send(.dismiss)
             } catch {
                 check = check.send(.checkFailed(error.localizedDescription))
             }

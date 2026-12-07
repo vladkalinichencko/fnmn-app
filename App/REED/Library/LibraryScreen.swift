@@ -22,7 +22,10 @@ struct LibraryScreen: View {
             .appRefresh(title: "Library")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Settings", systemImage: "gearshape") { dialogs.send(.openSettings(.library)) }
+                    Button("Settings", systemImage: "gearshape") {
+                        dialogs.send(.openSettings(.library))
+                    }
+                    .tint(.primary)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Add", systemImage: "plus") {
@@ -30,6 +33,7 @@ struct LibraryScreen: View {
                         Button("File", systemImage: "doc") { dialogs.send(.pickFile) }
                         Button("New Collection", systemImage: "rectangle.stack.badge.plus") { dialogs.send(.nameAlbum(adding: nil)) }
                     }
+                    .tint(.primary)
                 }
             }
         } destination: { route in

@@ -171,11 +171,13 @@ final class ReaderCoordinator {
     let baseURL: URL
     let kind: REEDCore.Material.Kind
     private(set) var state: ReaderState
+    private(set) var visible: [Int]
+    private(set) var lineLayoutTick = 0
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
     @ObservationIgnored private(set) var revealed: Set<Int> = []
-    private(set) var rows: [Int: CGRect] = [:]
-    private(set) var shown: Set<Int> = []
-    private var textLines: [ClosedRange<Double>] = []
+    @ObservationIgnored private(set) var rows: [Int: CGRect] = [:]
+    @ObservationIgnored private(set) var shown: Set<Int> = []
+    @ObservationIgnored private var textLines: [ClosedRange<Double>] = []
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var texts: [Int: String]?
     @ObservationIgnored private let plainText: @Sendable (String) -> String
@@ -189,11 +191,13 @@ final class ReaderCoordinator {
         self.kind = kind
         self.plainText = plainText
         state = ReaderState(place: place, keepsPlace: note != nil)
+        visible = []
         self.library = library
         let saved = library.progress.folded[materialID].map(Set.init) ?? document.lowestHeadings
         state.folded = (note ?? place).map {
             saved.subtracting(document.headings(holding: $0)).union(document.headings(endingAbove: $0))
         } ?? saved
+        visible = document.visibleBlocks(folded: state.folded)
         if let target = (note ?? place).flatMap({ readingPlaceTarget(place: $0, visible: visible) }) {
             state.column = .jumping(to: target, hiding: true)
         }
@@ -205,12 +209,20 @@ final class ReaderCoordinator {
     func send(_ action: ReaderAction) {
         let before = state
         let next = readerReduce(state, action, document: document)
-        revealed = next.folded == before.folded ? [] : Set(document.visibleBlocks(folded: next.folded)).subtracting(visible)
-        if next != before { withAnimation(animation(for: action)) { state = next } }
+        if next.folded != before.folded {
+            let updated = document.visibleBlocks(folded: next.folded)
+            revealed = Set(updated).subtracting(visible)
+            visible = updated
+        } else {
+            revealed = []
+        }
+        if next != before {
+            withAnimation(animation(for: action)) {
+                state = next
+            }
+        }
         perform(action, from: before, to: next)
     }
-
-    var visible: [Int] { document.visibleBlocks(folded: state.folded) }
 
     var passedHeading: (index: Int, title: String)? {
         state.scrollID.flatMap { document.heading(before: $0) }.flatMap { $0.index == document.repeatedTitle ? nil : $0 }
@@ -229,6 +241,7 @@ final class ReaderCoordinator {
     }
 
     func y(of line: ReadingLine) -> CGFloat? {
+        _ = lineLayoutTick
         let visible = visible
         guard visible.contains(line.piece) else {
             return visible.last { $0 < line.piece }.flatMap { shown.contains($0) ? rows[$0] : nil }.map { $0.maxY - Tokens.gap / 2 }
@@ -290,17 +303,35 @@ final class ReaderCoordinator {
     }
 
     func rowChanged(_ index: Int, _ row: CGRect) {
+        guard rows[index] != row else {
+            return
+        }
         rows[index] = row
+        if state.showsLine {
+            lineLayoutTick &+= 1
+        }
     }
 
     func shownChanged(_ blocks: [Int]) {
         let blocks = Set(blocks)
-        if blocks != shown { shown = blocks }
+        guard blocks != shown else {
+            return
+        }
+        shown = blocks
+        if state.showsLine {
+            lineLayoutTick &+= 1
+        }
     }
 
     func textLinesChanged(_ lines: [ClosedRange<CGFloat>]) {
         let merged = ReadingLine.merged(lines.map { Double($0.lowerBound)...Double($0.upperBound) })
-        if merged != textLines { textLines = merged }
+        guard merged != textLines else {
+            return
+        }
+        textLines = merged
+        if state.showsLine {
+            lineLayoutTick &+= 1
+        }
     }
 
     private func animation(for action: ReaderAction) -> Animation? {

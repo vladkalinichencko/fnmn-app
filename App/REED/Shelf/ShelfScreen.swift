@@ -22,29 +22,24 @@ struct ShelfScreen: View {
     }
 
     @ViewBuilder private var shelfContent: some View {
-        let annotations = AnnotationEntry.all(in: library.queries.annotationGroups(matching: ""))
-            .sorted { ($0.annotation.updatedAt ?? .distantPast) > ($1.annotation.updatedAt ?? .distantPast) }
-        let archived = library.queries.archivedItems
-        switch Self.phase(hasContent: !annotations.isEmpty || !archived.isEmpty, settling: settling, waiting: waiting) {
+        let groups = library.queries.annotationGroups(matching: "")
+        let archived = library.queries.archivedItems(library.progress)
+        switch Self.phase(hasContent: !groups.isEmpty || !archived.isEmpty, settling: settling, waiting: waiting) {
         case .content:
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.sectionGap * 1.4) {
-                    if !annotations.isEmpty {
+                    if !groups.isEmpty {
                         ShelfSection("Annotations", route: .annotations) {
-                            CardColumns(
-                                items: annotations,
-                                idealWidth: 300,
-                                spacing: Tokens.sectionGap,
-                                height: { entry, _ in Double(entry.weight) },
-                                limit: { $0 == 1 ? 3 : 2 * $0 }
-                            ) { entry in
-                                AnnotationCard(entry: entry)
+                            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+                                ForEach(groups.prefix(2)) { group in
+                                    AnnotationGroupSection(group: group, limit: { $0 == 1 ? 2 : $0 })
+                                }
                             }
                         }
                     }
                     if !archived.isEmpty {
                         ShelfSection("Archive", route: .archive) {
-                            ItemGrid(items: Array(archived.prefix(4)))
+                            ItemGrid(items: Array(archived.prefix(4)), dimmed: true)
                         }
                     }
                 }
@@ -153,18 +148,57 @@ struct AnnotationsScreen: View {
     @State private var query = ""
 
     var body: some View {
-        let entries = AnnotationEntry.all(in: library.queries.annotationGroups(matching: query))
+        let groups = library.queries.annotationGroups(matching: query)
         ScrollView {
-            CardColumns(items: entries, idealWidth: 300, spacing: Tokens.sectionGap, height: { entry, _ in Double(entry.weight) }) { entry in
-                AnnotationCard(entry: entry)
+            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+                ForEach(groups) { group in
+                    AnnotationGroupSection(group: group)
+                }
             }
             .padding(.horizontal, Tokens.gutter)
             .padding(.vertical, Tokens.gap)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: entries.isEmpty)
+        .noResults(for: query, when: groups.isEmpty)
         .screenSearch($query)
         .navigationTitle("Annotations")
+    }
+}
+
+private struct AnnotationGroupSection: View {
+    let group: AnnotationGroup
+    var limit: ((Int) -> Int)? = nil
+    @Environment(WindowNavigation.self) private var navigation
+
+    var body: some View {
+        let entries = group.annotations.map { AnnotationEntry(item: group.item, annotation: $0) }
+        VStack(alignment: .leading, spacing: Tokens.gap) {
+            Button {
+                navigation.open(.item(group.item.id))
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(group.item.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Text(group.annotations.count, format: .number)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            CardColumns(
+                items: entries,
+                idealWidth: 300,
+                spacing: Tokens.sectionGap,
+                height: { entry, _ in Double(entry.weight) },
+                limit: limit
+            ) { entry in
+                AnnotationCard(entry: entry, showsTitle: false)
+            }
+        }
     }
 }
 
@@ -174,13 +208,13 @@ struct ArchiveScreen: View {
     @AppStorage("itemLayout.archive") private var layout = ItemLayout.grid
 
     var body: some View {
-        let found = library.queries.search(query, in: library.queries.archivedItems)
+        let found = library.queries.search(query, in: library.queries.archivedItems(library.progress))
         ScrollView {
             Group {
                 if layout == .grid {
-                    ItemGrid(items: found, query: query)
+                    ItemGrid(items: found, query: query, dimmed: true)
                 } else {
-                    ItemList(items: found, query: query)
+                    ItemList(items: found, query: query, dimmed: true)
                 }
             }
             .padding(.horizontal, Tokens.gutter)
@@ -197,6 +231,7 @@ struct ArchiveScreen: View {
                         LayoutPicker(selection: $layout)
                     }
                 }
+                .tint(.primary)
             }
         }
     }
@@ -218,6 +253,7 @@ private struct AnnotationEntry: Identifiable {
 
 private struct AnnotationCard: View {
     let entry: AnnotationEntry
+    var showsTitle = true
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
     @State private var quoteHeight: CGFloat = 0
@@ -228,10 +264,12 @@ private struct AnnotationCard: View {
             navigation.open(.item(annotation.materialID, piece: annotation.piece))
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Text(entry.item.title)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if showsTitle {
+                    Text(entry.item.title)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 composition
             }
         }

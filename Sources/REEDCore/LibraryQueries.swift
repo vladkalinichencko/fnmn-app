@@ -15,7 +15,10 @@ public struct LibraryQueries: Sendable {
         self.snapshot = snapshot
         allItems = Self.collect(snapshot)
         items = allItems.filter { !snapshot.isArchived($0.id) }
-        archivedItems = allItems.filter { snapshot.isArchived($0.id) }
+        let archiveOrder = Dictionary(snapshot.archived.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, last in last })
+        archivedItems = allItems
+            .filter { snapshot.isArchived($0.id) }
+            .sorted { (archiveOrder[$0.id] ?? -1) > (archiveOrder[$1.id] ?? -1) }
         hubItems = items.filter { $0.kind == .hub }
         unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
@@ -25,6 +28,18 @@ public struct LibraryQueries: Sendable {
 
     public func item(_ id: String) -> LibraryItem? {
         byID[id]
+    }
+
+    public func archivedItems(_ progress: ReadingProgress) -> [LibraryItem] {
+        let archiveOrder = Dictionary(snapshot.archived.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, last in last })
+        return archivedItems.sorted { a, b in
+            let openedA = progress.readings[a.id]?.openedAt ?? .distantPast
+            let openedB = progress.readings[b.id]?.openedAt ?? .distantPast
+            if openedA != openedB {
+                return openedA > openedB
+            }
+            return (archiveOrder[a.id] ?? -1) > (archiveOrder[b.id] ?? -1)
+        }
     }
 
     public func continueItems(_ progress: ReadingProgress) -> [LibraryItem] {

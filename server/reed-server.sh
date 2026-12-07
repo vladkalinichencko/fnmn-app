@@ -46,6 +46,10 @@ PLIST
 
 start() {
   launchctl bootout "gui/$UID/$1" 2>/dev/null || true
+  for _ in {1..20}; do
+    launchctl print "gui/$UID/$1" >/dev/null 2>&1 || break
+    sleep 0.2
+  done
   launchctl bootstrap "gui/$UID" "$AGENTS/$1.plist"
 }
 

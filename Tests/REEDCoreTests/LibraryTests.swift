@@ -1010,3 +1010,18 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     #expect(!queries.unsortedItems.contains { $0.id == "hub:playlist" })
     #expect(queries.groups(by: .types, sortedBy: .name).map(\.name) == ["Articles", "Sources"])
 }
+
+@Test func archiveOrdersMostRecentlyReadAndArchivedFirst() throws {
+    var library = LibrarySnapshot()
+    for (id, date) in [("first", 100.0), ("second", 200.0), ("third", 300.0)] {
+        let (package, delivered) = try prepared(id, source: "s", at: date)
+        try library.importPackage(package, at: delivered)
+        library = try library.applying(.setArchived(true, itemID: id))
+    }
+    let queries = LibraryQueries(library)
+    #expect(queries.archivedItems.map(\.id) == ["third", "second", "first"])
+    let progress = ReadingProgress()
+        .applying(.open(itemID: "first"), at: Date(timeIntervalSince1970: 900))
+        .applying(.open(itemID: "third"), at: Date(timeIntervalSince1970: 500))
+    #expect(queries.archivedItems(progress).map(\.id) == ["first", "third", "second"])
+}
