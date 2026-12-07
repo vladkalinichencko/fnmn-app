@@ -115,6 +115,14 @@ public struct SearchHit: Equatable, Sendable {
         self.text = text
         self.span = span
     }
+
+    public static func groupedBySource(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
+        let grouped = Dictionary(grouping: hits, by: \.source)
+        return SearchSource.allCases.compactMap { source in
+            let found = grouped[source] ?? []
+            return found.isEmpty ? nil : (source.title, found)
+        }
+    }
 }
 
 extension SearchHit: Identifiable {

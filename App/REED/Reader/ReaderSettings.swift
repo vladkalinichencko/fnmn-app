@@ -522,10 +522,6 @@ struct ReaderAppearanceModifier: ViewModifier {
             .background(background.canvas)
             .environment(\.plateTint, background.plate)
             .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))
-            .onChange(of: size) { _, value in
-                let resolved = ReaderAppearance.sizes[min(max(value, 0), ReaderAppearance.sizes.count - 1)]
-                print("ReaderAppearance size \(value) → \(resolved)")
-            }
     }
 }
 

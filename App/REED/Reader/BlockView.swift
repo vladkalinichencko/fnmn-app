@@ -19,13 +19,25 @@ struct BlockView: View, Equatable {
     var body: some View {
         switch block {
         case let .heading(level, title):
-            SectionHeading(index: index, level: level, title: title, fold: fold)
-                .grayed(readShare)
+            SectionHeading(
+                index: index,
+                level: level,
+                title: title,
+                fold: fold
+            )
+            .grayed(readShare)
         case let .text(markdown):
             PlateView(
-                markdown: markdown, index: index, baseURL: baseURL, mode: mode,
-                readShare: readShare, markedReadThrough: markedReadThrough, annotations: annotations,
-                finds: finds, activeFind: activeFind, panGestures: panGestures
+                blockMarkdown: markdown,
+                blockIndex: index,
+                articleFolderURL: baseURL,
+                mode: mode,
+                readShare: readShare,
+                markedReadThrough: markedReadThrough,
+                blockAnnotations: annotations,
+                finds: finds,
+                activeFind: activeFind,
+                panGestures: panGestures
             )
         case let .image(alt, path):
             StandaloneImage(url: resolve(path), alt: alt)
@@ -37,7 +49,9 @@ struct BlockView: View, Equatable {
     }
 
     private func resolve(_ path: String) -> URL {
-        if let url = URL(string: path), url.scheme != nil { return url }
+        if let url = URL(string: path), url.scheme != nil {
+            return url
+        }
         return baseURL.appending(path: path)
     }
 }
@@ -148,46 +162,74 @@ extension EnvironmentValues {
 
 struct PlateView: View {
     @Environment(ReaderCoordinator.self) private var reader
-    let markdown: String
-    let index: Int
-    let baseURL: URL
+    let blockMarkdown: String
+    let blockIndex: Int
+    let articleFolderURL: URL
     let mode: PlateMode
     let readShare: Double
     let markedReadThrough: Bool
-    let annotations: [Annotation]
+    let blockAnnotations: [Annotation]
     var finds: [TextSpan] = []
     var activeFind: TextSpan?
     var panGestures = true
     @State private var drag: CGFloat = 0
     @State private var size = CGSize.zero
-    @State private var noteHeight: CGFloat = 0
-
     @State private var side: Bool?
     @Environment(\.plateTextWidth) private var textWidth
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
-    private var noting: Bool { mode == .noting(index) }
-    private var open: Bool { side ?? noting }
-    private var noteWidth: CGFloat { size.width * 0.58 }
-    private var offset: CGFloat { (open ? -noteWidth : 0) + drag }
+    private var noting: Bool {
+        mode == .noting(blockIndex)
+    }
+
+    private var open: Bool {
+        side ?? noting
+    }
+
+    private var noteWidth: CGFloat {
+        size.width * 0.58
+    }
+
+    private var offset: CGFloat {
+        (open ? -noteWidth : 0) + drag
+    }
+
     private static let slide = Animation.spring(duration: 0.35, bounce: 0.2)
     private static let commit: CGFloat = 96
     private static let pullGap: CGFloat = 8
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            readButton
-            MarginNote(saved: paragraphNote, active: noting && drag == 0, save: saveNote) { noteHeight = $0 }
+            if offset > 0 {
+                readButton
+            }
+
+            if open || offset < 0 {
+                MarginNote(
+                    saved: paragraphNote,
+                    active: noting && drag == 0,
+                    save: saveNote
+                )
                 .frame(width: max(noteWidth - Tokens.gap, 0), height: size.height)
                 .opacity(offset < 0 ? 1 : 0)
                 .allowsHitTesting(noting)
+            }
+
             plate
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 .offset(x: offset)
-                .gesture(HorizontalPan(starts: { panGestures && (open ? $0 > 0 : true) }, changed: dragged, ended: released))
+                .gesture(
+                    HorizontalPan(
+                        starts: { panGestures && (open ? $0 > 0 : true) },
+                        changed: dragged,
+                        ended: released
+                    )
+                )
         }
         .animation(Self.slide, value: open)
-        .onChange(of: noting) { side = nil }
+        .onChange(of: noting) {
+            side = nil
+        }
     }
 
     private var readButton: some View {
@@ -233,27 +275,49 @@ struct PlateView: View {
                 reader.send(.plate(.done))
             } else if !open, thrown < -noteWidth / 2 {
                 side = true
-                reader.send(.plate(.note(index)))
+                reader.send(.plate(.note(blockIndex)))
             } else if !open, thrown > Self.commit {
-                reader.send(.readThrough(markedReadThrough ? nil : index))
+                reader.send(.readThrough(markedReadThrough ? nil : blockIndex))
             }
         }
     }
 
     private var plate: some View {
-        StructuredText(markdown, parser: MarkedMarkdown(baseURL: baseURL, marks: marks, width: textWidth, boldsWordStarts: boldsWordStarts, finds: finds, activeFind: activeFind))
-            .id([AnyHashable(marks), AnyHashable(textWidth), AnyHashable(boldsWordStarts), AnyHashable(finds), AnyHashable(activeFind)])
-            .plateText()
-            .environment(\.textualSelectionMenu, selectionMenu)
-            .padding(Tokens.tilePadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .grayed(readShare)
-            .plate(cornerRadius: Tokens.plateRadius)
-            .overlay(alignment: .topTrailing) { noteMark }
-            .contentShape(.interaction, .rect(cornerRadius: Tokens.plateRadius, style: .continuous))
-            .gesture(TapGesture().onEnded { side = false; reader.send(.plate(.done)) }, isEnabled: open)
-            .sensoryFeedback(.impact(weight: .light), trigger: marks)
-            .sensoryFeedback(.selection, trigger: markedReadThrough)
+        StructuredText(
+            blockMarkdown,
+            parser: MarkedMarkdown(
+                baseURL: articleFolderURL,
+                marks: marks,
+                width: textWidth,
+                boldsWordStarts: boldsWordStarts,
+                finds: finds,
+                activeFind: activeFind
+            )
+        )
+        .id([
+            AnyHashable(marks),
+            AnyHashable(textWidth),
+            AnyHashable(boldsWordStarts),
+            AnyHashable(finds),
+            AnyHashable(activeFind),
+        ])
+        .plateText()
+        .environment(\.textualSelectionMenu, selectionMenu)
+        .padding(Tokens.tilePadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .grayed(readShare)
+        .plate(cornerRadius: Tokens.plateRadius)
+        .overlay(alignment: .topTrailing) { noteMark }
+        .contentShape(.interaction, .rect(cornerRadius: Tokens.plateRadius, style: .continuous))
+        .gesture(
+            TapGesture().onEnded {
+                side = false
+                reader.send(.plate(.done))
+            },
+            isEnabled: open
+        )
+        .sensoryFeedback(.impact(weight: .light), trigger: marks)
+        .sensoryFeedback(.selection, trigger: markedReadThrough)
     }
 
     @ViewBuilder
@@ -261,54 +325,90 @@ struct PlateView: View {
         if !paragraphNote.isEmpty, offset == 0 {
             Capsule()
                 .fill(.tint)
-                .frame(width: 4, height: min(max(noteHeight, 22), max(size.height - 2 * Tokens.tilePadding - 4, 22)))
+                .frame(width: 4, height: noteMarkHeight)
                 .padding(.top, Tokens.tilePadding + 2)
                 .offset(x: 2)
         }
     }
 
+    private var noteMarkHeight: CGFloat {
+        let estimatedLines = max(
+            paragraphNote.split(separator: "\n", omittingEmptySubsequences: false).count,
+            (paragraphNote.count + 27) / 28
+        )
+        let estimatedHeight = CGFloat(estimatedLines) * 22
+        let maxHeight = max(size.height - 2 * Tokens.tilePadding - 4, 22)
+        return min(max(estimatedHeight, 22), maxHeight)
+    }
+
     private var selectionMenu: TextSelectionMenu {
-        let reader = reader, index = index, annotations = annotations, text = plainText
-        return TextSelectionMenu(key: [AnyHashable(reader.materialID), AnyHashable(index), AnyHashable(annotations)]) { selected in
+        let reader = reader
+        let index = blockIndex
+        let annotations = blockAnnotations
+        let markdown = blockMarkdown
+        let folderURL = articleFolderURL
+
+        return TextSelectionMenu(
+            key: [
+                AnyHashable(reader.materialID),
+                AnyHashable(index),
+                AnyHashable(annotations),
+            ]
+        ) { selected in
             var items: [UIMenuElement] = []
+
             if !selected.text.isEmpty {
+                let text = MarkedMarkdown.plainText(markdown, baseURL: folderURL)
                 let target = reader.target(index, text: text, quote: selected.text)
+
                 items += annotationCommands(annotations, at: target).map { command in
                     UIAction(title: command.title, image: UIImage(systemName: command.systemImage)) { _ in
                         reader.send(.mark(command, target))
                     }
                 }
-                items.append(UIAction(title: "Ask ChatGPT", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { _ in
-                    reader.send(.ask(selected.text))
-                })
-                items.append(UIAction(title: "Copy as Prompt", image: UIImage(systemName: "text.quote")) { _ in
-                    reader.send(.copyPrompt(selected.text))
-                })
+                items.append(
+                    UIAction(title: "Ask ChatGPT", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { _ in
+                        reader.send(.ask(selected.text))
+                    }
+                )
+                items.append(
+                    UIAction(title: "Copy as Prompt", image: UIImage(systemName: "text.quote")) { _ in
+                        reader.send(.copyPrompt(selected.text))
+                    }
+                )
             }
+
             if !selected.images.isEmpty {
-                let title = selected.images.count == 1 ? "Save Picture to Photos" : "Save \(selected.images.count) Pictures to Photos"
-                items.append(UIAction(title: title, image: UIImage(systemName: "square.and.arrow.down")) { _ in
-                    for image in selected.images { UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil) }
-                })
+                let title = selected.images.count == 1
+                    ? "Save Picture to Photos"
+                    : "Save \(selected.images.count) Pictures to Photos"
+                items.append(
+                    UIAction(title: title, image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                        for image in selected.images {
+                            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                        }
+                    }
+                )
             }
+
             return items
         }
     }
 
     private var marks: [QuoteMark] {
-        annotations.flatMap(\.marks)
+        blockAnnotations.flatMap(\.marks)
     }
 
     private var paragraphNote: String {
-        annotations.first { !$0.note.isEmpty }?.note ?? ""
+        blockAnnotations.first { !$0.note.isEmpty }?.note ?? ""
     }
 
     private var plainText: String {
-        MarkedMarkdown.plainText(markdown, baseURL: baseURL)
+        MarkedMarkdown.plainText(blockMarkdown, baseURL: articleFolderURL)
     }
 
     private func saveNote(_ text: String) {
-        reader.send(.note(text, reader.target(index, text: plainText)))
+        reader.send(.note(text, reader.target(blockIndex, text: plainText)))
     }
 }
 
@@ -359,7 +459,6 @@ private struct MarginNote: View {
     let saved: String
     let active: Bool
     let save: (String) -> Void
-    let measured: (CGFloat) -> Void
     @State private var note = NoteEdit(saved: "")
     @State private var overflow = Overflow()
     @State private var room: CGFloat = 0
@@ -380,8 +479,7 @@ private struct MarginNote: View {
                 .onScrollGeometryChange(for: Overflow.self) { geometry in
                     Overflow(
                         above: geometry.contentOffset.y > 1,
-                        below: geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 1,
-                        text: geometry.contentSize.height
+                        below: geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 1
                     )
                 } action: { _, new in overflow = new }
             } else {
@@ -390,7 +488,7 @@ private struct MarginNote: View {
                     .modifier(NoteLayout(font: readerFont.font(.callout)))
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        overflow = Overflow(below: height > room + 1, text: height)
+                        overflow = Overflow(below: height > room + 1)
                     }
                     .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                     .clipped()
@@ -398,7 +496,6 @@ private struct MarginNote: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .mask(fade)
-        .onChange(of: overflow.text) { measured(overflow.text - 2 * Tokens.tilePadding) }
         .onAppear {
             note = NoteEdit(saved: saved)
             if active {
@@ -451,7 +548,6 @@ private struct MarginNote: View {
     private struct Overflow: Equatable {
         var above = false
         var below = false
-        var text: CGFloat = 0
     }
 }
 

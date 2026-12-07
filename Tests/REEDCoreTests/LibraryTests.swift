@@ -1062,3 +1062,26 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     let deleted = try loaded.applying(.delete(itemID: original.material.id))
     #expect(deleted.titles[original.material.id] == nil)
 }
+
+@Test func queriesIndexAnnotationsByMaterialAndPiece() throws {
+    var library = LibrarySnapshot()
+    try library.importPackage(namedArticle, at: .now)
+    try library.importPackage(namedBook, at: .now)
+    let articleID = namedArticle.material.id
+    let bookID = namedBook.material.id
+    library = try library.applying(.mark(.highlight, AnnotationTarget(materialID: articleID, piece: 0, text: "first quote")))
+    library = try library.applying(.mark(.highlight, AnnotationTarget(materialID: articleID, piece: 2, text: "third quote")))
+    library = try library.applying(.note("book note", AnnotationTarget(materialID: bookID, piece: 1, text: "plain")))
+
+    let queries = LibraryQueries(library)
+    let articleAnnotations = queries.annotations(for: articleID)
+    #expect(Set(articleAnnotations.keys) == [0, 2])
+    #expect(articleAnnotations[0]?.map(\.text) == ["first quote"])
+    #expect(articleAnnotations[2]?.map(\.text) == ["third quote"])
+    #expect(articleAnnotations[1] == nil)
+
+    let bookAnnotations = queries.annotations(for: bookID)
+    #expect(Set(bookAnnotations.keys) == [1])
+    #expect(bookAnnotations[1]?.map(\.note) == ["book note"])
+    #expect(queries.annotations(for: "missing").isEmpty)
+}

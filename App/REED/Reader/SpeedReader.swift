@@ -52,6 +52,17 @@ final class SpeedPlayer {
         return frame.upperBound >= text.tokens.count
     }
 
+    var canStepBackward: Bool {
+        text != nil && frame.lowerBound > 0
+    }
+
+    var canStepForward: Bool {
+        guard let text else {
+            return false
+        }
+        return frame.lowerBound + 1 < text.tokens.count
+    }
+
     var shown: ReadingLine? {
         guard let text, let furthest else { return nil }
         return ReadingLine(piece: text.tokens[furthest].block, fraction: text.tokens[furthest].share)
@@ -353,6 +364,7 @@ struct SpeedReader: View {
                 transport("backward.fill", "Previous Word") {
                     withAnimation(Self.stepAnimation) { player.wordBack() }
                 }
+                .disabled(!player.canStepBackward)
                 Button(centerTitle, systemImage: player.isPlaying ? "pause.fill" : "play.fill") { player.toggle() }
                     .font(.largeTitle)
                     .frame(width: 84, height: 84)
@@ -362,6 +374,7 @@ struct SpeedReader: View {
                 transport("forward.fill", "Next Word") {
                     withAnimation(Self.stepAnimation) { player.wordForward() }
                 }
+                .disabled(!player.canStepForward)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
@@ -401,10 +414,7 @@ struct SpeedReader: View {
     }
 
     private func sectionTitle(of block: Int) -> String {
-        guard let heading = reader.document.heading(before: block), heading.index != reader.document.repeatedTitle else {
-            return reader.title
-        }
-        return MarkedMarkdown.plainText(heading.title, baseURL: nil)
+        reader.sectionTitle(before: block)
     }
 
     private func saveShown() {

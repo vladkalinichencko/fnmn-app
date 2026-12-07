@@ -13,6 +13,28 @@ struct LiveCropView: View {
     let selector: String?
     @State private var phase = CropPhase.loading
     private static var shownHeights: [String: CGFloat] = [:]
+    private static var shownHeightOrder: [String] = []
+    static let maxCachedHeights = 200
+
+    static func cacheHeight(_ value: CGFloat, for key: String) {
+        if shownHeights[key] == nil {
+            shownHeightOrder.append(key)
+        }
+        shownHeights[key] = value
+        while shownHeightOrder.count > maxCachedHeights {
+            let evicted = shownHeightOrder.removeFirst()
+            shownHeights.removeValue(forKey: evicted)
+        }
+    }
+
+    static func cachedHeight(for key: String) -> CGFloat? {
+        shownHeights[key]
+    }
+
+    static func clearHeightCache() {
+        shownHeights.removeAll()
+        shownHeightOrder.removeAll()
+    }
 
     var body: some View {
         ZStack {
@@ -34,27 +56,41 @@ struct LiveCropView: View {
         .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
         .plate(cornerRadius: Tokens.plateRadius)
         .onChange(of: phase) {
-            if case let .shown(value) = phase { Self.shownHeights[key] = value }
+            if case let .shown(value) = phase {
+                Self.cacheHeight(value, for: key)
+            }
         }
     }
 
-    private var key: String { url.absoluteString + "#" + (selector ?? "") }
+    private var key: String {
+        url.absoluteString + "#" + (selector ?? "")
+    }
 
     private var isShown: Bool {
-        if case .shown = phase { return true }
+        if case .shown = phase {
+            return true
+        }
         return false
     }
 
     private var height: CGFloat? {
         switch phase {
-        case let .shown(value): max(value, 44)
-        case .loading: Self.shownHeights[key].map { max($0, 44) } ?? Tokens.embedHeight
-        case .failed: nil
+        case let .shown(value):
+            max(value, 44)
+        case .loading:
+            Self.shownHeights[key].map { max($0, 44) } ?? Tokens.embedHeight
+        case .failed:
+            nil
         }
     }
 }
 
 struct LiveCropWebView: UIViewRepresentable {
+    struct LoadedTarget: Equatable {
+        let url: URL
+        let selector: String?
+    }
+
     let url: URL
     let selector: String?
     @Binding var phase: CropPhase
@@ -80,22 +116,28 @@ struct LiveCropWebView: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.onPhase = { phase = $0 }
-        guard context.coordinator.loaded != url else { return }
+        let target = LoadedTarget(url: url, selector: selector)
+        guard context.coordinator.loaded != target else {
+            return
+        }
         context.coordinator.start(url, selector: selector, in: view)
-        Task { @MainActor in phase = .loading }
+        Task { @MainActor in
+            phase = .loading
+        }
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {        view.configuration.userContentController.removeScriptMessageHandler(forName: "crop")
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "crop")
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var loaded: URL?
+        var loaded: LoadedTarget?
         var onPhase: ((CropPhase) -> Void)?
         private var generation = WebGeneration()
         private var navigation: WKNavigation?
 
         func start(_ url: URL, selector: String?, in view: WKWebView) {
-            loaded = url
+            loaded = LoadedTarget(url: url, selector: selector)
             let generation = generation.next()
             let controller = view.configuration.userContentController
             controller.removeAllUserScripts()

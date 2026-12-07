@@ -52,7 +52,7 @@ struct ReadingSession: View {
         let visible = reader.visible
         let line = reader.state.showsLine ? reader.state.line : nil
         let current = reader.current(in: visible)
-        let marks = Dictionary(grouping: library.snapshot.annotations.filter { $0.materialID == reader.materialID }, by: \.piece)
+        let annotationsByPiece = library.queries.annotations(for: reader.materialID)
         let progress = library.progress
         let marked: Int? = if let line {
             line.fraction == 0 ? visible.last { $0 < line.piece } : line.fraction >= 1 ? line.piece : nil
@@ -60,8 +60,9 @@ struct ReadingSession: View {
             progress.readThrough[reader.materialID]
         }
         let found = reader.state.find?.matches ?? []
-        let findsByBlock = Dictionary(grouping: found, by: \.piece)
+        let findsByPiece = reader.findsByPiece
         let activeFind = reader.state.find?.current.map { found[$0] }
+
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -71,8 +72,10 @@ struct ReadingSession: View {
                             .opensMedia(cover)
                             .padding(.bottom, Tokens.gap)
                     }
+
                     MaterialHeader(title: reader.title, source: reader.source)
                         .padding(.bottom, 2 * Tokens.gap)
+
                     ForEach(visible, id: \.self) { index in
                         BlockView(
                             block: document.blocks[index],
@@ -82,9 +85,9 @@ struct ReadingSession: View {
                             readShare: line.map { progress.readShare(of: index, in: reader.materialID, line: $0) }
                                 ?? (progress.isPieceRead(index, of: reader.materialID, current: current) ? 1 : 0),
                             markedReadThrough: marked == index,
-                            annotations: marks[index] ?? [],
+                            annotations: annotationsByPiece[index] ?? [],
                             fold: fold(of: index, in: document),
-                            finds: findsByBlock[index]?.map(\.span) ?? [],
+                            finds: findsByPiece[index] ?? [],
                             activeFind: activeFind?.piece == index ? activeFind?.span : nil
                         )
                         .equatable()
@@ -95,7 +98,7 @@ struct ReadingSession: View {
                     }
                 }
                 .scrollTargetLayout()
-                .textual.onTextLinesChange { reader.textLinesChanged($0) }
+                .modifier(TextLinesTracker(active: line != nil, reader: reader))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
                 .padding(.horizontal, Tokens.gutter)
                 .padding(.bottom, 80)
@@ -158,6 +161,22 @@ private struct RowFrameTracker: ViewModifier {
         if active {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ReadingSession.column)) } action: {
                 reader.rowChanged(index, $0)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct TextLinesTracker: ViewModifier {
+    let active: Bool
+    let reader: ReaderCoordinator
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.textual.onTextLinesChange {
+                reader.textLinesChanged($0)
             }
         } else {
             content

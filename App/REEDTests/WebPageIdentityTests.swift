@@ -28,4 +28,29 @@ final class WebPageIdentityTests: XCTestCase {
         )
         XCTAssertTrue(page.contains("start=12&"), page)
     }
+
+    func testLiveCropLoadedTargetDistinguishesSelectorsForTheSameURL() throws {
+        let page = try XCTUnwrap(URL(string: "https://example.com/article"))
+        let first = LiveCropWebView.LoadedTarget(url: page, selector: ".fig-1")
+        let second = LiveCropWebView.LoadedTarget(url: page, selector: ".fig-2")
+        let same = LiveCropWebView.LoadedTarget(url: page, selector: ".fig-1")
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first, same)
+    }
+
+    @MainActor
+    func testLiveCropHeightCacheEvictsOldestEntriesBeyondLimit() {
+        LiveCropView.clearHeightCache()
+        defer { LiveCropView.clearHeightCache() }
+
+        let total = LiveCropView.maxCachedHeights + 15
+        for index in 0..<total {
+            LiveCropView.cacheHeight(CGFloat(100 + index), for: "key-\(index)")
+        }
+
+        XCTAssertNil(LiveCropView.cachedHeight(for: "key-0"))
+        XCTAssertNil(LiveCropView.cachedHeight(for: "key-14"))
+        XCTAssertEqual(LiveCropView.cachedHeight(for: "key-15"), 115)
+        XCTAssertEqual(LiveCropView.cachedHeight(for: "key-\(total - 1)"), CGFloat(100 + total - 1))
+    }
 }

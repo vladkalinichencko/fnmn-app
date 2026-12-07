@@ -10,6 +10,7 @@ public struct LibraryQueries: Sendable {
     public let annotationGroups: [AnnotationGroup]
     private let snapshot: LibrarySnapshot
     private let byID: [String: LibraryItem]
+    private let annotationsByMaterial: [String: [Int: [Annotation]]]
 
     public init(_ snapshot: LibrarySnapshot) {
         self.snapshot = snapshot
@@ -24,10 +25,25 @@ public struct LibraryQueries: Sendable {
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
         annotationGroups = Self.annotationGroups(snapshot: snapshot, items: allItems)
         byID = Dictionary(allItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }
 
     public func item(_ id: String) -> LibraryItem? {
         byID[id]
+    }
+
+    public func annotations(for materialID: String) -> [Int: [Annotation]] {
+        annotationsByMaterial[materialID] ?? [:]
+    }
+
+    private static func indexAnnotations(_ annotations: [Annotation]) -> [String: [Int: [Annotation]]] {
+        var indexed: [String: [Int: [Annotation]]] = [:]
+
+        for annotation in annotations {
+            indexed[annotation.materialID, default: [:]][annotation.piece, default: []].append(annotation)
+        }
+
+        return indexed
     }
 
     public func archivedItems(_ progress: ReadingProgress) -> [LibraryItem] {

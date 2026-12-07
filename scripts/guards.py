@@ -47,6 +47,31 @@ ELSE_ONE_LINE = re.compile(r"^\s*\}\s*else\b.*\{[^{}]*\}\s*$")
 AMONG = re.compile(r"\bamong\s*:|\?\?\s*items\b")
 STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
 COMMENT_IN_CODE = re.compile(r"//|/\*")
+DECLARATION_HEAD = re.compile(
+    r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|private|fileprivate|internal|open|static|class|final|override|weak|unowned|lazy)\s+)*"
+    r"(?:let|var)\s+"
+)
+CHAINED_BINDING = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]+`|\([^)]*\))\s*[:=]")
+
+
+def comma_chained_declaration(line):
+    """Reject multiple comma-separated let/var bindings on one Swift line without touching if/guard/case."""
+    masked = STRING_LITERAL.sub('""', line)
+    head = DECLARATION_HEAD.match(masked)
+    if not head:
+        return False
+    rest = masked[head.end():]
+    depth = 0
+    for index, ch in enumerate(rest):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(depth - 1, 0)
+        elif ch == "," and depth == 0:
+            if CHAINED_BINDING.match(rest[index + 1:]):
+                return True
+    return False
 
 
 def comment_in(line):
@@ -95,6 +120,8 @@ def diff_violations(base):
             found.append((path, number, "one-line block", "block body on one line; put the statements on their own lines"))
         if is_swift and AMONG.search(text):
             found.append((path, number, "among parameter", "a second code path for a cached list; derive the cache once instead"))
+        if is_swift and comma_chained_declaration(text):
+            found.append((path, number, "comma-chained declarations", "multiple bindings on one line; write one let or var declaration per line"))
     return found
 
 
@@ -314,6 +341,27 @@ def diff_self_test():
     for line, should in cases:
         if comment_in(line) != should:
             sys.exit(f"FAILED: the comment check reads {line!r} wrongly")
+
+    declaration_cases = [
+        ("    let a = 1, b = 2", True),
+        ("    let reader = reader, index = index, annotations = annotations", True),
+        ("    private var x = 0, y = 1", True),
+        ("    let a = foo(1, 2), b = bar(3, 4)", True),
+        ("    let a: Int, b: Int", True),
+        ("    if let a = foo, let b = bar {", False),
+        ("    guard let a = foo, let b = bar else {", False),
+        ("    } else if let a = foo, let b = bar {", False),
+        ("    case let .item(a, b):", False),
+        ("    let (a, b) = (1, 2)", False),
+        ("    let items = [1, 2, 3]", False),
+        ("    let target = reader.target(index, text: text, quote: selected.text)", False),
+        ('    let label = "a = 1, b = 2"', False),
+        ("    let map: Dictionary<String, Int> = [:]", False),
+        ("          let b = bar,", False),
+    ]
+    for line, should in declaration_cases:
+        if comma_chained_declaration(line) != should:
+            sys.exit(f"FAILED: the comma-chained declaration check reads {line!r} wrongly")
 
 
 def lint_self_test():

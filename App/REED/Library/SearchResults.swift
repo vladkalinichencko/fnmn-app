@@ -4,7 +4,7 @@ import SwiftUI
 struct SearchResults: View {
     let query: String
     var include: (@MainActor (SearchHit) -> Bool)?
-    var groups: @MainActor ([SearchHit]) -> [(title: String, hits: [SearchHit])] = SearchResults.bySource
+    var groups: @MainActor ([SearchHit]) -> [(title: String, hits: [SearchHit])] = SearchHit.groupedBySource
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
     @State private var state = SearchScreenState.idle
@@ -49,14 +49,6 @@ struct SearchResults: View {
             return
         }
         state = .ready(found)
-    }
-
-    static func bySource(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
-        let grouped = Dictionary(grouping: hits, by: \.source)
-        return SearchSource.allCases.compactMap { source in
-            let found = grouped[source] ?? []
-            return found.isEmpty ? nil : (source.title, found)
-        }
     }
 }
 

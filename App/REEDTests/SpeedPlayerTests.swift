@@ -149,4 +149,22 @@ final class SpeedPlayerTests: XCTestCase {
         XCTAssertEqual(player.mode, .playing)
         player.pause()
     }
+
+    func testTransportBoundaryFlagsMatchWordBounds() async {
+        let unloaded = SpeedPlayer()
+        XCTAssertFalse(unloaded.canStepBackward)
+        XCTAssertFalse(unloaded.canStepForward)
+
+        let player = await loaded("One two.")
+        XCTAssertFalse(player.canStepBackward)
+        XCTAssertTrue(player.canStepForward)
+
+        player.wordForward()
+        XCTAssertTrue(player.canStepBackward)
+        XCTAssertFalse(player.canStepForward)
+
+        player.wordBack()
+        XCTAssertFalse(player.canStepBackward)
+        XCTAssertTrue(player.canStepForward)
+    }
 }

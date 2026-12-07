@@ -182,6 +182,7 @@ final class ReaderCoordinator {
     let kind: REEDCore.Material.Kind
     private(set) var state: ReaderState
     private(set) var visible: [Int]
+    private(set) var findsByPiece: [Int: [TextSpan]] = [:]
     private(set) var lineLayoutTick = 0
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
     @ObservationIgnored private(set) var revealed: Set<Int> = []
@@ -191,6 +192,7 @@ final class ReaderCoordinator {
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var texts: [Int: String]?
     @ObservationIgnored private let plainText: @Sendable (String) -> String
+    @ObservationIgnored private let headingTitles: [Int: String]
 
     init(document: ReaderDocument, materialID: String, title: String, source: SourceRef?, baseURL: URL, kind: REEDCore.Material.Kind, place: Int?, note: Int?, showsLine: Bool, library: LibraryModel, plainText: @escaping @Sendable (String) -> String) {
         self.document = document
@@ -200,6 +202,11 @@ final class ReaderCoordinator {
         self.baseURL = baseURL
         self.kind = kind
         self.plainText = plainText
+        var resolvedHeadings: [Int: String] = [:]
+        for heading in document.headings {
+            resolvedHeadings[heading.piece] = plainText(heading.title)
+        }
+        headingTitles = resolvedHeadings
         state = ReaderState(place: place, keepsPlace: note != nil)
         visible = []
         self.library = library
@@ -226,12 +233,42 @@ final class ReaderCoordinator {
         } else {
             revealed = []
         }
+
+        let nextMatches = next.find?.matches ?? []
+        let previousMatches = before.find?.matches ?? []
+        if nextMatches != previousMatches {
+            findsByPiece = Self.indexMatches(nextMatches)
+        }
+
         if next != before {
             withAnimation(animation(for: action)) {
                 state = next
             }
         }
         perform(action, from: before, to: next)
+    }
+
+    func headingTitle(at piece: Int) -> String? {
+        headingTitles[piece]
+    }
+
+    func sectionTitle(before blockIndex: Int) -> String {
+        guard let heading = document.heading(before: blockIndex),
+              heading.index != document.repeatedTitle else {
+            return title
+        }
+
+        return headingTitles[heading.index] ?? plainText(heading.title)
+    }
+
+    private static func indexMatches(_ matches: [TextMatch]) -> [Int: [TextSpan]] {
+        var indexed: [Int: [TextSpan]] = [:]
+
+        for match in matches {
+            indexed[match.piece, default: []].append(match.span)
+        }
+
+        return indexed
     }
 
     var passedHeading: (index: Int, title: String)? {
@@ -344,14 +381,17 @@ final class ReaderCoordinator {
     }
 
     func textLinesChanged(_ lines: [ClosedRange<CGFloat>]) {
+        guard state.showsLine else {
+            return
+        }
+
         let merged = ReadingLine.merged(lines.map { Double($0.lowerBound)...Double($0.upperBound) })
         guard merged != textLines else {
             return
         }
+
         textLines = merged
-        if state.showsLine {
-            lineLayoutTick &+= 1
-        }
+        lineLayoutTick &+= 1
     }
 
     private func animation(for action: ReaderAction) -> Animation? {

@@ -76,7 +76,7 @@ private struct SectionTitle: View {
     private var plainTitle: some View {
         ZStack(alignment: .leading) {
             if let heading {
-                Text(MarkedMarkdown.plainText(heading.title, baseURL: nil))
+                Text(reader.headingTitle(at: heading.index) ?? MarkedMarkdown.plainText(heading.title, baseURL: nil))
                     .font(.headline)
                     .lineLimit(1)
                     .id(heading.index)
@@ -88,7 +88,9 @@ private struct SectionTitle: View {
     }
 
     private var titleText: some View {
-        let label = heading.map { MarkedMarkdown.plainText($0.title, baseURL: nil) } ?? reader.title
+        let label = heading.map {
+            reader.headingTitle(at: $0.index) ?? MarkedMarkdown.plainText($0.title, baseURL: nil)
+        } ?? reader.title
         let transitionID = heading?.index ?? -1
         return ZStack(alignment: .leading) {
             Text(label)
@@ -123,7 +125,7 @@ private struct ContentsPopover: View {
                             reader.send(.jumpToHeading(heading.piece))
                         } label: {
                             HStack(spacing: 8) {
-                                Text(MarkedMarkdown.plainText(heading.title, baseURL: nil))
+                                Text(reader.headingTitle(at: heading.piece) ?? MarkedMarkdown.plainText(heading.title, baseURL: nil))
                                     .font(heading.level == baseLevel ? .subheadline.weight(.semibold) : .subheadline)
                                     .foregroundStyle(isCurrent ? Tokens.accent : .primary)
                                     .lineLimit(2)

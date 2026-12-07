@@ -127,4 +127,99 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertTrue(MediaViewer.isVideo(try XCTUnwrap(URL(string: "https://video.twimg.com/clip.mp4?tag=12"))))
         XCTAssertFalse(MediaViewer.isVideo(try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/photo.jpg"))))
     }
+
+    @MainActor
+    func testCoordinatorIndexesFindsByPieceAndClearsWhenClosed() {
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-finds-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: nil,
+            note: nil,
+            showsLine: false,
+            library: library,
+            plainText: { $0 }
+        )
+
+        coordinator.send(.find(true))
+        coordinator.send(.findQuery("text"))
+        let matches = [
+            TextMatch(piece: 3, span: TextSpan(start: 0, length: 4)),
+            TextMatch(piece: 3, span: TextSpan(start: 5, length: 4)),
+            TextMatch(piece: 5, span: TextSpan(start: 1, length: 4)),
+        ]
+        coordinator.send(.found(matches, query: "text"))
+
+        XCTAssertEqual(
+            coordinator.findsByPiece,
+            [
+                3: [TextSpan(start: 0, length: 4), TextSpan(start: 5, length: 4)],
+                5: [TextSpan(start: 1, length: 4)],
+            ]
+        )
+
+        coordinator.send(.find(false))
+        XCTAssertTrue(coordinator.findsByPiece.isEmpty)
+    }
+
+    @MainActor
+    func testTextLinesChangedIsANoOpWhenReadingLineIsHidden() {
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-lines-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: nil,
+            note: nil,
+            showsLine: false,
+            library: library,
+            plainText: { $0 }
+        )
+
+        let initialTick = coordinator.lineLayoutTick
+        coordinator.textLinesChanged([0...20, 24...44])
+        XCTAssertEqual(coordinator.lineLayoutTick, initialTick)
+
+        coordinator.send(.showLine(true))
+        coordinator.textLinesChanged([0...20, 24...44])
+        XCTAssertGreaterThan(coordinator.lineLayoutTick, initialTick)
+    }
+
+    @MainActor
+    func testCoordinatorPrecomputesHeadingAndSectionTitles() {
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-headings-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: nil,
+            note: nil,
+            showsLine: false,
+            library: library,
+            plainText: { "plain:\($0)" }
+        )
+
+        XCTAssertNil(coordinator.headingTitle(at: 0))
+        XCTAssertEqual(coordinator.headingTitle(at: 2), "plain:One")
+        XCTAssertEqual(coordinator.headingTitle(at: 4), "plain:Two")
+        XCTAssertEqual(coordinator.sectionTitle(before: 1), "Book")
+        XCTAssertEqual(coordinator.sectionTitle(before: 3), "plain:One")
+        XCTAssertEqual(coordinator.sectionTitle(before: 5), "plain:Two")
+    }
 }
