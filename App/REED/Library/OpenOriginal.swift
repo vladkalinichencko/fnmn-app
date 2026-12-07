@@ -7,10 +7,16 @@ struct OpenOriginalButton: View {
 
     var body: some View {
         switch library.original(of: itemID, page: page) {
-        case let .web(url)?:
-            Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right") }
-        case let .file(url)?:
-            Button("Open Original", systemImage: "doc") { Task { await library.preview(url) } }
+        case let .web(originalWebURL)?:
+            Link(destination: originalWebURL) {
+                Label("Open Original", systemImage: "arrow.up.right")
+            }
+        case let .file(originalFileURL)?:
+            Button("Open Original", systemImage: "doc") {
+                Task {
+                    await library.preview(originalFileURL)
+                }
+            }
         case nil:
             EmptyView()
         }

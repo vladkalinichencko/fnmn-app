@@ -3,30 +3,37 @@ import Foundation
 public enum CloudFolder {
     @concurrent
     public static func requestDownload(_ item: URL) async throws {
-        let pending = missing(in: item)
-        start(pending)
-        guard pending.isEmpty else {
-            throw CloudFolderError.notDownloaded(count: pending.count, name: pending.count == 1 ? pending[0].lastPathComponent : nil)
+        let missingFiles = missing(in: item)
+        start(missingFiles)
+        guard missingFiles.isEmpty else {
+            throw CloudFolderError.notDownloaded(
+                count: missingFiles.count,
+                name: missingFiles.count == 1 ? missingFiles[0].lastPathComponent : nil
+            )
         }
     }
 
     @concurrent
     public static func download(_ item: URL, timeout: Duration = .seconds(600)) async throws {
-        var pending = missing(in: item)
-        start(pending)
+        var missingFiles = missing(in: item)
+        start(missingFiles)
+
         let deadline = ContinuousClock.now + timeout
-        var pause = Duration.milliseconds(500)
-        while !pending.isEmpty {
-            guard ContinuousClock.now < deadline else { throw CloudFolderError.notDownloaded(count: pending.count) }
-            try await Task.sleep(for: pause)
-            let still = pending.filter { !isLocal($0) }
-            pause = still.count == pending.count ? min(pause * 2, .seconds(5)) : .milliseconds(500)
-            pending = still
+        var pollDelay = Duration.milliseconds(500)
+        while !missingFiles.isEmpty {
+            guard ContinuousClock.now < deadline else {
+                throw CloudFolderError.notDownloaded(count: missingFiles.count)
+            }
+            try await Task.sleep(for: pollDelay)
+            let remainingFiles = missingFiles.filter { !isLocal($0) }
+            pollDelay = remainingFiles.count == missingFiles.count ? min(pollDelay * 2, .seconds(5)) : .milliseconds(500)
+            missingFiles = remainingFiles
         }
     }
 
     public static func contains(_ file: URL) -> Bool {
-        FileManager.default.fileExists(atPath: file.path) || FileManager.default.fileExists(atPath: placeholder(of: file).path)
+        FileManager.default.fileExists(atPath: file.path)
+            || FileManager.default.fileExists(atPath: placeholder(of: file).path)
     }
 
     @concurrent
@@ -34,11 +41,11 @@ public enum CloudFolder {
         guard let folder else {
             return []
         }
-        let directory = folder.appending(path: subfolder)
-        guard contains(directory) else {
+        let subfolderURL = folder.appending(path: subfolder)
+        guard contains(subfolderURL) else {
             return []
         }
-        return try await files(in: directory, withExtension: "tar")
+        return try await files(in: subfolderURL, withExtension: "tar")
     }
 
     @concurrent
@@ -50,9 +57,9 @@ public enum CloudFolder {
     }
 
     private static func start(_ files: [URL]) {
-        for file in files {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
-            try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder(of: file))
+        for fileURL in files {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: fileURL)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder(of: fileURL))
         }
     }
 
@@ -61,19 +68,27 @@ public enum CloudFolder {
         guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             return isLocal(item) ? [] : [item]
         }
-        let keys: [URLResourceKey] = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
-        guard let walk = FileManager.default.enumerator(at: item, includingPropertiesForKeys: keys) else { return [] }
-        return walk.compactMap { $0 as? URL }.compactMap { url in
-            let name = downloadedName(url)
-            if name != url { return name }
-            return isLocal(url) ? nil : url
+
+        let resourceKeys: [URLResourceKey] = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+        guard let enumerator = FileManager.default.enumerator(at: item, includingPropertiesForKeys: resourceKeys) else {
+            return []
+        }
+        return enumerator.compactMap { $0 as? URL }.compactMap { enumeratedURL in
+            let resolvedURL = downloadedName(enumeratedURL)
+            if resolvedURL != enumeratedURL {
+                return resolvedURL
+            }
+            return isLocal(enumeratedURL) ? nil : enumeratedURL
         }
     }
 
     private static func downloadedName(_ url: URL) -> URL {
-        let name = url.lastPathComponent
-        guard name.hasPrefix("."), name.hasSuffix(".icloud") else { return url }
-        return url.deletingLastPathComponent().appending(path: String(name.dropFirst().dropLast(".icloud".count)))
+        let fileName = url.lastPathComponent
+        guard fileName.hasPrefix("."), fileName.hasSuffix(".icloud") else {
+            return url
+        }
+        let trimmedName = String(fileName.dropFirst().dropLast(".icloud".count))
+        return url.deletingLastPathComponent().appending(path: trimmedName)
     }
 
     private static func placeholder(of file: URL) -> URL {
@@ -81,11 +96,13 @@ public enum CloudFolder {
     }
 
     public static func isLocal(_ url: URL) -> Bool {
-        var url = url
-        url.removeAllCachedResourceValues()
-        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-        guard values?.isUbiquitousItem == true else { return FileManager.default.fileExists(atPath: url.path) }
-        return values?.ubiquitousItemDownloadingStatus == .current
+        var targetURL = url
+        targetURL.removeAllCachedResourceValues()
+        let resourceValues = try? targetURL.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        guard resourceValues?.isUbiquitousItem == true else {
+            return FileManager.default.fileExists(atPath: targetURL.path)
+        }
+        return resourceValues?.ubiquitousItemDownloadingStatus == .current
     }
 }
 

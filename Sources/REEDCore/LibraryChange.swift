@@ -17,66 +17,90 @@ public enum LibraryChange: Codable, Equatable, Sendable {
 
 extension LibrarySnapshot {
     public func applying(_ change: LibraryChange, at date: Date = .now) throws -> LibrarySnapshot {
-        var next = self
+        var updatedSnapshot = self
         switch change {
         case let .setArchived(isArchived, itemID):
-            next.archived.removeAll { $0 == itemID }
-            if isArchived { next.archived.append(itemID) }
+            updatedSnapshot.archived.removeAll { $0 == itemID }
+            if isArchived {
+                updatedSnapshot.archived.append(itemID)
+            }
+
         case let .createCollection(name):
-            next.albums.append(try next.freshAlbumName(name))
+            updatedSnapshot.albums.append(try updatedSnapshot.freshAlbumName(name))
+
         case let .renameCollection(name, newName):
-            let newName = try next.freshAlbumName(newName, replacing: name)
-            next.albums = next.albums.map { $0 == name ? newName : $0 }
-            next.placements = next.placements.mapValues { names in
-                LibrarySnapshot.ordered(names.map { $0 == name ? newName : $0 })
+            let validatedName = try updatedSnapshot.freshAlbumName(newName, replacing: name)
+            updatedSnapshot.albums = updatedSnapshot.albums.map { $0 == name ? validatedName : $0 }
+            updatedSnapshot.placements = updatedSnapshot.placements.mapValues { collectionNames in
+                LibrarySnapshot.ordered(collectionNames.map { $0 == name ? validatedName : $0 })
             }
+
         case let .deleteCollection(name):
-            next.albums.removeAll { $0 == name }
-            next.placements = next.placements.mapValues { names in
-                LibrarySnapshot.ordered(names.filter { $0 != name })
+            updatedSnapshot.albums.removeAll { $0 == name }
+            updatedSnapshot.placements = updatedSnapshot.placements.mapValues { collectionNames in
+                LibrarySnapshot.ordered(collectionNames.filter { $0 != name })
             }
+
         case let .addToCollection(name, itemIDs):
-            for itemID in itemIDs { next.place(itemID, in: [name]) }
+            for itemID in itemIDs {
+                updatedSnapshot.place(itemID, in: [name])
+            }
+
         case let .removeFromCollection(name, itemID):
-            next.placements[itemID] = LibrarySnapshot.ordered(next.albums(of: itemID).filter { $0 != name })
+            updatedSnapshot.placements[itemID] = LibrarySnapshot.ordered(
+                updatedSnapshot.albums(of: itemID).filter { $0 != name }
+            )
+
         case let .mark(mark, target):
-            next.annotations = next.annotations.marking(mark, at: target, date: date)
+            updatedSnapshot.annotations = updatedSnapshot.annotations.marking(mark, at: target, date: date)
+
         case let .unmark(mark, target):
-            next.annotations = next.annotations.unmarking(mark, at: target, date: date)
+            updatedSnapshot.annotations = updatedSnapshot.annotations.unmarking(mark, at: target, date: date)
+
         case let .note(text, target):
-            next.annotations = next.annotations.noting(text, at: target, date: date)
+            updatedSnapshot.annotations = updatedSnapshot.annotations.noting(text, at: target, date: date)
+
         case let .removeAnnotation(id):
-            next.annotations.removeAll { $0.id == id }
+            updatedSnapshot.annotations.removeAll { $0.id == id }
+
         case let .renameMaterial(itemID, title):
-            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else {
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedTitle.isEmpty else {
                 throw LibraryError.emptyMaterialTitle
             }
-            next.titles[itemID] = title
-            if let index = next.articles.firstIndex(where: { $0.material.id == itemID }) {
-                next.articles[index] = next.articles[index].renamed(to: title)
+            updatedSnapshot.titles[itemID] = trimmedTitle
+            if let articleIndex = updatedSnapshot.articles.firstIndex(where: { $0.material.id == itemID }) {
+                updatedSnapshot.articles[articleIndex] = updatedSnapshot.articles[articleIndex].renamed(to: trimmedTitle)
             }
+
         case let .delete(itemID):
-            let page = articles.first { $0.material.id == itemID }?.material.sourceURL.map(SourceIndex.key)
-            next.articles.removeAll { $0.material.id == itemID }
-            next.forgetMarks(of: itemID)
-            next.placements[itemID] = nil
-            next.archived.removeAll { $0 == itemID }
-            next.addedAt[itemID] = nil
-            next.articleRevisions[itemID] = nil
-            next.titles[itemID] = nil
-            next.deletedAt[itemID] = date
-            if let page {
-                next.deletedAt["page:\(page)"] = date
+            let sourcePageKey = articles
+                .first { $0.material.id == itemID }?
+                .material.sourceURL
+                .map(SourceIndex.key)
+            updatedSnapshot.articles.removeAll { $0.material.id == itemID }
+            updatedSnapshot.forgetMarks(of: itemID)
+            updatedSnapshot.placements[itemID] = nil
+            updatedSnapshot.archived.removeAll { $0 == itemID }
+            updatedSnapshot.addedAt[itemID] = nil
+            updatedSnapshot.articleRevisions[itemID] = nil
+            updatedSnapshot.titles[itemID] = nil
+            updatedSnapshot.deletedAt[itemID] = date
+            if let sourcePageKey {
+                updatedSnapshot.deletedAt["page:\(sourcePageKey)"] = date
             }
         }
-        return next
+        return updatedSnapshot
     }
 
     private func freshAlbumName(_ name: String, replacing current: String? = nil) throws -> String {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw LibraryError.emptyAlbumName }
-        guard name == current || !albums.contains(name) else { throw LibraryError.albumNameTaken(name) }
-        return name
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw LibraryError.emptyAlbumName
+        }
+        guard trimmedName == current || !albums.contains(trimmedName) else {
+            throw LibraryError.albumNameTaken(trimmedName)
+        }
+        return trimmedName
     }
 }

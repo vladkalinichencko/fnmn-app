@@ -25,8 +25,13 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     public var updatedAt: Date?
 
     public init(
-        id: UUID? = nil, materialID: String, piece: Int, text: String,
-        marks: [QuoteMark] = [], note: String = "", updatedAt: Date? = nil
+        id: UUID? = nil,
+        materialID: String,
+        piece: Int,
+        text: String,
+        marks: [QuoteMark] = [],
+        note: String = "",
+        updatedAt: Date? = nil
     ) {
         self.id = id ?? Self.id(materialID: materialID, piece: piece)
         self.materialID = materialID
@@ -38,8 +43,8 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     }
 
     static func id(materialID: String, piece: Int) -> UUID {
-        let digest = Array(SHA256.hash(data: Data("\(materialID)#\(piece)".utf8)).prefix(16))
-        return digest.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+        let hashBytes = Array(SHA256.hash(data: Data("\(materialID)#\(piece)".utf8)).prefix(16))
+        return hashBytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
     }
 
     public var quoted: String {
@@ -56,14 +61,19 @@ public struct TextSpan: Codable, Equatable, Hashable, Sendable {
         self.length = length
     }
 
-    var end: Int { start + length }
+    var end: Int {
+        start + length
+    }
 
     public func range(in text: String) -> Range<String.Index>? {
-        let utf16 = text.utf16
-        guard let lower = utf16.index(utf16.startIndex, offsetBy: start, limitedBy: utf16.endIndex),
-              let upper = utf16.index(lower, offsetBy: length, limitedBy: utf16.endIndex),
-              let lowerCharacter = String.Index(lower, within: text),
-              let upperCharacter = String.Index(upper, within: text) else { return nil }
+        let utf16View = text.utf16
+        guard let lowerUTF16 = utf16View.index(utf16View.startIndex, offsetBy: start, limitedBy: utf16View.endIndex),
+              let upperUTF16 = utf16View.index(lowerUTF16, offsetBy: length, limitedBy: utf16View.endIndex),
+              let lowerCharacter = String.Index(lowerUTF16, within: text),
+              let upperCharacter = String.Index(upperUTF16, within: text) else {
+            return nil
+        }
+
         return lowerCharacter..<upperCharacter
     }
 
@@ -83,14 +93,21 @@ public struct AnnotationTarget: Codable, Equatable, Sendable {
     public let text: String
     public let span: TextSpan?
 
-    public init(materialID: String, piece: Int, text: String, span: TextSpan? = nil) {
+    public init(
+        materialID: String,
+        piece: Int,
+        text: String,
+        span: TextSpan? = nil
+    ) {
         self.materialID = materialID
         self.piece = piece
         self.text = text
         self.span = span
     }
 
-    var resolvedSpan: TextSpan { span ?? TextSpan(start: 0, length: (text as NSString).length) }
+    var resolvedSpan: TextSpan {
+        span ?? TextSpan(start: 0, length: (text as NSString).length)
+    }
 
     func quote(_ span: TextSpan) -> String {
         (text as NSString).substring(with: NSRange(location: span.start, length: span.length))
@@ -125,44 +142,62 @@ public func annotationCommands(_ annotations: [Annotation], at target: Annotatio
 
 extension Array where Element == Annotation {
     func marking(_ mark: TextMark, at target: AnnotationTarget, date: Date) -> [Annotation] {
-        editing(target, date: date) { record in
-            var merged = target.resolvedSpan
-            record.marks.removeAll { existing in
-                guard existing.mark == mark, let span = target.span(of: existing.quote), span.touches(merged) else { return false }
-                merged = merged.union(span)
+        editing(target, date: date) { annotation in
+            var mergedSpan = target.resolvedSpan
+            annotation.marks.removeAll { existingMark in
+                guard existingMark.mark == mark,
+                      let existingSpan = target.span(of: existingMark.quote),
+                      existingSpan.touches(mergedSpan) else {
+                    return false
+                }
+                mergedSpan = mergedSpan.union(existingSpan)
                 return true
             }
-            record.marks.append(QuoteMark(quote: target.quote(merged), mark: mark))
+            annotation.marks.append(QuoteMark(quote: target.quote(mergedSpan), mark: mark))
         }
     }
 
     func unmarking(_ mark: TextMark, at target: AnnotationTarget, date: Date) -> [Annotation] {
-        guard contains(where: { target.touchesMark(mark, in: $0) }) else { return self }
-        return editing(target, date: date) { record in
-            record.marks.removeAll { $0.mark == mark && target.span(of: $0.quote)?.touches(target.resolvedSpan) == true }
+        guard contains(where: { target.touchesMark(mark, in: $0) }) else {
+            return self
+        }
+        return editing(target, date: date) { annotation in
+            annotation.marks.removeAll {
+                $0.mark == mark && target.span(of: $0.quote)?.touches(target.resolvedSpan) == true
+            }
         }
     }
 
     func noting(_ note: String, at target: AnnotationTarget, date: Date) -> [Annotation] {
-        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        return editing(target, date: date) { $0.note = text }
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return editing(target, date: date) { $0.note = trimmedNote }
     }
 
     private func editing(_ target: AnnotationTarget, date: Date, _ change: (inout Annotation) -> Void) -> [Annotation] {
-        var next = self
-        let index = next.firstIndex { target.holds($0) }
-        var record = index.map { next[$0] } ?? Annotation(materialID: target.materialID, piece: target.piece, text: target.text)
-        change(&record)
-        record.text = target.text
-        record.updatedAt = date
-        let keeps = !record.marks.isEmpty || !record.note.isEmpty
-        switch (index, keeps) {
-        case let (index?, true): next[index] = record
-        case let (index?, false): next.remove(at: index)
-        case (nil, true): next.append(record)
-        case (nil, false): break
+        var updatedAnnotations = self
+        let existingIndex = updatedAnnotations.firstIndex { target.holds($0) }
+        var annotation = existingIndex.map { updatedAnnotations[$0] } ?? Annotation(
+            materialID: target.materialID,
+            piece: target.piece,
+            text: target.text
+        )
+
+        change(&annotation)
+        annotation.text = target.text
+        annotation.updatedAt = date
+
+        let hasContent = !annotation.marks.isEmpty || !annotation.note.isEmpty
+        switch (existingIndex, hasContent) {
+        case let (index?, true):
+            updatedAnnotations[index] = annotation
+        case let (index?, false):
+            updatedAnnotations.remove(at: index)
+        case (nil, true):
+            updatedAnnotations.append(annotation)
+        case (nil, false):
+            break
         }
-        return next
+        return updatedAnnotations
     }
 }
 
@@ -178,30 +213,57 @@ public struct AnnotationExcerpt: Equatable, Sendable {
 
 extension Annotation {
     public func excerpt(limit: Int = 260) -> AnnotationExcerpt {
-        let paragraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
-        let runs = marks.compactMap { mark -> AnnotationExcerpt.Run? in
-            let found = paragraph.range(of: mark.quote)
-            return found.location == NSNotFound ? nil : AnnotationExcerpt.Run(range: found, mark: mark.mark)
+        let trimmedParagraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let markRuns = marks.compactMap { quoteMark -> AnnotationExcerpt.Run? in
+            let quoteRange = trimmedParagraph.range(of: quoteMark.quote)
+            return quoteRange.location == NSNotFound
+                ? nil
+                : AnnotationExcerpt.Run(range: quoteRange, mark: quoteMark.mark)
         }
-        guard paragraph.length > limit else { return AnnotationExcerpt(text: paragraph as String, runs: runs) }
+        guard trimmedParagraph.length > limit else {
+            return AnnotationExcerpt(text: trimmedParagraph as String, runs: markRuns)
+        }
 
-        var start = max((runs.map(\.range.location).min() ?? 0) - 40, 0)
-        if start > 0 {
-            let before = paragraph.range(of: " ", options: .backwards, range: NSRange(location: 0, length: start))
-            start = before.location == NSNotFound ? 0 : before.location + 1
+        var windowStart = max((markRuns.map(\.range.location).min() ?? 0) - 40, 0)
+        if windowStart > 0 {
+            let leadingSpace = trimmedParagraph.range(
+                of: " ",
+                options: .backwards,
+                range: NSRange(location: 0, length: windowStart)
+            )
+            windowStart = leadingSpace.location == NSNotFound ? 0 : leadingSpace.location + 1
         }
-        var end = min(start + limit, paragraph.length)
-        if end < paragraph.length {
-            let space = paragraph.range(of: " ", options: .backwards, range: NSRange(location: start, length: end - start))
-            end = space.location == NSNotFound ? paragraph.rangeOfComposedCharacterSequence(at: end).location : space.location
+
+        var windowEnd = min(windowStart + limit, trimmedParagraph.length)
+        if windowEnd < trimmedParagraph.length {
+            let trailingSpace = trimmedParagraph.range(
+                of: " ",
+                options: .backwards,
+                range: NSRange(location: windowStart, length: windowEnd - windowStart)
+            )
+            windowEnd = trailingSpace.location == NSNotFound
+                ? trimmedParagraph.rangeOfComposedCharacterSequence(at: windowEnd).location
+                : trailingSpace.location
         }
-        let lead = start > 0 ? "…" : "", tail = end < paragraph.length ? "…" : ""
-        let window = NSRange(location: start, length: end - start)
-        let shifted = runs.compactMap { run -> AnnotationExcerpt.Run? in
-            let inside = NSIntersectionRange(run.range, window)
-            guard inside.length > 0 else { return nil }
-            return AnnotationExcerpt.Run(range: NSRange(location: inside.location - start + lead.utf16.count, length: inside.length), mark: run.mark)
+
+        let leadingEllipsis = windowStart > 0 ? "…" : ""
+        let trailingEllipsis = windowEnd < trimmedParagraph.length ? "…" : ""
+        let windowRange = NSRange(location: windowStart, length: windowEnd - windowStart)
+        let shiftedRuns = markRuns.compactMap { run -> AnnotationExcerpt.Run? in
+            let clippedRange = NSIntersectionRange(run.range, windowRange)
+            guard clippedRange.length > 0 else {
+                return nil
+            }
+            let shiftedLocation = clippedRange.location - windowStart + leadingEllipsis.utf16.count
+            return AnnotationExcerpt.Run(
+                range: NSRange(location: shiftedLocation, length: clippedRange.length),
+                mark: run.mark
+            )
         }
-        return AnnotationExcerpt(text: lead + paragraph.substring(with: window) + tail, runs: shifted)
+
+        return AnnotationExcerpt(
+            text: leadingEllipsis + trimmedParagraph.substring(with: windowRange) + trailingEllipsis,
+            runs: shiftedRuns
+        )
     }
 }

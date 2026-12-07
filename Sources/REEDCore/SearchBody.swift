@@ -33,19 +33,21 @@ public struct SearchBody: Codable, Equatable, Sendable {
 
     public init(_ package: ImportPackage) {
         materialID = package.material.id
-        let markdown = package.material.kind == .video ? "" : ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks)
-        paragraphs = ArticleBody.blocks(in: markdown).enumerated().compactMap { index, block in
-            guard case let .text(text) = block else {
+        let readingMarkdown = package.material.kind == .video
+            ? ""
+            : ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks)
+        paragraphs = ArticleBody.blocks(in: readingMarkdown).enumerated().compactMap { index, block in
+            guard case let .text(paragraphText) = block else {
                 return nil
             }
-            return SearchParagraph(piece: index, markdown: text)
+            return SearchParagraph(piece: index, markdown: paragraphText)
         }
         cues = package.blocks.compactMap { block in
-            guard block.kind == .transcript, let seconds = block.startSeconds else {
+            guard block.kind == .transcript, let startSeconds = block.startSeconds else {
                 return nil
             }
-            let text = block.html.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : SearchCue(seconds: seconds, text: text)
+            let cueText = block.html.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cueText.isEmpty ? nil : SearchCue(seconds: startSeconds, text: cueText)
         }
     }
 }
@@ -75,27 +77,52 @@ public struct SearchExcerpt: Equatable, Sendable {
 
 extension SearchExcerpt {
     public static func around(_ text: String, span: TextSpan, limit: Int = 180) -> SearchExcerpt {
-        let paragraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
-        let found = NSIntersectionRange(NSRange(location: span.start, length: span.length), NSRange(location: 0, length: paragraph.length))
-        guard paragraph.length > limit else {
-            return SearchExcerpt(text: paragraph as String, span: TextSpan(start: found.location, length: found.length))
+        let trimmedParagraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let clampedRange = NSIntersectionRange(
+            NSRange(location: span.start, length: span.length),
+            NSRange(location: 0, length: trimmedParagraph.length)
+        )
+        guard trimmedParagraph.length > limit else {
+            return SearchExcerpt(
+                text: trimmedParagraph as String,
+                span: TextSpan(start: clampedRange.location, length: clampedRange.length)
+            )
         }
-        var start = max(found.location - 50, 0)
-        if start > 0 {
-            let space = paragraph.range(of: " ", options: .backwards, range: NSRange(location: 0, length: start))
-            start = space.location == NSNotFound ? 0 : space.location + 1
+
+        var windowStart = max(clampedRange.location - 50, 0)
+        if windowStart > 0 {
+            let leadingSpace = trimmedParagraph.range(
+                of: " ",
+                options: .backwards,
+                range: NSRange(location: 0, length: windowStart)
+            )
+            windowStart = leadingSpace.location == NSNotFound ? 0 : leadingSpace.location + 1
         }
-        var end = min(start + limit, paragraph.length)
-        if end < paragraph.length {
-            let space = paragraph.range(of: " ", options: .backwards, range: NSRange(location: start, length: end - start))
-            end = space.location == NSNotFound ? paragraph.rangeOfComposedCharacterSequence(at: end).location : space.location
+
+        var windowEnd = min(windowStart + limit, trimmedParagraph.length)
+        if windowEnd < trimmedParagraph.length {
+            let trailingSpace = trimmedParagraph.range(
+                of: " ",
+                options: .backwards,
+                range: NSRange(location: windowStart, length: windowEnd - windowStart)
+            )
+            windowEnd = trailingSpace.location == NSNotFound
+                ? trimmedParagraph.rangeOfComposedCharacterSequence(at: windowEnd).location
+                : trailingSpace.location
         }
-        let lead = start > 0 ? "…" : ""
-        let tail = end < paragraph.length ? "…" : ""
-        let window = NSRange(location: start, length: end - start)
-        let inside = NSIntersectionRange(found, window)
-        let shifted = TextSpan(start: inside.location - start + lead.utf16.count, length: inside.length)
-        return SearchExcerpt(text: lead + paragraph.substring(with: window) + tail, span: shifted)
+
+        let leadingEllipsis = windowStart > 0 ? "…" : ""
+        let trailingEllipsis = windowEnd < trimmedParagraph.length ? "…" : ""
+        let windowRange = NSRange(location: windowStart, length: windowEnd - windowStart)
+        let clippedRange = NSIntersectionRange(clampedRange, windowRange)
+        let shiftedSpan = TextSpan(
+            start: clippedRange.location - windowStart + leadingEllipsis.utf16.count,
+            length: clippedRange.length
+        )
+        return SearchExcerpt(
+            text: leadingEllipsis + trimmedParagraph.substring(with: windowRange) + trailingEllipsis,
+            span: shiftedSpan
+        )
     }
 }
 
@@ -107,7 +134,14 @@ public struct SearchHit: Equatable, Sendable {
     public let text: String
     public let span: TextSpan?
 
-    public init(itemID: String, source: SearchSource, piece: Int? = nil, seconds: Double? = nil, text: String, span: TextSpan? = nil) {
+    public init(
+        itemID: String,
+        source: SearchSource,
+        piece: Int? = nil,
+        seconds: Double? = nil,
+        text: String,
+        span: TextSpan? = nil
+    ) {
         self.itemID = itemID
         self.source = source
         self.piece = piece
@@ -117,18 +151,18 @@ public struct SearchHit: Equatable, Sendable {
     }
 
     public static func groupedBySource(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
-        let grouped = Dictionary(grouping: hits, by: \.source)
+        let hitsBySource = Dictionary(grouping: hits, by: \.source)
         return SearchSource.allCases.compactMap { source in
-            let found = grouped[source] ?? []
-            return found.isEmpty ? nil : (source.title, found)
+            let sourceHits = hitsBySource[source] ?? []
+            return sourceHits.isEmpty ? nil : (source.title, sourceHits)
         }
     }
 }
 
 extension SearchHit: Identifiable {
     public var id: String {
-        let piece = piece.map(String.init) ?? "-"
-        let time = seconds.map { String(format: "%.2f", $0) } ?? "-"
-        return "\(source.rawValue)#\(itemID)#\(piece)#\(time)#\(span?.start ?? -1)#\(span?.length ?? 0)"
+        let pieceLabel = piece.map(String.init) ?? "-"
+        let timeLabel = seconds.map { String(format: "%.2f", $0) } ?? "-"
+        return "\(source.rawValue)#\(itemID)#\(pieceLabel)#\(timeLabel)#\(span?.start ?? -1)#\(span?.length ?? 0)"
     }
 }

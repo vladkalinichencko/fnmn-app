@@ -2,15 +2,19 @@ import Foundation
 
 extension ReaderDocument {
     public func visibleBlocks(folded: Set<Int>) -> [Int] {
-        var visible: [Int] = []
-        var index = 0
-        while index < blocks.count {
-            defer { index += 1 }
-            if index == repeatedTitle || index == lead { continue }
-            visible.append(index)
-            if folded.contains(index), let section = sections[index] { index = section.end - 1 }
+        var visibleIndices: [Int] = []
+        var blockIndex = 0
+        while blockIndex < blocks.count {
+            defer { blockIndex += 1 }
+            if blockIndex == repeatedTitle || blockIndex == lead {
+                continue
+            }
+            visibleIndices.append(blockIndex)
+            if folded.contains(blockIndex), let section = sections[blockIndex] {
+                blockIndex = section.end - 1
+            }
         }
-        return visible
+        return visibleIndices
     }
 
     public var lowestHeadings: Set<Int> {
@@ -34,7 +38,11 @@ extension ReaderDocument {
 }
 
 public func readingPlaceTarget(place: Int?, visible: [Int]) -> Int? {
-    guard let place else { return visible.first }
-    if visible.contains(place) { return place }
+    guard let place else {
+        return visible.first
+    }
+    if visible.contains(place) {
+        return place
+    }
     return visible.last(where: { $0 <= place }) ?? visible.first
 }

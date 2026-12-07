@@ -18,61 +18,61 @@ enum MarkdownParts {
     }
 
     static func split(_ markdown: String) -> [String] {
-        var parts: [String] = []
-        var lines: [Substring] = []
-        var fenced = false
-        var inMath = false
+        var sections: [String] = []
+        var currentLines: [Substring] = []
+        var isInsideCodeFence = false
+        var isInsideMathBlock = false
 
         func flush() {
-            let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            lines = []
-            guard !text.isEmpty else {
+            let flushedText = currentLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            currentLines = []
+            guard !flushedText.isEmpty else {
                 return
             }
-            parts.append(text)
+            sections.append(flushedText)
         }
 
         for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if fenced {
-                lines.append(line)
-                if trimmed.hasPrefix("```"), lines.count > 1 {
+            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+            if isInsideCodeFence {
+                currentLines.append(line)
+                if trimmedLine.hasPrefix("```"), currentLines.count > 1 {
                     flush()
-                    fenced = false
+                    isInsideCodeFence = false
                 }
                 continue
             }
-            if inMath {
-                lines.append(line)
-                if trimmed.components(separatedBy: "$$").count.isMultiple(of: 2) {
-                    inMath = false
+            if isInsideMathBlock {
+                currentLines.append(line)
+                if trimmedLine.components(separatedBy: "$$").count.isMultiple(of: 2) {
+                    isInsideMathBlock = false
                 }
                 continue
             }
-            if trimmed.hasPrefix("```") {
+            if trimmedLine.hasPrefix("```") {
                 flush()
-                fenced = true
-                lines = [line]
+                isInsideCodeFence = true
+                currentLines = [line]
                 continue
             }
-            if trimmed.isEmpty {
+            if trimmedLine.isEmpty {
                 flush()
                 continue
             }
-            if heading(trimmed) != nil {
+            if heading(trimmedLine) != nil {
                 flush()
-                parts.append(trimmed)
+                sections.append(trimmedLine)
                 continue
             }
-            if lines.isEmpty, isThematicBreak(trimmed) {
+            if currentLines.isEmpty, isThematicBreak(trimmedLine) {
                 continue
             }
-            lines.append(line)
-            if trimmed.components(separatedBy: "$$").count.isMultiple(of: 2) {
-                inMath = true
+            currentLines.append(line)
+            if trimmedLine.components(separatedBy: "$$").count.isMultiple(of: 2) {
+                isInsideMathBlock = true
             }
         }
         flush()
-        return parts
+        return sections
     }
 }

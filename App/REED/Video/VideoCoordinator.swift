@@ -61,49 +61,61 @@ private extension VideoAction {
 }
 
 func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -> VideoState {
-    var state = state
+    var nextState = state
+
     switch action {
-    case let .played(seconds):
-        let index = activeCue(in: cues, at: seconds)
-        guard index != state.activeIndex else { return state }
-        state.activeIndex = index
-        if state.followsCaptions, cues.indices.contains(index) { state.pinnedCue = cues[index].id }
-    case let .jumped(index):
-        state.activeIndex = index
-        state.seekTo = cues[index].startSeconds
-        state.followsCaptions = true
-        state.pinnedCue = cues[index].id
+    case let .played(playbackSeconds):
+        let cueIndex = activeCue(in: cues, at: playbackSeconds)
+        guard cueIndex != nextState.activeIndex else {
+            return nextState
+        }
+        nextState.activeIndex = cueIndex
+        if nextState.followsCaptions, cues.indices.contains(cueIndex) {
+            nextState.pinnedCue = cues[cueIndex].id
+        }
+    case let .jumped(cueIndex):
+        nextState.activeIndex = cueIndex
+        nextState.seekTo = cues[cueIndex].startSeconds
+        nextState.followsCaptions = true
+        nextState.pinnedCue = cues[cueIndex].id
     case .seekDone:
-        state.seekTo = nil
+        nextState.seekTo = nil
     case .scrolledByHand:
-        state.followsCaptions = false
+        nextState.followsCaptions = false
     case .resumeFollowing:
-        state.followsCaptions = true
-    case let .pinned(id):
-        state.pinnedCue = id
+        nextState.followsCaptions = true
+    case let .pinned(cueID):
+        nextState.pinnedCue = cueID
     case let .embed(phase):
-        state.embed = phase
+        nextState.embed = phase
         if case .failed = phase {
-            state.seekTo = nil
+            nextState.seekTo = nil
         }
     case let .showCaptions(shows):
-        state.showsCaptions = shows
+        nextState.showsCaptions = shows
     case .paused:
         break
     case .left:
-        state.seekTo = nil
+        nextState.seekTo = nil
     }
-    return state
+
+    return nextState
 }
 
 func activeCue(in cues: [VideoCue], at seconds: Double) -> Int {
-    var low = 0
-    var high = cues.count
-    while low < high {
-        let middle = (low + high) / 2
-        if cues[middle].startSeconds <= seconds + 0.05 { low = middle + 1 } else { high = middle }
+    var lowIndex = 0
+    var highIndex = cues.count
+
+    while lowIndex < highIndex {
+        let middleIndex = (lowIndex + highIndex) / 2
+        if cues[middleIndex].startSeconds <= seconds + 0.05 {
+            lowIndex = middleIndex + 1
+        } else {
+            highIndex = middleIndex
+        }
     }
-    return max(low - 1, 0)
+
+    return max(lowIndex - 1, 0)
 }
 
 @MainActor @Observable
@@ -113,64 +125,82 @@ final class VideoCoordinator {
     let start: Double
     private(set) var state: VideoState
     @ObservationIgnored private let library: LibraryModel
-    @ObservationIgnored private var seconds: Double
+    @ObservationIgnored private var currentSeconds: Double
     @ObservationIgnored private var savedSeconds: Double
     @ObservationIgnored private var savedAt = Date.distantPast
-    @ObservationIgnored private var resumeFollowing: Task<Void, Never>?
+    @ObservationIgnored private var resumeFollowingTask: Task<Void, Never>?
+
+    private static let followAnimation = Animation.snappy(duration: 0.3)
 
     init(package: ImportPackage, library: LibraryModel, startSeconds: Double? = nil) {
         self.package = package
         self.library = library
         cues = package.blocks.compactMap { block in
-            guard block.kind == .transcript, let start = block.startSeconds else { return nil }
-            let text = block.html.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            return VideoCue(id: block.id, startSeconds: start, text: text)
+            guard block.kind == .transcript, let cueStartSeconds = block.startSeconds else {
+                return nil
+            }
+            let cueText = block.html.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cueText.isEmpty else {
+                return nil
+            }
+            return VideoCue(id: block.id, startSeconds: cueStartSeconds, text: cueText)
         }
-        start = startSeconds ?? library.position(of: package.material.id)?.videoSeconds ?? 0
-        seconds = start
-        savedSeconds = start
-        let index = activeCue(in: cues, at: start)
-        state = VideoState(activeIndex: index, pinnedCue: cues.indices.contains(index) ? cues[index].id : nil)
+
+        let initialSeconds = startSeconds ?? library.position(of: package.material.id)?.videoSeconds ?? 0
+        start = initialSeconds
+        currentSeconds = initialSeconds
+        savedSeconds = initialSeconds
+
+        let initialIndex = activeCue(in: cues, at: initialSeconds)
+        let initialPinnedCue = cues.indices.contains(initialIndex) ? cues[initialIndex].id : nil
+        state = VideoState(activeIndex: initialIndex, pinnedCue: initialPinnedCue)
     }
 
     func send(_ action: VideoAction) {
-        let next = videoReduce(state, action, cues: cues)
-        if next != state {
+        let nextState = videoReduce(state, action, cues: cues)
+        if nextState != state {
             if action.movesTheLine {
-                withAnimation(Self.follow) { state = next }
+                withAnimation(Self.followAnimation) {
+                    state = nextState
+                }
             } else {
-                state = next
+                state = nextState
             }
         }
         perform(action)
     }
 
-    private static let follow = Animation.snappy(duration: 0.3)
-
-    func binding<Value>(_ value: KeyPath<VideoState, Value>, send action: @escaping (Value) -> VideoAction) -> Binding<Value> {
-        Binding(get: { self.state[keyPath: value] }, set: { self.send(action($0)) })
+    func binding<Value>(
+        _ value: KeyPath<VideoState, Value>,
+        send action: @escaping (Value) -> VideoAction
+    ) -> Binding<Value> {
+        Binding(
+            get: { self.state[keyPath: value] },
+            set: { self.send(action($0)) }
+        )
     }
 
     private func perform(_ action: VideoAction) {
         switch action {
-        case let .played(second):
-            seconds = second
+        case let .played(playbackSeconds):
+            currentSeconds = playbackSeconds
             save(force: false)
-        case let .jumped(index):
-            seconds = cues[index].startSeconds
+        case let .jumped(cueIndex):
+            currentSeconds = cues[cueIndex].startSeconds
             save(force: true)
         case .paused:
             save(force: true)
         case .scrolledByHand:
-            resumeFollowing?.cancel()
-            resumeFollowing = Task {
+            resumeFollowingTask?.cancel()
+            resumeFollowingTask = Task {
                 try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    return
+                }
                 send(.resumeFollowing)
             }
         case .left:
-            resumeFollowing?.cancel()
+            resumeFollowingTask?.cancel()
             save(force: true)
             Task { await library.saveProgress() }
         case .seekDone, .resumeFollowing, .pinned, .embed, .showCaptions:
@@ -179,11 +209,23 @@ final class VideoCoordinator {
     }
 
     private func save(force: Bool) {
-        guard force || Date.now.timeIntervalSince(savedAt) >= 2, abs(seconds - savedSeconds) > 0.01 else { return }
+        let hasElapsedSaveInterval = Date.now.timeIntervalSince(savedAt) >= 2
+        let hasMovedEnough = abs(currentSeconds - savedSeconds) > 0.01
+        guard force || hasElapsedSaveInterval, hasMovedEnough else {
+            return
+        }
+
         savedAt = .now
-        savedSeconds = seconds
+        savedSeconds = currentSeconds
+
         let blockID = package.blocks.first { $0.kind == .video }?.id ?? package.material.id
         let progress = cues.isEmpty ? 0 : Double(state.activeIndex + 1) / Double(cues.count)
-        library.apply(.savePosition(ReadingPosition(blockID: blockID, videoSeconds: seconds), itemID: package.material.id, progress: progress))
+        library.apply(
+            .savePosition(
+                ReadingPosition(blockID: blockID, videoSeconds: currentSeconds),
+                itemID: package.material.id,
+                progress: progress
+            )
+        )
     }
 }

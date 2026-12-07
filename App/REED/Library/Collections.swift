@@ -32,9 +32,11 @@ struct AlbumTile: View {
             AlbumFan(front: album.front)
                 .aspectRatio(Tokens.tileAspect, contentMode: .fit)
             HStack(alignment: .firstTextBaseline) {
-                Text(album.name).lineLimit(1)
+                Text(album.name)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(album.count, format: .number).foregroundStyle(.secondary)
+                Text(album.count, format: .number)
+                    .foregroundStyle(.secondary)
             }
             .font(.title3.weight(.black))
             .padding(.horizontal, 4)
@@ -46,9 +48,12 @@ struct AlbumTile: View {
 extension AlbumSummary {
     var route: Route {
         switch grouping {
-        case .albums: .album(name)
-        case .publishers: .source(key)
-        case .authors, .types, .months: .group(grouping, key)
+        case .albums:
+            .album(name)
+        case .publishers:
+            .source(key)
+        case .authors, .types, .months:
+            .group(grouping, key)
         }
     }
 }
@@ -117,8 +122,8 @@ private struct AlbumFan: View {
                         .plate(cornerRadius: Tokens.tileRadius)
                 } else {
                     ZStack {
-                        ForEach(Array(front.enumerated().reversed()), id: \.element.id) { index, item in
-                            card(item, place: place(index))
+                        ForEach(Array(front.enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
+                            card(materialItem, place: place(cardIndex))
                         }
                     }
                     .drawingGroup()
@@ -142,14 +147,20 @@ private struct AlbumFan: View {
 
     @ViewBuilder
     private func card(_ item: LibraryItem, place: Place) -> some View {
-        let turned = TurnedRectangle(cornerRadius: Tokens.tileRadius, degrees: place.degrees, scale: place.scale, offset: place.offset)
-        if let cover = item.cover {
-            CoverImage(cover: cover, cornerRadius: Tokens.tileRadius)
+        let turnedCardShape = TurnedRectangle(
+            cornerRadius: Tokens.tileRadius,
+            degrees: place.degrees,
+            scale: place.scale,
+            offset: place.offset
+        )
+
+        if let itemCover = item.cover {
+            CoverImage(cover: itemCover, cornerRadius: Tokens.tileRadius)
                 .scaleEffect(place.scale)
                 .rotationEffect(.degrees(place.degrees))
                 .offset(place.offset)
                 .background {
-                    turned
+                    turnedCardShape
                         .fill(Tokens.plateTint)
                         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                 }
@@ -164,9 +175,9 @@ private struct AlbumFan: View {
                 .rotationEffect(.degrees(place.degrees))
                 .offset(place.offset)
                 .background {
-                    turned
+                    turnedCardShape
                         .fill(Tokens.plateTint)
-                        .overlay(turned.stroke(.primary.opacity(0.08), lineWidth: 0.5))
+                        .overlay(turnedCardShape.stroke(.primary.opacity(0.08), lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                 }
         }
@@ -198,14 +209,22 @@ private struct AlbumTileBehavior: ViewModifier {
     func body(content: Content) -> some View {
         if album.grouping == .albums {
             content
-                .dropDestination(for: String.self) { ids, _ in
-                    Task { await library.apply(.addToCollection(album.name, itemIDs: ids)) }
-                    return !ids.isEmpty
+                .dropDestination(for: String.self) { droppedItemIDs, _ in
+                    Task {
+                        await library.apply(.addToCollection(album.name, itemIDs: droppedItemIDs))
+                    }
+                    return !droppedItemIDs.isEmpty
                 }
-                .sensoryFeedback(.success, trigger: album.count) { old, new in new > old }
+                .sensoryFeedback(.success, trigger: album.count) { previousCount, updatedCount in
+                    updatedCount > previousCount
+                }
                 .contextMenu {
-                    Button("Rename", systemImage: "pencil") { dialogs.send(.renameAlbum(album.name)) }
-                    Button("Delete Collection", systemImage: "trash", role: .destructive) { dialogs.sendAfterMenu(.confirmAlbumDelete(album.name)) }
+                    Button("Rename", systemImage: "pencil") {
+                        dialogs.send(.renameAlbum(album.name))
+                    }
+                    Button("Delete Collection", systemImage: "trash", role: .destructive) {
+                        dialogs.sendAfterMenu(.confirmAlbumDelete(album.name))
+                    }
                 }
         } else {
             content
@@ -220,16 +239,22 @@ struct GroupScreen: View {
     @State private var query = ""
 
     var body: some View {
-        let found = library.queries.search(query, in: library.queries.items(in: grouping, key: key))
+        let matchingItems = library.queries.search(
+            query,
+            in: library.queries.items(in: grouping, key: key)
+        )
+
         ScrollView {
-            ArrangedItems(items: found, scope: "group:\(grouping.rawValue):\(key)")
+            ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
                 .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: found.isEmpty)
+        .noResults(for: query, when: matchingItems.isEmpty)
         .screenSearch($query)
         .navigationTitle(library.queries.groupName(grouping, key: key))
-        .task { library.apply(.openGroup(id: AlbumSummary.id(grouping, key))) }
+        .task {
+            library.apply(.openGroup(id: AlbumSummary.id(grouping, key)))
+        }
     }
 }
 
@@ -240,26 +265,36 @@ struct AlbumScreen: View {
     @State private var query = ""
 
     var body: some View {
-        let found = library.queries.search(query, in: library.queries.items(inAlbum: name))
+        let matchingItems = library.queries.search(
+            query,
+            in: library.queries.items(inAlbum: name)
+        )
+
         Group {
             if library.queries.albumSummaries.contains(where: { $0.name == name }) {
                 ScrollView {
-                    ArrangedItems(items: found, album: name, scope: "album:\(name)")
+                    ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
                         .padding(.horizontal, Tokens.gutter)
                 }
                 .background(Tokens.canvas)
-                .noResults(for: query, when: found.isEmpty)
+                .noResults(for: query, when: matchingItems.isEmpty)
             } else {
                 ContentUnavailableView("This collection is gone", systemImage: "rectangle.stack.badge.minus")
             }
         }
         .screenSearch($query)
         .navigationTitle(name)
-        .task { library.apply(.openGroup(id: AlbumSummary.id(.albums, name))) }
+        .task {
+            library.apply(.openGroup(id: AlbumSummary.id(.albums, name)))
+        }
         .toolbar {
             Menu("More", systemImage: "ellipsis") {
-                Button("Rename", systemImage: "pencil") { dialogs.send(.renameAlbum(name)) }
-                Button("Delete Collection", systemImage: "trash", role: .destructive) { dialogs.sendAfterMenu(.confirmAlbumDelete(name)) }
+                Button("Rename", systemImage: "pencil") {
+                    dialogs.send(.renameAlbum(name))
+                }
+                Button("Delete Collection", systemImage: "trash", role: .destructive) {
+                    dialogs.sendAfterMenu(.confirmAlbumDelete(name))
+                }
             }
             .tint(.primary)
         }
@@ -273,18 +308,23 @@ struct AlbumPicker: View {
     @AppStorage("itemLayout.albumPicker") private var layout = ItemLayout.grid
 
     var body: some View {
-        let candidates = library.queries.albumSummaries.filter { album in
-            itemIDs.contains { !library.snapshot.albums(of: $0).contains(album.name) }
+        let availableAlbums = library.queries.albumSummaries.filter { albumSummary in
+            itemIDs.contains { itemID in
+                !library.snapshot.albums(of: itemID).contains(albumSummary.name)
+            }
         }
+
         NavigationStack {
             ScrollView {
                 Group {
                     if layout == .grid {
-                        CardColumns(items: candidates, idealWidth: 170) { album in
-                            AlbumTile(album: album) { choose(album) }
+                        CardColumns(items: availableAlbums, idealWidth: 170) { albumSummary in
+                            AlbumTile(album: albumSummary) {
+                                choose(albumSummary)
+                            }
                         }
                     } else {
-                        AlbumList(albums: candidates, pick: choose)
+                        AlbumList(albums: availableAlbums, pick: choose)
                     }
                 }
                 .padding(.horizontal, Tokens.gutter)
@@ -319,7 +359,9 @@ struct AlbumPicker: View {
 
     private func choose(_ album: AlbumSummary) {
         dialogs.send(.dismiss)
-        Task { await library.apply(.addToCollection(album.name, itemIDs: itemIDs)) }
+        Task {
+            await library.apply(.addToCollection(album.name, itemIDs: itemIDs))
+        }
     }
 }
 
@@ -329,19 +371,25 @@ struct SourceScreen: View {
     @State private var query = ""
 
     var body: some View {
-        let items = library.queries.items(fromSource: id)
-        let found = library.queries.search(query, in: items)
+        let sourceItems = library.queries.items(fromSource: id)
+        let matchingItems = library.queries.search(query, in: sourceItems)
+
         ScrollView {
-            ArrangedItems(items: found, scope: "source:\(id)").padding(.horizontal, Tokens.gutter)
+            ArrangedItems(items: matchingItems, scope: "source:\(id)")
+                .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: found.isEmpty)
+        .noResults(for: query, when: matchingItems.isEmpty)
         .screenSearch($query)
-        .navigationTitle(items.first?.source?.name ?? "")
-        .task { library.apply(.openGroup(id: AlbumSummary.id(.publishers, id))) }
+        .navigationTitle(sourceItems.first?.source?.name ?? "")
+        .task {
+            library.apply(.openGroup(id: AlbumSummary.id(.publishers, id)))
+        }
         .toolbar {
-            if let homepage = items.lazy.compactMap(\.source?.homepage).first {
-                Link(destination: homepage) { Label("Open Site", systemImage: "arrow.up.right") }
+            if let sourceHomepage = sourceItems.lazy.compactMap(\.source?.homepage).first {
+                Link(destination: sourceHomepage) {
+                    Label("Open Site", systemImage: "arrow.up.right")
+                }
             }
         }
     }
@@ -351,10 +399,13 @@ struct LinkSheet: View {
     @State var text: String
     @Environment(LibraryDialogs.self) private var dialogs
     @Environment(ImportJobs.self) private var imports
-    @FocusState private var focused: Bool
+    @FocusState private var isFieldFocused: Bool
 
     init(initial: String) {
-        _text = State(initialValue: initial.isEmpty ? (UIPasteboard.general.url?.absoluteString ?? "") : initial)
+        let initialValue = initial.isEmpty
+            ? (UIPasteboard.general.url?.absoluteString ?? "")
+            : initial
+        _text = State(initialValue: initialValue)
     }
 
     var body: some View {
@@ -365,31 +416,41 @@ struct LinkSheet: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .focused($focused)
+                    .focused($isFieldFocused)
                     .onSubmit(add)
             }
             .navigationTitle("Add Link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dialogs.send(.dismiss) }
+                    Button("Cancel", systemImage: "xmark") {
+                        dialogs.send(.dismiss)
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add", systemImage: "checkmark", action: add).disabled(link == nil)
+                    Button("Add", systemImage: "checkmark", action: add)
+                        .disabled(validatedLink == nil)
                 }
             }
         }
         .presentationDetents([.medium])
-        .onAppear { focused = true }
+        .onAppear {
+            isFieldFocused = true
+        }
     }
 
-    private var link: URL? {
-        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { CaptureRoute.source(for: $0) != nil ? $0 : nil }
+    private var validatedLink: URL? {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return URL(string: trimmedText).flatMap { candidateURL in
+            CaptureRoute.source(for: candidateURL) != nil ? candidateURL : nil
+        }
     }
 
     private func add() {
-        guard let link else { return }
-        imports.send(.submit(.link(link), id: UUID()))
+        guard let validatedLink else {
+            return
+        }
+        imports.send(.submit(.link(validatedLink), id: UUID()))
         dialogs.send(.dismiss)
     }
 }

@@ -43,30 +43,47 @@ struct StoredAnnotations: Decodable {
     }
 
     static func merging(_ legacy: [LegacyAnnotation]) -> [Annotation] {
-        var order: [String] = []
-        var paragraphs: [String: [LegacyAnnotation]] = [:]
+        var groupKeys: [String] = []
+        var groupedRecords: [String: [LegacyAnnotation]] = [:]
+
         for record in legacy {
-            let key = "\(record.materialID)#\(record.piece)"
-            if paragraphs[key] == nil { order.append(key) }
-            paragraphs[key, default: []].append(record)
+            let groupKey = "\(record.materialID)#\(record.piece)"
+            if groupedRecords[groupKey] == nil {
+                groupKeys.append(groupKey)
+            }
+            groupedRecords[groupKey, default: []].append(record)
         }
-        return order.compactMap { key in
-            let records = paragraphs[key] ?? []
-            let marks = records.compactMap { record -> QuoteMark? in
-                guard let mark = record.mark, !record.quote.isEmpty else { return nil }
+
+        return groupKeys.compactMap { groupKey in
+            let paragraphRecords = groupedRecords[groupKey] ?? []
+            let uniqueMarks = paragraphRecords.compactMap { record -> QuoteMark? in
+                guard let mark = record.mark, !record.quote.isEmpty else {
+                    return nil
+                }
                 return QuoteMark(quote: record.quote, mark: mark)
-            }.reduce(into: [QuoteMark]()) { unique, mark in
-                if !unique.contains(mark) { unique.append(mark) }
+            }.reduce(into: [QuoteMark]()) { accumulated, quoteMark in
+                if !accumulated.contains(quoteMark) {
+                    accumulated.append(quoteMark)
+                }
             }
-            let note = records.map(\.note).filter { !$0.isEmpty }.joined(separator: "\n")
-            guard !marks.isEmpty || !note.isEmpty else { return nil }
-            var text = records.map(\.quote).max { $0.count < $1.count } ?? ""
-            for mark in marks where !text.contains(mark.quote) {
-                text += (text.isEmpty ? "" : " … ") + mark.quote
+
+            let combinedNote = paragraphRecords.map(\.note).filter { !$0.isEmpty }.joined(separator: "\n")
+            guard !uniqueMarks.isEmpty || !combinedNote.isEmpty else {
+                return nil
             }
+
+            var combinedText = paragraphRecords.map(\.quote).max { $0.count < $1.count } ?? ""
+            for quoteMark in uniqueMarks where !combinedText.contains(quoteMark.quote) {
+                combinedText += (combinedText.isEmpty ? "" : " … ") + quoteMark.quote
+            }
+
             return Annotation(
-                materialID: records[0].materialID, piece: records[0].piece, text: text, marks: marks, note: note,
-                updatedAt: records.compactMap(\.updatedAt).max()
+                materialID: paragraphRecords[0].materialID,
+                piece: paragraphRecords[0].piece,
+                text: combinedText,
+                marks: uniqueMarks,
+                note: combinedNote,
+                updatedAt: paragraphRecords.compactMap(\.updatedAt).max()
             )
         }
     }

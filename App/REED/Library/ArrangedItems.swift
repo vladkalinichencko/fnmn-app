@@ -18,12 +18,22 @@ struct ArrangedItems: View {
     }
 
     var body: some View {
+        let openedDatesByItemID = sort == .opened
+            ? library.progress.readings.compactMapValues(\.openedAt)
+            : [:]
+        let arrangedSections = LibraryQueries.arrange(
+            items,
+            sortedBy: sort,
+            groupedBy: grouping,
+            opened: openedDatesByItemID
+        )
+
         VStack(alignment: .leading, spacing: Tokens.sectionGap) {
-            let opened = sort == .opened ? library.progress.readings.compactMapValues(\.openedAt) : [:]
-            ForEach(LibraryQueries.arrange(items, sortedBy: sort, groupedBy: grouping, opened: opened)) { section in
+            ForEach(arrangedSections) { section in
                 VStack(alignment: .leading, spacing: Tokens.gap) {
-                    if let title = section.title {
-                        Text(title).font(.title2.weight(.black))
+                    if let sectionTitle = section.title {
+                        Text(sectionTitle)
+                            .font(.title2.weight(.black))
                     }
                     if layout == .grid {
                         ItemGrid(items: section.items, album: album)
@@ -42,13 +52,17 @@ struct ArrangedItems: View {
                     }
                     Section("Sort By") {
                         Picker("Sort By", selection: $sort) {
-                            ForEach(ItemSort.allCases, id: \.self) { Text($0.title).tag($0) }
+                            ForEach(ItemSort.allCases, id: \.self) { sortOption in
+                                Text(sortOption.title).tag(sortOption)
+                            }
                         }
                         .pickerStyle(.inline)
                     }
                     Section("Group By") {
                         Picker("Group By", selection: $grouping) {
-                            ForEach(ItemGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                            ForEach(ItemGrouping.allCases, id: \.self) { groupingOption in
+                                Text(groupingOption.title).tag(groupingOption)
+                            }
                         }
                         .pickerStyle(.inline)
                     }
@@ -61,10 +75,14 @@ struct ArrangedItems: View {
 private extension ItemSort {
     var title: String {
         switch self {
-        case .newest: "Newest First"
-        case .oldest: "Oldest First"
-        case .title: "Title"
-        case .opened: "Recently Opened"
+        case .newest:
+            "Newest First"
+        case .oldest:
+            "Oldest First"
+        case .title:
+            "Title"
+        case .opened:
+            "Recently Opened"
         }
     }
 }
@@ -72,11 +90,16 @@ private extension ItemSort {
 private extension ItemGrouping {
     var title: String {
         switch self {
-        case .none: "None"
-        case .publishers: "Publisher"
-        case .authors: "Author"
-        case .types: "Type"
-        case .months: "Month Added"
+        case .none:
+            "None"
+        case .publishers:
+            "Publisher"
+        case .authors:
+            "Author"
+        case .types:
+            "Type"
+        case .months:
+            "Month Added"
         }
     }
 }

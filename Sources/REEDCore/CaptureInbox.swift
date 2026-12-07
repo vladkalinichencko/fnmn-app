@@ -15,44 +15,54 @@ public struct CaptureInbox: Sendable {
     }
 
     public init?(appGroup: String = Self.appGroup) {
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
-        self.init(directory: container.appending(path: "Inbox"))
+        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+            return nil
+        }
+        self.init(directory: containerURL.appending(path: "Inbox"))
     }
 
     public func drop(link: URL) throws {
-        let entry = try makeEntry()
-        try Data(link.absoluteString.utf8).write(to: entry.appending(path: Self.linkName))
+        let entryFolder = try makeEntry()
+        try Data(link.absoluteString.utf8).write(to: entryFolder.appending(path: Self.linkName))
     }
 
     public func drop(file: URL) throws {
-        let entry = try makeEntry()
-        try FileManager.default.copyItem(at: file, to: entry.appending(path: file.lastPathComponent))
+        let entryFolder = try makeEntry()
+        try FileManager.default.copyItem(at: file, to: entryFolder.appending(path: file.lastPathComponent))
     }
 
     public func take() -> [Entry] {
-        let manager = FileManager.default
-        let names = ((try? manager.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
-        return names.compactMap { name in
-            let entry = directory.appending(path: name)
-            defer { try? manager.removeItem(at: entry) }
-            let contents = (try? manager.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil)) ?? []
-            if let text = try? String(contentsOf: entry.appending(path: Self.linkName), encoding: .utf8), let link = URL(string: text) {
-                return .link(link)
+        let fileManager = FileManager.default
+        let entryNames = ((try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
+
+        return entryNames.compactMap { entryName in
+            let entryFolder = directory.appending(path: entryName)
+            defer { try? fileManager.removeItem(at: entryFolder) }
+
+            let entryFiles = (try? fileManager.contentsOfDirectory(at: entryFolder, includingPropertiesForKeys: nil)) ?? []
+            if let linkText = try? String(contentsOf: entryFolder.appending(path: Self.linkName), encoding: .utf8),
+               let capturedURL = URL(string: linkText) {
+                return .link(capturedURL)
             }
-            guard let file = contents.first else { return nil }
-            let kept = manager.temporaryDirectory.appending(path: UUID().uuidString)
-            let destination = kept.appending(path: file.lastPathComponent)
-            guard (try? manager.createDirectory(at: kept, withIntermediateDirectories: true)) != nil,
-                  (try? manager.moveItem(at: file, to: destination)) != nil else { return nil }
-            return .file(destination)
+
+            guard let capturedFile = entryFiles.first else {
+                return nil
+            }
+            let stagingFolder = fileManager.temporaryDirectory.appending(path: UUID().uuidString)
+            let stagedFileURL = stagingFolder.appending(path: capturedFile.lastPathComponent)
+            guard (try? fileManager.createDirectory(at: stagingFolder, withIntermediateDirectories: true)) != nil,
+                  (try? fileManager.moveItem(at: capturedFile, to: stagedFileURL)) != nil else {
+                return nil
+            }
+            return .file(stagedFileURL)
         }
     }
 
     private static let linkName = "link.txt"
 
     private func makeEntry() throws -> URL {
-        let entry = directory.appending(path: "\(String(format: "%020.6f", Date.now.timeIntervalSince1970))-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
-        return entry
+        let entryFolder = directory.appending(path: "\(String(format: "%020.6f", Date.now.timeIntervalSince1970))-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: entryFolder, withIntermediateDirectories: true)
+        return entryFolder
     }
 }

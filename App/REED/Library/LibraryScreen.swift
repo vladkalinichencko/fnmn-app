@@ -13,11 +13,15 @@ struct LibraryScreen: View {
     var body: some View {
         @Bindable var navigation = navigation
         RouteStack(path: $navigation.library) {
-            ScrollView { sections }
-                .background(Tokens.canvas)
-                .searchResults(query: $query) { SearchResults(query: $0) }
-                .screenSearch($query)
-                .itemSelection()
+            ScrollView {
+                sections
+            }
+            .background(Tokens.canvas)
+            .searchResults(query: $query) { searchQuery in
+                SearchResults(query: searchQuery)
+            }
+            .screenSearch($query)
+            .itemSelection()
             .navigationTitle("Library")
             .appRefresh(title: "Library")
             .toolbar {
@@ -29,9 +33,15 @@ struct LibraryScreen: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Add", systemImage: "plus") {
-                        Button("Link", systemImage: "link") { dialogs.send(.addLink("")) }
-                        Button("File", systemImage: "doc") { dialogs.send(.pickFile) }
-                        Button("New Collection", systemImage: "rectangle.stack.badge.plus") { dialogs.send(.nameAlbum(adding: nil)) }
+                        Button("Link", systemImage: "link") {
+                            dialogs.send(.addLink(""))
+                        }
+                        Button("File", systemImage: "doc") {
+                            dialogs.send(.pickFile)
+                        }
+                        Button("New Collection", systemImage: "rectangle.stack.badge.plus") {
+                            dialogs.send(.nameAlbum(adding: nil))
+                        }
                     }
                     .tint(.primary)
                 }
@@ -42,38 +52,46 @@ struct LibraryScreen: View {
     }
 
     private var sections: some View {
-        VStack(alignment: .leading, spacing: Tokens.sectionGap) {
-            let continued = library.queries.continueItems(library.progress)
-            if !continued.isEmpty {
+        let continueItems = library.queries.continueItems(library.progress)
+        let hubItems = library.queries.hubItems
+        let collectionGroups = library.queries.groups(
+            by: grouping,
+            sortedBy: sort,
+            progress: library.progress
+        )
+
+        return VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+            if !continueItems.isEmpty {
                 LibrarySection("Continue") {
                     if layout == .grid {
-                        ItemGrid(items: continued)
+                        ItemGrid(items: continueItems)
                     } else {
-                        ItemList(items: continued)
+                        ItemList(items: continueItems)
                     }
                 }
             }
+
             UnsortedSection()
-            let hubs = library.queries.hubItems
-            if !hubs.isEmpty {
+
+            if !hubItems.isEmpty {
                 LibrarySection("Sources") {
                     if layout == .grid {
-                        ItemGrid(items: hubs)
+                        ItemGrid(items: hubItems)
                     } else {
-                        ItemList(items: hubs)
+                        ItemList(items: hubItems)
                     }
                 }
             }
+
             LibrarySection("Collections") {
                 CollectionOptions(grouping: $grouping, sort: $sort, layout: $layout)
             } content: {
-                let albums = library.queries.groups(by: grouping, sortedBy: sort, progress: library.progress)
                 if layout == .grid {
-                    CardColumns(items: albums, idealWidth: 170) { album in
-                        AlbumTile(album: album)
+                    CardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
+                        AlbumTile(album: collectionGroup)
                     }
                 } else {
-                    AlbumList(albums: albums)
+                    AlbumList(albums: collectionGroups)
                 }
             }
         }
@@ -88,23 +106,30 @@ private struct UnsortedSection: View {
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
-        let preparing = imports.jobs.filter { $0.itemID == nil && !($0.readsLibraryFolder && $0.isPreparing) }
-        let unsorted = library.queries.unsortedItems
-        let entries = UnsortedEntry.all(preparing: preparing, unsorted: unsorted)
-        if !entries.isEmpty {
+        let pendingImports = imports.jobs.filter { job in
+            job.itemID == nil && !(job.readsLibraryFolder && job.isPreparing)
+        }
+        let unsortedItems = library.queries.unsortedItems
+        let unsortedEntries = UnsortedEntry.all(preparing: pendingImports, unsorted: unsortedItems)
+
+        if !unsortedEntries.isEmpty {
             LibrarySection("Unsorted") {
                 if layout == .grid {
-                    CardColumns(items: entries, idealWidth: 170) { entry in
+                    CardColumns(items: unsortedEntries, idealWidth: 170) { entry in
                         switch entry {
-                        case let .job(job): PreparingTile(job: job)
-                        case let .item(item): ItemTile(item: item)
+                        case let .job(importJob):
+                            PreparingTile(job: importJob)
+                        case let .item(materialItem):
+                            ItemTile(item: materialItem)
                         }
                     }
                 } else {
-                    CardList(items: entries) { entry in
+                    CardList(items: unsortedEntries) { entry in
                         switch entry {
-                        case let .job(job): PreparingRow(job: job)
-                        case let .item(item): ItemRow(item: item)
+                        case let .job(importJob):
+                            PreparingRow(job: importJob)
+                        case let .item(materialItem):
+                            ItemRow(item: materialItem)
                         }
                     }
                 }
@@ -119,8 +144,10 @@ private enum UnsortedEntry: Identifiable {
 
     var id: String {
         switch self {
-        case let .job(job): "job-\(job.id)"
-        case let .item(item): "item-\(item.id)"
+        case let .job(importJob):
+            "job-\(importJob.id)"
+        case let .item(materialItem):
+            "item-\(materialItem.id)"
         }
     }
 
@@ -143,7 +170,8 @@ struct LibrarySection<Content: View, Accessory: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.gap) {
             HStack {
-                Text(title).font(Tokens.sectionTitle)
+                Text(title)
+                    .font(Tokens.sectionTitle)
                 Spacer(minLength: 4)
                 accessory
             }
@@ -154,7 +182,13 @@ struct LibrarySection<Content: View, Accessory: View>: View {
 
 extension LibrarySection where Accessory == EmptyView {
     init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.init(title, accessory: { EmptyView() }, content: content)
+        self.init(
+            title,
+            accessory: {
+                EmptyView()
+            },
+            content: content
+        )
     }
 }
 
@@ -170,13 +204,17 @@ private struct CollectionOptions: View {
             }
             Section("Group By") {
                 Picker("Group By", selection: $grouping) {
-                    ForEach(LibraryGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(LibraryGrouping.allCases, id: \.self) { groupingOption in
+                        Text(groupingOption.title).tag(groupingOption)
+                    }
                 }
                 .pickerStyle(.inline)
             }
             Section("Sort By") {
                 Picker("Sort By", selection: $sort) {
-                    ForEach(GroupSort.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(GroupSort.allCases, id: \.self) { sortOption in
+                        Text(sortOption.title).tag(sortOption)
+                    }
                 }
                 .pickerStyle(.inline)
             }
@@ -195,11 +233,16 @@ private struct CollectionOptions: View {
 private extension LibraryGrouping {
     var title: String {
         switch self {
-        case .albums: "My Collections"
-        case .publishers: "Publishers"
-        case .authors: "Authors"
-        case .types: "Types"
-        case .months: "Month Added"
+        case .albums:
+            "My Collections"
+        case .publishers:
+            "Publishers"
+        case .authors:
+            "Authors"
+        case .types:
+            "Types"
+        case .months:
+            "Month Added"
         }
     }
 }
@@ -207,11 +250,16 @@ private extension LibraryGrouping {
 private extension GroupSort {
     var title: String {
         switch self {
-        case .standard: "Default"
-        case .name: "Name"
-        case .size: "Most Items"
-        case .recent: "Recently Added"
-        case .opened: "Recently Opened"
+        case .standard:
+            "Default"
+        case .name:
+            "Name"
+        case .size:
+            "Most Items"
+        case .recent:
+            "Recently Added"
+        case .opened:
+            "Recently Opened"
         }
     }
 }

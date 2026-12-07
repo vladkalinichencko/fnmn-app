@@ -14,17 +14,23 @@ final class LibraryImporter {
     }
 
     func store(archive: URL, write: Write) async throws {
-        try await write(false) { [file] snapshot in try await file.storeArticle(archive: archive, into: snapshot) }
+        try await write(false) { [file] snapshot in
+            try await file.storeArticle(archive: archive, into: snapshot)
+        }
     }
 
     func storeLink(_ url: URL, write: Write) async throws {
-        try await write(false) { [file] snapshot in try await file.storeMade(.link(url), into: snapshot) }
+        try await write(false) { [file] snapshot in
+            try await file.storeMade(.link(url), into: snapshot)
+        }
     }
 
     func storeFile(_ picked: URL, write: Write) async throws -> String {
-        let package = try await file.package(ofFile: picked)
-        try await write(false) { [file] snapshot in try await file.storeMade(package, into: snapshot) }
-        return package.material.id
+        let importedPackage = try await file.package(ofFile: picked)
+        try await write(false) { [file] snapshot in
+            try await file.storeMade(importedPackage, into: snapshot)
+        }
+        return importedPackage.material.id
     }
 
     func adopt(_ folder: URL) async throws {
@@ -34,30 +40,39 @@ final class LibraryImporter {
     }
 
     func relinkedFolder() async -> URL? {
-        guard let bookmark = UserDefaults.standard.data(forKey: Self.cloudFolderKey) else {
+        guard let bookmarkData = UserDefaults.standard.data(forKey: Self.cloudFolderKey) else {
             return nil
         }
-        var isStale = false
-        guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &isStale) else {
+
+        var bookmarkIsStale = false
+        guard let cloudFolderURL = try? URL(
+            resolvingBookmarkData: bookmarkData,
+            bookmarkDataIsStale: &bookmarkIsStale
+        ) else {
             return nil
         }
-        _ = folder.startAccessingSecurityScopedResource()
-        if isStale, let fresh = try? folder.bookmarkData() {
-            UserDefaults.standard.set(fresh, forKey: Self.cloudFolderKey)
+
+        _ = cloudFolderURL.startAccessingSecurityScopedResource()
+        if bookmarkIsStale, let refreshedBookmark = try? cloudFolderURL.bookmarkData() {
+            UserDefaults.standard.set(refreshedBookmark, forKey: Self.cloudFolderKey)
         }
-        await file.useCloudFolder(folder)
-        return folder
+        await file.useCloudFolder(cloudFolderURL)
+        return cloudFolderURL
     }
 
     func moveIntoCloudIfNeeded(_ snapshot: LibrarySnapshot, write: Write) async throws {
         guard await file.holdsMaterialsInApp(snapshot) else {
             return
         }
-        try await write(false) { [file] snapshot in try await file.moveIntoCloud(snapshot) }
+        try await write(false) { [file] currentSnapshot in
+            try await file.moveIntoCloud(currentSnapshot)
+        }
     }
 
     func readFolder(
-        _ folder: URL, onStep: @escaping @MainActor (ImportStep) -> Void, write: @escaping Write
+        _ folder: URL,
+        onStep: @escaping @MainActor (ImportStep) -> Void,
+        write: @escaping Write
     ) async throws {
         onStep(.readingLibraryFolder)
         _ = try await refreshCatalog(in: folder, write: write)
@@ -68,31 +83,37 @@ final class LibraryImporter {
         guard let folder else {
             return false
         }
-        var changed = false
+
+        var catalogChanged = false
         try await write(true) { [file] snapshot in
-            guard let next = try await file.applyBrowserCatalogIfChanged(from: folder, into: snapshot) else {
+            guard let updatedSnapshot = try await file.applyBrowserCatalogIfChanged(from: folder, into: snapshot) else {
                 return snapshot
             }
-            changed = true
-            return next
+            catalogChanged = true
+            return updatedSnapshot
         }
-        return changed
+        return catalogChanged
     }
 
     func readChangedDeliveries(
-        in folder: URL?, onStep: @escaping @MainActor (ImportStep) -> Void = { _ in }, write: @escaping Write
+        in folder: URL?,
+        onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
+        write: @escaping Write
     ) async throws -> [URL] {
         let target = LibraryDeliveries(file: file, write: write, onStep: onStep)
-        let result = await DeliverySync.run(target, in: folder)
-        guard result.failures.isEmpty else {
-            throw DeliverySyncError.failed(result.failures.joined(separator: "; "))
+        let syncResult = await DeliverySync.run(target, in: folder)
+        guard syncResult.failures.isEmpty else {
+            throw DeliverySyncError.failed(syncResult.failures.joined(separator: "; "))
         }
-        return result.pending
+        return syncResult.pending
     }
 
     func originalFiles(in folder: URL) async throws -> [String: URL] {
-        let files = try await CloudFolder.files(in: folder)
-        return Dictionary(files.map { ($0.deletingPathExtension().lastPathComponent, $0) }, uniquingKeysWith: { first, _ in first })
+        let cloudFileURLs = try await CloudFolder.files(in: folder)
+        let keyedFileURLs = cloudFileURLs.map { fileURL in
+            (fileURL.deletingPathExtension().lastPathComponent, fileURL)
+        }
+        return Dictionary(keyedFileURLs, uniquingKeysWith: { first, _ in first })
     }
 
     private static let cloudFolderKey = "cloudFolderBookmark"
@@ -108,8 +129,10 @@ final class LibraryDeliveries: DeliveryTarget {
     private var pending: [(archive: URL, index: Int, total: Int)] = []
 
     init(
-        file: LibraryFile, write: @escaping LibraryImporter.Write,
-        onStep: @escaping @MainActor (ImportStep) -> Void, checkpointEvery: Int = 10
+        file: LibraryFile,
+        write: @escaping LibraryImporter.Write,
+        onStep: @escaping @MainActor (ImportStep) -> Void,
+        checkpointEvery: Int = 10
     ) {
         self.file = file
         self.write = write
@@ -118,13 +141,13 @@ final class LibraryDeliveries: DeliveryTarget {
     }
 
     func changed(_ archives: [URL]) async throws -> [URL] {
-        var changed: [URL] = []
+        var changedArchiveURLs: [URL] = []
         try await write(true) { [file] snapshot in
-            let found = try await file.changedDeliveries(archives, in: snapshot)
-            changed = found.deliveries
-            return found.snapshot
+            let changedBatch = try await file.changedDeliveries(archives, in: snapshot)
+            changedArchiveURLs = changedBatch.deliveries
+            return changedBatch.snapshot
         }
-        return changed
+        return changedArchiveURLs
     }
 
     func add(_ archive: URL, index: Int, total: Int) async throws {
@@ -144,14 +167,15 @@ final class LibraryDeliveries: DeliveryTarget {
         guard !pending.isEmpty else {
             return
         }
-        let pending = self.pending
+
+        let queuedDeliveries = pending
         try await write(true) { snapshot in
-            var next = snapshot
-            for item in pending {
-                next = try await self.file.addCloudDelivery(item.archive, into: next)
+            var updatedSnapshot = snapshot
+            for queuedDelivery in queuedDeliveries {
+                updatedSnapshot = try await self.file.addCloudDelivery(queuedDelivery.archive, into: updatedSnapshot)
             }
-            return next
+            return updatedSnapshot
         }
-        self.pending = []
+        pending = []
     }
 }

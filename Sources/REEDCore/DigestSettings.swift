@@ -14,7 +14,12 @@ public struct DigestSettings: Codable, Equatable, Sendable {
         public var threshold: Double?
         public var limit: Int?
 
-        public init(recommendations: Bool = false, topics: [String] = [], threshold: Double? = nil, limit: Int? = nil) {
+        public init(
+            recommendations: Bool = false,
+            topics: [String] = [],
+            threshold: Double? = nil,
+            limit: Int? = nil
+        ) {
             self.recommendations = recommendations
             self.topics = topics
             self.threshold = threshold
@@ -100,10 +105,9 @@ public struct DigestSettings: Codable, Equatable, Sendable {
     }
 
     public static func load(from folder: URL) -> DigestSettings {
-        let url = folder.appending(path: fileName)
-        guard let data = try? Data(contentsOf: url),
-              let settings = try? JSONDecoder().decode(DigestSettings.self, from: data)
-        else {
+        let settingsURL = folder.appending(path: fileName)
+        guard let settingsData = try? Data(contentsOf: settingsURL),
+              let settings = try? JSONDecoder().decode(DigestSettings.self, from: settingsData) else {
             return DigestSettings()
         }
         return settings

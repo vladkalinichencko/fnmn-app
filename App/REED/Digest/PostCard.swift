@@ -91,8 +91,8 @@ struct PostCard: View {
                     .font(.callout)
                     .lineLimit(10)
             }
-            if let thumb = peekThumbnail {
-                FileImage(url: digest.url(of: thumb.path), contentMode: .fill)
+            if let thumbnailMedia = peekThumbnail {
+                FileImage(url: digest.url(of: thumbnailMedia.path), contentMode: .fill)
                     .frame(height: 160)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
@@ -106,21 +106,31 @@ struct PostCard: View {
     private var peekThumbnail: DigestPackage.Post.Media? {
         for attachment in post.attachments {
             switch attachment {
-            case .image(let media): return media
-            case .video(let video): if let poster = video.poster { return poster }
-            case .card(let card): if let image = card.image { return image }
+            case .image(let imageMedia):
+                return imageMedia
+            case .video(let videoAttachment):
+                if let posterMedia = videoAttachment.poster {
+                    return posterMedia
+                }
+            case .card(let linkCard):
+                if let cardImage = linkCard.image {
+                    return cardImage
+                }
             }
         }
         return nil
     }
 
     static func peekText(_ markdown: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var text = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
-        for range in text.runs.filter({ $0.link != nil }).map(\.range) {
-            text[range].link = nil
+        let markdownOptions = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        var attributedText = (try? AttributedString(markdown: markdown, options: markdownOptions))
+            ?? AttributedString(markdown)
+        for linkRange in attributedText.runs.filter({ $0.link != nil }).map(\.range) {
+            attributedText[linkRange].link = nil
         }
-        return text
+        return attributedText
     }
 
     private func openThread() {
@@ -135,45 +145,57 @@ struct PostCard: View {
             Text(post.author.name)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
-            PostOpenButton(url: post.permalink, label: "Open the post in \(post.network.name)", font: .callout)
+            PostOpenButton(
+                url: post.permalink,
+                label: "Open the post in \(post.network.name)",
+                font: .callout
+            )
             Spacer(minLength: 8)
         }
     }
 
     private var attachmentRuns: [[DigestPackage.Post.Attachment]] {
-        var runs: [[DigestPackage.Post.Attachment]] = []
+        var groupedRuns: [[DigestPackage.Post.Attachment]] = []
         for attachment in post.attachments {
-            if attachment.image != nil, runs.last?.first?.image != nil {
-                runs[runs.count - 1].append(attachment)
+            if attachment.image != nil, groupedRuns.last?.first?.image != nil {
+                groupedRuns[groupedRuns.count - 1].append(attachment)
             } else {
-                runs.append([attachment])
+                groupedRuns.append([attachment])
             }
         }
-        return runs
+        return groupedRuns
     }
 
-    @ViewBuilder private var attachments: some View {
-        ForEach(Array(attachmentRuns.enumerated()), id: \.offset) { _, run in
-            if run.count == 1, let only = run.first {
-                attachment(only, square: false)
+    @ViewBuilder
+    private var attachments: some View {
+        ForEach(Array(attachmentRuns.enumerated()), id: \.offset) { _, attachmentRun in
+            if attachmentRun.count == 1, let singleAttachment = attachmentRun.first {
+                attachment(singleAttachment, square: false)
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)], spacing: 2) {
-                    ForEach(Array(run.enumerated()), id: \.offset) { _, item in
-                        attachment(item, square: true)
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 2),
+                        GridItem(.flexible(), spacing: 2)
+                    ],
+                    spacing: 2
+                ) {
+                    ForEach(Array(attachmentRun.enumerated()), id: \.offset) { _, gridAttachment in
+                        attachment(gridAttachment, square: true)
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder private func attachment(_ attachment: DigestPackage.Post.Attachment, square: Bool) -> some View {
+    @ViewBuilder
+    private func attachment(_ attachment: DigestPackage.Post.Attachment, square: Bool) -> some View {
         switch attachment {
-        case .image(let media):
-            picture(media, square: square)
-        case .video(let video):
-            poster(video)
-        case .card(let card):
-            cardPreview(card)
+        case .image(let imageMedia):
+            picture(imageMedia, square: square)
+        case .video(let videoAttachment):
+            poster(videoAttachment)
+        case .card(let linkCard):
+            cardPreview(linkCard)
         }
     }
 
@@ -189,20 +211,21 @@ struct PostCard: View {
         .padding(.vertical, 4)
     }
 
-    private func picture(_ item: DigestPackage.Post.Media, square: Bool) -> some View {
-        let ratio = square ? 1 : CGFloat(item.width) / CGFloat(max(item.height, 1))
-        return FileImage(url: digest.url(of: item.path), contentMode: .fill)
-            .aspectRatio(ratio, contentMode: .fit)
+    private func picture(_ imageMedia: DigestPackage.Post.Media, square: Bool) -> some View {
+        let aspectRatio = square ? 1 : CGFloat(imageMedia.width) / CGFloat(max(imageMedia.height, 1))
+        return FileImage(url: digest.url(of: imageMedia.path), contentMode: .fill)
+            .aspectRatio(aspectRatio, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
-            .opensMedia(digest.url(of: item.path))
+            .opensMedia(digest.url(of: imageMedia.path))
     }
 
-    @ViewBuilder private func poster(_ video: DigestPackage.Post.Video) -> some View {
-        let ratio = CGFloat(video.poster?.width ?? 16) / CGFloat(max(video.poster?.height ?? 9, 1))
-        if let file = video.file {
-            let poster = ZStack {
-                if let poster = video.poster {
-                    FileImage(url: digest.url(of: poster.path), contentMode: .fill)
+    @ViewBuilder
+    private func poster(_ video: DigestPackage.Post.Video) -> some View {
+        let aspectRatio = CGFloat(video.poster?.width ?? 16) / CGFloat(max(video.poster?.height ?? 9, 1))
+        if let videoFile = video.file {
+            let videoPosterView = ZStack {
+                if let posterMedia = video.poster {
+                    FileImage(url: digest.url(of: posterMedia.path), contentMode: .fill)
                     Image(systemName: "play.fill")
                         .font(.title2)
                         .foregroundStyle(.white)
@@ -210,9 +233,10 @@ struct PostCard: View {
                         .background(.black.opacity(0.35), in: Circle())
                 }
             }
-            .aspectRatio(ratio, contentMode: .fit)
+            .aspectRatio(aspectRatio, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
-            poster.opensMedia(digest.url(of: file.path))
+
+            videoPosterView.opensMedia(digest.url(of: videoFile.path))
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: mediaRadius, style: .continuous)
@@ -221,12 +245,13 @@ struct PostCard: View {
                     .font(.title2)
                     .foregroundStyle(.secondary)
             }
-            .aspectRatio(ratio, contentMode: .fit)
+            .aspectRatio(aspectRatio, contentMode: .fit)
         }
     }
 
-    @ViewBuilder private func cardPreview(_ card: DigestPackage.Post.Card) -> some View {
-        let tile = VStack(alignment: .leading, spacing: 6) {
+    @ViewBuilder
+    private func cardPreview(_ card: DigestPackage.Post.Card) -> some View {
+        let linkPreviewTile = VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "link")
                     .font(.caption2)
@@ -234,44 +259,49 @@ struct PostCard: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if let url = card.url {
-                    PostOpenButton(url: url, label: "Open the link")
+                if let cardURL = card.url {
+                    PostOpenButton(url: cardURL, label: "Open the link")
                 }
             }
             .foregroundStyle(.secondary)
-            if let title = card.title {
-                Text(title)
+
+            if let cardTitle = card.title {
+                Text(cardTitle)
                     .font(.callout.weight(.semibold))
                     .lineLimit(3)
             }
-            if let description = card.description {
-                Text(description)
+            if let cardDescription = card.description {
+                Text(cardDescription)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
             }
-            if let image = card.image {
-                FileImage(url: digest.url(of: image.path), contentMode: .fill)
-                    .aspectRatio(CGFloat(image.width) / CGFloat(max(image.height, 1)), contentMode: .fit)
+            if let cardImage = card.image {
+                FileImage(url: digest.url(of: cardImage.path), contentMode: .fill)
+                    .aspectRatio(CGFloat(cardImage.width) / CGFloat(max(cardImage.height, 1)), contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: mediaRadius, style: .continuous))
-        if let url = card.url {
-            tile
+
+        if let cardURL = card.url {
+            linkPreviewTile
                 .contentShape(.rect)
-                .onTapGesture { openURL(url) }
+                .onTapGesture {
+                    openURL(cardURL)
+                }
                 .accessibilityLabel("Open the link")
         } else {
-            tile
+            linkPreviewTile
         }
     }
 
-    @ViewBuilder private func contextBlock(_ context: DigestPackage.Post.Context) -> some View {
-        if let post = context.post {
-            ContextPostBlock(kind: context.kind, post: post, lines: 3)
+    @ViewBuilder
+    private func contextBlock(_ context: DigestPackage.Post.Context) -> some View {
+        if let parentPost = context.post {
+            ContextPostBlock(kind: context.kind, post: parentPost, lines: 3)
         } else {
             HStack(alignment: .top, spacing: 10) {
                 Rectangle()
@@ -284,7 +314,8 @@ struct PostCard: View {
         }
     }
 
-    @ViewBuilder private var menu: some View {
+    @ViewBuilder
+    private var menu: some View {
         Button("Save to Library", systemImage: "books.vertical") {
             imports.send(.submit(.link(post.permalink), id: UUID()))
         }
@@ -298,58 +329,66 @@ struct PostCard: View {
     }
 
     static func estimatedHeight(_ post: DigestPackage.Post, width: CGFloat) -> Double {
-        var total = 120.0
-        if let text = post.text, !text.isEmpty {
-            total += (Double(text.count) / max(width / 8.5, 20)).rounded(.up) * 21
+        var estimatedTotalHeight = 120.0
+        if let postBody = post.text, !postBody.isEmpty {
+            estimatedTotalHeight += (Double(postBody.count) / max(width / 8.5, 20)).rounded(.up) * 21
         }
-        var index = 0
-        while index < post.attachments.count {
-            switch post.attachments[index] {
+
+        var attachmentIndex = 0
+        while attachmentIndex < post.attachments.count {
+            switch post.attachments[attachmentIndex] {
             case .image:
-                var end = index
-                while end < post.attachments.count, post.attachments[end].image != nil {
-                    end += 1
+                var imageRunEnd = attachmentIndex
+                while imageRunEnd < post.attachments.count, post.attachments[imageRunEnd].image != nil {
+                    imageRunEnd += 1
                 }
-                let count = end - index
-                if count == 1, let media = post.attachments[index].image {
-                    total += width * Double(media.height) / Double(max(media.width, 1))
+                let consecutiveImageCount = imageRunEnd - attachmentIndex
+                if consecutiveImageCount == 1, let singleImage = post.attachments[attachmentIndex].image {
+                    estimatedTotalHeight += width * Double(singleImage.height) / Double(max(singleImage.width, 1))
                 } else {
-                    total += Double((count + 1) / 2) * width / 2
+                    estimatedTotalHeight += Double((consecutiveImageCount + 1) / 2) * width / 2
                 }
-                index = end
-            case .video(let video):
-                if let poster = video.poster {
-                    total += width * Double(poster.height) / Double(max(poster.width, 1))
+                attachmentIndex = imageRunEnd
+            case .video(let videoAttachment):
+                if let posterMedia = videoAttachment.poster {
+                    estimatedTotalHeight += width * Double(posterMedia.height) / Double(max(posterMedia.width, 1))
                 }
-                index += 1
-            case .card(let card):
-                total += 120
-                if let image = card.image {
-                    total += width * Double(image.height) / Double(max(image.width, 1)) * 0.5
+                attachmentIndex += 1
+            case .card(let linkCard):
+                estimatedTotalHeight += 120
+                if let cardImage = linkCard.image {
+                    estimatedTotalHeight += width * Double(cardImage.height) / Double(max(cardImage.width, 1)) * 0.5
                 }
-                index += 1
+                attachmentIndex += 1
             }
         }
+
         if post.context != nil {
-            total += 40
+            estimatedTotalHeight += 40
         }
         if (post.mediaErrors ?? 0) > 0, post.attachments.isEmpty {
-            total += 30
+            estimatedTotalHeight += 30
         }
-        return total
+
+        return estimatedTotalHeight
     }
 
     static func icon(_ kind: DigestPackage.Post.Context.Kind) -> String {
         switch kind {
-        case .reply: "arrowshape.turn.up.left"
-        case .repost: "arrow.2.squarepath"
-        case .quote: "quote.opening"
+        case .reply:
+            "arrowshape.turn.up.left"
+        case .repost:
+            "arrow.2.squarepath"
+        case .quote:
+            "quote.opening"
         }
     }
 
     static func contextLabel(_ context: DigestPackage.Post.Context) -> String {
-        let name = context.post.map { $0.author.name } ?? "a post that is gone"
-        return "\(context.kind.action) \(name)"
+        let authorName = context.post.map { contextPost in
+            contextPost.author.name
+        } ?? "a post that is gone"
+        return "\(context.kind.action) \(authorName)"
     }
 }
 
@@ -370,8 +409,8 @@ struct ContextPostBlock: View {
                     Spacer(minLength: 8)
                     PostOpenButton(url: post.permalink, label: "Open the post in \(post.network.name)")
                 }
-                if let text = post.text {
-                    textView(text)
+                if let postBody = post.text {
+                    textView(postBody)
                 }
             }
         }
@@ -379,7 +418,8 @@ struct ContextPostBlock: View {
         .modifier(ContextTap(postID: post.id))
     }
 
-    @ViewBuilder private func textView(_ text: String) -> some View {
+    @ViewBuilder
+    private func textView(_ text: String) -> some View {
         if let lines {
             Text(PostCard.peekText(text))
                 .font(.footnote)
@@ -396,7 +436,11 @@ private struct ContextTap: ViewModifier {
     @Environment(WindowNavigation.self) private var navigation
 
     func body(content: Content) -> some View {
-        content.contentShape(.rect).onTapGesture { open() }
+        content
+            .contentShape(.rect)
+            .onTapGesture {
+                open()
+            }
     }
 
     private func open() {

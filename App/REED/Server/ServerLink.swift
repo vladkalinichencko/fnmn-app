@@ -32,9 +32,9 @@ final class ServerLink {
     }
 
     func configured() throws -> ServerConnection {
-        guard let connection = savedConnection() else {
+        guard let savedConnection = savedConnection() else {
             throw ServerConnectionError.notConfigured
         }
-        return connection
+        return savedConnection
     }
 }

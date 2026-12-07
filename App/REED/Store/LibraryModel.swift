@@ -35,11 +35,15 @@ final class LibraryModel {
 
     var phase: LibraryPhase {
         switch loadState {
-        case .idle, .loading: .loading
-        case let .failed(message): .failed(message)
-        case .ready: cloudFolder == nil ? .needsFolder : .ready
+        case .idle, .loading:
+            .loading
+        case let .failed(message):
+            .failed(message)
+        case .ready:
+            cloudFolder == nil ? .needsFolder : .ready
         }
     }
+
     private(set) var cloudFolder: URL?
     private(set) var originals: [String: URL] = [:]
     var previewedOriginal: URL?
@@ -61,11 +65,11 @@ final class LibraryModel {
         cacheURL: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "REED")
     ) {
         self.storageURL = storageURL
-        let file = LibraryFile(url: storageURL, cache: cacheURL)
-        self.file = file
-        importer = LibraryImporter(file: file)
-        journal = JournalSync(file: file)
-        sync = LibrarySync(journal: journal, importer: importer, file: file)
+        let libraryFile = LibraryFile(url: storageURL, cache: cacheURL)
+        self.file = libraryFile
+        importer = LibraryImporter(file: libraryFile)
+        journal = JournalSync(file: libraryFile)
+        sync = LibrarySync(journal: journal, importer: importer, file: libraryFile)
     }
 
     var deviceID: String {
@@ -74,12 +78,18 @@ final class LibraryModel {
 
     func load() async {
         switch loadState {
-        case .loading, .ready: return
-        case .idle, .failed: break
+        case .loading, .ready:
+            return
+        case .idle, .failed:
+            break
         }
+
         loadState = .loading
-        let interval = Signposts.library.beginInterval("Load library")
-        defer { Signposts.library.endInterval("Load library", interval) }
+        let loadInterval = Signposts.library.beginInterval("Load library")
+        defer {
+            Signposts.library.endInterval("Load library", loadInterval)
+        }
+
         do {
             (snapshot, progress) = try await file.load()
             refreshQueries()
@@ -87,9 +97,13 @@ final class LibraryModel {
             await relinkCloudFolder()
             loadState = .ready
             await syncWithOtherDevices()
-            let corrupt = await file.corruptPackageNames
-            if !corrupt.isEmpty {
-                failure = Failure(title: "Library partially unreadable", message: "Couldn’t read \(corrupt.joined(separator: ", ")). The rest of the library is open.")
+
+            let corruptPackageNames = await file.corruptPackageNames
+            if !corruptPackageNames.isEmpty {
+                failure = Failure(
+                    title: "Library partially unreadable",
+                    message: "Couldn’t read \(corruptPackageNames.joined(separator: ", ")). The rest of the library is open."
+                )
             }
         } catch {
             loadState = .failed(error.localizedDescription)
@@ -97,13 +111,15 @@ final class LibraryModel {
     }
 
     func apply(_ change: LibraryChange) async {
-        let deleted = deletedMaterial(in: change)
+        let deletedTarget = deletedMaterial(in: change)
         do {
-            try await write(saving: true) { snapshot in try snapshot.applying(change) }
+            try await write(saving: true) { currentSnapshot in
+                try currentSnapshot.applying(change)
+            }
             journal.record(.library(change))
             scheduleSave()
-            if let deleted {
-                await removeDeleted(deleted)
+            if let deletedTarget {
+                await removeDeleted(deletedTarget)
             }
         } catch {
             failure = Failure(title: "Couldn’t save the change", message: error.localizedDescription)
@@ -116,23 +132,31 @@ final class LibraryModel {
             places.append(change)
         default:
             foldPlaces()
-            let next = progress.applying(change)
-            if next != progress {
-                progress = next
+            let updatedProgress = progress.applying(change)
+            if updatedProgress != progress {
+                progress = updatedProgress
             }
         }
+
         switch change {
-        case .setRead, .readThrough, .line, .fold, .reset: journal.record(.progress(change))
-        case .savePosition, .open, .openGroup, .restart, .forget: break
+        case .setRead, .readThrough, .line, .fold, .reset:
+            journal.record(.progress(change))
+        case .savePosition, .open, .openGroup, .restart, .forget:
+            break
         }
+
         scheduleSave()
     }
 
     func saveProgress() async {
         progressWrite?.cancel()
-        guard progressUnsaved else { return }
+        guard progressUnsaved else {
+            return
+        }
+
         foldPlaces()
         progressUnsaved = false
+
         do {
             try await file.saveProgress(progress)
             try await journal.flush()
@@ -143,21 +167,25 @@ final class LibraryModel {
     }
 
     private func foldPlaces() {
-        var latest: [String: ProgressChange] = [:]
-        for change in places {
-            if case let .savePosition(_, itemID, _) = change {
-                latest[itemID] = change
+        var latestPositionsByItemID: [String: ProgressChange] = [:]
+        for pendingChange in places {
+            if case let .savePosition(_, itemID, _) = pendingChange {
+                latestPositionsByItemID[itemID] = pendingChange
             } else {
-                journal.record(.progress(change))
+                journal.record(.progress(pendingChange))
             }
         }
-        let next = places.reduce(progress) { $0.applying($1) }
-        places = []
-        if next != progress {
-            progress = next
+
+        let updatedProgress = places.reduce(progress) { accumulatedProgress, pendingChange in
+            accumulatedProgress.applying(pendingChange)
         }
-        for change in latest.values {
-            journal.record(.progress(change))
+        places = []
+        if updatedProgress != progress {
+            progress = updatedProgress
+        }
+
+        for positionChange in latestPositionsByItemID.values {
+            journal.record(.progress(positionChange))
         }
     }
 
@@ -165,52 +193,67 @@ final class LibraryModel {
         guard syncState != .syncing else {
             return
         }
+
         syncState = .syncing
         SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
         logLocalState()
         journal.logState()
-        let host = LibrarySync.Host(
+
+        let syncHost = LibrarySync.Host(
             cloudFolder: cloudFolder,
             write: self.write,
             progress: { self.progress },
-            setProgress: { self.progress = $0 },
-            saveProgress: { await self.saveProgress() }
+            setProgress: { updatedProgress in
+                self.progress = updatedProgress
+            },
+            saveProgress: {
+                await self.saveProgress()
+            }
         )
-        let outcome = await sync.run(host: host)
+        let syncOutcome = await sync.run(host: syncHost)
         await readOriginals()
-        switch outcome {
-        case let .finished(pending) where pending > 0:
-            syncState = .waiting(pending)
-            SyncLog.library.log("Sync finished with \(pending, privacy: .public) files still in iCloud")
+
+        switch syncOutcome {
+        case let .finished(pendingFileCount) where pendingFileCount > 0:
+            syncState = .waiting(pendingFileCount)
+            SyncLog.library.log("Sync finished with \(pendingFileCount, privacy: .public) files still in iCloud")
         case .finished:
             syncState = .idle
             SyncLog.library.log("Sync finished")
-        case let .failed(message):
+        case let .failed(errorMessage):
             syncState = .idle
-            failure = Failure(title: "Sync failed", message: message)
-            SyncLog.library.error("Sync failure: \(message, privacy: .public)")
+            failure = Failure(title: "Sync failed", message: errorMessage)
+            SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
         default:
             syncState = .idle
         }
+
         logLocalState()
-        reindex = Task { await reindexSearch() }
+        reindex = Task {
+            await reindexSearch()
+        }
     }
 
     private func logLocalState() {
-        let read = progress.readings.values.filter { $0.isRead == true }.count
-        SyncLog.library.log("Local catalog: \(self.snapshot.articles.count, privacy: .public) materials (\(read, privacy: .public) read), \(self.snapshot.albums, privacy: .public), deletions: \(self.snapshot.deletedAt, privacy: .public)")
+        let readMaterialCount = progress.readings.values.filter { readingState in
+            readingState.isRead == true
+        }.count
+        SyncLog.library.log("Local catalog: \(self.snapshot.articles.count, privacy: .public) materials (\(readMaterialCount, privacy: .public) read), \(self.snapshot.albums, privacy: .public), deletions: \(self.snapshot.deletedAt, privacy: .public)")
     }
 
     func reindexSearch() async {
         guard cloudFolder != nil else {
             return
         }
-        for entry in snapshot.articles {
-            guard entry.material.kind != .video, await !file.hasSearchBody(entry.material.id) else {
+
+        for materialEntry in snapshot.articles {
+            guard materialEntry.material.kind != .video,
+                  await !file.hasSearchBody(materialEntry.material.id) else {
                 continue
             }
-            _ = try? await article(entry.material.id)
+            _ = try? await article(materialEntry.material.id)
         }
+
         searchIndex = nil
     }
 
@@ -219,13 +262,15 @@ final class LibraryModel {
         progressWrite?.cancel()
         progressWrite = Task {
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                return
+            }
             await saveProgress()
         }
     }
 
     func position(of itemID: String) -> ReadingPosition? {
-        for case let .savePosition(position, id, _) in places.reversed() where id == itemID {
+        for case let .savePosition(position, savedItemID, _) in places.reversed() where savedItemID == itemID {
             return position
         }
         return progress.positions[itemID]
@@ -258,7 +303,6 @@ final class LibraryModel {
         await syncWithOtherDevices()
     }
 
-
     func original(of itemID: String, page: URL?) -> Original? {
         if let page {
             return .web(page)
@@ -267,19 +311,25 @@ final class LibraryModel {
     }
 
     func originalFile(_ itemID: String) -> URL? {
-        entry(itemID)?.originalStem.flatMap { originals[$0] }
+        entry(itemID)?.originalStem.flatMap { originalStem in
+            originals[originalStem]
+        }
     }
 
     func storeOriginal(_ download: URL, of itemID: String) async throws {
-        guard let entry = entry(itemID) else { throw LibraryError.cloudFolderMissing }
-        try await file.storeOriginal(download, of: entry)
+        guard let materialEntry = entry(itemID) else {
+            throw LibraryError.cloudFolderMissing
+        }
+        try await file.storeOriginal(download, of: materialEntry)
         await readOriginals()
     }
 
     func removeOriginal(of itemID: String) async {
-        guard let original = originalFile(itemID) else { return }
+        guard let originalURL = originalFile(itemID) else {
+            return
+        }
         do {
-            try await file.removeOriginal(original)
+            try await file.removeOriginal(originalURL)
         } catch {
             failure = Failure(title: "Couldn’t remove the download", message: error.localizedDescription)
         }
@@ -288,28 +338,37 @@ final class LibraryModel {
 
     func preview(_ original: URL) async {
         previewGeneration += 1
-        let generation = previewGeneration
+        let requestGeneration = previewGeneration
         do {
             try await CloudFolder.download(original, timeout: .seconds(300))
-            guard generation == previewGeneration else { return }
+            guard requestGeneration == previewGeneration else {
+                return
+            }
             previewedOriginal = original
         } catch CloudFolderError.notDownloaded(_, _) {
-            guard generation == previewGeneration else { return }
-            failure = Failure(title: "Couldn’t download", message: CloudFolderError.notDownloaded(count: 1, name: original.lastPathComponent).localizedDescription)
+            guard requestGeneration == previewGeneration else {
+                return
+            }
+            failure = Failure(
+                title: "Couldn’t download",
+                message: CloudFolderError.notDownloaded(count: 1, name: original.lastPathComponent).localizedDescription
+            )
         } catch {
-            guard generation == previewGeneration else { return }
+            guard requestGeneration == previewGeneration else {
+                return
+            }
             failure = Failure(title: "Couldn’t download", message: error.localizedDescription)
         }
     }
 
     private func readOriginals() async {
-        guard let folder = cloudFolder?.appending(path: "originals") else {
+        guard let originalsFolderURL = cloudFolder?.appending(path: "originals") else {
             return
         }
-        guard let files = try? await importer.originalFiles(in: folder) else {
+        guard let originalFilesByStem = try? await importer.originalFiles(in: originalsFolderURL) else {
             return
         }
-        originals = files
+        originals = originalFilesByStem
     }
 
     func coverFile(_ materialID: String) -> URL {
@@ -321,16 +380,22 @@ final class LibraryModel {
     }
 
     func article(_ materialID: String) async throws -> ImportPackage {
-        guard let entry = entry(materialID) else { throw LibraryError.cloudFolderMissing }
-        if await !file.isUnpacked(entry) {
-            guard let archive = await file.deliveryURL(of: entry) else { throw LibraryError.cloudFolderMissing }
+        guard let materialEntry = entry(materialID) else {
+            throw LibraryError.cloudFolderMissing
+        }
+
+        if await !file.isUnpacked(materialEntry) {
+            guard let archiveURL = await file.deliveryURL(of: materialEntry) else {
+                throw LibraryError.cloudFolderMissing
+            }
             do {
-                try await CloudFolder.download(archive, timeout: .seconds(120))
+                try await CloudFolder.download(archiveURL, timeout: .seconds(120))
             } catch CloudFolderError.notDownloaded(_, _) {
-                throw CloudFolderError.notDownloaded(count: 1, name: entry.material.title)
+                throw CloudFolderError.notDownloaded(count: 1, name: materialEntry.material.title)
             }
         }
-        return try await file.openCloudArticle(entry)
+
+        return try await file.openCloudArticle(materialEntry)
     }
 
     @ObservationIgnored private var searchIndex: SearchIndex?
@@ -339,15 +404,20 @@ final class LibraryModel {
         guard query.contains(where: { !$0.isWhitespace }) else {
             return []
         }
+
         if searchIndex == nil {
             searchIndex = await SearchIndex.load(
                 bodies: (try? await file.searchBodies()) ?? [:],
-                plainText: { MarkedMarkdown.plainText($0, baseURL: nil) }
+                plainText: { markdownText in
+                    MarkedMarkdown.plainText(markdownText, baseURL: nil)
+                }
             )
         }
+
         guard let searchIndex else {
             return []
         }
+
         return await searchIndex.hits(
             query: query,
             articles: snapshot.articles,
@@ -362,28 +432,33 @@ final class LibraryModel {
     }
 
     private func deletedMaterial(in change: LibraryChange) -> (entry: ArticleEntry, original: URL?)? {
-        guard case let .delete(itemID) = change, let entry = entry(itemID) else { return nil }
-        return (entry, originalFile(itemID))
+        guard case let .delete(itemID) = change,
+              let materialEntry = entry(itemID) else {
+            return nil
+        }
+        return (materialEntry, originalFile(itemID))
     }
 
-    private func removeDeleted(_ deleted: (entry: ArticleEntry, original: URL?)) async {
-        try? await file.removeDelivery(of: deleted.entry)
-        await file.removeSearchBody(deleted.entry.material.id)
-        if let original = deleted.original {
-            try? await file.removeOriginal(original)
+    private func removeDeleted(_ deletedTarget: (entry: ArticleEntry, original: URL?)) async {
+        try? await file.removeDelivery(of: deletedTarget.entry)
+        await file.removeSearchBody(deletedTarget.entry.material.id)
+        if let originalURL = deletedTarget.original {
+            try? await file.removeOriginal(originalURL)
         }
         await readOriginals()
     }
 
     private func entry(_ materialID: String) -> ArticleEntry? {
-        snapshot.articles.first { $0.material.id == materialID }
+        snapshot.articles.first { materialEntry in
+            materialEntry.material.id == materialID
+        }
     }
 
     private func relinkCloudFolder() async {
-        guard let folder = await importer.relinkedFolder() else {
+        guard let cloudFolderURL = await importer.relinkedFolder() else {
             return
         }
-        cloudFolder = folder
+        cloudFolder = cloudFolderURL
         do {
             try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
         } catch {
@@ -391,21 +466,31 @@ final class LibraryModel {
         }
     }
 
-    private func write(saving: Bool, _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot) async throws {
-        let previous = lastWrite
-        let task = Task { @MainActor in
-            await previous?.value
-            let current = snapshot
-            let updated = try await next(current)
-            guard updated != current else { return }
-            if saving {
-                try await file.save(updated, previous: current)
+    private func write(
+        saving: Bool,
+        _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
+    ) async throws {
+        let previousWriteTask = lastWrite
+        let writeTask = Task { @MainActor in
+            await previousWriteTask?.value
+            let currentSnapshot = snapshot
+            let updatedSnapshot = try await next(currentSnapshot)
+            guard updatedSnapshot != currentSnapshot else {
+                return
             }
-            snapshot = updated
+            if saving {
+                try await file.save(updatedSnapshot, previous: currentSnapshot)
+            }
+            snapshot = updatedSnapshot
             refreshQueries()
-            for change in updated.progressChanges(since: current) { apply(change) }
+            for progressChange in updatedSnapshot.progressChanges(since: currentSnapshot) {
+                apply(progressChange)
+            }
         }
-        lastWrite = Task { _ = try? await task.value }
-        try await task.value
+
+        lastWrite = Task {
+            _ = try? await writeTask.value
+        }
+        try await writeTask.value
     }
 }

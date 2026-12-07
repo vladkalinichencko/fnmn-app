@@ -37,15 +37,22 @@ enum DialogAction {
 
 func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDialog {
     switch action {
-    case let .addLink(draft): .addingLink(draft)
-    case .pickFile: .pickingFile
-    case let .nameAlbum(itemIDs): .namingAlbum(adding: itemIDs, draft: "")
-    case let .renameAlbum(name): .renamingAlbum(name: name, draft: name)
+    case let .addLink(draft):
+        .addingLink(draft)
+    case .pickFile:
+        .pickingFile
+    case let .nameAlbum(itemIDs):
+        .namingAlbum(adding: itemIDs, draft: "")
+    case let .renameAlbum(name):
+        .renamingAlbum(name: name, draft: name)
     case let .typeAlbumName(text):
         switch dialog {
-        case let .namingAlbum(adding, _): .namingAlbum(adding: adding, draft: text)
-        case let .renamingAlbum(name, _): .renamingAlbum(name: name, draft: text)
-        default: dialog
+        case let .namingAlbum(adding, _):
+            .namingAlbum(adding: adding, draft: text)
+        case let .renamingAlbum(name, _):
+            .renamingAlbum(name: name, draft: text)
+        default:
+            dialog
         }
     case let .renameMaterial(itemID, title):
         .renamingMaterial(itemID: itemID, title: title, draft: title)
@@ -56,11 +63,16 @@ func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDia
         default:
             dialog
         }
-    case let .pickAlbum(itemIDs): .pickingAlbum(itemIDs: itemIDs)
-    case let .confirmDelete(itemIDs): .confirmingDelete(itemIDs: itemIDs)
-    case let .confirmAlbumDelete(name): .confirmingAlbumDelete(name)
-    case let .openSettings(pane): .settings(pane)
-    case .dismiss: .none
+    case let .pickAlbum(itemIDs):
+        .pickingAlbum(itemIDs: itemIDs)
+    case let .confirmDelete(itemIDs):
+        .confirmingDelete(itemIDs: itemIDs)
+    case let .confirmAlbumDelete(name):
+        .confirmingAlbumDelete(name)
+    case let .openSettings(pane):
+        .settings(pane)
+    case .dismiss:
+        .none
     }
 }
 
@@ -88,7 +100,16 @@ final class LibraryDialogs {
     }
 
     func isShowing(_ matches: @escaping (LibraryDialog) -> Bool) -> Binding<Bool> {
-        Binding(get: { matches(self.dialog) }, set: { if !$0, matches(self.dialog) { self.send(.dismiss) } })
+        Binding(
+            get: {
+                matches(self.dialog)
+            },
+            set: { isPresented in
+                if !isPresented, matches(self.dialog) {
+                    self.send(.dismiss)
+                }
+            }
+        )
     }
 }
 
@@ -108,48 +129,73 @@ private struct LibraryDialogsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: dialogs.isShowing { if case .addingLink = $0 { true } else { false } }) {
-                if case let .addingLink(draft) = dialogs.dialog {
-                    sheetContent { LinkSheet(initial: draft) }
+            .sheet(isPresented: dialogs.isShowing(\.isAddingLink)) {
+                if case let .addingLink(initialURLText) = dialogs.dialog {
+                    sheetContent {
+                        LinkSheet(initial: initialURLText)
+                    }
                 }
             }
             .fileImporter(
-                isPresented: dialogs.isShowing { $0 == .pickingFile },
+                isPresented: dialogs.isShowing { dialog in
+                    dialog == .pickingFile
+                },
                 allowedContentTypes: [.item]
-            ) { result in
-                guard case let .success(url) = result else { return }
-                imports.send(.submit(.file(url), id: UUID()))
+            ) { pickerResult in
+                guard case let .success(pickedFileURL) = pickerResult else {
+                    return
+                }
+                imports.send(.submit(.file(pickedFileURL), id: UUID()))
             }
-            .sheet(isPresented: dialogs.isShowing { if case .pickingAlbum = $0 { true } else { false } }) {
-                if case let .pickingAlbum(itemIDs) = dialogs.dialog {
-                    sheetContent { AlbumPicker(itemIDs: itemIDs) }
+            .sheet(isPresented: dialogs.isShowing(\.isPickingAlbum)) {
+                if case let .pickingAlbum(targetItemIDs) = dialogs.dialog {
+                    sheetContent {
+                        AlbumPicker(itemIDs: targetItemIDs)
+                    }
                 }
             }
-            .sheet(isPresented: dialogs.isShowing { if case .settings = $0 { true } else { false } }) {
-                if case let .settings(pane) = dialogs.dialog {
-                    sheetContent { SettingsScreen(pane: pane) }
-                        .presentationDetents([.medium, .large])
+            .sheet(isPresented: dialogs.isShowing(\.isSettings)) {
+                if case let .settings(settingsPane) = dialogs.dialog {
+                    sheetContent {
+                        SettingsScreen(pane: settingsPane)
+                    }
+                    .presentationDetents([.medium, .large])
                 }
             }
-            .alert("New Collection", isPresented: dialogs.isShowing { if case .namingAlbum = $0 { true } else { false } }, presenting: dialogs.dialog.albumItems) { itemIDs in
+            .alert(
+                "New Collection",
+                isPresented: dialogs.isShowing(\.isNamingAlbum),
+                presenting: dialogs.dialog.albumItems
+            ) { targetItemIDs in
                 TextField("Name", text: draftBinding)
-                Button("Create") { createAlbum(adding: itemIDs) }
-                Button("Cancel", role: .cancel) { dialogs.send(.dismiss) }
-            }
-            .alert("Rename Collection", isPresented: dialogs.isShowing { if case .renamingAlbum = $0 { true } else { false } }, presenting: dialogs.dialog.renamedAlbum) { name in
-                TextField("Name", text: draftBinding)
-                Button("Rename") { rename(name) }
-                Button("Cancel", role: .cancel) { dialogs.send(.dismiss) }
-            }
-            .alert("Rename Material", isPresented: dialogs.isShowing {
-                if case .renamingMaterial = $0 {
-                    return true
+                Button("Create") {
+                    createAlbum(adding: targetItemIDs)
                 }
-                return false
-            }, presenting: dialogs.dialog.renamedMaterial) { itemID in
+                Button("Cancel", role: .cancel) {
+                    dialogs.send(.dismiss)
+                }
+            }
+            .alert(
+                "Rename Collection",
+                isPresented: dialogs.isShowing(\.isRenamingAlbum),
+                presenting: dialogs.dialog.renamedAlbum
+            ) { collectionName in
+                TextField("Name", text: draftBinding)
+                Button("Rename") {
+                    rename(collectionName)
+                }
+                Button("Cancel", role: .cancel) {
+                    dialogs.send(.dismiss)
+                }
+            }
+            .alert(
+                "Rename Material",
+                isPresented: dialogs.isShowing(\.isRenamingMaterial),
+                presenting: dialogs.dialog.renamedMaterial
+            ) { materialItemID in
                 TextField("Title", text: materialTitleBinding)
                 Button("Rename") {
-                    renameMaterial(itemID)
+                    renameMaterial(materialItemID)
                 }
                 Button("Cancel", role: .cancel) {
                     dialogs.send(.dismiss)
@@ -157,28 +203,36 @@ private struct LibraryDialogsModifier: ViewModifier {
             }
             .confirmationDialog(
                 dialogs.dialog.deletedItems?.count == 1 ? "Delete this item?" : "Delete these items?",
-                isPresented: dialogs.isShowing { if case .confirmingDelete = $0 { true } else { false } },
+                isPresented: dialogs.isShowing(\.isConfirmingDelete),
                 titleVisibility: .visible,
                 presenting: dialogs.dialog.deletedItems
-            ) { itemIDs in
+            ) { targetItemIDs in
                 Button("Delete", role: .destructive) {
                     Task {
-                        for itemID in itemIDs {
+                        for itemID in targetItemIDs {
                             imports.send(.deleted(itemID: itemID))
                             await library.apply(.delete(itemID: itemID))
                         }
                     }
                 }
-            } message: { itemIDs in
-                Text(itemIDs.count == 1 ? "Its place, highlights and notes are deleted too." : "Their places, highlights and notes are deleted too.")
+            } message: { targetItemIDs in
+                Text(
+                    targetItemIDs.count == 1
+                        ? "Its place, highlights and notes are deleted too."
+                        : "Their places, highlights and notes are deleted too."
+                )
             }
             .confirmationDialog(
                 "Delete this collection?",
-                isPresented: dialogs.isShowing { if case .confirmingAlbumDelete = $0 { true } else { false } },
+                isPresented: dialogs.isShowing(\.isConfirmingAlbumDelete),
                 titleVisibility: .visible,
                 presenting: dialogs.dialog.deletedAlbum
-            ) { name in
-                Button("Delete Collection", role: .destructive) { Task { await library.apply(.deleteCollection(name)) } }
+            ) { collectionName in
+                Button("Delete Collection", role: .destructive) {
+                    Task {
+                        await library.apply(.deleteCollection(collectionName))
+                    }
+                }
             } message: { _ in
                 Text("Items stay in the library.")
             }
@@ -195,76 +249,152 @@ private struct LibraryDialogsModifier: ViewModifier {
     }
 
     private var draftBinding: Binding<String> {
-        Binding(get: { dialogs.dialog.draft }, set: { dialogs.send(.typeAlbumName($0)) })
+        Binding(
+            get: {
+                dialogs.dialog.draft
+            },
+            set: { updatedDraft in
+                dialogs.send(.typeAlbumName(updatedDraft))
+            }
+        )
     }
 
     private var materialTitleBinding: Binding<String> {
         Binding(
-            get: { dialogs.dialog.draft },
-            set: { dialogs.send(.typeMaterialTitle($0)) }
+            get: {
+                dialogs.dialog.draft
+            },
+            set: { updatedTitle in
+                dialogs.send(.typeMaterialTitle(updatedTitle))
+            }
         )
     }
 
     private func createAlbum(adding itemIDs: [String]?) {
-        let name = dialogs.dialog.draft
+        let collectionName = dialogs.dialog.draft
         Task {
-            await library.apply(.createCollection(name))
+            await library.apply(.createCollection(collectionName))
             if let itemIDs {
-                await library.apply(.addToCollection(name, itemIDs: itemIDs))
+                await library.apply(.addToCollection(collectionName, itemIDs: itemIDs))
             }
         }
     }
 
     private func rename(_ name: String) {
-        let newName = dialogs.dialog.draft
-        Task { await library.apply(.renameCollection(name, to: newName)) }
+        let updatedCollectionName = dialogs.dialog.draft
+        Task {
+            await library.apply(.renameCollection(name, to: updatedCollectionName))
+        }
     }
 
     private func renameMaterial(_ itemID: String) {
-        let newTitle = dialogs.dialog.draft
+        let updatedTitle = dialogs.dialog.draft
         Task {
-            await library.apply(.renameMaterial(itemID: itemID, title: newTitle))
+            await library.apply(.renameMaterial(itemID: itemID, title: updatedTitle))
         }
     }
 }
 
 private extension LibraryDialog {
+    var isAddingLink: Bool {
+        if case .addingLink = self {
+            return true
+        }
+        return false
+    }
+
+    var isPickingAlbum: Bool {
+        if case .pickingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isSettings: Bool {
+        if case .settings = self {
+            return true
+        }
+        return false
+    }
+
+    var isNamingAlbum: Bool {
+        if case .namingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isRenamingAlbum: Bool {
+        if case .renamingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isRenamingMaterial: Bool {
+        if case .renamingMaterial = self {
+            return true
+        }
+        return false
+    }
+
+    var isConfirmingDelete: Bool {
+        if case .confirmingDelete = self {
+            return true
+        }
+        return false
+    }
+
+    var isConfirmingAlbumDelete: Bool {
+        if case .confirmingAlbumDelete = self {
+            return true
+        }
+        return false
+    }
+
     var draft: String {
         switch self {
-        case let .namingAlbum(_, draft), let .renamingAlbum(_, draft), let .renamingMaterial(_, _, draft): draft
-        default: ""
+        case let .namingAlbum(_, draftText),
+             let .renamingAlbum(_, draftText),
+             let .renamingMaterial(_, _, draftText):
+            draftText
+        default:
+            ""
         }
     }
 
     var albumItems: [String]?? {
-        if case let .namingAlbum(itemIDs, _) = self {
-            return itemIDs
+        if case let .namingAlbum(targetItemIDs, _) = self {
+            return targetItemIDs
         }
         return nil
     }
 
     var renamedAlbum: String? {
-        if case let .renamingAlbum(name, _) = self {
-            return name
+        if case let .renamingAlbum(collectionName, _) = self {
+            return collectionName
         }
         return nil
     }
 
     var renamedMaterial: String? {
-        if case let .renamingMaterial(itemID, _, _) = self {
-            return itemID
+        if case let .renamingMaterial(materialItemID, _, _) = self {
+            return materialItemID
         }
         return nil
     }
 
     var deletedItems: [String]? {
-        if case let .confirmingDelete(itemIDs) = self {
-            return itemIDs
+        if case let .confirmingDelete(targetItemIDs) = self {
+            return targetItemIDs
         }
         return nil
     }
 
     var deletedAlbum: String? {
-        if case let .confirmingAlbumDelete(name) = self { name } else { nil }
+        if case let .confirmingAlbumDelete(collectionName) = self {
+            return collectionName
+        }
+        return nil
     }
 }

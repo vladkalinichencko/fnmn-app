@@ -44,18 +44,20 @@ public struct JournalEvent: Codable, Equatable, Sendable {
 }
 
 public func compacted(_ events: [JournalEvent]) -> [JournalEvent] {
-    var latest: [String: Int] = [:]
+    var latestIndexByKey: [String: Int] = [:]
     for (index, event) in events.enumerated() {
-        if let key = event.key { latest[key] = index }
+        if let eventKey = event.key {
+            latestIndexByKey[eventKey] = index
+        }
     }
     return events.enumerated()
-        .filter { index, event in event.key.map { latest[$0] == index } ?? true }
+        .filter { index, event in event.key.map { latestIndexByKey[$0] == index } ?? true }
         .map(\.element)
         .sorted { $0.time < $1.time }
 }
 
 public func replayingAnnotations(_ events: [JournalEvent], into snapshot: LibrarySnapshot) -> LibrarySnapshot {
-    let annotations = events.filter { event in
+    let annotationEvents = events.filter { event in
         guard case let .library(change) = event.change else {
             return false
         }
@@ -66,91 +68,125 @@ public func replayingAnnotations(_ events: [JournalEvent], into snapshot: Librar
             return false
         }
     }
-    var empty = snapshot
-    empty.annotations = []
-    return merge(annotations, into: empty, ReadingProgress(), sync: JournalKnowledge()).catalog
+
+    var emptyCatalog = snapshot
+    emptyCatalog.annotations = []
+    return merge(annotationEvents, into: emptyCatalog, ReadingProgress(), sync: JournalKnowledge()).catalog
 }
 
 public struct JournalKnowledge: Codable, Equatable, Sendable {
     public var applied: [String: Int] = [:]
     public var clock: [String: Date] = [:]
 
-    public init() {}
+    public init() {
+    }
 
     public mutating func record(_ event: JournalEvent) {
-        if let key = event.key { clock[key] = max(clock[key] ?? .distantPast, event.time) }
+        if let eventKey = event.key {
+            clock[eventKey] = max(clock[eventKey] ?? .distantPast, event.time)
+        }
     }
 }
 
 public func merge(
-    _ events: [JournalEvent], into catalog: LibrarySnapshot, _ progress: ReadingProgress, sync: JournalKnowledge
+    _ events: [JournalEvent],
+    into catalog: LibrarySnapshot,
+    _ progress: ReadingProgress,
+    sync: JournalKnowledge
 ) -> (catalog: LibrarySnapshot, progress: ReadingProgress, sync: JournalKnowledge) {
-    var catalog = catalog
-    var progress = progress
-    var sync = sync
+    var mergedCatalog = catalog
+    var mergedProgress = progress
+    var mergedSync = sync
+
     for event in events.sorted(by: { $0.time < $1.time }) {
-        if let key = event.key, (sync.clock[key] ?? .distantPast) >= event.time {
+        if let eventKey = event.key, (mergedSync.clock[eventKey] ?? .distantPast) >= event.time {
             continue
         }
+
         switch event.change {
         case let .library(change):
-            if let id = change.annotationID, let removed = sync.clock["removed:\(id)"], event.time <= removed { continue }
-            let next = catalog.applyingJournal(change, at: event.time)
-            progress = next.progressChanges(since: catalog).reduce(progress) { $0.applying($1) }
-            catalog = next
-            if let key = event.key {
-                sync.clock[key] = event.time
+            if let annotationID = change.annotationID,
+               let removedAt = mergedSync.clock["removed:\(annotationID)"],
+               event.time <= removedAt {
+                continue
             }
+            let updatedCatalog = mergedCatalog.applyingJournal(change, at: event.time)
+            mergedProgress = updatedCatalog.progressChanges(since: mergedCatalog).reduce(mergedProgress) {
+                $0.applying($1)
+            }
+            mergedCatalog = updatedCatalog
+            if let eventKey = event.key {
+                mergedSync.clock[eventKey] = event.time
+            }
+
         case let .progress(.reset(itemID)):
-            let before = progress
-            progress = progress.applying(.reset(itemID: itemID), at: event.time)
-            func later(_ name: String) -> Bool { (sync.clock["\(name):\(itemID)"] ?? .distantPast) > event.time }
-            if later("position") {
-                progress.positions[itemID] = before.positions[itemID]
-                progress.readings[itemID, default: MaterialReading()].progress = before.readings[itemID]?.progress
+            let previousProgress = mergedProgress
+            mergedProgress = mergedProgress.applying(.reset(itemID: itemID), at: event.time)
+
+            func isFieldNewer(_ fieldName: String) -> Bool {
+                (mergedSync.clock["\(fieldName):\(itemID)"] ?? .distantPast) > event.time
             }
-            if later("readThrough") { progress.readThrough[itemID] = before.readThrough[itemID] }
-            if later("line") { progress.lines[itemID] = before.lines[itemID] }
-            if later("opened") { progress.readings[itemID, default: MaterialReading()].openedAt = before.readings[itemID]?.openedAt }
-            if later("read") {
-                progress.readings[itemID, default: MaterialReading()].isRead = before.readings[itemID]?.isRead ?? false
+
+            if isFieldNewer("position") {
+                mergedProgress.positions[itemID] = previousProgress.positions[itemID]
+                mergedProgress.readings[itemID, default: MaterialReading()].progress = previousProgress.readings[itemID]?.progress
             }
-            if let key = event.key {
-                sync.clock[key] = event.time
+            if isFieldNewer("readThrough") {
+                mergedProgress.readThrough[itemID] = previousProgress.readThrough[itemID]
             }
+            if isFieldNewer("line") {
+                mergedProgress.lines[itemID] = previousProgress.lines[itemID]
+            }
+            if isFieldNewer("opened") {
+                mergedProgress.readings[itemID, default: MaterialReading()].openedAt = previousProgress.readings[itemID]?.openedAt
+            }
+            if isFieldNewer("read") {
+                mergedProgress.readings[itemID, default: MaterialReading()].isRead = previousProgress.readings[itemID]?.isRead ?? false
+            }
+            if let eventKey = event.key {
+                mergedSync.clock[eventKey] = event.time
+            }
+
         case let .progress(change):
-            if let itemID = change.readingItemID, let reset = sync.clock["reset:\(itemID)"], event.time <= reset { continue }
-            progress = progress.applying(change, at: event.time)
-            if let key = event.key {
-                sync.clock[key] = event.time
+            if let itemID = change.readingItemID,
+               let resetAt = mergedSync.clock["reset:\(itemID)"],
+               event.time <= resetAt {
+                continue
+            }
+            mergedProgress = mergedProgress.applying(change, at: event.time)
+            if let eventKey = event.key {
+                mergedSync.clock[eventKey] = event.time
             }
         }
     }
-    return (catalog, progress, sync)
+
+    return (mergedCatalog, mergedProgress, mergedSync)
 }
 
 extension LibrarySnapshot {
     func applyingJournal(_ change: LibraryChange, at date: Date) -> LibrarySnapshot {
         switch change {
         case let .createCollection(name):
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !albums.contains(name) else {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty, !albums.contains(trimmedName) else {
                 return self
             }
-            var next = self
-            next.albums.append(name)
-            return next
+            var updatedSnapshot = self
+            updatedSnapshot.albums.append(trimmedName)
+            return updatedSnapshot
+
         case let .renameCollection(name, newName):
-            let newName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard albums.contains(name), !newName.isEmpty, newName != name, !albums.contains(newName) else {
+            let trimmedNewName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard albums.contains(name), !trimmedNewName.isEmpty, trimmedNewName != name, !albums.contains(trimmedNewName) else {
                 return self
             }
-            var next = self
-            next.albums = next.albums.map { $0 == name ? newName : $0 }
-            next.placements = next.placements.mapValues { names in
-                LibrarySnapshot.ordered(names.map { $0 == name ? newName : $0 })
+            var updatedSnapshot = self
+            updatedSnapshot.albums = updatedSnapshot.albums.map { $0 == name ? trimmedNewName : $0 }
+            updatedSnapshot.placements = updatedSnapshot.placements.mapValues { collectionNames in
+                LibrarySnapshot.ordered(collectionNames.map { $0 == name ? trimmedNewName : $0 })
             }
-            return next
+            return updatedSnapshot
+
         default:
             return (try? applying(change, at: date)) ?? self
         }
@@ -162,7 +198,8 @@ extension LibraryChange {
         switch self {
         case let .mark(_, target), let .unmark(_, target), let .note(_, target):
             Annotation.id(materialID: target.materialID, piece: target.piece)
-        default: nil
+        default:
+            nil
         }
     }
 }
@@ -170,8 +207,14 @@ extension LibraryChange {
 extension ProgressChange {
     fileprivate var readingItemID: String? {
         switch self {
-        case let .open(itemID), let .setRead(_, itemID), let .savePosition(_, itemID, _), let .readThrough(_, itemID), let .line(_, itemID): itemID
-        case .openGroup, .fold, .reset, .restart, .forget: nil
+        case let .open(itemID),
+             let .setRead(_, itemID),
+             let .savePosition(_, itemID, _),
+             let .readThrough(_, itemID),
+             let .line(_, itemID):
+            itemID
+        case .openGroup, .fold, .reset, .restart, .forget:
+            nil
         }
     }
 }

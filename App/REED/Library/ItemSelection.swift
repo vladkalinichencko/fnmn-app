@@ -33,15 +33,15 @@ final class ItemSelection {
     }
 
     func toggle(_ id: String) {
-        guard var ids = selected else {
+        guard var updatedIDs = selected else {
             return
         }
-        if ids.contains(id) {
-            ids.remove(id)
+        if updatedIDs.contains(id) {
+            updatedIDs.remove(id)
         } else {
-            ids.insert(id)
+            updatedIDs.insert(id)
         }
-        selected = ids
+        selected = updatedIDs
     }
 }
 
@@ -61,23 +61,27 @@ private struct ItemSelectionModifier: ViewModifier {
     @Environment(LibraryModel.self) private var library
 
     func body(content: Content) -> some View {
-        let items = selection.ids.compactMap { library.queries.item($0) }
+        let selectedItems = selection.ids.compactMap { itemID in
+            library.queries.item(itemID)
+        }
+
         content
             .environment(\.itemSelection, selection)
             .toolbar {
-                if selection.isSelecting, !items.isEmpty {
+                if selection.isSelecting, !selectedItems.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("Actions", systemImage: "ellipsis.circle") {
-                            ItemActions(items: items, album: album)
+                            ItemActions(items: selectedItems, album: album)
                         }
                     }
                 }
                 if selection.isSelecting {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Cancel") { selection.end() }
+                        Button("Cancel") {
+                            selection.end()
+                        }
                     }
                 }
-
             }
     }
 }

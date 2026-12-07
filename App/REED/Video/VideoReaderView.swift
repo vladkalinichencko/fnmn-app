@@ -13,9 +13,17 @@ struct VideoReaderView: View {
     @State private var downloadFailure: URL?
     @State private var stageHeight: CGFloat = 0
 
-    private var hasCaptions: Bool { !video.cues.isEmpty }
-    private var package: ImportPackage { video.package }
-    private var materialID: String { package.material.id }
+    private var hasCaptions: Bool {
+        !video.cues.isEmpty
+    }
+
+    private var package: ImportPackage {
+        video.package
+    }
+
+    private var materialID: String {
+        package.material.id
+    }
 
     private var playback: VideoPlayback {
         VideoPlayback.of(
@@ -24,24 +32,38 @@ struct VideoReaderView: View {
         )
     }
 
-    private var download: ImportJob? {
-        imports.jobs.first { if case let .videoFile(itemID, _) = $0.input { itemID == materialID } else { false } }
+    private var downloadJob: ImportJob? {
+        imports.jobs.first { job in
+            if case let .videoFile(itemID, _) = job.input {
+                return itemID == materialID
+            }
+            return false
+        }
     }
 
-    private var refresh: ImportJob? {
-        imports.jobs.first { if case let .refresh(itemID, _) = $0.input { itemID == materialID } else { false } }
+    private var refreshJob: ImportJob? {
+        imports.jobs.first { job in
+            if case let .refresh(itemID, _) = job.input {
+                return itemID == materialID
+            }
+            return false
+        }
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let sideBySide = geometry.size.width > geometry.size.height
+            let isSideBySide = geometry.size.width > geometry.size.height
             let showsCaptions = hasCaptions && video.state.showsCaptions
+
             Group {
-                if sideBySide {
+                if isSideBySide {
                     HStack(spacing: 0) {
                         stage
                             .padding(Tokens.gutter)
-                            .frame(width: showsCaptions ? geometry.size.width * 0.58 : geometry.size.width, height: geometry.size.height)
+                            .frame(
+                                width: showsCaptions ? geometry.size.width * 0.58 : geometry.size.width,
+                                height: geometry.size.height
+                            )
                         if showsCaptions {
                             captions
                                 .frame(width: geometry.size.width * 0.42, height: geometry.size.height)
@@ -58,9 +80,17 @@ struct VideoReaderView: View {
                         }
                         stage
                             .padding(.horizontal, Tokens.gutter)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stageHeight = $0 }
+                            .onGeometryChange(for: CGFloat.self) {
+                                $0.size.height
+                            } action: {
+                                stageHeight = $0
+                            }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsCaptions ? .top : .center)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: showsCaptions ? .top : .center
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,49 +106,67 @@ struct VideoReaderView: View {
                 isOn: hasCaptions ? video.binding(\.showsCaptions, send: VideoAction.showCaptions) : .constant(false)
             )
             .disabled(!hasCaptions)
-            Menu("More", systemImage: "ellipsis") { videoMenu }
+
+            Menu("More", systemImage: "ellipsis") {
+                videoMenu
+            }
         }
-        .onDisappear { video.send(.left) }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { video.send(.left) } }
-        .task { _ = server.savedConnection() }
+        .onDisappear {
+            video.send(.left)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                video.send(.left)
+            }
+        }
+        .task {
+            _ = server.savedConnection()
+        }
     }
 
     @ViewBuilder
     private var videoMenu: some View {
         ReaderAppearanceControls(showsColumn: false)
+
         if library.originalFile(materialID) != nil {
             Button("Remove Download", systemImage: "trash") {
                 Task { await library.removeOriginal(of: materialID) }
             }
         } else if !Features.videoDownload {
             EmptyView()
-        } else if let download {
-            switch download.phase {
+        } else if let downloadJob {
+            switch downloadJob.phase {
             case let .preparing(step, _):
                 Text(step.text)
             case let .failed(message, _):
-                Button("Try Download Again", systemImage: "arrow.clockwise") { imports.send(.retry(download.id)) }
+                Button("Try Download Again", systemImage: "arrow.clockwise") {
+                    imports.send(.retry(downloadJob.id))
+                }
                 Text(message)
             }
-        } else if let page = package.material.sourceURL {
+        } else if let sourceURL = package.material.sourceURL {
             Button("Download", systemImage: "arrow.down.circle") {
-                imports.send(.submit(.videoFile(itemID: materialID, url: page), id: UUID()))
+                imports.send(.submit(.videoFile(itemID: materialID, url: sourceURL), id: UUID()))
             }
         }
-        if !hasCaptions, let page = package.material.sourceURL, YouTube.videoID(in: page) != nil {
-            refreshSubtitles(page: page)
+
+        if !hasCaptions, let sourceURL = package.material.sourceURL, YouTube.videoID(in: sourceURL) != nil {
+            refreshSubtitles(page: sourceURL)
         }
+
         OpenOriginalButton(itemID: materialID, page: package.material.sourceURL)
     }
 
     @ViewBuilder
     private func refreshSubtitles(page: URL) -> some View {
-        if let refresh {
-            switch refresh.phase {
+        if let refreshJob {
+            switch refreshJob.phase {
             case let .preparing(step, _):
                 Text(step.text)
             case let .failed(message, _):
-                Button("Try Again", systemImage: "arrow.clockwise") { imports.send(.retry(refresh.id)) }
+                Button("Try Again", systemImage: "arrow.clockwise") {
+                    imports.send(.retry(refreshJob.id))
+                }
                 Text(message)
             }
         } else {
@@ -245,30 +293,35 @@ struct VideoReaderView: View {
     }
 
     private var captions: some View {
-        let active = video.state.activeIndex
+        let activeCueIndex = video.state.activeIndex
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(video.cues.enumerated()), id: \.element.id) { index, cue in
+                    let cueState: CueRow.State = index < activeCueIndex
+                        ? .past
+                        : index == activeCueIndex ? .current : .ahead
                     Button {
                         video.send(.jumped(toCue: index))
                     } label: {
-                        CueRow(cue: cue, state: index < active ? .past : index == active ? .current : .ahead)
+                        CueRow(cue: cue, state: cueState)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = cue.text }
+                        Button("Copy", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = cue.text
+                        }
                     }
                     .id(cue.id)
                 }
             }
-            .backgroundPreferenceValue(CurrentCueBounds.self) { bounds in
+            .backgroundPreferenceValue(CurrentCueBounds.self) { currentCueAnchor in
                 GeometryReader { proxy in
-                    if let bounds {
-                        let frame = proxy[bounds]
+                    if let currentCueAnchor {
+                        let cueFrame = proxy[currentCueAnchor]
                         Color.clear
                             .plate(cornerRadius: Tokens.concentric(Tokens.plateRadius, inset: 8))
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(x: frame.minX, y: frame.minY)
+                            .frame(width: cueFrame.width, height: cueFrame.height)
+                            .offset(x: cueFrame.minX, y: cueFrame.minY)
                             .transition(.opacity)
                     }
                 }
@@ -279,7 +332,9 @@ struct VideoReaderView: View {
         }
         .scrollPosition(id: video.binding(\.pinnedCue, send: VideoAction.pinned), anchor: .center)
         .onScrollPhaseChange { _, phase in
-            if phase == .interacting { video.send(.scrolledByHand) }
+            if phase == .interacting {
+                video.send(.scrolledByHand)
+            }
         }
     }
 }
@@ -335,12 +390,20 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let onSeconds: @MainActor (Double) -> Void
     let onPause: @MainActor () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+
         let player = AVPlayer(url: url)
-        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(
+            to: CMTime(seconds: start, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
@@ -349,15 +412,19 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        guard let value = seekTo, let player = controller.player else {
+        guard let targetSeconds = seekTo, let player = controller.player else {
             return
         }
-        let done = onSeekDone
-        player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+        let completionHandler = onSeekDone
+        player.seek(
+            to: CMTime(seconds: targetSeconds, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        ) { finished in
             guard finished else {
                 return
             }
-            Task { @MainActor in done() }
+            Task { @MainActor in completionHandler() }
         }
     }
 
@@ -369,18 +436,29 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
 
-        func observe(_ player: AVPlayer, seconds: @escaping @MainActor (Double) -> Void, paused: @escaping @MainActor () -> Void) {
-            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { time in
+        func observe(
+            _ player: AVPlayer,
+            seconds: @escaping @MainActor (Double) -> Void,
+            paused: @escaping @MainActor () -> Void
+        ) {
+            timeObserver = player.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                queue: .main
+            ) { time in
                 MainActor.assumeIsolated { seconds(time.seconds) }
             }
-            statusObserver = player.observe(\.timeControlStatus) { player, _ in
-                guard player.timeControlStatus == .paused else { return }
+            statusObserver = player.observe(\.timeControlStatus) { observedPlayer, _ in
+                guard observedPlayer.timeControlStatus == .paused else {
+                    return
+                }
                 Task { @MainActor in paused() }
             }
         }
 
         func stop(_ player: AVPlayer?) {
-            if let timeObserver { player?.removeTimeObserver(timeObserver) }
+            if let timeObserver {
+                player?.removeTimeObserver(timeObserver)
+            }
             statusObserver = nil
             player?.pause()
         }
@@ -398,60 +476,65 @@ struct YouTubeEmbedView: UIViewRepresentable {
     let onSeconds: @MainActor (Double) -> Void
     let onPause: @MainActor () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.userContentController.add(context.coordinator, name: "reed")
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.scrollView.isScrollEnabled = false
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        return view
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.scrollView.isScrollEnabled = false
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        return webView
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onSeconds = onSeconds
         context.coordinator.onPhase = onPhase
         context.coordinator.onPause = onPause
-        if context.coordinator.loaded != videoID {
-            context.coordinator.start(videoID, origin: origin, start: start, in: view)
+
+        if context.coordinator.loadedVideoID != videoID {
+            context.coordinator.start(videoID, origin: origin, start: start, in: webView)
         }
+
         if phase == .ready {
-            if let value = seekTo {
-                let done = onSeekDone
-                view.evaluateJavaScript("window.reedSeek(\(value));") { _, _ in
-                    Task { @MainActor in done() }
+            if let targetSeconds = seekTo {
+                let completionHandler = onSeekDone
+                webView.evaluateJavaScript("window.reedSeek(\(targetSeconds));") { _, _ in
+                    Task { @MainActor in completionHandler() }
                 }
-            } else if let value = context.coordinator.takeResume() {
-                view.evaluateJavaScript("window.reedCue(\(value));")
+            } else if let resumeSeconds = context.coordinator.takeResume() {
+                webView.evaluateJavaScript("window.reedCue(\(resumeSeconds));")
             }
         }
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "reed")
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "reed")
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var loaded: String?
+        var loadedVideoID: String?
         var resumeAt: Double?
         var onSeconds: (@MainActor (Double) -> Void)?
         var onPhase: (@MainActor (EmbedPhase) -> Void)?
         var onPause: (@MainActor () -> Void)?
         private var generation = WebGeneration()
-        private var navigation: WKNavigation?
+        private var activeNavigation: WKNavigation?
 
-        func start(_ videoID: String, origin: URL, start: Double, in view: WKWebView) {
-            loaded = videoID
+        func start(_ videoID: String, origin: URL, start: Double, in webView: WKWebView) {
+            loadedVideoID = videoID
             resumeAt = start
-            let generation = generation.next()
-            navigation = view.loadHTMLString(
-                page(videoID: videoID, origin: origin, start: start, generation: generation),
+            let nextGeneration = generation.next()
+            activeNavigation = webView.loadHTMLString(
+                page(videoID: videoID, origin: origin, start: start, generation: nextGeneration),
                 baseURL: origin
             )
         }
@@ -462,31 +545,44 @@ struct YouTubeEmbedView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else {
+            guard let messageBody = message.body as? [String: Any],
+                  let messageKind = messageBody["kind"] as? String else {
                 return
             }
-            guard generation.accepts(body["generation"] as? Int) else {
+            guard generation.accepts(messageBody["generation"] as? Int) else {
                 return
             }
-            switch kind {
-            case "ready": onPhase?(.ready)
-            case "time": if let value = body["seconds"] as? Double { onSeconds?(value) }
-            case "paused": onPause?()
-            case "failed": onPhase?(.failed("YouTube refused to play this video here (error \(body["code"] ?? "")). \(Features.videoDownload ? "Download it or open it on YouTube." : "Open it on YouTube.")"))
-            default: break
+
+            switch messageKind {
+            case "ready":
+                onPhase?(.ready)
+            case "time":
+                if let playbackSeconds = messageBody["seconds"] as? Double {
+                    onSeconds?(playbackSeconds)
+                }
+            case "paused":
+                onPause?()
+            case "failed":
+                let errorCode = messageBody["code"] ?? ""
+                let recoveryHint = Features.videoDownload
+                    ? "Download it or open it on YouTube."
+                    : "Open it on YouTube."
+                onPhase?(.failed("YouTube refused to play this video here (error \(errorCode)). \(recoveryHint)"))
+            default:
+                break
             }
         }
 
-        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             failed(navigation, error)
         }
 
-        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             failed(navigation, error)
         }
 
-        private func failed(_ failed: WKNavigation?, _ error: Error) {
-            guard let navigation, failed === navigation else {
+        private func failed(_ failedNavigation: WKNavigation?, _ error: Error) {
+            guard let activeNavigation, failedNavigation === activeNavigation else {
                 return
             }
             onPhase?(.failed(error.localizedDescription))

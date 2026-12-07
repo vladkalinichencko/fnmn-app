@@ -22,8 +22,8 @@ struct LiveCropView: View {
         }
         shownHeights[key] = value
         while shownHeightOrder.count > maxCachedHeights {
-            let evicted = shownHeightOrder.removeFirst()
-            shownHeights.removeValue(forKey: evicted)
+            let evictedKey = shownHeightOrder.removeFirst()
+            shownHeights.removeValue(forKey: evictedKey)
         }
     }
 
@@ -41,9 +41,11 @@ struct LiveCropView: View {
             LiveCropWebView(url: url, selector: selector, phase: $phase)
                 .frame(height: height ?? 0)
                 .opacity(isShown ? 1 : 0)
+
             if case .loading = phase {
                 Loading()
             }
+
             if case let .failed(message) = phase {
                 Text(message)
                     .font(.footnote)
@@ -56,13 +58,13 @@ struct LiveCropView: View {
         .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
         .plate(cornerRadius: Tokens.plateRadius)
         .onChange(of: phase) {
-            if case let .shown(value) = phase {
-                Self.cacheHeight(value, for: key)
+            if case let .shown(measuredHeight) = phase {
+                Self.cacheHeight(measuredHeight, for: cacheKey)
             }
         }
     }
 
-    private var key: String {
+    private var cacheKey: String {
         url.absoluteString + "#" + (selector ?? "")
     }
 
@@ -75,12 +77,12 @@ struct LiveCropView: View {
 
     private var height: CGFloat? {
         switch phase {
-        case let .shown(value):
-            max(value, 44)
+        case let .shown(measuredHeight):
+            return max(measuredHeight, 44)
         case .loading:
-            Self.shownHeights[key].map { max($0, 44) } ?? Tokens.embedHeight
+            return Self.shownHeights[cacheKey].map { max($0, 44) } ?? Tokens.embedHeight
         case .failed:
-            nil
+            return nil
         }
     }
 }
@@ -104,106 +106,114 @@ struct LiveCropWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(context.coordinator, name: "crop")
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.scrollView.bounces = false
-        view.scrollView.isDirectionalLockEnabled = true
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.isOpaque = false
-        context.coordinator.start(url, selector: selector, in: view)
-        return view
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.scrollView.bounces = false
+        webView.scrollView.isDirectionalLockEnabled = true
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.isOpaque = false
+        context.coordinator.start(url, selector: selector, in: webView)
+        return webView
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.onPhase = { phase = $0 }
-        let target = LoadedTarget(url: url, selector: selector)
-        guard context.coordinator.loaded != target else {
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onPhase = {
+            phase = $0
+        }
+
+        let loadedTarget = LoadedTarget(url: url, selector: selector)
+        guard context.coordinator.loaded != loadedTarget else {
             return
         }
-        context.coordinator.start(url, selector: selector, in: view)
+
+        context.coordinator.start(url, selector: selector, in: webView)
         Task { @MainActor in
             phase = .loading
         }
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "crop")
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "crop")
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var loaded: LoadedTarget?
         var onPhase: ((CropPhase) -> Void)?
         private var generation = WebGeneration()
-        private var navigation: WKNavigation?
+        private var activeNavigation: WKNavigation?
 
-        func start(_ url: URL, selector: String?, in view: WKWebView) {
+        func start(_ url: URL, selector: String?, in webView: WKWebView) {
             loaded = LoadedTarget(url: url, selector: selector)
-            let generation = generation.next()
-            let controller = view.configuration.userContentController
-            controller.removeAllUserScripts()
-            controller.addUserScript(WKUserScript(
-                source: Self.script(selector: selector, generation: generation),
-                injectionTime: .atDocumentEnd,
-                forMainFrameOnly: true
-            ))
+            let nextGeneration = generation.next()
+            let contentController = webView.configuration.userContentController
+            contentController.removeAllUserScripts()
+            contentController.addUserScript(
+                WKUserScript(
+                    source: Self.script(selector: selector, generation: nextGeneration),
+                    injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true
+                )
+            )
+
             if url.isFileURL {
-                navigation = view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                activeNavigation = webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
             } else {
-                navigation = view.load(URLRequest(url: url))
+                activeNavigation = webView.load(URLRequest(url: url))
             }
         }
 
-        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             failed(navigation, error)
         }
 
-        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             failed(navigation, error)
         }
 
-        private func failed(_ failed: WKNavigation?, _ error: Error) {
-            guard let navigation, failed === navigation else {
+        private func failed(_ failedNavigation: WKNavigation?, _ error: Error) {
+            guard let activeNavigation, failedNavigation === activeNavigation else {
                 return
             }
             onPhase?(.failed(error.localizedDescription))
         }
 
         func webView(
-            _ view: WKWebView,
+            _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
             navigationAction.navigationType == .linkActivated ? .cancel : .allow
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any] else {
+            guard let messageBody = message.body as? [String: Any] else {
                 return
             }
-            guard generation.accepts(body["generation"] as? Int) else {
+            guard generation.accepts(messageBody["generation"] as? Int) else {
                 return
             }
-            if body["kind"] as? String == "missing" {
+            if messageBody["kind"] as? String == "missing" {
                 onPhase?(.failed("The figure is not on this page."))
                 return
             }
-            let height = body["height"] as? Double ?? (body["height"] as? Int).map(Double.init)
-            if let height, height > 0 {
-                onPhase?(.shown(CGFloat(height)))
+            let measuredHeight = messageBody["height"] as? Double
+                ?? (messageBody["height"] as? Int).map(Double.init)
+            if let measuredHeight, measuredHeight > 0 {
+                onPhase?(.shown(CGFloat(measuredHeight)))
             }
         }
 
         static func script(selector: String?, generation: Int) -> String {
-            let encoded = (try? JSONEncoder().encode(selector)) ?? Data("null".utf8)
-            let literal = String(decoding: encoded, as: UTF8.self)
+            let encodedSelector = (try? JSONEncoder().encode(selector)) ?? Data("null".utf8)
+            let selectorLiteral = String(decoding: encodedSelector, as: UTF8.self)
             return """
             (function crop() {
-              const selector = \(literal);
+              const selector = \(selectorLiteral);
               const generation = \(generation);
               function report(height) {
                 window.webkit.messageHandlers.crop.postMessage({kind: "height", height: height, generation: generation});
               }
               if (!selector) {
-                // A whole page, such as an app the article carries, grows as its styles and scripts arrive.
                 const page = () => report(Math.ceil(document.body.getBoundingClientRect().height));
                 page();
                 if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);
@@ -211,7 +221,6 @@ struct LiveCropWebView: UIViewRepresentable {
               }
               const target = document.querySelector(selector);
               if (!target) {
-                // A page that builds the figure with its own scripts has it only once it has loaded.
                 if (document.readyState !== "complete" && !window.__reedCropWaited) {
                   window.__reedCropWaited = true;
                   window.addEventListener("load", crop);
@@ -222,7 +231,10 @@ struct LiveCropWebView: UIViewRepresentable {
               }
               const keep = new Set();
               let node = target;
-              while (node) { keep.add(node); node = node.parentElement; }
+              while (node) {
+                keep.add(node);
+                node = node.parentElement;
+              }
               for (const el of document.body.querySelectorAll("*")) {
                 if (keep.has(el) || target.contains(el)) continue;
                 el.style.setProperty("display", "none", "important");

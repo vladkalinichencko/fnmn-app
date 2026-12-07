@@ -9,10 +9,14 @@ enum SyncStep: Equatable {
 
     var label: String {
         switch self {
-        case .flush: "saving changes"
-        case .journals: "reading journals"
-        case .catalog: "reading the catalog"
-        case .deliveries: "reading deliveries"
+        case .flush:
+            "saving changes"
+        case .journals:
+            "reading journals"
+        case .catalog:
+            "reading the catalog"
+        case .deliveries:
+            "reading deliveries"
         }
     }
 }
@@ -34,15 +38,19 @@ func librarySyncReduce(_ state: SyncState, _ event: SyncEvent) -> SyncState {
     switch (state, event) {
     case (.idle, .begin), (.finished, .begin), (.failed, .begin):
         .syncing(step: .flush, pending: 0)
-    case let (.syncing(step, pending), .stageSucceeded(found)):
+    case let (.syncing(step, pending), .stageSucceeded(foundPendingCount)):
         switch step {
-        case .flush: .syncing(step: .journals, pending: pending + found)
-        case .journals: .syncing(step: .catalog, pending: pending + found)
-        case .catalog: .syncing(step: .deliveries, pending: pending + found)
-        case .deliveries: .finished(pending: pending + found)
+        case .flush:
+            .syncing(step: .journals, pending: pending + foundPendingCount)
+        case .journals:
+            .syncing(step: .catalog, pending: pending + foundPendingCount)
+        case .catalog:
+            .syncing(step: .deliveries, pending: pending + foundPendingCount)
+        case .deliveries:
+            .finished(pending: pending + foundPendingCount)
         }
-    case let (.syncing(_, _), .failed(message)):
-        .failed(message)
+    case let (.syncing(_, _), .failed(errorMessage)):
+        .failed(errorMessage)
     default:
         state
     }
@@ -69,16 +77,19 @@ final class LibrarySync {
     }
 
     func run(host: Host) async -> SyncState {
-        var state = librarySyncReduce(.idle, .begin)
-        while case let .syncing(step, _) = state {
+        var currentState = librarySyncReduce(.idle, .begin)
+        while case let .syncing(activeStep, _) = currentState {
             do {
-                let found = try await perform(step, host: host)
-                state = librarySyncReduce(state, .stageSucceeded(pending: found))
+                let pendingCount = try await perform(activeStep, host: host)
+                currentState = librarySyncReduce(currentState, .stageSucceeded(pending: pendingCount))
             } catch {
-                state = librarySyncReduce(state, .failed("\(step.label): \(error.localizedDescription)"))
+                currentState = librarySyncReduce(
+                    currentState,
+                    .failed("\(activeStep.label): \(error.localizedDescription)")
+                )
             }
         }
-        return state
+        return currentState
     }
 
     private func perform(_ step: SyncStep, host: Host) async throws -> Int {
@@ -96,53 +107,58 @@ final class LibrarySync {
     }
 
     private func readJournals(host: Host) async throws -> Int {
-        guard let folder = await journal.folderToRead() else {
+        guard let journalFolderURL = await journal.folderToRead() else {
             return 0
         }
+
         do {
-            try await CloudFolder.download(folder, timeout: .seconds(60))
+            try await CloudFolder.download(journalFolderURL, timeout: .seconds(60))
         } catch CloudFolderError.notDownloaded {
             return 1
         }
+
         await host.saveProgress()
-        let read = try await journal.pendingRead()
-        var merged: (catalog: LibrarySnapshot, progress: ReadingProgress, sync: JournalKnowledge)?
-        if !read.events.isEmpty {
+        let pendingBatch = try await journal.pendingRead()
+        var mergedResult: (catalog: LibrarySnapshot, progress: ReadingProgress, sync: JournalKnowledge)?
+
+        if !pendingBatch.events.isEmpty {
             try await host.write(true) { snapshot in
-                let result = self.journal.merging(read.events, into: snapshot, host.progress())
-                merged = result
-                return result.catalog
+                let mergeOutcome = self.journal.merging(pendingBatch.events, into: snapshot, host.progress())
+                mergedResult = mergeOutcome
+                return mergeOutcome.catalog
             }
-            if let merged {
-                host.setProgress(merged.progress)
-                try await file.saveProgress(merged.progress)
-                journal.commit(merged.sync, applied: read.applied)
+            if let mergedResult {
+                host.setProgress(mergedResult.progress)
+                try await file.saveProgress(mergedResult.progress)
+                journal.commit(mergedResult.sync, applied: pendingBatch.applied)
                 try await journal.save()
             }
         } else {
-            journal.commit(applied: read.applied)
+            journal.commit(applied: pendingBatch.applied)
         }
-        let all = try await file.unreadJournalEvents(except: "", sync: JournalKnowledge())
+
+        let allUnreadBatch = try await file.unreadJournalEvents(except: "", sync: JournalKnowledge())
         try await host.write(true) { snapshot in
-            self.journal.replayingAnnotations(all.events, into: snapshot)
+            self.journal.replayingAnnotations(allUnreadBatch.events, into: snapshot)
         }
-        return Set(read.waiting + all.waiting).count
+
+        return Set(pendingBatch.waiting + allUnreadBatch.waiting).count
     }
 
     private func readCatalog(host: Host) async throws -> Int {
         do {
             _ = try await importer.refreshCatalog(in: host.cloudFolder, write: host.write)
             return 0
-        } catch let error as CloudFolderError {
-            guard case .notDownloaded = error else {
-                throw error
+        } catch let cloudError as CloudFolderError {
+            guard case .notDownloaded = cloudError else {
+                throw cloudError
             }
             return 1
         }
     }
 
     private func readDeliveries(host: Host) async throws -> Int {
-        let pending = try await importer.readChangedDeliveries(in: host.cloudFolder, write: host.write)
-        return pending.count
+        let pendingArchiveURLs = try await importer.readChangedDeliveries(in: host.cloudFolder, write: host.write)
+        return pendingArchiveURLs.count
     }
 }

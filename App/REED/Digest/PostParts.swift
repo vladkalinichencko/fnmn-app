@@ -6,8 +6,11 @@ struct PostText: View {
     let text: String
 
     var body: some View {
-        StructuredText(text, parser: MarkedMarkdown(baseURL: nil, marks: [], width: nil))
-            .plateText()
+        StructuredText(
+            text,
+            parser: MarkedMarkdown(baseURL: nil, marks: [], width: nil)
+        )
+        .plateText()
     }
 }
 
@@ -46,5 +49,4 @@ struct PostOpenButton: View {
         .accessibilityLabel(label)
     }
 }
-
 

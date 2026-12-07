@@ -1,7 +1,13 @@
 import Foundation
 
 public struct LibraryItem: Identifiable, Hashable, Sendable {
-    public enum Kind: Hashable, Sendable { case article, video, book, link, hub }
+    public enum Kind: Hashable, Sendable {
+        case article
+        case video
+        case book
+        case link
+        case hub
+    }
 
     public let id: String
     public let kind: Kind
@@ -40,7 +46,9 @@ public struct SourceRef: Hashable, Identifiable, Sendable {
     public let name: String
     public let homepage: URL?
 
-    public var id: String { homepage?.absoluteString ?? name }
+    public var id: String {
+        homepage?.absoluteString ?? name
+    }
 }
 
 extension LibraryItem.Kind {
@@ -112,13 +120,21 @@ public struct AlbumSummary: Identifiable, Hashable, Sendable {
     public let name: String
     public let count: Int
     public let front: [LibraryItem]
-    public var id: String { Self.id(grouping, key) }
 
-    public static func id(_ grouping: LibraryGrouping, _ key: String) -> String { "\(grouping.rawValue):\(key)" }
+    public var id: String {
+        Self.id(grouping, key)
+    }
+
+    public static func id(_ grouping: LibraryGrouping, _ key: String) -> String {
+        "\(grouping.rawValue):\(key)"
+    }
 }
 
 public struct AnnotationGroup: Identifiable, Sendable {
     public let item: LibraryItem
     public let annotations: [Annotation]
-    public var id: String { item.id }
+
+    public var id: String {
+        item.id
+    }
 }

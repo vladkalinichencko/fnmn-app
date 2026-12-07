@@ -40,7 +40,7 @@ extension AnnotationCommand {
 struct ReadingSession: View {
     @Environment(LibraryModel.self) private var library
     let reader: ReaderCoordinator
-    @State private var width: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
@@ -49,73 +49,95 @@ struct ReadingSession: View {
 
     var body: some View {
         let document = reader.document
-        let visible = reader.visible
-        let line = reader.state.showsLine ? reader.state.line : nil
-        let current = reader.current(in: visible)
+        let visibleIndices = reader.visible
+        let activeReadingLine = reader.state.showsLine ? reader.state.line : nil
+        let currentPieceIndex = reader.current(in: visibleIndices)
         let annotationsByPiece = library.queries.annotations(for: reader.materialID)
         let progress = library.progress
-        let marked: Int? = if let line {
-            line.fraction == 0 ? visible.last { $0 < line.piece } : line.fraction >= 1 ? line.piece : nil
+        let markedReadThroughPiece: Int? = if let activeReadingLine {
+            activeReadingLine.fraction == 0
+                ? visibleIndices.last { $0 < activeReadingLine.piece }
+                : activeReadingLine.fraction >= 1 ? activeReadingLine.piece : nil
         } else {
             progress.readThrough[reader.materialID]
         }
-        let found = reader.state.find?.matches ?? []
+        let findMatches = reader.state.find?.matches ?? []
         let findsByPiece = reader.findsByPiece
-        let activeFind = reader.state.find?.current.map { found[$0] }
+        let activeFind = reader.state.find?.current.map { findMatches[$0] }
 
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let lead = document.lead, case let .image(_, path) = document.blocks[lead] {
-                        let cover = reader.baseURL.appending(path: path)
-                        LeadImage(url: cover)
-                            .opensMedia(cover)
+                    if let leadIndex = document.lead,
+                       case let .image(_, imagePath) = document.blocks[leadIndex] {
+                        let coverImageURL = reader.baseURL.appending(path: imagePath)
+                        LeadImage(url: coverImageURL)
+                            .opensMedia(coverImageURL)
                             .padding(.bottom, Tokens.gap)
                     }
 
                     MaterialHeader(title: reader.title, source: reader.source)
                         .padding(.bottom, 2 * Tokens.gap)
 
-                    ForEach(visible, id: \.self) { index in
+                    ForEach(visibleIndices, id: \.self) { pieceIndex in
+                        let readShare = activeReadingLine.map {
+                            progress.readShare(of: pieceIndex, in: reader.materialID, line: $0)
+                        } ?? (progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0)
+
                         BlockView(
-                            block: document.blocks[index],
-                            index: index,
+                            block: document.blocks[pieceIndex],
+                            index: pieceIndex,
                             baseURL: reader.baseURL,
                             mode: reader.state.mode,
-                            readShare: line.map { progress.readShare(of: index, in: reader.materialID, line: $0) }
-                                ?? (progress.isPieceRead(index, of: reader.materialID, current: current) ? 1 : 0),
-                            markedReadThrough: marked == index,
-                            annotations: annotationsByPiece[index] ?? [],
-                            fold: fold(of: index, in: document),
-                            finds: findsByPiece[index] ?? [],
-                            activeFind: activeFind?.piece == index ? activeFind?.span : nil
+                            readShare: readShare,
+                            markedReadThrough: markedReadThroughPiece == pieceIndex,
+                            annotations: annotationsByPiece[pieceIndex] ?? [],
+                            fold: fold(of: pieceIndex, in: document),
+                            finds: findsByPiece[pieceIndex] ?? [],
+                            activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
                         )
                         .equatable()
                         .padding(.bottom, Tokens.gap)
-                        .modifier(RowFrameTracker(active: line != nil, index: index, reader: reader))
-                        .modifier(Reveal(isNew: reader.revealed.contains(index)))
-                        .id(index)
+                        .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
+                        .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
+                        .id(pieceIndex)
                     }
                 }
                 .scrollTargetLayout()
-                .modifier(TextLinesTracker(active: line != nil, reader: reader))
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
+                .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.width
+                } action: {
+                    columnWidth = $0
+                }
                 .padding(.horizontal, Tokens.gutter)
                 .padding(.bottom, 80)
-                .frame(maxWidth: width > 0 ? column.width(in: width) : .infinity)
+                .frame(maxWidth: containerWidth > 0 ? column.width(in: containerWidth) : .infinity)
                 .frame(maxWidth: .infinity)
                 .overlay {
-                    if line != nil { ReadingLineView(reader: reader) }
+                    if activeReadingLine != nil {
+                        ReadingLineView(reader: reader)
+                    }
                 }
                 .coordinateSpace(.named(Self.column))
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { shown in
-                reader.shownChanged(shown)
-                if let top = shown.min() { reader.send(.scrolled(top)) }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                containerWidth = $0
             }
-            .onChange(of: showsLine) { reader.send(.showLine(showsLine)) }
-            .animation(.easeOut(duration: 0.3)) { $0.opacity(reader.state.hidesColumn ? 0 : 1) }
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { visiblePieceIndices in
+                reader.shownChanged(visiblePieceIndices)
+                if let topPieceIndex = visiblePieceIndices.min() {
+                    reader.send(.scrolled(topPieceIndex))
+                }
+            }
+            .onChange(of: showsLine) {
+                reader.send(.showLine(showsLine))
+            }
+            .animation(.easeOut(duration: 0.3)) {
+                $0.opacity(reader.state.hidesColumn ? 0 : 1)
+            }
             .task(id: ObjectIdentifier(reader)) {
                 reader.scroll = { proxy.scrollTo($0, anchor: .top) }
                 await Task.yield()
@@ -127,17 +149,19 @@ struct ReadingSession: View {
         .environment(\.mediaZoom, mediaZoom)
         .environment(\.mediaPresenter, mediaPresenter)
         .environment(\.plateTextWidth, columnWidth > 0 ? columnWidth - 2 * Tokens.tilePadding : nil)
-        .environment(\.openURL, OpenURLAction { url in
-            guard url.isFileURL, ImageFiles.headerSize(of: url) != nil else {
+        .environment(\.openURL, OpenURLAction { destinationURL in
+            guard destinationURL.isFileURL, ImageFiles.headerSize(of: destinationURL) != nil else {
                 return .systemAction
             }
-            mediaPresenter.open(url)
+            mediaPresenter.open(destinationURL)
             return .handled
         })
         .toolbar {
             if reader.state.mode != .reading {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { reader.send(.plate(.done)) }
+                    Button("Done") {
+                        reader.send(.plate(.done))
+                    }
                 }
             }
         }
@@ -146,7 +170,9 @@ struct ReadingSession: View {
     nonisolated static let column = "column"
 
     private func fold(of index: Int, in document: ReaderDocument) -> HeadingFold {
-        guard document.holdsBlocks(index), let section = document.sections[index] else { return .none }
+        guard document.holdsBlocks(index), let section = document.sections[index] else {
+            return .none
+        }
         return reader.state.folded.contains(index) ? .closed(hidden: section.size) : .open
     }
 }
@@ -159,7 +185,9 @@ private struct RowFrameTracker: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if active {
-            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ReadingSession.column)) } action: {
+            content.onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(ReadingSession.column))
+            } action: {
                 reader.rowChanged(index, $0)
             }
         } else {
@@ -185,23 +213,27 @@ private struct TextLinesTracker: ViewModifier {
 }
 
 private struct Reveal: ViewModifier {
-    @State private var shown: Bool
+    @State private var isRevealed: Bool
 
     init(isNew: Bool) {
-        _shown = State(initialValue: !isNew)
+        _isRevealed = State(initialValue: !isNew)
     }
 
     func body(content: Content) -> some View {
         content
-            .visualEffect { [shown] content, _ in
-                content
-                    .offset(y: shown ? 0 : -10)
-                    .opacity(shown ? 1 : 0)
-                    .blur(radius: shown ? 0 : 5)
+            .visualEffect { [isRevealed] visualContent, _ in
+                visualContent
+                    .offset(y: isRevealed ? 0 : -10)
+                    .opacity(isRevealed ? 1 : 0)
+                    .blur(radius: isRevealed ? 0 : 5)
             }
             .onAppear {
-                guard !shown else { return }
-                withAnimation(.spring(duration: 0.32, bounce: 0.22)) { shown = true }
+                guard !isRevealed else {
+                    return
+                }
+                withAnimation(.spring(duration: 0.32, bounce: 0.22)) {
+                    isRevealed = true
+                }
             }
     }
 }

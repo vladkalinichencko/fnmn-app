@@ -16,10 +16,15 @@ public struct LibraryQueries: Sendable {
         self.snapshot = snapshot
         allItems = Self.collect(snapshot)
         items = allItems.filter { !snapshot.isArchived($0.id) }
-        let archiveOrder = Dictionary(snapshot.archived.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, last in last })
+
+        let archivedIndexByID = Dictionary(
+            snapshot.archived.enumerated().map { ($0.element, $0.offset) },
+            uniquingKeysWith: { _, last in last }
+        )
         archivedItems = allItems
             .filter { snapshot.isArchived($0.id) }
-            .sorted { (archiveOrder[$0.id] ?? -1) > (archiveOrder[$1.id] ?? -1) }
+            .sorted { (archivedIndexByID[$0.id] ?? -1) > (archivedIndexByID[$1.id] ?? -1) }
+
         hubItems = items.filter { $0.kind == .hub }
         unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
@@ -47,41 +52,55 @@ public struct LibraryQueries: Sendable {
     }
 
     public func archivedItems(_ progress: ReadingProgress) -> [LibraryItem] {
-        let archiveOrder = Dictionary(snapshot.archived.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, last in last })
-        return archivedItems.sorted { a, b in
-            let openedA = progress.readings[a.id]?.openedAt ?? .distantPast
-            let openedB = progress.readings[b.id]?.openedAt ?? .distantPast
-            if openedA != openedB {
-                return openedA > openedB
+        let archivedIndexByID = Dictionary(
+            snapshot.archived.enumerated().map { ($0.element, $0.offset) },
+            uniquingKeysWith: { _, last in last }
+        )
+        return archivedItems.sorted { leftItem, rightItem in
+            let leftOpenedAt = progress.readings[leftItem.id]?.openedAt ?? .distantPast
+            let rightOpenedAt = progress.readings[rightItem.id]?.openedAt ?? .distantPast
+            if leftOpenedAt != rightOpenedAt {
+                return leftOpenedAt > rightOpenedAt
             }
-            return (archiveOrder[a.id] ?? -1) > (archiveOrder[b.id] ?? -1)
+            return (archivedIndexByID[leftItem.id] ?? -1) > (archivedIndexByID[rightItem.id] ?? -1)
         }
     }
 
     public func continueItems(_ progress: ReadingProgress) -> [LibraryItem] {
-        let opened = items.compactMap { item -> (LibraryItem, Date)? in
-            guard progress.status(of: item.id).isStarted, let date = progress.readings[item.id]?.openedAt else {
+        let openedItems = items.compactMap { item -> (LibraryItem, Date)? in
+            guard progress.status(of: item.id).isStarted,
+                  let openedAt = progress.readings[item.id]?.openedAt else {
                 return nil
             }
-            return (item, date)
+            return (item, openedAt)
         }
-        return opened.sorted { $0.1 > $1.1 }.map(\.0)
+        return openedItems.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
     private static func albumSummaries(items: [LibraryItem], snapshot: LibrarySnapshot) -> [AlbumSummary] {
-        var byAlbum: [String: [LibraryItem]] = [:]
+        var itemsByAlbum: [String: [LibraryItem]] = [:]
         for item in items {
-            for name in snapshot.albums(of: item.id) {
-                byAlbum[name, default: []].append(item)
+            for albumName in snapshot.albums(of: item.id) {
+                itemsByAlbum[albumName, default: []].append(item)
             }
         }
-        return snapshot.albums.map { name in
-            let inside = byAlbum[name] ?? []
-            return AlbumSummary(grouping: .albums, key: name, name: name, count: inside.count, front: Array(inside.prefix(3)))
+        return snapshot.albums.map { albumName in
+            let albumItems = itemsByAlbum[albumName] ?? []
+            return AlbumSummary(
+                grouping: .albums,
+                key: albumName,
+                name: albumName,
+                count: albumItems.count,
+                front: Array(albumItems.prefix(3))
+            )
         }
     }
 
-    public func groups(by grouping: LibraryGrouping, sortedBy sort: GroupSort, progress: ReadingProgress = ReadingProgress()) -> [AlbumSummary] {
+    public func groups(
+        by grouping: LibraryGrouping,
+        sortedBy sort: GroupSort,
+        progress: ReadingProgress = ReadingProgress()
+    ) -> [AlbumSummary] {
         var summaries: [AlbumSummary]
         if grouping == .albums {
             summaries = albumSummaries
@@ -97,42 +116,50 @@ public struct LibraryQueries: Sendable {
                 )
             }
         }
-        func byName(_ a: AlbumSummary, _ b: AlbumSummary) -> Bool {
-            a.name.localizedStandardCompare(b.name) == .orderedAscending
+
+        func compareByName(_ left: AlbumSummary, _ right: AlbumSummary) -> Bool {
+            left.name.localizedStandardCompare(right.name) == .orderedAscending
         }
+
         switch sort {
         case .standard:
             if grouping == .months {
                 summaries.sort { $0.key > $1.key }
             } else if grouping != .albums {
-                summaries.sort(by: byName)
+                summaries.sort(by: compareByName)
             }
         case .name:
             if grouping == .months {
                 summaries.sort { $0.key > $1.key }
             } else {
-                summaries.sort(by: byName)
+                summaries.sort(by: compareByName)
             }
         case .size:
-            summaries.sort { $0.count != $1.count ? $0.count > $1.count : byName($0, $1) }
+            summaries.sort { $0.count != $1.count ? $0.count > $1.count : compareByName($0, $1) }
         case .recent:
-            let newest = { (group: AlbumSummary) in group.front.first?.addedAt ?? .distantPast }
-            summaries.sort { newest($0) != newest($1) ? newest($0) > newest($1) : byName($0, $1) }
+            let newestAddedDate = { (summary: AlbumSummary) in summary.front.first?.addedAt ?? .distantPast }
+            summaries.sort {
+                newestAddedDate($0) != newestAddedDate($1) ? newestAddedDate($0) > newestAddedDate($1) : compareByName($0, $1)
+            }
         case .opened:
-            var opened = progress.groupsOpened
+            var openedDatesByGroup = progress.groupsOpened
             let sourceItems = grouping == .authors ? allItems : items
             for item in sourceItems {
-                guard let date = progress.readings[item.id]?.openedAt else {
+                guard let openedAt = progress.readings[item.id]?.openedAt else {
                     continue
                 }
-                let keys = grouping == .albums ? snapshot.albums(of: item.id) : Self.group(of: item, by: grouping).map { [$0.key] } ?? []
-                for key in keys {
-                    let id = AlbumSummary.id(grouping, key)
-                    opened[id] = max(opened[id] ?? .distantPast, date)
+                let groupKeys = grouping == .albums
+                    ? snapshot.albums(of: item.id)
+                    : Self.group(of: item, by: grouping).map { [$0.key] } ?? []
+                for groupKey in groupKeys {
+                    let groupID = AlbumSummary.id(grouping, groupKey)
+                    openedDatesByGroup[groupID] = max(openedDatesByGroup[groupID] ?? .distantPast, openedAt)
                 }
             }
-            let last = { (group: AlbumSummary) in opened[group.id] ?? .distantPast }
-            summaries.sort { last($0) != last($1) ? last($0) > last($1) : byName($0, $1) }
+            let lastOpenedDate = { (summary: AlbumSummary) in openedDatesByGroup[summary.id] ?? .distantPast }
+            summaries.sort {
+                lastOpenedDate($0) != lastOpenedDate($1) ? lastOpenedDate($0) > lastOpenedDate($1) : compareByName($0, $1)
+            }
         }
         return summaries
     }
@@ -162,100 +189,110 @@ public struct LibraryQueries: Sendable {
     }
 
     public func search(_ query: String, in candidates: [LibraryItem]) -> [LibraryItem] {
-        let needle = query
-        guard needle.contains(where: { !$0.isWhitespace }) else {
+        guard query.contains(where: { !$0.isWhitespace }) else {
             return candidates
         }
-        let folded = TextFold.folded(needle)
-        func hit(_ text: String) -> Bool {
-            TextFold.folded(text).contains(folded)
+        let foldedQuery = TextFold.folded(query)
+
+        func matchesQuery(_ candidateText: String) -> Bool {
+            TextFold.folded(candidateText).contains(foldedQuery)
         }
-        let articleHits = Set(snapshot.articles.filter { $0.searchText.contains(folded) }.map(\.material.id))
-        let albumHits = Set(snapshot.albums.filter(hit))
-        var sourceHits: [String: Bool] = [:]
+
+        let matchingArticleIDs = Set(snapshot.articles.filter { $0.searchText.contains(foldedQuery) }.map(\.material.id))
+        let matchingAlbumNames = Set(snapshot.albums.filter(matchesQuery))
+        var sourceMatchesByName: [String: Bool] = [:]
+
         return candidates.filter { item in
-            if articleHits.contains(item.id) {
+            if matchingArticleIDs.contains(item.id) {
                 return true
             }
-            if snapshot.albums(of: item.id).contains(where: albumHits.contains) {
+            if snapshot.albums(of: item.id).contains(where: matchingAlbumNames.contains) {
                 return true
             }
-            guard let source = item.source?.name else {
+            guard let sourceName = item.source?.name else {
                 return false
             }
-            if let known = sourceHits[source] {
-                return known
+            if let cachedResult = sourceMatchesByName[sourceName] {
+                return cachedResult
             }
-            let found = hit(source)
-            sourceHits[source] = found
-            return found
+            let matchesSource = matchesQuery(sourceName)
+            sourceMatchesByName[sourceName] = matchesSource
+            return matchesSource
         }
     }
 
     private static func annotationGroups(snapshot: LibrarySnapshot, items: [LibraryItem]) -> [AnnotationGroup] {
-        let byItem = Dictionary(grouping: snapshot.annotations, by: \.materialID)
-        let known = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let groups = byItem.compactMap { itemID, annotations -> AnnotationGroup? in
-            guard let item = known[itemID] else {
+        let annotationsByItem = Dictionary(grouping: snapshot.annotations, by: \.materialID)
+        let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groupedAnnotations = annotationsByItem.compactMap { itemID, itemAnnotations -> AnnotationGroup? in
+            guard let item = itemsByID[itemID] else {
                 return nil
             }
-            let sorted = annotations.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
-            return AnnotationGroup(item: item, annotations: sorted)
+            let sortedAnnotations = itemAnnotations.sorted {
+                ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
+            }
+            return AnnotationGroup(item: item, annotations: sortedAnnotations)
         }
-        return groups.sorted {
+        return groupedAnnotations.sorted {
             ($0.annotations.first?.updatedAt ?? .distantPast) > ($1.annotations.first?.updatedAt ?? .distantPast)
         }
     }
 
     public func annotationGroups(matching query: String) -> [AnnotationGroup] {
-        let groups = annotationGroups
-        let needle = query
-        guard needle.contains(where: { !$0.isWhitespace }) else {
-            return groups
+        let allGroups = annotationGroups
+        guard query.contains(where: { !$0.isWhitespace }) else {
+            return allGroups
         }
-        let folded = TextFold.folded(needle)
-        let found = Set(search(needle, in: allItems).map(\.id))
-        return groups.compactMap { group in
-            if found.contains(group.id) {
+
+        let foldedQuery = TextFold.folded(query)
+        let matchingItemIDs = Set(search(query, in: allItems).map(\.id))
+
+        return allGroups.compactMap { group in
+            if matchingItemIDs.contains(group.id) {
                 return group
             }
-            let hits = group.annotations.filter {
-                TextFold.folded($0.text).contains(folded) || TextFold.folded($0.note).contains(folded)
+            let matchingAnnotations = group.annotations.filter {
+                TextFold.folded($0.text).contains(foldedQuery) || TextFold.folded($0.note).contains(foldedQuery)
             }
-            return hits.isEmpty ? nil : AnnotationGroup(item: group.item, annotations: hits)
+            return matchingAnnotations.isEmpty ? nil : AnnotationGroup(item: group.item, annotations: matchingAnnotations)
         }
     }
 
     public static func arrange(
-        _ items: [LibraryItem], sortedBy sort: ItemSort, groupedBy grouping: ItemGrouping, opened: [String: Date] = [:]
+        _ items: [LibraryItem],
+        sortedBy sort: ItemSort,
+        groupedBy grouping: ItemGrouping,
+        opened: [String: Date] = [:]
     ) -> [ItemSection] {
-        func sorted(_ items: [LibraryItem]) -> [LibraryItem] {
-            items.sorted { a, b in
-                let titles = a.title.localizedStandardCompare(b.title)
+        func sortItems(_ candidateItems: [LibraryItem]) -> [LibraryItem] {
+            candidateItems.sorted { leftItem, rightItem in
+                let titleComparison = leftItem.title.localizedStandardCompare(rightItem.title)
                 switch sort {
-                case .title where titles != .orderedSame:
-                    return titles == .orderedAscending
-                case .opened where opened[a.id] != opened[b.id]:
-                    return (opened[a.id] ?? .distantPast) > (opened[b.id] ?? .distantPast)
-                case .newest where a.addedAt != b.addedAt, .opened where a.addedAt != b.addedAt:
-                    return (a.addedAt ?? .distantPast) > (b.addedAt ?? .distantPast)
-                case .oldest where a.addedAt != b.addedAt:
-                    return (a.addedAt ?? .distantPast) < (b.addedAt ?? .distantPast)
+                case .title where titleComparison != .orderedSame:
+                    return titleComparison == .orderedAscending
+                case .opened where opened[leftItem.id] != opened[rightItem.id]:
+                    return (opened[leftItem.id] ?? .distantPast) > (opened[rightItem.id] ?? .distantPast)
+                case .newest where leftItem.addedAt != rightItem.addedAt,
+                     .opened where leftItem.addedAt != rightItem.addedAt:
+                    return (leftItem.addedAt ?? .distantPast) > (rightItem.addedAt ?? .distantPast)
+                case .oldest where leftItem.addedAt != rightItem.addedAt:
+                    return (leftItem.addedAt ?? .distantPast) < (rightItem.addedAt ?? .distantPast)
                 default:
-                    return titles == .orderedSame ? a.id < b.id : titles == .orderedAscending
+                    return titleComparison == .orderedSame ? leftItem.id < rightItem.id : titleComparison == .orderedAscending
                 }
             }
         }
-        guard let by = grouping.grouping else {
-            return [ItemSection(id: "all", title: nil, items: sorted(items))]
+
+        guard let libraryGrouping = grouping.grouping else {
+            return [ItemSection(id: "all", title: nil, items: sortItems(items))]
         }
-        let groups = OrderedGroups.of(items, by: { group(of: $0, by: by) ?? ("", "Other") })
-        let ordered = if by == .months {
+        let groups = OrderedGroups.of(items, by: { group(of: $0, by: libraryGrouping) ?? ("", "Other") })
+        let orderedGroups = if libraryGrouping == .months {
             groups.sorted { $0.key > $1.key }
         } else {
             groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
-        return ordered.map { ItemSection(id: $0.key, title: $0.name, items: sorted($0.items)) }
+        return orderedGroups.map { ItemSection(id: $0.key, title: $0.name, items: sortItems($0.items)) }
     }
 
     private static func group(of item: LibraryItem, by grouping: LibraryGrouping) -> (key: String, name: String)? {
@@ -286,35 +323,39 @@ public struct LibraryQueries: Sendable {
             guard let date = item.addedAt else {
                 return ("0000", "Earlier")
             }
-            let parts = Calendar.current.dateComponents([.year, .month], from: date)
-            return (String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0), date.formatted(.dateTime.month(.wide).year()))
+            let dateComponents = Calendar.current.dateComponents([.year, .month], from: date)
+            let yearMonthKey = String(format: "%04d-%02d", dateComponents.year ?? 0, dateComponents.month ?? 0)
+            return (yearMonthKey, date.formatted(.dateTime.month(.wide).year()))
         }
     }
 
     private static func collect(_ snapshot: LibrarySnapshot) -> [LibraryItem] {
-        var sources = SourceIndex(catalog: snapshot.browserCatalog, declared: snapshot.articles.compactMap(\.material.source))
+        var sourceIndex = SourceIndex(
+            catalog: snapshot.browserCatalog,
+            declared: snapshot.articles.compactMap(\.material.source)
+        )
         return snapshot.articles.map { article in
             let material = article.material
-            let byline = material.byline?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedByline = material.byline?.trimmingCharacters(in: .whitespacesAndNewlines)
             return LibraryItem(
                 id: material.id,
                 kind: LibraryItem.Kind(material.kind),
                 title: material.title,
-                byline: byline?.isEmpty == false ? byline : nil,
-                source: material.declaredSource ?? material.sourceURL.map { sources.source(for: $0) } ?? material.authors,
+                byline: trimmedByline?.isEmpty == false ? trimmedByline : nil,
+                source: material.declaredSource ?? material.sourceURL.map { sourceIndex.source(for: $0) } ?? material.authors,
                 originalURL: material.sourceURL,
                 addedAt: article.deliveredAt ?? snapshot.addedAt[material.id],
                 excerpt: article.excerpt,
                 cover: article.cover
             )
         }
-        .sorted {
-            let (a, b) = ($0.addedAt ?? .distantPast, $1.addedAt ?? .distantPast)
-            if a != b {
-                return a > b
+        .sorted { leftItem, rightItem in
+            let (leftAddedAt, rightAddedAt) = (leftItem.addedAt ?? .distantPast, rightItem.addedAt ?? .distantPast)
+            if leftAddedAt != rightAddedAt {
+                return leftAddedAt > rightAddedAt
             }
-            let order = $0.title.localizedStandardCompare($1.title)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            let titleComparison = leftItem.title.localizedStandardCompare(rightItem.title)
+            return titleComparison == .orderedSame ? leftItem.id < rightItem.id : titleComparison == .orderedAscending
         }
     }
 }

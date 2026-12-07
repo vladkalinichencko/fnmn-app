@@ -25,37 +25,40 @@ public actor DigestFile {
     }
 
     public func add(tar: URL) throws -> Digest {
-        let staging = cache.appending(path: "digest-staging-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let package = try DeliveryArchive(url: tar).unpack(decoder: Self.decoder()) { (package: DigestPackage, path: String) throws -> URL? in
-            try Self.check(path)
-            return staging.appending(path: path)
+        let stagingFolder = cache.appending(path: "digest-staging-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: stagingFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stagingFolder) }
+
+        let package = try DeliveryArchive(url: tar).unpack(decoder: Self.decoder()) { (_: DigestPackage, entryPath: String) throws -> URL? in
+            try Self.check(entryPath)
+            return stagingFolder.appending(path: entryPath)
         }
         try Self.check(package)
-        let destination = folder(of: package.id)
-        let parent = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: destination)
-        try FileManager.default.moveItem(at: staging, to: destination)
-        try Self.encoder().encode(package).write(to: destination.appending(path: "package.json"), options: .atomic)
-        return Digest(package: package, folder: destination)
+
+        let digestFolder = folder(of: package.id)
+        let digestsDirectory = digestFolder.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: digestsDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: digestFolder)
+        try FileManager.default.moveItem(at: stagingFolder, to: digestFolder)
+        try Self.encoder().encode(package).write(to: digestFolder.appending(path: "package.json"), options: .atomic)
+        return Digest(package: package, folder: digestFolder)
     }
 
     public func packages() throws -> [Digest] {
-        let directory = cache.appending(path: "digests")
-        guard FileManager.default.fileExists(atPath: directory.path) else {
+        let digestsDirectory = cache.appending(path: "digests")
+        guard FileManager.default.fileExists(atPath: digestsDirectory.path) else {
             return []
         }
-        let folders = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+
+        let digestFolders = try FileManager.default.contentsOfDirectory(at: digestsDirectory, includingPropertiesForKeys: nil)
         var digests: [Digest] = []
-        for folder in folders {
-            let packageURL = folder.appending(path: "package.json")
-            guard let data = try? Data(contentsOf: packageURL),
-                  let package = try? Self.decoder().decode(DigestPackage.self, from: data) else {
+        for digestFolder in digestFolders {
+            let packageURL = digestFolder.appending(path: "package.json")
+            guard let packageData = try? Data(contentsOf: packageURL),
+                  let package = try? Self.decoder().decode(DigestPackage.self, from: packageData) else {
                 continue
             }
-            digests.append(Digest(package: package, folder: folder))
+            digests.append(Digest(package: package, folder: digestFolder))
         }
         return digests.sorted { $0.package.window.to > $1.package.window.to }
     }
@@ -68,12 +71,12 @@ public actor DigestFile {
     }
 
     public func saveMedia(_ data: Data, as name: String, of digest: Digest) throws -> String {
-        let path = "media/\(name)"
-        try Self.check(path)
-        let file = digest.url(of: path)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
-        return path
+        let relativePath = "media/\(name)"
+        try Self.check(relativePath)
+        let mediaURL = digest.url(of: relativePath)
+        try FileManager.default.createDirectory(at: mediaURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: mediaURL, options: .atomic)
+        return relativePath
     }
 
     private var indexURL: URL {
@@ -92,9 +95,13 @@ public actor DigestFile {
         guard package.schema == DigestPackage.supportedSchema else {
             throw DigestFileError.unsupportedSchema(package.schema)
         }
-        let id = package.id
-        guard !id.isEmpty, id != ".", id != "..", !id.hasPrefix("/"), !id.contains("\\") else {
-            throw DigestFileError.unsafeID(id)
+        let packageID = package.id
+        guard !packageID.isEmpty,
+              packageID != ".",
+              packageID != "..",
+              !packageID.hasPrefix("/"),
+              !packageID.contains("\\") else {
+            throw DigestFileError.unsafeID(packageID)
         }
     }
 

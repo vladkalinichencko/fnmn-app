@@ -15,9 +15,9 @@ struct DigestScreen: View {
         @Bindable var navigation = navigation
         RouteStack(path: $navigation.digest) {
             content
-                .searchResults(query: $query, active: digests.state == .ready) { needle in
-                    DigestSearchResults(query: needle) { post in
-                        navigation.digestPost = post.id
+                .searchResults(query: $query, active: digests.state == .ready) { searchQuery in
+                    DigestSearchResults(query: searchQuery) { selectedPost in
+                        navigation.digestPost = selectedPost.id
                         query = ""
                     }
                 }
@@ -37,12 +37,14 @@ struct DigestScreen: View {
                         }
                     }
                 }
-                .task { await digests.sync(folder: library.cloudFolder) }
+                .task {
+                    await digests.sync(folder: library.cloudFolder)
+                }
         } destination: { route in
             switch route {
-            case let .thread(id):
-                ThreadScreen(postID: id)
-                    .zoomDestination(of: id)
+            case let .thread(postID):
+                ThreadScreen(postID: postID)
+                    .zoomDestination(of: postID)
                     .interactiveOnlyAtStackTop(route)
             }
         }
@@ -51,18 +53,21 @@ struct DigestScreen: View {
         .environment(\.mediaZoom, mediaZoom)
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder
+    private var content: some View {
         switch digests.state {
         case .idle, .loading:
             Loading()
-        case let .failed(message):
+        case let .failed(errorMessage):
             ContentUnavailableView {
                 Label("Digest unavailable", systemImage: "newspaper")
             } description: {
-                Text(message)
+                Text(errorMessage)
             } actions: {
                 Button("Try Again") {
-                    Task { await digests.sync(folder: library.cloudFolder) }
+                    Task {
+                        await digests.sync(folder: library.cloudFolder)
+                    }
                 }
             }
         case .ready where digests.current == nil:
@@ -72,7 +77,9 @@ struct DigestScreen: View {
                 Text(digests.lastError ?? "The Mac builds one twice a day and leaves it in the REED folder.")
             } actions: {
                 Button("Refresh") {
-                    Task { await digests.sync(folder: library.cloudFolder) }
+                    Task {
+                        await digests.sync(folder: library.cloudFolder)
+                    }
                 }
             }
         case .ready:
@@ -82,62 +89,73 @@ struct DigestScreen: View {
 
     private var magazine: some View {
         @Bindable var digests = digests
-        return ScrollViewReader { proxy in
+        return ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(digests.digests) { digest in
-                        let networks = digest.package.sections()
+                        let networkSections = digest.package.sections()
                         VStack(spacing: 0) {
-                            digestHeader(digest, networks: networks)
-                            sections(of: digest, networks: networks)
+                            digestHeader(digest, networks: networkSections)
+                            sections(of: digest, networks: networkSections)
                         }
                         .id(digest.id)
                     }
                 }
             }
             .onAppear {
-                revealPendingPost(using: proxy)
+                revealPendingPost(using: scrollProxy)
             }
             .onChange(of: navigation.digestPost) { _, _ in
-                revealPendingPost(using: proxy)
+                revealPendingPost(using: scrollProxy)
             }
             .onChange(of: digests.digests.map(\.id)) { _, _ in
-                revealPendingPost(using: proxy)
+                revealPendingPost(using: scrollProxy)
             }
         }
     }
 
     private func revealPendingPost(using proxy: ScrollViewProxy) {
-        guard let id = navigation.digestPost else {
+        guard let pendingPostID = navigation.digestPost else {
             return
         }
-        guard let digest = digests.digest(of: id),
-              let post = digest.package.posts.first(where: { $0.id == id }) else {
+        guard let targetDigest = digests.digest(of: pendingPostID),
+              let targetPost = targetDigest.package.posts.first(where: { $0.id == pendingPostID }) else {
             return
         }
-        let folds = [DigestFold.digest(digest.id), .network(digest: digest.id, network: post.network)]
-            + post.folders.map { .topic(digest: digest.id, network: post.network, folder: $0) }
-        for fold in folds where digests.folded.contains(fold) {
-            digests.toggleFold(fold)
+
+        let foldsToExpand = [
+            DigestFold.digest(targetDigest.id),
+            .network(digest: targetDigest.id, network: targetPost.network)
+        ] + targetPost.folders.map { topicFolder in
+            .topic(digest: targetDigest.id, network: targetPost.network, folder: topicFolder)
         }
+        for digestFold in foldsToExpand where digests.folded.contains(digestFold) {
+            digests.toggleFold(digestFold)
+        }
+
         navigation.digestPost = nil
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(100))
-            proxy.scrollTo(id, anchor: .center)
+            proxy.scrollTo(pendingPostID, anchor: .center)
         }
     }
 
     private func digestHeader(_ digest: Digest, networks: [DigestPackage.NetworkSection]) -> some View {
-        let end = digest.package.window.to
-        let period = Calendar.current.component(.hour, from: end) < 16 ? "Morning" : "Evening"
-        let fold: DigestFold = .digest(digest.id)
-        let hidden = networks.reduce(0) { $0 + $1.topics.reduce(0) { $0 + $1.posts.count } }
+        let windowEnd = digest.package.window.to
+        let dayPeriod = Calendar.current.component(.hour, from: windowEnd) < 16 ? "Morning" : "Evening"
+        let digestFold: DigestFold = .digest(digest.id)
+        let hiddenPostCount = networks.reduce(0) { runningTotal, networkSection in
+            runningTotal + networkSection.topics.reduce(0) { topicTotal, topicSection in
+                topicTotal + topicSection.posts.count
+            }
+        }
+
         return FoldableHeader(
-            title: "\(period), \(end.formatted(.dateTime.month(.abbreviated).day()))",
+            title: "\(dayPeriod), \(windowEnd.formatted(.dateTime.month(.abbreviated).day()))",
             font: .largeTitle.weight(.bold),
-            fold: fold,
-            hidden: hidden,
-            collapsed: fold.collapsed(in: digests.folded)
+            fold: digestFold,
+            hidden: hiddenPostCount,
+            collapsed: digestFold.collapsed(in: digests.folded)
         )
         .padding(.horizontal, Tokens.gutter)
         .padding(.top, Tokens.sectionGap)
@@ -147,8 +165,8 @@ struct DigestScreen: View {
         let digestFold: DigestFold = .digest(digest.id)
         return LazyVStack(alignment: .leading, spacing: Tokens.sectionGap) {
             if !digestFold.collapsed(in: digests.folded) {
-                ForEach(networks) { network in
-                    networkSection(of: network, in: digest)
+                ForEach(networks) { networkSection in
+                    self.networkSection(of: networkSection, in: digest)
                 }
             }
         }
@@ -157,46 +175,58 @@ struct DigestScreen: View {
     }
 
     private func networkSection(of network: DigestPackage.NetworkSection, in digest: Digest) -> some View {
-        let fold: DigestFold = .network(digest: digest.id, network: network.network)
-        let collapsed = fold.collapsed(in: digests.folded)
-        let hidden = network.topics.reduce(0) { $0 + $1.posts.count }
+        let networkFold: DigestFold = .network(digest: digest.id, network: network.network)
+        let isCollapsed = networkFold.collapsed(in: digests.folded)
+        let hiddenPostCount = network.topics.reduce(0) { topicTotal, topicSection in
+            topicTotal + topicSection.posts.count
+        }
+
         return VStack(alignment: .leading, spacing: Tokens.gap) {
             FoldableHeader(
                 title: network.network.name,
                 font: .title2.weight(.bold),
-                fold: fold,
-                hidden: hidden,
-                collapsed: collapsed
+                fold: networkFold,
+                hidden: hiddenPostCount,
+                collapsed: isCollapsed
             )
-            if !collapsed {
-                ForEach(network.topics) { topic in
-                    topicSection(of: topic, network: network.network, in: digest)
+            if !isCollapsed {
+                ForEach(network.topics) { topicSection in
+                    self.topicSection(of: topicSection, network: network.network, in: digest)
                 }
             }
         }
     }
 
-    private func topicSection(of topic: DigestPackage.TopicSection, network: DigestPackage.Network, in digest: Digest) -> some View {
-        let fold: DigestFold = .topic(digest: digest.id, network: network, folder: topic.folder)
-        let collapsed = fold.collapsed(in: digests.folded)
+    private func topicSection(
+        of topic: DigestPackage.TopicSection,
+        network: DigestPackage.Network,
+        in digest: Digest
+    ) -> some View {
+        let topicFold: DigestFold = .topic(digest: digest.id, network: network, folder: topic.folder)
+        let isCollapsed = topicFold.collapsed(in: digests.folded)
+
         return VStack(alignment: .leading, spacing: Tokens.gap) {
             FoldableHeader(
                 title: topic.folder.uppercased(),
                 font: .caption.weight(.semibold),
                 secondary: true,
-                fold: fold,
+                fold: topicFold,
                 hidden: topic.posts.count,
-                collapsed: collapsed
+                collapsed: isCollapsed
             )
-            if !collapsed {
-                CardColumns(items: topic.posts, idealWidth: column.cardWidth, height: PostCard.estimatedHeight, separates: true) { post in
-                    PostCard(post: post, digest: digest, opensThread: post.hasThread)
-                        .id(post.id)
+            if !isCollapsed {
+                CardColumns(
+                    items: topic.posts,
+                    idealWidth: column.cardWidth,
+                    height: PostCard.estimatedHeight,
+                    separates: true
+                ) { digestPost in
+                    PostCard(post: digestPost, digest: digest, opensThread: digestPost.hasThread)
+                        .id(digestPost.id)
                 }
             }
         }
     }
-
 }
 
 private struct FoldableHeader: View {
@@ -226,16 +256,21 @@ private struct FoldableHeader: View {
         .foregroundStyle(secondary ? .secondary : .primary)
         .animation(.snappy(duration: 0.22), value: collapsed)
         .contentShape(.rect)
-        .onTapGesture { digests.toggleFold(fold) }
+        .onTapGesture {
+            digests.toggleFold(fold)
+        }
     }
 }
 
 private extension ReaderColumn {
     var cardWidth: CGFloat {
         switch self {
-        case .narrow: 280
-        case .regular: 330
-        case .wide: 420
+        case .narrow:
+            280
+        case .regular:
+            330
+        case .wide:
+            420
         }
     }
 }

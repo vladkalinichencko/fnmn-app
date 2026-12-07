@@ -8,27 +8,31 @@ enum OrderedGroups {
     }
 
     static func of<Element>(
-        _ items: [Element], startingWith keys: [String] = [], by group: (Element) -> (key: String, name: String)?
+        _ items: [Element],
+        startingWith keys: [String] = [],
+        by group: (Element) -> (key: String, name: String)?
     ) -> [Group<Element>] {
-        var order = keys
-        var seen = Set(keys)
-        var names: [String: String] = [:]
-        var members: [String: [Element]] = [:]
+        var orderedKeys = keys
+        var seenKeys = Set(keys)
+        var displayNamesByKey: [String: String] = [:]
+        var itemsByKey: [String: [Element]] = [:]
+
         for item in items {
             guard let (key, name) = group(item) else {
                 continue
             }
-            if seen.insert(key).inserted {
-                order.append(key)
+            if seenKeys.insert(key).inserted {
+                orderedKeys.append(key)
             }
-            names[key] = name
-            members[key, default: []].append(item)
+            displayNamesByKey[key] = name
+            itemsByKey[key, default: []].append(item)
         }
-        return order.compactMap { key in
-            guard let items = members[key] else {
+
+        return orderedKeys.compactMap { key in
+            guard let groupItems = itemsByKey[key] else {
                 return nil
             }
-            return Group(key: key, name: names[key] ?? key, items: items)
+            return Group(key: key, name: displayNamesByKey[key] ?? key, items: groupItems)
         }
     }
 }

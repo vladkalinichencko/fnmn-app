@@ -16,11 +16,11 @@ extension View {
 }
 
 private struct HairlineTable: StructuredText.TableStyle {
-    @Environment(\.pixelLength) private var line
+    @Environment(\.pixelLength) private var hairlineWidth
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .textual.tableCellSpacing(horizontal: line, vertical: line)
+            .textual.tableCellSpacing(horizontal: hairlineWidth, vertical: hairlineWidth)
             .textual.blockSpacing(.fontScaled(top: 1.2, bottom: 1.2))
             .textual.tableOverlay { layout in
                 Canvas { context, _ in
@@ -46,7 +46,8 @@ private struct BarQuote: StructuredText.BlockQuoteStyle {
 
 private struct PlateCode: StructuredText.CodeBlockStyle {
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.codeRadius, style: .continuous)
+        let codeBlockShape = RoundedRectangle(cornerRadius: Tokens.codeRadius, style: .continuous)
+
         Overflow {
             configuration.label
                 .textual.lineSpacing(.fontScaled(0.39))
@@ -56,8 +57,8 @@ private struct PlateCode: StructuredText.CodeBlockStyle {
                 .padding(.vertical, 10)
                 .padding(.horizontal, 14)
         }
-        .background(Color.primary.opacity(0.05), in: shape)
-        .clipShape(shape)
+        .background(Color.primary.opacity(0.05), in: codeBlockShape)
+        .clipShape(codeBlockShape)
         .textual.blockSpacing(.fontScaled(top: 0.88, bottom: 0))
     }
 }

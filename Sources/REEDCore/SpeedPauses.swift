@@ -67,8 +67,12 @@ public struct SpeedPauseProfile: Codable, Equatable, Sendable {
     }
 
     public subscript(kind: SpeedPauseKind) -> SpeedPauseLevel {
-        get { levels[kind] ?? .regular }
-        set { levels[kind] = newValue }
+        get {
+            levels[kind] ?? .regular
+        }
+        set {
+            levels[kind] = newValue
+        }
     }
 
     public var json: String {

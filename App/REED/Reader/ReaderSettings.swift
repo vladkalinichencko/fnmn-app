@@ -4,21 +4,33 @@ import Textual
 
 enum ReaderBackground: String, CaseIterable, Identifiable {
     case plain, gray, paper
-    var id: String { rawValue }
+
+    var id: String {
+        rawValue
+    }
 
     var name: String {
         switch self {
-        case .plain: "Black & White"
-        case .gray: "Gray"
-        case .paper: "Paper"
+        case .plain:
+            return "Black & White"
+        case .gray:
+            return "Gray"
+        case .paper:
+            return "Paper"
         }
     }
 
     private var page: (light: UIColor, dark: UIColor) {
         switch self {
-        case .plain: (UIColor(white: 1, alpha: 1), UIColor(white: 0, alpha: 1))
-        case .gray: (UIColor(white: 0.88, alpha: 1), UIColor(white: 0.17, alpha: 1))
-        case .paper: (UIColor(red: 0.95, green: 0.915, blue: 0.84, alpha: 1), UIColor(red: 0.18, green: 0.15, blue: 0.11, alpha: 1))
+        case .plain:
+            return (UIColor(white: 1, alpha: 1), UIColor(white: 0, alpha: 1))
+        case .gray:
+            return (UIColor(white: 0.88, alpha: 1), UIColor(white: 0.17, alpha: 1))
+        case .paper:
+            return (
+                UIColor(red: 0.95, green: 0.915, blue: 0.84, alpha: 1),
+                UIColor(red: 0.18, green: 0.15, blue: 0.11, alpha: 1)
+            )
         }
     }
 
@@ -27,24 +39,40 @@ enum ReaderBackground: String, CaseIterable, Identifiable {
     }
 
     var plate: Color {
-        Self.adaptive(light: PageColors.plate(on: page.light, dark: false), dark: PageColors.plate(on: page.dark, dark: true))
+        Self.adaptive(
+            light: PageColors.plate(on: page.light, dark: false),
+            dark: PageColors.plate(on: page.dark, dark: true)
+        )
     }
 
     var swatch: Image {
-        let size = CGSize(width: 22, height: 22)
-        let page = UIColor(canvas)
-        let image = UIGraphicsImageRenderer(size: size).image { context in
-            let circle = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-            page.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).setFill()
-            context.cgContext.fillEllipse(in: circle)
-            page.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).setFill()
-            context.cgContext.addArc(center: CGPoint(x: 11, y: 11), radius: 10, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+        let swatchSize = CGSize(width: 22, height: 22)
+        let resolvedPageColor = UIColor(canvas)
+        let renderedImage = UIGraphicsImageRenderer(size: swatchSize).image { context in
+            let circleRect = CGRect(origin: .zero, size: swatchSize).insetBy(dx: 1, dy: 1)
+            resolvedPageColor
+                .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+                .setFill()
+            context.cgContext.fillEllipse(in: circleRect)
+
+            resolvedPageColor
+                .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+                .setFill()
+            context.cgContext.addArc(
+                center: CGPoint(x: 11, y: 11),
+                radius: 10,
+                startAngle: -.pi / 2,
+                endAngle: .pi / 2,
+                clockwise: false
+            )
             context.cgContext.fillPath()
+
             UIColor.separator.setStroke()
             context.cgContext.setLineWidth(1)
-            context.cgContext.strokeEllipse(in: circle)
+            context.cgContext.strokeEllipse(in: circleRect)
         }
-        return Image(uiImage: image.withRenderingMode(.alwaysOriginal))
+
+        return Image(uiImage: renderedImage.withRenderingMode(.alwaysOriginal))
     }
 
     var link: Color {
@@ -64,88 +92,126 @@ enum ReaderBackground: String, CaseIterable, Identifiable {
 
 enum PageColors {
     static func plate(on page: UIColor, dark: Bool) -> UIColor {
-        if dark { return page.mixed(with: .white, by: 0.12) }
-        return page.luminance > 0.95 ? page.mixed(with: .black, by: 0.05) : page.mixed(with: .white, by: 0.35)
+        if dark {
+            return page.mixed(with: .white, by: 0.12)
+        }
+        return page.luminance > 0.95
+            ? page.mixed(with: .black, by: 0.05)
+            : page.mixed(with: .white, by: 0.35)
     }
 
     static func link(on page: UIColor, dark: Bool) -> UIColor {
-        let plate = plate(on: page, dark: dark)
-        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        let plateColor = plate(on: page, dark: dark)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
         page.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        let color: CGFloat = saturation > 0.02 ? (dark ? 0.5 : 0.9) : 0
-        let brightnesses = stride(from: 0.0, through: 1.0, by: 0.01).map { CGFloat(dark ? $0 : 1 - $0) }
-        return brightnesses.lazy
-            .map { UIColor(hue: hue, saturation: color, brightness: $0, alpha: 1) }
-            .first { $0.contrast(with: plate) >= 4.5 } ?? (dark ? .white : .black)
+
+        let targetSaturation: CGFloat = saturation > 0.02 ? (dark ? 0.5 : 0.9) : 0
+        let brightnessSteps = stride(from: 0.0, through: 1.0, by: 0.01).map {
+            CGFloat(dark ? $0 : 1 - $0)
+        }
+
+        return brightnessSteps.lazy
+            .map { UIColor(hue: hue, saturation: targetSaturation, brightness: $0, alpha: 1) }
+            .first { $0.contrast(with: plateColor) >= 4.5 }
+            ?? (dark ? .white : .black)
     }
 }
 
 private extension UIColor {
     var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
         getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         return (red, green, blue)
     }
 
     func mixed(with other: UIColor, by share: CGFloat) -> UIColor {
-        let (a, b) = (rgb, other.rgb)
+        let baseComponents = rgb
+        let targetComponents = other.rgb
         return UIColor(
-            red: a.red + (b.red - a.red) * share,
-            green: a.green + (b.green - a.green) * share,
-            blue: a.blue + (b.blue - a.blue) * share,
+            red: baseComponents.red + (targetComponents.red - baseComponents.red) * share,
+            green: baseComponents.green + (targetComponents.green - baseComponents.green) * share,
+            blue: baseComponents.blue + (targetComponents.blue - baseComponents.blue) * share,
             alpha: 1
         )
     }
 
     var luminance: CGFloat {
-        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        let (red, green, blue) = rgb
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        func linearChannel(_ colorChannel: CGFloat) -> CGFloat {
+            colorChannel <= 0.04045 ? colorChannel / 12.92 : pow((colorChannel + 0.055) / 1.055, 2.4)
+        }
+
+        let components = rgb
+        return 0.2126 * linearChannel(components.red)
+            + 0.7152 * linearChannel(components.green)
+            + 0.0722 * linearChannel(components.blue)
     }
 
     func contrast(with other: UIColor) -> CGFloat {
-        let (a, b) = (luminance, other.luminance)
-        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        let baseLuminance = luminance
+        let otherLuminance = other.luminance
+        return (max(baseLuminance, otherLuminance) + 0.05) / (min(baseLuminance, otherLuminance) + 0.05)
     }
 }
 
 enum ReaderFont: String, CaseIterable, Identifiable {
     case system, serif, libron, literata, atkinson
-    var id: String { rawValue }
+
+    var id: String {
+        rawValue
+    }
 
     var name: String {
         switch self {
-        case .system: "San Francisco"
-        case .serif: "New York"
-        case .libron: "Libron"
-        case .literata: "Literata"
-        case .atkinson: "Atkinson Hyperlegible"
+        case .system:
+            return "San Francisco"
+        case .serif:
+            return "New York"
+        case .libron:
+            return "Libron"
+        case .literata:
+            return "Literata"
+        case .atkinson:
+            return "Atkinson Hyperlegible"
         }
     }
 
     private var face: String? {
         switch self {
-        case .system, .serif: nil
-        case .libron: "Libron-Regular"
-        case .literata: "Literata-Regular"
-        case .atkinson: "AtkinsonHyperlegibleNext-Regular"
+        case .system, .serif:
+            return nil
+        case .libron:
+            return "Libron-Regular"
+        case .literata:
+            return "Literata-Regular"
+        case .atkinson:
+            return "AtkinsonHyperlegibleNext-Regular"
         }
     }
 
     private var design: Font.Design {
         switch self {
-        case .system, .atkinson: .default
-        case .serif, .libron, .literata: .serif
+        case .system, .atkinson:
+            return .default
+        case .serif, .libron, .literata:
+            return .serif
         }
     }
 
     func font(_ style: Font.TextStyle) -> Font {
-        guard let face else { return .system(style, design: design) }
+        guard let face else {
+            return .system(style, design: design)
+        }
         return .custom(face, size: Self.defaultSize(of: style), relativeTo: style)
     }
 
     private static func defaultSize(of style: Font.TextStyle) -> CGFloat {
-        let platform: UIFont.TextStyle = switch style {
+        let platformStyle: UIFont.TextStyle = switch style {
         case .extraLargeTitle2: .extraLargeTitle2
         case .extraLargeTitle: .extraLargeTitle
         case .largeTitle: .largeTitle
@@ -160,48 +226,69 @@ enum ReaderFont: String, CaseIterable, Identifiable {
         case .caption2: .caption2
         default: .body
         }
-        return UIFont.preferredFont(forTextStyle: platform, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+        return UIFont.preferredFont(
+            forTextStyle: platformStyle,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+        ).pointSize
     }
 }
 
 enum ReaderLineSpacing: String, CaseIterable, Identifiable {
     case tight, regular, loose
-    var id: String { rawValue }
+
+    var id: String {
+        rawValue
+    }
 
     var name: String {
         switch self {
-        case .tight: "Tight"
-        case .regular: "Regular"
-        case .loose: "Loose"
+        case .tight:
+            return "Tight"
+        case .regular:
+            return "Regular"
+        case .loose:
+            return "Loose"
         }
     }
 
     var share: CGFloat {
         switch self {
-        case .tight: 0.12
-        case .regular: 0.23
-        case .loose: 0.5
+        case .tight:
+            return 0.12
+        case .regular:
+            return 0.23
+        case .loose:
+            return 0.5
         }
     }
 }
 
 enum ReaderColumn: String, CaseIterable, Identifiable {
     case narrow, regular, wide
-    var id: String { rawValue }
+
+    var id: String {
+        rawValue
+    }
 
     var name: String {
         switch self {
-        case .narrow: "Narrow"
-        case .regular: "Regular"
-        case .wide: "Wide"
+        case .narrow:
+            return "Narrow"
+        case .regular:
+            return "Regular"
+        case .wide:
+            return "Wide"
         }
     }
 
     func width(in screen: CGFloat) -> CGFloat {
         switch self {
-        case .narrow: Tokens.readingWidth(in: screen) * 0.86
-        case .regular: Tokens.readingWidth(in: screen)
-        case .wide: min(screen, max(screen * 0.8, Tokens.minReading))
+        case .narrow:
+            return Tokens.readingWidth(in: screen) * 0.86
+        case .regular:
+            return Tokens.readingWidth(in: screen)
+        case .wide:
+            return min(screen, max(screen * 0.8, Tokens.minReading))
         }
     }
 }
@@ -460,9 +547,9 @@ private struct ReaderOptionsPopover: View {
                     }
                     .buttonStyle(.plain)
 
-                    let lowest = reader.document.lowestHeadings
-                    if !lowest.isEmpty {
-                        if lowest.isSubset(of: reader.state.folded) {
+                    let lowestHeadingIndices = reader.document.lowestHeadings
+                    if !lowestHeadingIndices.isEmpty {
+                        if lowestHeadingIndices.isSubset(of: reader.state.folded) {
                             Button {
                                 dismiss()
                                 reader.send(.foldAll(false))
@@ -498,10 +585,10 @@ private struct ReaderOptionsPopover: View {
             get: {
                 reader.state.speedStart == nil ? .column : .fast
             },
-            set: { next in
+            set: { selectedMode in
                 dismiss()
                 Task { @MainActor in
-                    reader.send(.speedReading(next == .fast))
+                    reader.send(.speedReading(selectedMode == .fast))
                 }
             }
         )

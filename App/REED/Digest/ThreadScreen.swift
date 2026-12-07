@@ -8,23 +8,29 @@ struct ThreadScreen: View {
 
     var body: some View {
         ScrollView {
-            if let digest = digests.digest(of: postID), let post = digest.package.posts.first(where: { $0.id == postID }) {
-                let own = post.comments.filter { isAuthor($0, of: post) }
-                let others = post.comments.filter { !isAuthor($0, of: post) }
+            if let digest = digests.digest(of: postID),
+               let focalPost = digest.package.posts.first(where: { $0.id == postID }) {
+                let authorComments = focalPost.comments.filter { comment in
+                    isAuthor(comment, of: focalPost)
+                }
+                let replyComments = focalPost.comments.filter { comment in
+                    !isAuthor(comment, of: focalPost)
+                }
+
                 VStack(alignment: .leading, spacing: Tokens.gap) {
-                    PostCard(post: post, digest: digest, showsContext: false)
-                    if let context = post.context, let parent = context.post {
-                        ContextPostBlock(kind: context.kind, post: parent)
+                    PostCard(post: focalPost, digest: digest, showsContext: false)
+                    if let postContext = focalPost.context, let parentPost = postContext.post {
+                        ContextPostBlock(kind: postContext.kind, post: parentPost)
                     }
-                    ForEach(Array(own.enumerated()), id: \.offset) { _, comment in
-                        commentCard(comment)
+                    ForEach(Array(authorComments.enumerated()), id: \.offset) { _, authorComment in
+                        commentCard(authorComment)
                     }
-                    if !others.isEmpty {
+                    if !replyComments.isEmpty {
                         Text("Replies")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        ForEach(Array(others.enumerated()), id: \.offset) { _, comment in
-                            commentCard(comment)
+                        ForEach(Array(replyComments.enumerated()), id: \.offset) { _, replyComment in
+                            commentCard(replyComment)
                         }
                     }
                 }
@@ -46,12 +52,14 @@ struct ThreadScreen: View {
     }
 
     private var title: String {
-        digests.post(postID)?.author.name ?? digests.contextPost(postID)?.author.name ?? "Thread"
+        digests.post(postID)?.author.name
+            ?? digests.contextPost(postID)?.author.name
+            ?? "Thread"
     }
 
     private func isAuthor(_ comment: DigestPackage.Post.Comment, of post: DigestPackage.Post) -> Bool {
-        if let handle = comment.handle {
-            return handle.caseInsensitiveCompare(post.author.handle) == .orderedSame
+        if let commentHandle = comment.handle {
+            return commentHandle.caseInsensitiveCompare(post.author.handle) == .orderedSame
         }
         return comment.author == post.author.name
     }
@@ -65,11 +73,14 @@ struct ThreadScreen: View {
                 Text(post.network.name)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                PostOpenButton(url: post.permalink, label: "Open the post in \(post.network.name)")
+                PostOpenButton(
+                    url: post.permalink,
+                    label: "Open the post in \(post.network.name)"
+                )
                 Spacer(minLength: 8)
             }
-            if let text = post.text {
-                PostText(text: text)
+            if let postBody = post.text {
+                PostText(text: postBody)
             }
         }
         .padding(.vertical, 8)
@@ -82,8 +93,8 @@ struct ThreadScreen: View {
                 Text(comment.author)
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
-                if let link = comment.permalink {
-                    PostOpenButton(url: link, label: "Open the reply")
+                if let replyPermalink = comment.permalink {
+                    PostOpenButton(url: replyPermalink, label: "Open the reply")
                 }
                 Spacer(minLength: 8)
             }

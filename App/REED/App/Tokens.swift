@@ -28,8 +28,14 @@ enum Tokens {
     }
 
     static let captionInset: CGFloat = 8
-    static var captionRadius: CGFloat { concentric(tileRadius, inset: captionInset) }
-    static var codeRadius: CGFloat { concentric(plateRadius, inset: tilePadding) }
+
+    static var captionRadius: CGFloat {
+        concentric(tileRadius, inset: captionInset)
+    }
+
+    static var codeRadius: CGFloat {
+        concentric(plateRadius, inset: tilePadding)
+    }
 }
 
 struct TurnedRectangle: Shape {

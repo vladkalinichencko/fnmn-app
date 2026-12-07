@@ -34,11 +34,16 @@ extension View {
 private struct MediaSource: ViewModifier {
     let url: URL
     @Environment(\.mediaPresenter) private var presenter: MediaPresenter?
-    @Environment(\.mediaZoom) private var zoom
+    @Environment(\.mediaZoom) private var zoomNamespace
 
     func body(content: Content) -> some View {
-        if let presenter, let zoom {
-            content.contentShape(.rect).onTapGesture { presenter.open(url) }.matchedTransitionSource(id: url, in: zoom)
+        if let presenter, let zoomNamespace {
+            content
+                .contentShape(.rect)
+                .onTapGesture {
+                    presenter.open(url)
+                }
+                .matchedTransitionSource(id: url, in: zoomNamespace)
         } else {
             content
         }
@@ -47,19 +52,25 @@ private struct MediaSource: ViewModifier {
 
 private struct MediaPresenterCover: ViewModifier {
     @Bindable var presenter: MediaPresenter
-    @Environment(\.mediaZoom) private var zoom
+    @Environment(\.mediaZoom) private var zoomNamespace
 
     func body(content: Content) -> some View {
-        content.fullScreenCover(isPresented: Binding(
-            get: { presenter.media != nil },
-            set: { if !$0 { presenter.close() } }
-        )) {
-            if let media = presenter.media {
-                if let zoom {
-                    MediaViewer(url: media)
-                        .navigationTransition(.zoom(sourceID: media, in: zoom))
+        content.fullScreenCover(
+            isPresented: Binding(
+                get: { presenter.media != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        presenter.close()
+                    }
+                }
+            )
+        ) {
+            if let mediaURL = presenter.media {
+                if let zoomNamespace {
+                    MediaViewer(url: mediaURL)
+                        .navigationTransition(.zoom(sourceID: mediaURL, in: zoomNamespace))
                 } else {
-                    MediaViewer(url: media)
+                    MediaViewer(url: mediaURL)
                 }
             }
         }
@@ -90,30 +101,39 @@ struct MediaViewer: View {
 
 private struct ImageViewer: View {
     let url: URL
-    @State private var image: UIImage?
+    @State private var loadedImage: UIImage?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let image {
-                ZoomingImage(image: image).ignoresSafeArea()
+            if let loadedImage {
+                ZoomingImage(image: loadedImage)
+                    .ignoresSafeArea()
             } else {
                 Loading()
             }
         }
         .toolbar {
             MediaToolbar(url: url) {
-                if let image { UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil) }
+                if let loadedImage {
+                    UIImageWriteToSavedPhotosAlbum(loadedImage, nil, nil, nil)
+                }
             }
         }
-        .task { image = await Self.load(url) }
+        .task {
+            loadedImage = await Self.load(url)
+        }
     }
 
     @concurrent
     private static func load(_ url: URL) async -> UIImage? {
-        if url.isFileURL { return UIImage(contentsOfFile: url.path) }
-        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
-        return UIImage(data: data)
+        if url.isFileURL {
+            return UIImage(contentsOfFile: url.path)
+        }
+        guard let (imageData, _) = try? await URLSession.shared.data(from: url) else {
+            return nil
+        }
+        return UIImage(data: imageData)
     }
 }
 
@@ -126,14 +146,18 @@ private struct VideoViewer: View {
             .background(Color.black.ignoresSafeArea())
             .toolbar {
                 MediaToolbar(url: url) {
-                    if url.isFileURL { UISaveVideoAtPathToSavedPhotosAlbum(url.path, nil, nil, nil) }
+                    if url.isFileURL {
+                        UISaveVideoAtPathToSavedPhotosAlbum(url.path, nil, nil, nil)
+                    }
                 }
             }
             .task {
                 player = AVPlayer(url: url)
                 player?.play()
             }
-            .onDisappear { player?.pause() }
+            .onDisappear {
+                player?.pause()
+            }
     }
 }
 
@@ -144,7 +168,9 @@ private struct MediaToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button(role: .close) { dismiss() }
+            Button(role: .close) {
+                dismiss()
+            }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button("Save to Photos", systemImage: "square.and.arrow.down", action: save)
@@ -160,64 +186,99 @@ private struct ZoomingImage: UIViewRepresentable {
         ZoomingImageView(image: image)
     }
 
-    func updateUIView(_ view: ZoomingImageView, context: Context) {}
+    func updateUIView(_ zoomingView: ZoomingImageView, context: Context) {
+    }
 }
 
 final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
-    private var fitted = CGSize.zero
+    private var fittedBoundsSize = CGSize.zero
 
     init(image: UIImage) {
         super.init(frame: .zero)
         imageView.image = image
         addSubview(imageView)
+
         delegate = self
         showsHorizontalScrollIndicator = false
         showsVerticalScrollIndicator = false
         contentInsetAdjustmentBehavior = .never
         decelerationRate = .fast
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
-        doubleTap.numberOfTapsRequired = 2
-        addGestureRecognizer(doubleTap)
+
+        let doubleTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
+        doubleTapRecognizer.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTapRecognizer)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.size != fitted { fit() }
+        if bounds.size != fittedBoundsSize {
+            fit()
+        }
     }
 
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        imageView
+    }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        center()
+    }
 
     private func fit() {
-        fitted = bounds.size
-        guard let size = imageView.image?.size, size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return }
+        fittedBoundsSize = bounds.size
+        guard let imageSize = imageView.image?.size,
+              imageSize.width > 0,
+              imageSize.height > 0,
+              bounds.width > 0,
+              bounds.height > 0 else {
+            return
+        }
+
         zoomScale = 1
-        let scale = min(bounds.width / size.width, bounds.height / size.height)
-        imageView.frame = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        let fitScale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        imageView.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: imageSize.width * fitScale,
+            height: imageSize.height * fitScale
+        )
         contentSize = imageView.frame.size
         minimumZoomScale = 1
-        maximumZoomScale = max(4, 2 / scale)
+        maximumZoomScale = max(4, 2 / fitScale)
         center()
     }
 
     private func center() {
-        let horizontal = max((bounds.width - contentSize.width) / 2, 0)
-        let vertical = max((bounds.height - contentSize.height) / 2, 0)
-        contentInset = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+        let horizontalInset = max((bounds.width - contentSize.width) / 2, 0)
+        let verticalInset = max((bounds.height - contentSize.height) / 2, 0)
+        contentInset = UIEdgeInsets(
+            top: verticalInset,
+            left: horizontalInset,
+            bottom: verticalInset,
+            right: horizontalInset
+        )
     }
 
-    @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
+    @objc private func toggleZoom(_ tapRecognizer: UITapGestureRecognizer) {
         guard zoomScale <= minimumZoomScale else {
             setZoomScale(minimumZoomScale, animated: true)
             return
         }
-        let point = tap.location(in: imageView)
-        let scale = min(maximumZoomScale, 3)
-        let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
-        zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+
+        let tapPoint = tapRecognizer.location(in: imageView)
+        let targetScale = min(maximumZoomScale, 3)
+        let zoomTargetSize = CGSize(width: bounds.width / targetScale, height: bounds.height / targetScale)
+        let zoomRect = CGRect(
+            x: tapPoint.x - zoomTargetSize.width / 2,
+            y: tapPoint.y - zoomTargetSize.height / 2,
+            width: zoomTargetSize.width,
+            height: zoomTargetSize.height
+        )
+        zoom(to: zoomRect, animated: true)
     }
 }

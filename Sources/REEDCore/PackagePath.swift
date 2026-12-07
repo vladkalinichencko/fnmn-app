@@ -12,11 +12,12 @@ public enum PackagePath {
         guard isSafe(path) else {
             return nil
         }
-        let folder = folder.standardizedFileURL
-        let destination = folder.appending(path: path).standardizedFileURL
-        guard destination.path == folder.path || destination.path.hasPrefix(folder.path + "/") else {
+        let standardizedFolder = folder.standardizedFileURL
+        let standardizedDestination = standardizedFolder.appending(path: path).standardizedFileURL
+        guard standardizedDestination.path == standardizedFolder.path
+                || standardizedDestination.path.hasPrefix(standardizedFolder.path + "/") else {
             return nil
         }
-        return destination
+        return standardizedDestination
     }
 }

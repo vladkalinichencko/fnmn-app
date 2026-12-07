@@ -3,87 +3,112 @@ import SwiftUI
 
 enum ReadingLineSide: String, CaseIterable, Identifiable {
     case left, right
-    var id: String { rawValue }
+
+    var id: String {
+        rawValue
+    }
 
     var name: String {
         switch self {
-        case .left: "Left"
-        case .right: "Right"
+        case .left:
+            return "Left"
+        case .right:
+            return "Right"
         }
     }
 
     var alignment: Alignment {
         switch self {
-        case .left: .leading
-        case .right: .trailing
+        case .left:
+            return .leading
+        case .right:
+            return .trailing
         }
     }
 
     var edge: Edge.Set {
         switch self {
-        case .left: .leading
-        case .right: .trailing
+        case .left:
+            return .leading
+        case .right:
+            return .trailing
         }
     }
 
     var opposite: Edge.Set {
         switch self {
-        case .left: .trailing
-        case .right: .leading
+        case .left:
+            return .trailing
+        case .right:
+            return .leading
         }
     }
 }
 
 struct ReadingLineView: View {
     let reader: ReaderCoordinator
-    @State private var start: CGFloat?
+    @State private var dragStartOffset: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
 
-    private static let pin = CGSize(width: 22, height: 9)
-    private static let grip: CGFloat = 44
-    private static let inset: CGFloat = 4
+    private static let pinSize = CGSize(width: 22, height: 9)
+    private static let gripSize: CGFloat = 44
+    private static let edgeInset: CGFloat = 4
 
-    private var glow: Color {
+    private var glowColor: Color {
         Tokens.accent.opacity(colorScheme == .dark ? 0.6 : 0.9)
     }
-    private var glowRadius: CGFloat { colorScheme == .dark ? 3 : 5 }
+
+    private var glowRadius: CGFloat {
+        colorScheme == .dark ? 3 : 5
+    }
 
     var body: some View {
-        if let line = reader.state.line, let y = reader.y(of: line) {
+        if let activeLine = reader.state.line,
+           let verticalOffset = reader.y(of: activeLine) {
             ZStack(alignment: side.alignment) {
                 Rectangle()
                     .fill(Tokens.accent)
                     .frame(height: 1.5)
-                    .shadow(color: glow, radius: glowRadius)
+                    .shadow(color: glowColor, radius: glowRadius)
                     .allowsHitTesting(false)
+
                 Capsule()
                     .fill(Tokens.accent)
-                    .frame(width: Self.pin.width, height: Self.pin.height)
-                    .shadow(color: glow, radius: glowRadius + 1)
-                    .frame(width: Self.grip, height: Self.grip, alignment: side.alignment)
+                    .frame(width: Self.pinSize.width, height: Self.pinSize.height)
+                    .shadow(color: glowColor, radius: glowRadius + 1)
+                    .frame(width: Self.gripSize, height: Self.gripSize, alignment: side.alignment)
                     .contentShape(.rect)
-                    .gesture(drag(from: y))
+                    .gesture(dragGesture(from: verticalOffset))
             }
-            .frame(height: Self.grip)
-            .padding(side.edge, Self.inset)
-            .offset(y: y - Self.grip / 2)
+            .frame(height: Self.gripSize)
+            .padding(side.edge, Self.edgeInset)
+            .offset(y: verticalOffset - Self.gripSize / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: side.opposite)
-            .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: reader.stop(of: line)) { _, _ in start != nil }
+            .sensoryFeedback(
+                .impact(weight: .light, intensity: 0.5),
+                trigger: reader.stop(of: activeLine)
+            ) { _, _ in
+                dragStartOffset != nil
+            }
         }
     }
 
-    private func drag(from y: CGFloat) -> some Gesture {
+    private func dragGesture(from verticalOffset: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(ReadingSession.column))
-            .onChanged { value in
-                let origin = start ?? y
-                start = origin
-                guard let moved = reader.line(near: origin + value.translation.height), moved != reader.state.line else { return }
-                reader.send(.moveLine(moved))
+            .onChanged { dragValue in
+                let initialOffset = dragStartOffset ?? verticalOffset
+                dragStartOffset = initialOffset
+
+                guard let movedLine = reader.line(near: initialOffset + dragValue.translation.height),
+                      movedLine != reader.state.line else {
+                    return
+                }
+                reader.send(.moveLine(movedLine))
             }
             .onEnded { _ in
-                start = nil
+                dragStartOffset = nil
                 reader.send(.settleLine)
             }
     }

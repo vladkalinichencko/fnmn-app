@@ -3,17 +3,18 @@ import SwiftUI
 
 extension AttributedString {
     static func highlighted(_ text: String, spans: [TextSpan], color: Color = .find) -> AttributedString {
-        var attributed = AttributedString(text)
+        var highlightedText = AttributedString(text)
         for span in spans {
-            guard let found = span.range(in: text) else {
+            guard let matchedRange = span.range(in: text) else {
                 continue
             }
-            let start = text.distance(from: text.startIndex, to: found.lowerBound)
-            let end = text.distance(from: text.startIndex, to: found.upperBound)
-            let from = attributed.characters.index(attributed.startIndex, offsetBy: start)
-            let to = attributed.characters.index(attributed.startIndex, offsetBy: end)
-            attributed[from..<to].backgroundColor = color
+
+            let startOffset = text.distance(from: text.startIndex, to: matchedRange.lowerBound)
+            let endOffset = text.distance(from: text.startIndex, to: matchedRange.upperBound)
+            let attributedStart = highlightedText.characters.index(highlightedText.startIndex, offsetBy: startOffset)
+            let attributedEnd = highlightedText.characters.index(highlightedText.startIndex, offsetBy: endOffset)
+            highlightedText[attributedStart..<attributedEnd].backgroundColor = color
         }
-        return attributed
+        return highlightedText
     }
 }

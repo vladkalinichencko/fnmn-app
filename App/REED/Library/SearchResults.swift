@@ -10,16 +10,28 @@ struct SearchResults: View {
     @State private var state = SearchScreenState.idle
 
     var body: some View {
-        let found = state.all.filter { include?($0) ?? true }
-        let sections = groups(found)
-        SearchResultsList(query: query, searching: state.isSearching, empty: sections.allSatisfy(\.hits.isEmpty)) {
-            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                Section(section.title) {
-                    ForEach(section.hits) { hit in
+        let filteredHits = state.all.filter { searchHit in
+            include?(searchHit) ?? true
+        }
+        let groupedSections = groups(filteredHits)
+
+        SearchResultsList(
+            query: query,
+            searching: state.isSearching,
+            empty: groupedSections.allSatisfy(\.hits.isEmpty)
+        ) {
+            ForEach(Array(groupedSections.enumerated()), id: \.offset) { _, resultSection in
+                Section(resultSection.title) {
+                    ForEach(resultSection.hits) { searchHit in
                         Button {
-                            navigation.open(hit.route)
+                            navigation.open(searchHit.route)
                         } label: {
-                            ResultRow(title: library.queries.item(hit.itemID)?.title ?? hit.itemID, excerpt: hit.text, spans: [hit.span].compactMap(\.self), seconds: hit.seconds)
+                            ResultRow(
+                                title: library.queries.item(searchHit.itemID)?.title ?? searchHit.itemID,
+                                excerpt: searchHit.text,
+                                spans: [searchHit.span].compactMap(\.self),
+                                seconds: searchHit.seconds
+                            )
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(Color.clear)
@@ -33,22 +45,24 @@ struct SearchResults: View {
     }
 
     private func search() async {
-        let needle = query
-        guard needle.contains(where: { !$0.isWhitespace }) else {
+        let activeQuery = query
+        guard activeQuery.contains(where: { !$0.isWhitespace }) else {
             state = .idle
             return
         }
-        state = .searching(needle, [])
-        let found = await library.search(needle) { newHits in
+
+        state = .searching(activeQuery, [])
+        let searchHits = await library.search(activeQuery) { incomingHits in
             guard !Task.isCancelled else {
                 return
             }
-            state.absorb(newHits, needle: needle)
+            state.absorb(incomingHits, needle: activeQuery)
         }
+
         guard !Task.isCancelled else {
             return
         }
-        state = .ready(found)
+        state = .ready(searchHits)
     }
 }
 
@@ -72,8 +86,8 @@ enum SearchScreenState: Equatable {
         switch self {
         case .idle:
             []
-        case let .searching(_, found), let .ready(found):
-            found
+        case let .searching(_, searchHits), let .ready(searchHits):
+            searchHits
         }
     }
 
@@ -85,10 +99,11 @@ enum SearchScreenState: Equatable {
     }
 
     mutating func absorb(_ newHits: [SearchHit], needle: String) {
-        guard case let .searching(current, shown) = self, current == needle else {
+        guard case let .searching(activeQuery, accumulatedHits) = self,
+              activeQuery == needle else {
             return
         }
-        self = .searching(current, shown + newHits)
+        self = .searching(activeQuery, accumulatedHits + newHits)
     }
 }
 
@@ -131,7 +146,7 @@ struct ResultRow: View {
     }
 
     static func time(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
+        let totalSeconds = Int(seconds.rounded())
+        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 }

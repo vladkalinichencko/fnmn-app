@@ -14,30 +14,31 @@ public enum ReadingSearch {
     private static let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
 
     public static func matches(of query: String, in texts: [Int: String]) -> [TextMatch] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
             return []
         }
         return texts.keys.sorted().flatMap { piece in
-            spans(of: needle, in: texts[piece] ?? "").map { TextMatch(piece: piece, span: $0) }
+            spans(of: trimmedQuery, in: texts[piece] ?? "").map { TextMatch(piece: piece, span: $0) }
         }
     }
 
     public static func spans(of needle: String, in text: String) -> [TextSpan] {
-        let text = text as NSString
+        let nsText = text as NSString
         var spans: [TextSpan] = []
-        var start = 0
-        while start < text.length {
-            let found = text.range(
+        var searchStart = 0
+
+        while searchStart < nsText.length {
+            let matchRange = nsText.range(
                 of: needle,
                 options: options,
-                range: NSRange(location: start, length: text.length - start)
+                range: NSRange(location: searchStart, length: nsText.length - searchStart)
             )
-            guard found.location != NSNotFound, found.length > 0 else {
+            guard matchRange.location != NSNotFound, matchRange.length > 0 else {
                 break
             }
-            spans.append(TextSpan(start: found.location, length: found.length))
-            start = found.location + found.length
+            spans.append(TextSpan(start: matchRange.location, length: matchRange.length))
+            searchStart = matchRange.location + matchRange.length
         }
         return spans
     }

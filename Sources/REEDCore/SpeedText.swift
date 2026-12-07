@@ -3,7 +3,9 @@ import Foundation
 public enum SpeedPause: Int, Comparable, Sendable {
     case none, comma, clause, sentence, paragraph
 
-    public static func < (lhs: SpeedPause, rhs: SpeedPause) -> Bool { lhs.rawValue < rhs.rawValue }
+    public static func < (lhs: SpeedPause, rhs: SpeedPause) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
 
     var kind: SpeedPauseKind? {
         switch self {
@@ -33,7 +35,13 @@ public struct SpeedToken: Equatable, Sendable {
     public let pause: SpeedPause
     public let startsSentence: Bool
 
-    public init(block: Int, text: String, share: Double, pause: SpeedPause, startsSentence: Bool) {
+    public init(
+        block: Int,
+        text: String,
+        share: Double,
+        pause: SpeedPause,
+        startsSentence: Bool
+    ) {
         self.block = block
         self.text = text
         self.share = share
@@ -42,11 +50,11 @@ public struct SpeedToken: Equatable, Sendable {
     }
 
     public func extraBeats(_ profile: SpeedPauseProfile) -> Double {
-        let letters = text.filter { $0.isLetter || $0.isNumber }.count
-        let long = min(Double(max(letters - 7, 0)) * 0.08, 0.6) * profile.share(.longWords)
-        let number = (text.contains(where: \.isNumber) ? 0.3 : 0) * profile.share(.numbers)
-        let pausing = pause.kind.map { pause.beats * profile.share($0) } ?? 0
-        return long + number + pausing
+        let alphanumericCount = text.filter { $0.isLetter || $0.isNumber }.count
+        let longWordDelay = min(Double(max(alphanumericCount - 7, 0)) * 0.08, 0.6) * profile.share(.longWords)
+        let numberDelay = (text.contains(where: \.isNumber) ? 0.3 : 0) * profile.share(.numbers)
+        let punctuationDelay = pause.kind.map { pause.beats * profile.share($0) } ?? 0
+        return longWordDelay + numberDelay + punctuationDelay
     }
 }
 
@@ -54,12 +62,14 @@ public struct SpeedText: Sendable {
     public let tokens: [SpeedToken]
 
     public init(document: ReaderDocument, from start: ReadingLine) {
-        var tokens: [SpeedToken] = []
-        for block in document.plates where block >= start.piece {
-            let own = Self.tokens(in: document.blocks[block], at: block)
-            tokens += block == start.piece ? own.filter { $0.share > start.fraction } : own
+        var collectedTokens: [SpeedToken] = []
+        for blockIndex in document.plates where blockIndex >= start.piece {
+            let blockTokens = Self.tokens(in: document.blocks[blockIndex], at: blockIndex)
+            collectedTokens += blockIndex == start.piece
+                ? blockTokens.filter { $0.share > start.fraction }
+                : blockTokens
         }
-        self.init(tokens: tokens)
+        self.init(tokens: collectedTokens)
     }
 
     public init(tokens: [SpeedToken]) {
@@ -67,13 +77,18 @@ public struct SpeedText: Sendable {
     }
 
     public func frame(at index: Int, words: Int) -> Range<Int> {
-        guard tokens.indices.contains(index) else { return index..<index }
-        var end = index + 1
-        while end - index < words, end < tokens.count, tokens[end - 1].pause == .none,
-              !tokens[end].startsSentence, tokens[end].block == tokens[index].block {
-            end += 1
+        guard tokens.indices.contains(index) else {
+            return index..<index
         }
-        return index..<end
+        var frameEnd = index + 1
+        while frameEnd - index < words,
+              frameEnd < tokens.count,
+              tokens[frameEnd - 1].pause == .none,
+              !tokens[frameEnd].startsSentence,
+              tokens[frameEnd].block == tokens[index].block {
+            frameEnd += 1
+        }
+        return index..<frameEnd
     }
 
     public func duration(of frame: Range<Int>, wordsPerMinute: Int, pauses: SpeedPauseProfile) -> Double {
@@ -91,50 +106,68 @@ public struct SpeedText: Sendable {
 
     public static func pivot(of text: String) -> Int {
         let characters = Array(text)
-        let lead = characters.firstIndex { $0.isLetter || $0.isNumber } ?? 0
-        let letters = characters[lead...].prefix { !$0.isWhitespace }.filter { $0.isLetter || $0.isNumber }.count
-        let offset = switch letters {
+        let leadIndex = characters.firstIndex { $0.isLetter || $0.isNumber } ?? 0
+        let letterCount = characters[leadIndex...]
+            .prefix { !$0.isWhitespace }
+            .filter { $0.isLetter || $0.isNumber }
+            .count
+        let pivotOffset = switch letterCount {
         case ...1: 0
         case 2...5: 1
         case 6...9: 2
         case 10...13: 3
         default: 4
         }
-        return min(lead + offset, max(characters.count - 1, 0))
+        return min(leadIndex + pivotOffset, max(characters.count - 1, 0))
     }
 
     public static func tokens(in block: DocumentBlock, at index: Int) -> [SpeedToken] {
-        let parts: [[String]?] = switch block {
-        case .heading, .interactive: []
-        case .image, .video: [nil]
+        let paragraphGroups: [[String]?] = switch block {
+        case .heading, .interactive:
+            []
+        case .image, .video:
+            [nil]
         case let .text(markdown):
             segments(of: markdown).map { isRich($0) ? nil : paragraphs(of: $0) }
         }
-        var items: [(text: String, pause: SpeedPause)?] = []
-        for part in parts {
-            guard let part else {
-                if items.last.map({ $0 != nil }) ?? true { items.append(nil) }
+
+        var wordItems: [(text: String, pause: SpeedPause)?] = []
+        for group in paragraphGroups {
+            guard let group else {
+                if wordItems.last.map({ $0 != nil }) ?? true {
+                    wordItems.append(nil)
+                }
                 continue
             }
-            for paragraph in part {
-                items += words(of: paragraph).map(Optional.some)
+            for paragraph in group {
+                wordItems += words(of: paragraph).map(Optional.some)
             }
         }
-        let total = items.reduce(0.0) { $0 + Double($1?.text.count ?? 0) }
-        var consumed = 0.0
-        var tokens: [SpeedToken] = []
+
+        let totalCharacterCount = wordItems.reduce(0.0) { $0 + Double($1?.text.count ?? 0) }
+        var consumedCharacterCount = 0.0
+        var resultTokens: [SpeedToken] = []
         var startsSentence = true
-        for item in items {
+
+        for item in wordItems {
             guard let item else {
                 startsSentence = true
                 continue
             }
-            consumed += Double(item.text.count)
-            let share = total > 0 ? consumed / total : 1
-            tokens.append(SpeedToken(block: index, text: item.text, share: share, pause: item.pause, startsSentence: startsSentence))
+            consumedCharacterCount += Double(item.text.count)
+            let progressShare = totalCharacterCount > 0 ? consumedCharacterCount / totalCharacterCount : 1
+            resultTokens.append(
+                SpeedToken(
+                    block: index,
+                    text: item.text,
+                    share: progressShare,
+                    pause: item.pause,
+                    startsSentence: startsSentence
+                )
+            )
             startsSentence = item.pause >= .sentence
         }
-        return tokens
+        return resultTokens
     }
 
     static func segments(of markdown: String) -> [String] {
@@ -142,75 +175,96 @@ public struct SpeedText: Sendable {
     }
 
     static func isRich(_ segment: String) -> Bool {
-        let trimmed = segment.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { return true }
-        if ["$$", "\\[", "\\(", "![", "<img", "<table", "<iframe", "<video"].contains(where: segment.contains) { return true }
-        if segment.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }) { return true }
+        let trimmedSegment = segment.trimmingCharacters(in: .whitespaces)
+        if trimmedSegment.hasPrefix("```") || trimmedSegment.hasPrefix("~~~") {
+            return true
+        }
+        if ["$$", "\\[", "\\(", "![", "<img", "<table", "<iframe", "<video"].contains(where: segment.contains) {
+            return true
+        }
+        if segment.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }) {
+            return true
+        }
         return segment.replacing("\\$", with: "").matches(of: /\$([^$\n]+?)\$/).contains { match in
             !InlineMath.looksLikeProse(String(match.1))
         }
     }
 
     static func paragraphs(of segment: String) -> [String] {
-        let cleaned = segment
+        let cleanedSegment = segment
             .replacing(/<[^>\n]+>/, with: " ")
             .replacing("==", with: "")
-        let marked = cleaned.contains { "*_[`\\&".contains($0) }
-            || cleaned.split(separator: "\n").contains { $0.first.map { "-+>#".contains($0) || $0.isNumber } ?? false }
-        guard marked else { return [cleaned] }
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let text = try? AttributedString(markdown: cleaned, options: options) else { return [cleaned] }
-        var paragraphs: [String] = []
-        var identity: Int?
-        for run in text.runs {
-            let piece = String(text[run.range].characters)
-            let own = run.presentationIntent?.components.first?.identity
-            if own != identity || paragraphs.isEmpty {
-                paragraphs.append(piece)
-                identity = own
+        let hasMarkdownSyntax = cleanedSegment.contains { "*_[`\\&".contains($0) }
+            || cleanedSegment.split(separator: "\n").contains {
+                $0.first.map { "-+>#".contains($0) || $0.isNumber } ?? false
+            }
+        guard hasMarkdownSyntax else {
+            return [cleanedSegment]
+        }
+
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .full,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        guard let attributedText = try? AttributedString(markdown: cleanedSegment, options: options) else {
+            return [cleanedSegment]
+        }
+
+        var resultParagraphs: [String] = []
+        var currentBlockIdentity: Int?
+        for run in attributedText.runs {
+            let runText = String(attributedText[run.range].characters)
+            let runBlockIdentity = run.presentationIntent?.components.first?.identity
+            if runBlockIdentity != currentBlockIdentity || resultParagraphs.isEmpty {
+                resultParagraphs.append(runText)
+                currentBlockIdentity = runBlockIdentity
             } else {
-                paragraphs[paragraphs.count - 1] += piece
+                resultParagraphs[resultParagraphs.count - 1] += runText
             }
         }
-        return paragraphs
+        return resultParagraphs
     }
 
     static func words(of paragraph: String) -> [(text: String, pause: SpeedPause)] {
-        var words: [(text: String, pause: SpeedPause)] = []
-        for piece in paragraph.split(whereSeparator: \.isWhitespace).map(String.init) {
-            guard piece.contains(where: { $0.isLetter || $0.isNumber }) else {
-                if let last = words.indices.last, piece.contains(where: { "—–-:;".contains($0) }) {
-                    words[last].pause = max(words[last].pause, .clause)
+        var extractedWords: [(text: String, pause: SpeedPause)] = []
+        for rawWord in paragraph.split(whereSeparator: \.isWhitespace).map(String.init) {
+            guard rawWord.contains(where: { $0.isLetter || $0.isNumber }) else {
+                if let lastIndex = extractedWords.indices.last,
+                   rawWord.contains(where: { "—–-:;".contains($0) }) {
+                    extractedWords[lastIndex].pause = max(extractedWords[lastIndex].pause, .clause)
                 }
                 continue
             }
-            words.append((piece, pause(after: piece)))
+            extractedWords.append((rawWord, pause(after: rawWord)))
         }
-        for index in words.indices.dropLast() where words[index].pause == .sentence {
-            let next = words[index + 1].text.first { $0.isLetter || $0.isNumber }
-            let ending = words[index].text.trimmingCharacters(in: Self.closing)
-            if ending.hasSuffix("."), !ending.hasSuffix("..."), let next, next.isLowercase {
-                words[index].pause = .none
+
+        for index in extractedWords.indices.dropLast() where extractedWords[index].pause == .sentence {
+            let nextLetter = extractedWords[index + 1].text.first { $0.isLetter || $0.isNumber }
+            let trimmedEnding = extractedWords[index].text.trimmingCharacters(in: Self.closing)
+            if trimmedEnding.hasSuffix("."), !trimmedEnding.hasSuffix("..."), let nextLetter, nextLetter.isLowercase {
+                extractedWords[index].pause = .none
             }
         }
-        if let last = words.indices.last { words[last].pause = .paragraph }
-        return words
+        if let lastIndex = extractedWords.indices.last {
+            extractedWords[lastIndex].pause = .paragraph
+        }
+        return extractedWords
     }
 
     private static let closing = CharacterSet(charactersIn: "\"'”’»)]*_")
 
     private static func pause(after word: String) -> SpeedPause {
-        let ending = word.trimmingCharacters(in: closing)
-        guard let last = ending.last else {
+        let trimmedWord = word.trimmingCharacters(in: closing)
+        guard let lastCharacter = trimmedWord.last else {
             return .none
         }
-        if ".!?…".contains(last) {
+        if ".!?…".contains(lastCharacter) {
             return .sentence
         }
-        if "—–:;".contains(last) {
+        if "—–:;".contains(lastCharacter) {
             return .clause
         }
-        if ",".contains(last) {
+        if ",".contains(lastCharacter) {
             return .comma
         }
         return .none

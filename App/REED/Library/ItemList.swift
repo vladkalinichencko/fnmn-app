@@ -2,12 +2,15 @@ import REEDCore
 import SwiftUI
 
 enum ItemLayout: String, CaseIterable {
-    case grid, list
+    case grid
+    case list
 
     var title: String {
         switch self {
-        case .grid: "Grid"
-        case .list: "List"
+        case .grid:
+            "Grid"
+        case .list:
+            "List"
         }
     }
 }
@@ -17,7 +20,9 @@ struct LayoutPicker: View {
 
     var body: some View {
         Picker("Layout", selection: $selection) {
-            ForEach(ItemLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+            ForEach(ItemLayout.allCases, id: \.self) { layoutOption in
+                Text(layoutOption.title).tag(layoutOption)
+            }
         }
         .pickerStyle(.inline)
     }
@@ -32,11 +37,11 @@ struct CardList<Item: Identifiable, Content: View>: View {
             EmptyView()
         } else {
             LazyVStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 {
+                ForEach(Array(items.enumerated()), id: \.element.id) { rowIndex, rowItem in
+                    if rowIndex > 0 {
                         Divider()
                     }
-                    content(item)
+                    content(rowItem)
                 }
             }
             .plate(cornerRadius: Tokens.plateRadius)
@@ -51,8 +56,8 @@ struct ItemList: View {
     var dimmed = false
 
     var body: some View {
-        CardList(items: items) { item in
-            ItemRow(item: item, album: album, query: query, dimmed: dimmed)
+        CardList(items: items) { libraryItem in
+            ItemRow(item: libraryItem, album: album, query: query, dimmed: dimmed)
         }
     }
 }
@@ -77,7 +82,8 @@ struct ItemRow: View {
     }
 
     var body: some View {
-        let job = job
+        let activeImportJob = job
+
         Button(action: tap) {
             HStack(alignment: .top, spacing: 12) {
                 thumb
@@ -86,18 +92,21 @@ struct ItemRow: View {
                         .font(.headline)
                         .foregroundStyle(dimmed ? .secondary : .primary)
                         .lineLimit(2)
-                    meta(job)
-                    if let job {
-                        JobStatus(phase: job.phase)
+                    meta(activeImportJob)
+                    if let activeImportJob {
+                        JobStatus(phase: activeImportJob.phase)
                     }
-                    if let excerpt = item.excerpt {
-                        itemText(excerpt, matching: query)
+                    if let itemExcerpt = item.excerpt {
+                        itemText(itemExcerpt, matching: query)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
-                    if let shown = job?.fraction ?? progress, shown > 0 {
-                        ProgressLine(progress: shown, color: job == nil ? Tokens.accent : .secondary)
+                    if let displayedProgress = activeImportJob?.fraction ?? progress, displayedProgress > 0 {
+                        ProgressLine(
+                            progress: displayedProgress,
+                            color: activeImportJob == nil ? Tokens.accent : .secondary
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,18 +114,22 @@ struct ItemRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .contentShape(.rect)
-            .overlay(alignment: .topTrailing) { SelectionMark(itemID: item.id) }
+            .overlay(alignment: .topTrailing) {
+                SelectionMark(itemID: item.id)
+            }
         }
         .buttonStyle(.plain)
         .zoomSource(of: item.id)
         .draggable(item.id)
-        .contextMenu { ItemActions(items: [item], album: album) }
+        .contextMenu {
+            ItemActions(items: [item], album: album)
+        }
     }
 
     private var thumb: some View {
         Group {
-            if let cover = item.cover {
-                CoverImage(cover: cover, cornerRadius: WidgetLayout.coverRadius, side: 48)
+            if let itemCover = item.cover {
+                CoverImage(cover: itemCover, cornerRadius: WidgetLayout.coverRadius, side: 48)
                     .saturation(dimmed ? 0.4 : 1)
                     .opacity(dimmed ? 0.78 : 1)
             } else {
@@ -134,14 +147,15 @@ struct ItemRow: View {
 
     private func meta(_ job: ImportJob?) -> some View {
         HStack(spacing: 6) {
-            if let date = item.addedAt {
-                Text(date.formatted(date: .numeric, time: .omitted))
-            } else if let source = item.source {
-                Text(source.name).lineLimit(1)
+            if let addedDate = item.addedAt {
+                Text(addedDate.formatted(date: .numeric, time: .omitted))
+            } else if let materialSource = item.source {
+                Text(materialSource.name)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let symbol = job?.symbol ?? item.kind.badge {
-                Image(systemName: symbol)
+            if let badgeSymbol = job?.symbol ?? item.kind.badge {
+                Image(systemName: badgeSymbol)
             }
         }
         .font(.subheadline)
@@ -176,8 +190,8 @@ struct PreparingRow: View {
                     .font(.headline)
                     .lineLimit(2)
                 JobStatus(phase: job.phase)
-                if let fraction = job.fraction, fraction > 0 {
-                    ProgressLine(progress: fraction, color: .secondary)
+                if let importFraction = job.fraction, importFraction > 0 {
+                    ProgressLine(progress: importFraction, color: .secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,7 +199,9 @@ struct PreparingRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(.rect)
-        .contextMenu { JobActions(job: job) }
+        .contextMenu {
+            JobActions(job: job)
+        }
     }
 }
 
@@ -193,5 +209,6 @@ func itemText(_ text: String, matching query: String) -> Text {
     guard !query.isEmpty else {
         return Text(text)
     }
-    return Text(AttributedString.highlighted(text, spans: ReadingSearch.spans(of: query, in: text)))
+    let matchedSpans = ReadingSearch.spans(of: query, in: text)
+    return Text(AttributedString.highlighted(text, spans: matchedSpans))
 }

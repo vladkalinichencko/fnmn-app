@@ -228,6 +228,28 @@ def comments_in_sources(root=ROOT):
     return problems
 
 
+def swift_style_in_sources(root=ROOT):
+    """No one-line block bodies or comma-chained declarations anywhere in App/REED or Sources/REEDCore."""
+    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True)
+    if listed.returncode != 0:
+        return []
+    problems = []
+    for path in listed.stdout.splitlines():
+        if not path.endswith(".swift"):
+            continue
+        if not (path.startswith("App/REED/") or path.startswith("Sources/REEDCore/")):
+            continue
+        file = root / path
+        if not file.exists():
+            continue
+        for number, text in enumerate(file.read_text(errors="replace").splitlines(), 1):
+            if ONE_LINE_BLOCK.match(text) or ELSE_ONE_LINE.match(text):
+                problems.append(f"{path}:{number} has a one-line block")
+            if comma_chained_declaration(text):
+                problems.append(f"{path}:{number} has comma-chained declarations")
+    return problems
+
+
 def source_checks():
     problems = (
         python_shadowing()
@@ -235,6 +257,7 @@ def source_checks():
         + digest_script_checks()
         + [f"{path} is tracked but generated" for path in tracked_runtime_files()]
         + comments_in_sources()
+        + swift_style_in_sources()
     )
     for problem in problems:
         print(problem)
@@ -298,6 +321,20 @@ def source_self_test():
         problems = comments_in_sources(root)
         if problems != ["Sources/A.swift:4 carries a comment", "server/a.py:2 carries a comment"]:
             sys.exit(f"FAILED: the comment check reads {problems}")
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        (root / "Sources" / "REEDCore").mkdir(parents=True)
+        swift = root / "Sources" / "REEDCore" / "Sample.swift"
+        swift.write_text("func f() {\n    if true { return }\n    let a = 1, b = 2\n}\n")
+        subprocess.run(["git", "add", "-f", str(swift)], cwd=root, check=True)
+        problems = swift_style_in_sources(root)
+        expected = [
+            "Sources/REEDCore/Sample.swift:2 has a one-line block",
+            "Sources/REEDCore/Sample.swift:3 has comma-chained declarations",
+        ]
+        if problems != expected:
+            sys.exit(f"FAILED: the swift style source check reads {problems}")
 
 
 def step(title, args, cwd=ROOT):

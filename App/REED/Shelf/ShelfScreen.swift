@@ -12,7 +12,13 @@ struct ShelfScreen: View {
         RouteStack(path: $navigation.shelf) {
             shelfContent
                 .itemSelection()
-                .searchResults(query: $query) { SearchResults(query: $0, include: self.shelfHit, groups: self.shelfGroups) }
+                .searchResults(query: $query) { searchQuery in
+                    SearchResults(
+                        query: searchQuery,
+                        include: self.shelfHit,
+                        groups: self.shelfGroups
+                    )
+                }
                 .screenSearch($query)
                 .navigationTitle("Shelf")
                 .appRefresh(title: "Shelf")
@@ -21,25 +27,34 @@ struct ShelfScreen: View {
         }
     }
 
-    @ViewBuilder private var shelfContent: some View {
-        let groups = library.queries.annotationGroups(matching: "")
-        let archived = library.queries.archivedItems(library.progress)
-        switch Self.phase(hasContent: !groups.isEmpty || !archived.isEmpty, settling: settling, waiting: waiting) {
+    @ViewBuilder
+    private var shelfContent: some View {
+        let annotationGroups = library.queries.annotationGroups(matching: "")
+        let archivedItems = library.queries.archivedItems(library.progress)
+        let currentPhase = Self.phase(
+            hasContent: !annotationGroups.isEmpty || !archivedItems.isEmpty,
+            settling: settling,
+            waiting: waiting
+        )
+
+        switch currentPhase {
         case .content:
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.sectionGap * 1.4) {
-                    if !groups.isEmpty {
+                    if !annotationGroups.isEmpty {
                         ShelfSection("Annotations", route: .annotations) {
                             VStack(alignment: .leading, spacing: Tokens.sectionGap) {
-                                ForEach(groups.prefix(2)) { group in
-                                    AnnotationGroupSection(group: group, limit: { $0 == 1 ? 2 : $0 })
+                                ForEach(annotationGroups.prefix(2)) { annotationGroup in
+                                    AnnotationGroupSection(group: annotationGroup) { totalAnnotations in
+                                        totalAnnotations == 1 ? 2 : totalAnnotations
+                                    }
                                 }
                             }
                         }
                     }
-                    if !archived.isEmpty {
+                    if !archivedItems.isEmpty {
                         ShelfSection("Archive", route: .archive) {
-                            ItemGrid(items: Array(archived.prefix(4)), dimmed: true)
+                            ItemGrid(items: Array(archivedItems.prefix(4)), dimmed: true)
                         }
                     }
                 }
@@ -49,24 +64,30 @@ struct ShelfScreen: View {
             .background(Tokens.canvas)
         case .settling:
             Loading()
-        case let .waiting(pending):
+        case let .waiting(pendingCount):
             ContentUnavailableView {
                 Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
             } description: {
-                Text("\(pending) \(pending == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
+                Text("\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
             }
         case .empty:
-            ContentUnavailableView("Nothing on the shelf", systemImage: "bookmark", description: Text("Highlights, notes and archived items appear here."))
+            ContentUnavailableView(
+                "Nothing on the shelf",
+                systemImage: "bookmark",
+                description: Text("Highlights, notes and archived items appear here.")
+            )
         }
     }
 
     private var settling: Bool {
-        library.syncState == .syncing || imports.jobs.contains { $0.isPreparing }
+        library.syncState == .syncing || imports.jobs.contains { job in
+            job.isPreparing
+        }
     }
 
     private var waiting: Int {
-        if case let .waiting(pending) = library.syncState {
-            return pending
+        if case let .waiting(pendingCount) = library.syncState {
+            return pendingCount
         }
         return 0
     }
@@ -91,13 +112,26 @@ struct ShelfScreen: View {
     }
 
     private func shelfGroups(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
-        let notes = hits.filter { $0.source == .annotation }
-        let archive = hits.filter { $0.source == .material }
-        return [(title: "Annotations", hits: notes), (title: "Archive", hits: archive)].filter { !$0.hits.isEmpty }
+        let annotationHits = hits.filter { hit in
+            hit.source == .annotation
+        }
+        let archivedMaterialHits = hits.filter { hit in
+            hit.source == .material
+        }
+        return [
+            (title: "Annotations", hits: annotationHits),
+            (title: "Archive", hits: archivedMaterialHits)
+        ]
+        .filter { section in
+            !section.hits.isEmpty
+        }
     }
 
     enum Phase: Equatable {
-        case content, settling, waiting(Int), empty
+        case content
+        case settling
+        case waiting(Int)
+        case empty
     }
 
     static func phase(hasContent: Bool, settling: Bool, waiting: Int) -> Phase {
@@ -128,7 +162,9 @@ private struct ShelfSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.gap) {
-            Button { navigation.open(route) } label: {
+            Button {
+                navigation.open(route)
+            } label: {
                 Text("\(title) \(Text(Image(systemName: "chevron.forward")).font(.title3.weight(.semibold)).foregroundStyle(.secondary).baselineOffset(Self.chevronRise))")
                     .font(Tokens.sectionTitle)
                     .foregroundStyle(.primary)
@@ -148,18 +184,18 @@ struct AnnotationsScreen: View {
     @State private var query = ""
 
     var body: some View {
-        let groups = library.queries.annotationGroups(matching: query)
+        let annotationGroups = library.queries.annotationGroups(matching: query)
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.sectionGap) {
-                ForEach(groups) { group in
-                    AnnotationGroupSection(group: group)
+                ForEach(annotationGroups) { annotationGroup in
+                    AnnotationGroupSection(group: annotationGroup)
                 }
             }
             .padding(.horizontal, Tokens.gutter)
             .padding(.vertical, Tokens.gap)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: groups.isEmpty)
+        .noResults(for: query, when: annotationGroups.isEmpty)
         .screenSearch($query)
         .navigationTitle("Annotations")
     }
@@ -171,7 +207,10 @@ private struct AnnotationGroupSection: View {
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        let entries = group.annotations.map { AnnotationEntry(item: group.item, annotation: $0) }
+        let annotationEntries = group.annotations.map { annotation in
+            AnnotationEntry(item: group.item, annotation: annotation)
+        }
+
         VStack(alignment: .leading, spacing: Tokens.gap) {
             Button {
                 navigation.open(.item(group.item.id))
@@ -189,14 +228,17 @@ private struct AnnotationGroupSection: View {
                 }
             }
             .buttonStyle(.plain)
+
             CardColumns(
-                items: entries,
+                items: annotationEntries,
                 idealWidth: 300,
                 spacing: Tokens.sectionGap,
-                height: { entry, _ in Double(entry.weight) },
+                height: { entry, _ in
+                    Double(entry.weight)
+                },
                 limit: limit
-            ) { entry in
-                AnnotationCard(entry: entry, showsTitle: false)
+            ) { annotationEntry in
+                AnnotationCard(entry: annotationEntry, showsTitle: false)
             }
         }
     }
@@ -208,19 +250,23 @@ struct ArchiveScreen: View {
     @AppStorage("itemLayout.archive") private var layout = ItemLayout.grid
 
     var body: some View {
-        let found = library.queries.search(query, in: library.queries.archivedItems(library.progress))
+        let filteredArchivedItems = library.queries.search(
+            query,
+            in: library.queries.archivedItems(library.progress)
+        )
+
         ScrollView {
             Group {
                 if layout == .grid {
-                    ItemGrid(items: found, query: query, dimmed: true)
+                    ItemGrid(items: filteredArchivedItems, query: query, dimmed: true)
                 } else {
-                    ItemList(items: found, query: query, dimmed: true)
+                    ItemList(items: filteredArchivedItems, query: query, dimmed: true)
                 }
             }
             .padding(.horizontal, Tokens.gutter)
         }
         .background(Tokens.canvas)
-        .noResults(for: query, when: found.isEmpty)
+        .noResults(for: query, when: filteredArchivedItems.isEmpty)
         .screenSearch($query)
         .navigationTitle("Archive")
         .itemSelection()
@@ -240,10 +286,17 @@ struct ArchiveScreen: View {
 private struct AnnotationEntry: Identifiable {
     let item: LibraryItem
     let annotation: Annotation
-    var id: UUID { annotation.id }
+
+    var id: UUID {
+        annotation.id
+    }
 
     static func all(in groups: [AnnotationGroup]) -> [AnnotationEntry] {
-        groups.flatMap { group in group.annotations.map { AnnotationEntry(item: group.item, annotation: $0) } }
+        groups.flatMap { annotationGroup in
+            annotationGroup.annotations.map { annotation in
+                AnnotationEntry(item: annotationGroup.item, annotation: annotation)
+            }
+        }
     }
 
     var weight: Int {
@@ -276,25 +329,31 @@ private struct AnnotationCard: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = [annotation.quoted, annotation.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                UIPasteboard.general.string = [annotation.quoted, annotation.note]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
             }
             Button("Delete", systemImage: "trash", role: .destructive) {
-                Task { await library.apply(.removeAnnotation(annotation.id)) }
+                Task {
+                    await library.apply(.removeAnnotation(annotation.id))
+                }
             }
         }
     }
 
     @ViewBuilder
     private var composition: some View {
-        let annotation = entry.annotation, note = entry.annotation.note
+        let annotation = entry.annotation
+        let annotationNote = entry.annotation.note
+
         ZStack(alignment: .topTrailing) {
             if !annotation.text.isEmpty {
                 quote(annotation)
-                    .padding(note.isEmpty ? .horizontal : .trailing, note.isEmpty ? 22 : 44)
+                    .padding(annotationNote.isEmpty ? .horizontal : .trailing, annotationNote.isEmpty ? 22 : 44)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !note.isEmpty {
-                self.note(note, alone: annotation.text.isEmpty)
+            if !annotationNote.isEmpty {
+                self.note(annotationNote, alone: annotation.text.isEmpty)
                     .padding(.leading, annotation.text.isEmpty ? 0 : 64)
                     .rotationEffect(.degrees(annotation.text.isEmpty ? 0 : 1), anchor: .topTrailing)
                     .padding(.top, annotation.text.isEmpty ? 0 : quoteHeight / 2)
@@ -312,22 +371,30 @@ private struct AnnotationCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .rotationEffect(.degrees(Self.quoteTurn))
             .plate(in: TurnedRectangle(cornerRadius: Tokens.plateRadius, degrees: Self.quoteTurn))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { quoteHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { measuredHeight in
+                quoteHeight = measuredHeight
+            }
     }
 
     private static let quoteTurn = -1.5
 
     private static func marked(_ annotation: Annotation) -> AttributedString {
-        let excerpt = annotation.excerpt()
-        var text = AttributedString(excerpt.text)
-        for run in excerpt.runs {
-            guard let range = Range(run.range, in: text) else { continue }
-            switch run.mark {
-            case .highlight: text[range].backgroundColor = .highlight
-            case .strikethrough: text[range].strikethroughStyle = .single
+        let markedExcerpt = annotation.excerpt()
+        var highlightedText = AttributedString(markedExcerpt.text)
+        for excerptRun in markedExcerpt.runs {
+            guard let attributedRange = Range(excerptRun.range, in: highlightedText) else {
+                continue
+            }
+            switch excerptRun.mark {
+            case .highlight:
+                highlightedText[attributedRange].backgroundColor = .highlight
+            case .strikethrough:
+                highlightedText[attributedRange].strikethroughStyle = .single
             }
         }
-        return text
+        return highlightedText
     }
 
     private func note(_ text: String, alone: Bool) -> some View {
@@ -338,7 +405,11 @@ private struct AnnotationCard: View {
                 Rectangle()
                     .fill(.thickMaterial)
                     .overlay(Tokens.canvas.opacity(0.85))
-                    .mask { RoundedRectangle(cornerRadius: Tokens.plateRadius, style: .continuous).padding(30).blur(radius: 12) }
+                    .mask {
+                        RoundedRectangle(cornerRadius: Tokens.plateRadius, style: .continuous)
+                            .padding(30)
+                            .blur(radius: 12)
+                    }
                     .padding(-24)
             }
             .frame(maxWidth: alone ? .infinity : nil, alignment: .leading)

@@ -34,48 +34,19 @@ struct SettingsScreen: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ServerLink.self) private var server
     @Environment(LibraryDialogs.self) private var dialogs
-    @State private var address = ""
-    @State private var token = ""
-    @State private var check = ConnectionCheck.editing
+
+    @State private var serverAddress = ""
+    @State private var serverToken = ""
+    @State private var connectionCheck = ConnectionCheck.editing
     @State private var digestSettings = DigestSettings()
-    @AppStorage(ReaderAppearance.lineSideKey) private var lineSide = ReadingLineSide.left
+    @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
 
     var body: some View {
         NavigationStack {
             Form {
                 switch pane {
                 case .library:
-                    Section {
-                        Picker("Reading Line Handle", selection: $lineSide) {
-                            ForEach(ReadingLineSide.allCases) { Text($0.name).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                    } header: {
-                        Text("Reading Line Handle")
-                    } footer: {
-                        Text("The edge of the screen where you drag the red reading line from.")
-                    }
-                    Section {
-                        LabeledContent("Folder", value: library.cloudFolder?.lastPathComponent ?? "Not chosen")
-                        ChooseLibraryFolderButton(title: "Choose Another Folder")
-                    } header: {
-                        Text("Library")
-                    } footer: {
-                        Text("Every article, video and book lives in this folder in iCloud Drive, and so do the reading places and highlights shared between your devices.")
-                    }
-                    Section {
-                        TextField("https://", text: $address)
-                            .textContentType(.URL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Token", text: $token)
-                    } header: {
-                        Text("Server")
-                    } footer: {
-                        status
-                    }
-                    .disabled(check == .checking)
+                    librarySections
                 case .digest:
                     DigestSettingsSections(settings: $digestSettings)
                 }
@@ -91,65 +62,113 @@ struct SettingsScreen: View {
                 }
                 if pane == .library {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", systemImage: "checkmark", action: saveAndCheck).disabled(check == .checking)
+                        Button("Save", systemImage: "checkmark", action: saveAndCheck)
+                            .disabled(connectionCheck == .checking)
                     }
                 }
             }
         }
         .onAppear {
-            switch pane {
-            case .library:
-                let connection = server.savedConnection()
-                address = connection?.endpoint.absoluteString ?? ""
-                token = connection?.token ?? ""
-            case .digest:
-                if let folder = library.cloudFolder {
-                    digestSettings = DigestSettings.load(from: folder)
-                }
-            }
+            loadPaneState()
         }
         .onChange(of: digestSettings) {
-            guard let folder = library.cloudFolder else {
+            guard let cloudFolderURL = library.cloudFolder else {
                 return
             }
-            try? digestSettings.save(to: folder)
+            try? digestSettings.save(to: cloudFolderURL)
         }
-        .onChange(of: address) {
-            check = check.send(.edited)
+        .onChange(of: serverAddress) {
+            connectionCheck = connectionCheck.send(.edited)
         }
-        .onChange(of: token) {
-            check = check.send(.edited)
+        .onChange(of: serverToken) {
+            connectionCheck = connectionCheck.send(.edited)
         }
     }
 
     @ViewBuilder
-    private var status: some View {
-        switch check {
-        case .editing: EmptyView()
-        case .checking: ProgressView().progressViewStyle(GraySpinner())
-        case .connected: Label("Connected", systemImage: "checkmark.circle")
-        case let .failed(message):
-            Text(message)
+    private var librarySections: some View {
+        Section {
+            Picker("Reading Line Handle", selection: $readingLineSide) {
+                ForEach(ReadingLineSide.allCases) { side in
+                    Text(side.name).tag(side)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Reading Line Handle")
+        } footer: {
+            Text("The edge of the screen where you drag the red reading line from.")
+        }
+
+        Section {
+            LabeledContent("Folder", value: library.cloudFolder?.lastPathComponent ?? "Not chosen")
+            ChooseLibraryFolderButton(title: "Choose Another Folder")
+        } header: {
+            Text("Library")
+        } footer: {
+            Text("Every article, video and book lives in this folder in iCloud Drive, and so do the reading places and highlights shared between your devices.")
+        }
+
+        Section {
+            TextField("https://", text: $serverAddress)
+                .textContentType(.URL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Token", text: $serverToken)
+        } header: {
+            Text("Server")
+        } footer: {
+            connectionStatusView
+        }
+        .disabled(connectionCheck == .checking)
+    }
+
+    @ViewBuilder
+    private var connectionStatusView: some View {
+        switch connectionCheck {
+        case .editing:
+            EmptyView()
+        case .checking:
+            ProgressView().progressViewStyle(GraySpinner())
+        case .connected:
+            Label("Connected", systemImage: "checkmark.circle")
+        case let .failed(errorMessage):
+            Text(errorMessage)
+        }
+    }
+
+    private func loadPaneState() {
+        switch pane {
+        case .library:
+            let savedConnection = server.savedConnection()
+            serverAddress = savedConnection?.endpoint.absoluteString ?? ""
+            serverToken = savedConnection?.token ?? ""
+        case .digest:
+            if let cloudFolderURL = library.cloudFolder {
+                digestSettings = DigestSettings.load(from: cloudFolderURL)
+            }
         }
     }
 
     private func saveAndCheck() {
-        let connection: ServerConnection
+        let candidateConnection: ServerConnection
         do {
-            connection = try ServerConnection(address: address, token: token)
+            candidateConnection = try ServerConnection(address: serverAddress, token: serverToken)
         } catch {
-            check = check.send(.saveFailed(error.localizedDescription))
+            connectionCheck = connectionCheck.send(.saveFailed(error.localizedDescription))
             return
         }
-        check = .checking
+
+        connectionCheck = .checking
         Task {
             do {
-                try await server.port.check(connection: connection)
-                try server.save(connection)
-                check = check.send(.checkPassed)
+                try await server.port.check(connection: candidateConnection)
+                try server.save(candidateConnection)
+                connectionCheck = connectionCheck.send(.checkPassed)
                 dialogs.send(.dismiss)
             } catch {
-                check = check.send(.checkFailed(error.localizedDescription))
+                connectionCheck = connectionCheck.send(.checkFailed(error.localizedDescription))
             }
         }
     }

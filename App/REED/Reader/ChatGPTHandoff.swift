@@ -11,25 +11,33 @@ enum ChatGPTHandoff {
 
     @MainActor
     static func remember(title: String, passage: String) -> String {
-        let text = prompt(title: title, passage: passage)
-        UIPasteboard.general.string = text
-        UserDefaults.standard.set(text, forKey: passageKey)
-        return text
+        let promptText = prompt(title: title, passage: passage)
+        UIPasteboard.general.string = promptText
+        UserDefaults.standard.set(promptText, forKey: passageKey)
+        return promptText
     }
 
     @MainActor
     static func copyAndOpen(title: String, passage: String) {
-        let text = remember(title: title, passage: passage)
-        guard let url = destination(for: text) else { return }
-        UIApplication.shared.open(url)
+        let promptText = remember(title: title, passage: passage)
+        guard let handoffURL = destination(for: promptText) else {
+            return
+        }
+        UIApplication.shared.open(handoffURL)
     }
 
     static func destination(for prompt: String) -> URL? {
-        guard prompt.utf8.count < 1800 else { return URL(string: "chatgpt://") }
-        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?"))
-        guard let query = prompt.addingPercentEncoding(withAllowedCharacters: allowed) else {
+        guard prompt.utf8.count < 1800 else {
             return URL(string: "chatgpt://")
         }
-        return URL(string: "https://chatgpt.com/?q=\(query)")
+
+        let allowedQueryCharacters = CharacterSet.urlQueryAllowed.subtracting(
+            CharacterSet(charactersIn: "&+=?")
+        )
+        guard let encodedQuery = prompt.addingPercentEncoding(withAllowedCharacters: allowedQueryCharacters) else {
+            return URL(string: "chatgpt://")
+        }
+
+        return URL(string: "https://chatgpt.com/?q=\(encodedQuery)")
     }
 }

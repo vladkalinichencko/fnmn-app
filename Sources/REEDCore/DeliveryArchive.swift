@@ -11,20 +11,25 @@ public struct DeliveryArchive: Sendable {
         decoder: JSONDecoder = JSONDecoder(),
         filesInto destination: (Package, String) throws -> URL?
     ) throws -> Package {
-        let archive = try FileHandle(forReadingFrom: url)
-        defer { try? archive.close() }
-        guard let first = try Self.nextEntry(in: archive), first.name == "package.json", first.isFile else {
+        let archiveHandle = try FileHandle(forReadingFrom: url)
+        defer { try? archiveHandle.close() }
+
+        guard let packageEntry = try Self.nextEntry(in: archiveHandle),
+              packageEntry.name == "package.json",
+              packageEntry.isFile else {
             throw DeliveryArchiveError.missingPackage
         }
-        let package = try decoder.decode(Package.self, from: try Self.read(first.size, from: archive))
-        try Self.skipPadding(after: first.size, in: archive)
-        while let entry = try Self.nextEntry(in: archive) {
-            if entry.isFile, let file = try destination(package, entry.name) {
-                try Self.copy(entry.size, from: archive, to: file)
+
+        let package = try decoder.decode(Package.self, from: try Self.read(packageEntry.size, from: archiveHandle))
+        try Self.skipPadding(after: packageEntry.size, in: archiveHandle)
+
+        while let entry = try Self.nextEntry(in: archiveHandle) {
+            if entry.isFile, let destinationURL = try destination(package, entry.name) {
+                try Self.copy(entry.size, from: archiveHandle, to: destinationURL)
             } else {
-                try Self.skip(entry.size, in: archive)
+                try Self.skip(entry.size, in: archiveHandle)
             }
-            try Self.skipPadding(after: entry.size, in: archive)
+            try Self.skipPadding(after: entry.size, in: archiveHandle)
         }
         return package
     }
@@ -33,53 +38,67 @@ public struct DeliveryArchive: Sendable {
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }
-        let archive = try FileHandle(forWritingTo: url)
-        defer { try? archive.close() }
-        let text = try JSONEncoder().encode(package)
-        try archive.write(contentsOf: try header(name: "package.json", size: text.count))
-        try archive.write(contentsOf: text)
-        try archive.write(contentsOf: Data(count: (block - text.count % block) % block))
-        for (path, source) in files {
-            let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            try archive.write(contentsOf: try header(name: path, size: size))
-            let file = try FileHandle(forReadingFrom: source)
-            defer { try? file.close() }
-            while let part = try file.read(upToCount: chunk), !part.isEmpty {
-                try archive.write(contentsOf: part)
+        let archiveHandle = try FileHandle(forWritingTo: url)
+        defer { try? archiveHandle.close() }
+
+        let packageData = try JSONEncoder().encode(package)
+        try archiveHandle.write(contentsOf: try header(name: "package.json", size: packageData.count))
+        try archiveHandle.write(contentsOf: packageData)
+        try archiveHandle.write(contentsOf: Data(count: (block - packageData.count % block) % block))
+
+        for (relativePath, sourceURL) in files {
+            let fileSize = try sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            try archiveHandle.write(contentsOf: try header(name: relativePath, size: fileSize))
+
+            let sourceHandle = try FileHandle(forReadingFrom: sourceURL)
+            defer { try? sourceHandle.close() }
+
+            while let chunkData = try sourceHandle.read(upToCount: chunk), !chunkData.isEmpty {
+                try archiveHandle.write(contentsOf: chunkData)
             }
-            try archive.write(contentsOf: Data(count: (block - size % block) % block))
+            try archiveHandle.write(contentsOf: Data(count: (block - fileSize % block) % block))
         }
-        try archive.write(contentsOf: Data(count: 2 * block))
+        try archiveHandle.write(contentsOf: Data(count: 2 * block))
     }
 
     private static func header(name: String, size: Int) throws -> Data {
-        let (prefix, short) = try split(name)
-        var bytes = [UInt8](repeating: 0, count: block)
-        func put(_ text: String, at offset: Int) {
-            for (index, byte) in text.utf8.enumerated() { bytes[offset + index] = byte }
+        let (entryPrefix, entryName) = try split(name)
+        var headerBytes = [UInt8](repeating: 0, count: block)
+
+        func writeASCII(_ value: String, at offset: Int) {
+            for (index, byte) in value.utf8.enumerated() {
+                headerBytes[offset + index] = byte
+            }
         }
-        put(short, at: 0)
-        put("0000644", at: 100)
-        put("0000000", at: 108)
-        put("0000000", at: 116)
-        put(String(size, radix: 8).leftPadded(to: 11), at: 124)
-        put("00000000000", at: 136)
-        put("        ", at: 148)
-        put("0", at: 156)
-        put("ustar", at: 257)
-        put("00", at: 263)
-        put(prefix, at: 345)
-        put(String(bytes.reduce(0) { $0 + Int($1) }, radix: 8).leftPadded(to: 6), at: 148)
-        bytes[154] = 0
-        return Data(bytes)
+
+        writeASCII(entryName, at: 0)
+        writeASCII("0000644", at: 100)
+        writeASCII("0000000", at: 108)
+        writeASCII("0000000", at: 116)
+        writeASCII(String(size, radix: 8).leftPadded(to: 11), at: 124)
+        writeASCII("00000000000", at: 136)
+        writeASCII("        ", at: 148)
+        writeASCII("0", at: 156)
+        writeASCII("ustar", at: 257)
+        writeASCII("00", at: 263)
+        writeASCII(entryPrefix, at: 345)
+
+        let checksum = String(headerBytes.reduce(0) { $0 + Int($1) }, radix: 8).leftPadded(to: 6)
+        writeASCII(checksum, at: 148)
+        headerBytes[154] = 0
+        return Data(headerBytes)
     }
 
     private static func split(_ path: String) throws -> (prefix: String, name: String) {
-        if path.utf8.count <= 100 { return ("", path) }
-        for slash in path.indices where path[slash] == "/" {
-            let prefix = String(path[..<slash])
-            let name = String(path[path.index(after: slash)...])
-            if prefix.utf8.count <= 155, name.utf8.count <= 100 { return (prefix, name) }
+        if path.utf8.count <= 100 {
+            return ("", path)
+        }
+        for slashIndex in path.indices where path[slashIndex] == "/" {
+            let prefix = String(path[..<slashIndex])
+            let name = String(path[path.index(after: slashIndex)...])
+            if prefix.utf8.count <= 155, name.utf8.count <= 100 {
+                return (prefix, name)
+            }
         }
         throw DeliveryArchiveError.pathTooLong(path)
     }
@@ -94,21 +113,26 @@ public struct DeliveryArchive: Sendable {
     private static let chunk = 64 * 1024
 
     private static func nextEntry(in archive: FileHandle) throws -> Entry? {
-        let header = try read(block, from: archive)
-        guard header.contains(where: { $0 != 0 }) else { return nil }
-        let bytes = [UInt8](header)
-        let name = text(bytes[0..<100])
-        let prefix = text(bytes[345..<500])
-        guard let size = Int(text(bytes[124..<136]).trimmingCharacters(in: .whitespaces), radix: 8) else {
+        let headerData = try read(block, from: archive)
+        guard headerData.contains(where: { $0 != 0 }) else {
+            return nil
+        }
+
+        let headerBytes = [UInt8](headerData)
+        let entryName = text(headerBytes[0..<100])
+        let entryPrefix = text(headerBytes[345..<500])
+        guard let entrySize = Int(text(headerBytes[124..<136]).trimmingCharacters(in: .whitespaces), radix: 8) else {
             throw DeliveryArchiveError.damaged
         }
-        switch bytes[156] {
+
+        switch headerBytes[156] {
         case UInt8(ascii: "0"), 0:
-            return Entry(name: prefix.isEmpty ? name : "\(prefix)/\(name)", size: size, isFile: true)
+            let fullPath = entryPrefix.isEmpty ? entryName : "\(entryPrefix)/\(entryName)"
+            return Entry(name: fullPath, size: entrySize, isFile: true)
         case UInt8(ascii: "5"):
-            return Entry(name: name, size: size, isFile: false)
-        case let kind:
-            throw DeliveryArchiveError.unsupportedEntry(String(UnicodeScalar(kind)))
+            return Entry(name: entryName, size: entrySize, isFile: false)
+        case let entryType:
+            throw DeliveryArchiveError.unsupportedEntry(String(UnicodeScalar(entryType)))
         }
     }
 
@@ -117,23 +141,29 @@ public struct DeliveryArchive: Sendable {
     }
 
     private static func read(_ count: Int, from archive: FileHandle) throws -> Data {
-        let data = try archive.read(upToCount: count) ?? Data()
-        guard data.count == count else { throw DeliveryArchiveError.damaged }
-        return data
+        let readData = try archive.read(upToCount: count) ?? Data()
+        guard readData.count == count else {
+            throw DeliveryArchiveError.damaged
+        }
+        return readData
     }
 
     private static func copy(_ count: Int, from archive: FileHandle, to destination: URL) throws {
-        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
         }
-        let file = try FileHandle(forWritingTo: destination)
-        defer { try? file.close() }
-        var left = count
-        while left > 0 {
-            let part = try read(min(left, chunk), from: archive)
-            try file.write(contentsOf: part)
-            left -= part.count
+        let destinationHandle = try FileHandle(forWritingTo: destination)
+        defer { try? destinationHandle.close() }
+
+        var remainingBytes = count
+        while remainingBytes > 0 {
+            let chunkData = try read(min(remainingBytes, chunk), from: archive)
+            try destinationHandle.write(contentsOf: chunkData)
+            remainingBytes -= chunkData.count
         }
     }
 
@@ -142,8 +172,10 @@ public struct DeliveryArchive: Sendable {
     }
 
     private static func skipPadding(after size: Int, in archive: FileHandle) throws {
-        let padding = (block - size % block) % block
-        if padding > 0 { _ = try read(padding, from: archive) }
+        let paddingBytes = (block - size % block) % block
+        if paddingBytes > 0 {
+            _ = try read(paddingBytes, from: archive)
+        }
     }
 }
 

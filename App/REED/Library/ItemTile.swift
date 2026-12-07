@@ -34,41 +34,53 @@ struct ItemTile: View {
     }
 
     var body: some View {
-        let job = job
+        let activeImportJob = job
+
         Button(action: tap) {
             Group {
-                if let cover = item.cover {
-                    coverTile(cover, job: job)
+                if let itemCover = item.cover {
+                    coverTile(itemCover, job: activeImportJob)
                 } else {
-                    TileCard(progress: job?.fraction ?? progress, color: job == nil ? Tokens.accent : .secondary) {
+                    TileCard(
+                        progress: activeImportJob?.fraction ?? progress,
+                        color: activeImportJob == nil ? Tokens.accent : .secondary
+                    ) {
                         VStack(alignment: .leading, spacing: 8) {
-                            header(job)
+                            header(activeImportJob)
                             title
-                            if let excerpt = item.excerpt {
-                                itemText(excerpt, matching: query)
+                            if let itemExcerpt = item.excerpt {
+                                itemText(itemExcerpt, matching: query)
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(job == nil ? 6 : 3)
+                                    .lineLimit(activeImportJob == nil ? 6 : 3)
                                     .multilineTextAlignment(.leading)
                             }
                             Spacer(minLength: 0)
-                            if let job {
-                                JobStatus(phase: job.phase)
+                            if let activeImportJob {
+                                JobStatus(phase: activeImportJob.phase)
                             }
                         }
                     }
                 }
             }
-            .overlay(alignment: .topTrailing) { SelectionMark(itemID: item.id) }
+            .overlay(alignment: .topTrailing) {
+                SelectionMark(itemID: item.id)
+            }
         }
         .buttonStyle(.plain)
         .zoomSource(of: item.id)
         .draggable(item.id)
-        .contextMenu { ItemActions(items: [item], album: album) }
+        .contextMenu {
+            ItemActions(items: [item], album: album)
+        }
     }
 
     private func coverTile(_ cover: Cover, job: ImportJob?) -> some View {
-        let progress = job?.fraction ?? progress
+        let displayedProgress = job?.fraction ?? progress
+        let bottomCaptionPadding = (displayedProgress ?? 0) > 0
+            ? ProgressLine.clearance - (Tokens.tilePadding - 2)
+            : 0
+
         return Color.clear
             .aspectRatio(Tokens.tileAspect, contentMode: .fit)
             .overlay {
@@ -84,12 +96,18 @@ struct ItemTile: View {
                 VStack(alignment: .leading, spacing: 4) {
                     header(job)
                     title.lineLimit(3)
-                    if let job { JobStatus(phase: job.phase) }
+                    if let activeImportJob = job {
+                        JobStatus(phase: activeImportJob.phase)
+                    }
                 }
                 .padding(Tokens.tilePadding - 2)
-                .padding(.bottom, (progress ?? 0) > 0 ? ProgressLine.clearance - (Tokens.tilePadding - 2) : 0)
+                .padding(.bottom, bottomCaptionPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .progressLine(progress, cornerRadius: Tokens.captionRadius, color: job == nil ? Tokens.accent : .secondary)
+                .progressLine(
+                    displayedProgress,
+                    cornerRadius: Tokens.captionRadius,
+                    color: job == nil ? Tokens.accent : .secondary
+                )
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.captionRadius, style: .continuous))
                 .padding(Tokens.captionInset)
             }
@@ -97,9 +115,10 @@ struct ItemTile: View {
             .contentShape(.rect(cornerRadius: Tokens.tileRadius, style: .continuous))
     }
 
-    private static let fade: [Gradient.Stop] = (0 ... 12).map { step in
-        let t = Double(step) / 12
-        return Gradient.Stop(color: Tokens.plateTint.opacity(t * t * (3 - 2 * t)), location: t)
+    private static let fade: [Gradient.Stop] = (0 ... 12).map { stepIndex in
+        let normalizedStep = Double(stepIndex) / 12
+        let smoothOpacity = normalizedStep * normalizedStep * (3 - 2 * normalizedStep)
+        return Gradient.Stop(color: Tokens.plateTint.opacity(smoothOpacity), location: normalizedStep)
     }
 
     private var title: some View {
@@ -112,14 +131,15 @@ struct ItemTile: View {
 
     private func header(_ job: ImportJob?) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            if let date = item.addedAt {
-                Text(date.formatted(date: .numeric, time: .omitted))
-            } else if let source = item.source {
-                Text(source.name).lineLimit(1)
+            if let addedDate = item.addedAt {
+                Text(addedDate.formatted(date: .numeric, time: .omitted))
+            } else if let materialSource = item.source {
+                Text(materialSource.name)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let symbol = job?.symbol ?? item.kind.badge {
-                Image(systemName: symbol)
+            if let badgeSymbol = job?.symbol ?? item.kind.badge {
+                Image(systemName: badgeSymbol)
             }
         }
         .font(.subheadline.weight(.semibold))
@@ -148,9 +168,14 @@ struct ItemOpener {
     func open(_ item: LibraryItem) {
         if item.kind == .link || item.kind == .hub {
             switch library.original(of: item.id, page: item.originalURL) {
-            case let .web(url)?: openURL(url)
-            case let .file(url)?: Task { await library.preview(url) }
-            case nil: break
+            case let .web(webURL)?:
+                openURL(webURL)
+            case let .file(fileURL)?:
+                Task {
+                    await library.preview(fileURL)
+                }
+            case nil:
+                break
             }
         } else {
             navigation.open(.item(item.id))
@@ -199,19 +224,31 @@ struct ItemMenuPlan: Equatable {
 }
 
 func itemMenuPlan(items: [MenuEntry], facts: (MenuEntry) -> ItemMenuFacts) -> ItemMenuPlan {
-    var plan = ItemMenuPlan()
-    plan.jobs = items.compactMap { facts($0).job }
-    plan.formattable = items.filter { item in
-        let fact = facts(item)
-        return item.kind == .link && fact.hasOriginal && fact.job == nil
+    var menuPlan = ItemMenuPlan()
+    menuPlan.jobs = items.compactMap { menuEntry in
+        facts(menuEntry).job
     }
-    plan.readable = items.filter { $0.kind != .link && $0.kind != .hub }
-    plan.started = plan.readable.filter { facts($0).status.isStarted }
-    plan.markRead = !plan.readable.isEmpty && !plan.readable.allSatisfy { facts($0).status.isRead }
-    plan.removable = items.filter { facts($0).removable }
-    plan.archive = !items.isEmpty && !items.allSatisfy { facts($0).archived }
-    plan.single = items.count == 1 ? items[0] : nil
-    return plan
+    menuPlan.formattable = items.filter { menuEntry in
+        let entryFacts = facts(menuEntry)
+        return menuEntry.kind == .link && entryFacts.hasOriginal && entryFacts.job == nil
+    }
+    menuPlan.readable = items.filter { menuEntry in
+        menuEntry.kind != .link && menuEntry.kind != .hub
+    }
+    menuPlan.started = menuPlan.readable.filter { menuEntry in
+        facts(menuEntry).status.isStarted
+    }
+    menuPlan.markRead = !menuPlan.readable.isEmpty && !menuPlan.readable.allSatisfy { menuEntry in
+        facts(menuEntry).status.isRead
+    }
+    menuPlan.removable = items.filter { menuEntry in
+        facts(menuEntry).removable
+    }
+    menuPlan.archive = !items.isEmpty && !items.allSatisfy { menuEntry in
+        facts(menuEntry).archived
+    }
+    menuPlan.single = items.count == 1 ? items[0] : nil
+    return menuPlan
 }
 
 struct ItemActions: View {
@@ -223,84 +260,101 @@ struct ItemActions: View {
     @Environment(\.itemSelection) private var selection
 
     var body: some View {
-        let plan = itemMenuPlan(items: items.map(MenuEntry.init)) { entry in
+        let menuPlan = itemMenuPlan(items: items.map(MenuEntry.init)) { menuEntry in
             ItemMenuFacts(
-                job: imports.job(of: entry.id),
-                hasOriginal: library.original(of: entry.id, page: entry.originalURL) != nil,
-                status: library.progress.status(of: entry.id),
-                archived: library.snapshot.isArchived(entry.id),
-                removable: album.map { library.snapshot.albums(of: entry.id).contains($0) } ?? false
+                job: imports.job(of: menuEntry.id),
+                hasOriginal: library.original(of: menuEntry.id, page: menuEntry.originalURL) != nil,
+                status: library.progress.status(of: menuEntry.id),
+                archived: library.snapshot.isArchived(menuEntry.id),
+                removable: album.map { collectionName in
+                    library.snapshot.albums(of: menuEntry.id).contains(collectionName)
+                } ?? false
             )
         }
-        if items.count == 1, let selection, let item = items.first {
-            Button(selection.contains(item.id) ? "Deselect" : "Select Multiple", systemImage: selection.contains(item.id) ? "circle" : "checkmark.circle") {
-                selection.toggleFromMenu(item.id)
+
+        if items.count == 1, let selection, let singleItem = items.first {
+            let isSelected = selection.contains(singleItem.id)
+            Button(
+                isSelected ? "Deselect" : "Select Multiple",
+                systemImage: isSelected ? "circle" : "checkmark.circle"
+            ) {
+                selection.toggleFromMenu(singleItem.id)
             }
             Divider()
         }
-        ForEach(plan.jobs) { job in
-            JobActions(job: job)
+
+        ForEach(menuPlan.jobs) { importJob in
+            JobActions(job: importJob)
             Divider()
         }
-        if !plan.formattable.isEmpty {
+
+        if !menuPlan.formattable.isEmpty {
             Button("Format Again", systemImage: "arrow.clockwise") {
-                for item in plan.formattable {
-                    formatAgain(item)
+                for formattableEntry in menuPlan.formattable {
+                    formatAgain(formattableEntry)
                 }
                 finishBatch()
             }
             Divider()
         }
+
         Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
             dialogs.send(.pickAlbum(itemIDs: items.map(\.id)))
             finishBatch()
         }
-        if let album, !plan.removable.isEmpty {
+
+        if let album, !menuPlan.removable.isEmpty {
             Button("Remove from Collection", systemImage: "rectangle.stack.badge.minus") {
                 Task {
-                    for item in plan.removable {
-                        await library.apply(.removeFromCollection(album, itemID: item.id))
+                    for removableEntry in menuPlan.removable {
+                        await library.apply(.removeFromCollection(album, itemID: removableEntry.id))
                     }
                     finishBatch()
                 }
             }
         }
-        if !plan.readable.isEmpty {
-            Button(plan.markRead ? "Mark as Read" : "Mark as Unread", systemImage: plan.markRead ? "checkmark.circle" : "circle") {
-                for item in plan.readable {
-                    library.apply(.setRead(plan.markRead, itemID: item.id))
+
+        if !menuPlan.readable.isEmpty {
+            Button(
+                menuPlan.markRead ? "Mark as Read" : "Mark as Unread",
+                systemImage: menuPlan.markRead ? "checkmark.circle" : "circle"
+            ) {
+                for readableEntry in menuPlan.readable {
+                    library.apply(.setRead(menuPlan.markRead, itemID: readableEntry.id))
                 }
                 Task {
-                    for item in plan.readable {
-                        await library.apply(.setArchived(plan.markRead, itemID: item.id))
+                    for readableEntry in menuPlan.readable {
+                        await library.apply(.setArchived(menuPlan.markRead, itemID: readableEntry.id))
                     }
                     finishBatch()
                 }
             }
-            if !plan.started.isEmpty {
+            if !menuPlan.started.isEmpty {
                 Button("Remove from Continue", systemImage: "arrow.counterclockwise") {
-                    for item in plan.started {
-                        library.apply(.reset(itemID: item.id))
+                    for startedEntry in menuPlan.started {
+                        library.apply(.reset(itemID: startedEntry.id))
                     }
                     finishBatch()
                 }
             }
         }
-        if let entry = plan.single {
+
+        if let singleEntry = menuPlan.single {
             Button("Rename", systemImage: "pencil") {
-                dialogs.sendAfterMenu(.renameMaterial(itemID: entry.id, title: entry.title))
+                dialogs.sendAfterMenu(.renameMaterial(itemID: singleEntry.id, title: singleEntry.title))
             }
         }
-        if let entry = plan.single, let url = entry.originalURL {
-            ShareLink(item: url)
+        if let singleEntry = menuPlan.single, let originalPageURL = singleEntry.originalURL {
+            ShareLink(item: originalPageURL)
         }
-        if let entry = plan.single {
-            OpenOriginalButton(itemID: entry.id, page: entry.originalURL)
+        if let singleEntry = menuPlan.single {
+            OpenOriginalButton(itemID: singleEntry.id, page: singleEntry.originalURL)
         }
-        Button(plan.archive ? "Archive" : "Unarchive", systemImage: "archivebox") {
+
+        Button(menuPlan.archive ? "Archive" : "Unarchive", systemImage: "archivebox") {
             Task {
-                for item in items {
-                    await library.apply(.setArchived(plan.archive, itemID: item.id))
+                for libraryItem in items {
+                    await library.apply(.setArchived(menuPlan.archive, itemID: libraryItem.id))
                 }
                 finishBatch()
             }
@@ -318,12 +372,14 @@ struct ItemActions: View {
     }
 
     private func formatAgain(_ entry: MenuEntry) {
-        guard let original = library.original(of: entry.id, page: entry.originalURL) else {
+        guard let originalSource = library.original(of: entry.id, page: entry.originalURL) else {
             return
         }
-        switch original {
-        case let .web(url): imports.send(.submit(.link(url), id: UUID()))
-        case let .file(url): imports.send(.submit(.file(url), id: UUID()))
+        switch originalSource {
+        case let .web(webURL):
+            imports.send(.submit(.link(webURL), id: UUID()))
+        case let .file(fileURL):
+            imports.send(.submit(.file(fileURL), id: UUID()))
         }
     }
 }
@@ -345,7 +401,9 @@ struct PreparingTile: View {
                 JobStatus(phase: job.phase)
             }
         }
-        .contextMenu { JobActions(job: job) }
+        .contextMenu {
+            JobActions(job: job)
+        }
     }
 }
 
@@ -355,13 +413,17 @@ struct JobStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             switch phase {
-            case let .preparing(step, _):
-                if step.fraction == nil {
-                    ProgressView().controlSize(.mini).progressViewStyle(GraySpinner())
+            case let .preparing(importStep, _):
+                if importStep.fraction == nil {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .progressViewStyle(GraySpinner())
                 }
-                Text(step.text).lineLimit(1)
-            case let .failed(message, _):
-                Text(message).lineLimit(3)
+                Text(importStep.text)
+                    .lineLimit(1)
+            case let .failed(errorMessage, _):
+                Text(errorMessage)
+                    .lineLimit(3)
             }
         }
         .font(.footnote)
@@ -376,10 +438,16 @@ struct JobActions: View {
 
     var body: some View {
         if case .failed = job.phase {
-            Button("Try Again", systemImage: "arrow.clockwise") { imports.send(.retry(job.id)) }
-            Button("Dismiss", systemImage: "xmark") { imports.send(.dismiss(job.id)) }
+            Button("Try Again", systemImage: "arrow.clockwise") {
+                imports.send(.retry(job.id))
+            }
+            Button("Dismiss", systemImage: "xmark") {
+                imports.send(.dismiss(job.id))
+            }
         } else {
-            Button("Stop", systemImage: "stop.circle") { imports.send(.dismiss(job.id)) }
+            Button("Stop", systemImage: "stop.circle") {
+                imports.send(.dismiss(job.id))
+            }
         }
     }
 }
@@ -427,9 +495,9 @@ struct CoverImage: View {
                 switch cover {
                 case let .articleFile(materialID, _), let .stored(materialID):
                     FileImage(url: library.coverFile(materialID), contentMode: .fill)
-                case let .remote(url):
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
+                case let .remote(remoteURL):
+                    AsyncImage(url: remoteURL) { loadedImage in
+                        loadedImage.resizable().scaledToFill()
                     } placeholder: {
                         Color.clear
                     }
@@ -442,8 +510,10 @@ struct CoverImage: View {
 extension ImportJob {
     var symbol: String {
         switch phase {
-        case let .preparing(step, _): step.symbol
-        case .failed: "exclamationmark.triangle"
+        case let .preparing(importStep, _):
+            importStep.symbol
+        case .failed:
+            "exclamationmark.triangle"
         }
     }
 }
@@ -451,11 +521,16 @@ extension ImportJob {
 extension LibraryItem.Kind {
     var badge: String? {
         switch self {
-        case .article: nil
-        case .video: "play.fill"
-        case .book: "book.closed"
-        case .link: "arrow.up.right"
-        case .hub: "rectangle.stack"
+        case .article:
+            nil
+        case .video:
+            "play.fill"
+        case .book:
+            "book.closed"
+        case .link:
+            "arrow.up.right"
+        case .hub:
+            "rectangle.stack"
         }
     }
 }

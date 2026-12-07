@@ -56,7 +56,14 @@ public struct DigestPackage: Codable, Equatable, Sendable {
         public let status: Status
         public let detail: String?
 
-        public init(id: String, network: Network, name: String, folders: [String], status: Status, detail: String? = nil) {
+        public init(
+            id: String,
+            network: Network,
+            name: String,
+            folders: [String],
+            status: Status,
+            detail: String? = nil
+        ) {
             self.id = id
             self.network = network
             self.name = name
@@ -206,7 +213,13 @@ public struct DigestPackage: Codable, Equatable, Sendable {
             public let url: URL?
             public let image: Media?
 
-            public init(title: String? = nil, description: String? = nil, domain: String? = nil, url: URL? = nil, image: Media? = nil) {
+            public init(
+                title: String? = nil,
+                description: String? = nil,
+                domain: String? = nil,
+                url: URL? = nil,
+                image: Media? = nil
+            ) {
                 self.title = title
                 self.description = description
                 self.domain = domain
@@ -334,7 +347,13 @@ public struct DigestPackage: Codable, Equatable, Sendable {
             public let text: String
             public let permalink: URL?
 
-            public init(author: String, handle: String? = nil, avatar: Media? = nil, text: String, permalink: URL? = nil) {
+            public init(
+                author: String,
+                handle: String? = nil,
+                avatar: Media? = nil,
+                text: String,
+                permalink: URL? = nil
+            ) {
                 self.author = author
                 self.handle = handle
                 self.avatar = avatar
@@ -390,14 +409,14 @@ extension DigestPackage {
     public static let networkOrder: [Network] = [.telegram, .x, .instagram]
 
     public func sections() -> [NetworkSection] {
-        return Self.networkOrder.compactMap { network in
-            let own = posts.filter { $0.network == network }
-            guard !own.isEmpty else {
+        Self.networkOrder.compactMap { network in
+            let networkPosts = posts.filter { $0.network == network }
+            guard !networkPosts.isEmpty else {
                 return nil
             }
-            let topics = OrderedGroups.of(own, startingWith: folders) { post in
-                let folder = folder(of: post)
-                return (folder, folder)
+            let topics = OrderedGroups.of(networkPosts, startingWith: folders) { post in
+                let topicFolder = folder(of: post)
+                return (topicFolder, topicFolder)
             }
             .map { group in
                 TopicSection(folder: group.key, posts: group.items.sorted { $0.postedAt > $1.postedAt })
@@ -411,13 +430,12 @@ extension DigestPackage {
     }
 
     public func posts(matching query: String) -> [Post] {
-        let query = query
         guard query.contains(where: { !$0.isWhitespace }) else {
             return posts
         }
-        let folded = TextFold.folded(query)
+        let foldedQuery = TextFold.folded(query)
         return posts.filter { post in
-            post.searchTexts.contains { TextFold.folded($0).contains(folded) }
+            post.searchTexts.contains { TextFold.folded($0).contains(foldedQuery) }
         }
     }
 }
@@ -432,8 +450,8 @@ extension DigestPackage.Post.Card: Codable {
         title = try container.decodeIfPresent(String.self, forKey: .title)
         description = try container.decodeIfPresent(String.self, forKey: .description)
         domain = try container.decodeIfPresent(String.self, forKey: .domain)
-        let raw = try container.decodeIfPresent(String.self, forKey: .url)
-        url = raw.flatMap(URL.init(string:))
+        let rawURLString = try container.decodeIfPresent(String.self, forKey: .url)
+        url = rawURLString.flatMap(URL.init(string:))
         image = try container.decodeIfPresent(DigestPackage.Post.Media.self, forKey: .image)
     }
 
@@ -504,16 +522,16 @@ extension DigestPackage.Post {
     }
 
     public func excerpt(matching query: String) -> SearchExcerpt? {
-        let needle = query
-        guard needle.contains(where: { !$0.isWhitespace }) else {
+        guard query.contains(where: { !$0.isWhitespace }) else {
             return nil
         }
-        for text in searchTexts where !text.isEmpty {
-            guard TextFold.folded(text).contains(TextFold.folded(needle)),
-                  let span = ReadingSearch.spans(of: needle, in: text).first else {
+        let foldedQuery = TextFold.folded(query)
+        for searchableText in searchTexts where !searchableText.isEmpty {
+            guard TextFold.folded(searchableText).contains(foldedQuery),
+                  let matchSpan = ReadingSearch.spans(of: query, in: searchableText).first else {
                 continue
             }
-            return SearchExcerpt.around(text, span: span)
+            return SearchExcerpt.around(searchableText, span: matchSpan)
         }
         return nil
     }

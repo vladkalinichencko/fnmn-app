@@ -9,17 +9,23 @@ struct ItemScreen: View {
 
     var body: some View {
         Group {
-            if let entry = library.snapshot.articles.first(where: { $0.material.id == itemID }) {
-                if entry.material.kind == .link || entry.material.kind == .hub {
+            if let libraryEntry = library.snapshot.articles.first(where: { $0.material.id == itemID }) {
+                if libraryEntry.material.kind == .link || libraryEntry.material.kind == .hub {
                     LinkScreen(itemID: itemID)
                 } else {
-                    ArticleOpener(itemID: itemID, startPiece: startPiece, startSeconds: startSeconds)
+                    ArticleOpener(
+                        itemID: itemID,
+                        startPiece: startPiece,
+                        startSeconds: startSeconds
+                    )
                 }
             } else {
                 ContentUnavailableView("This item is no longer in the library", systemImage: "questionmark.folder")
             }
         }
-        .task { library.apply(.open(itemID: itemID)) }
+        .task {
+            library.apply(.open(itemID: itemID))
+        }
     }
 }
 
@@ -27,7 +33,7 @@ private struct LinkScreen: View {
     let itemID: String
     @Environment(LibraryModel.self) private var library
     @Environment(\.openURL) private var openURL
-    @State private var opened = false
+    @State private var hasAutoOpened = false
 
     var body: some View {
         ContentUnavailableView {
@@ -37,23 +43,28 @@ private struct LinkScreen: View {
         } actions: {
             if let item = library.queries.item(itemID),
                let original = library.original(of: itemID, page: item.originalURL) {
-                Button("Open Original") { open(original) }
+                Button("Open Original") {
+                    open(original)
+                }
             }
         }
         .task {
-            guard !opened, let item = library.queries.item(itemID),
+            guard !hasAutoOpened,
+                  let item = library.queries.item(itemID),
                   let original = library.original(of: itemID, page: item.originalURL) else {
                 return
             }
-            opened = true
+            hasAutoOpened = true
             open(original)
         }
     }
 
     private func open(_ original: Original) {
         switch original {
-        case let .web(url): openURL(url)
-        case let .file(url): Task { await library.preview(url) }
+        case let .web(destinationURL):
+            openURL(destinationURL)
+        case let .file(fileURL):
+            Task { await library.preview(fileURL) }
         }
     }
 }
@@ -70,12 +81,12 @@ private struct ArticleOpener: View {
     let startPiece: Int?
     var startSeconds: Double?
     @Environment(LibraryModel.self) private var library
-    @State private var text = ArticleText.loading
+    @State private var loadedContent = ArticleText.loading
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
 
     var body: some View {
         Group {
-            switch text {
+            switch loadedContent {
             case .loading:
                 Loading()
             case let .failed(message):
@@ -87,15 +98,16 @@ private struct ArticleOpener: View {
             }
         }
         .task(id: library.snapshot.articles.first { $0.material.id == itemID }?.textDigest) {
-            let interval = Signposts.library.beginInterval("Open material")
-            defer { Signposts.library.endInterval("Open material", interval) }
+            let signpostInterval = Signposts.library.beginInterval("Open material")
+            defer { Signposts.library.endInterval("Open material", signpostInterval) }
+
             do {
-                let opened = try await open()
+                let openedArticle = try await open()
                 try Task.checkCancellation()
-                text = opened
+                loadedContent = openedArticle
             } catch is CancellationError {
             } catch {
-                text = .failed(error.localizedDescription)
+                loadedContent = .failed(error.localizedDescription)
             }
         }
     }
@@ -103,12 +115,26 @@ private struct ArticleOpener: View {
     private func open() async throws -> ArticleText {
         let package = try await library.article(itemID)
         guard package.material.kind != .video else {
-            return .video(VideoCoordinator(package: package, library: library, startSeconds: startSeconds))
+            return .video(
+                VideoCoordinator(
+                    package: package,
+                    library: library,
+                    startSeconds: startSeconds
+                )
+            )
         }
-        guard let baseURL = library.articleFolder(itemID) else { throw LibraryError.cloudFolderMissing }
+
+        guard let baseURL = library.articleFolder(itemID) else {
+            throw LibraryError.cloudFolderMissing
+        }
+
         let document = await Self.document(of: package)
-        let place = (showsLine ? library.progress.lines[itemID]?.piece : nil)
-            ?? library.progress.openingPiece(of: itemID, place: library.position(of: itemID)?.pieceIndex, count: document.blocks.count)
+        let savedLinePiece = showsLine ? library.progress.lines[itemID]?.piece : nil
+        let initialPiece = savedLinePiece ?? library.progress.openingPiece(
+            of: itemID,
+            place: library.position(of: itemID)?.pieceIndex,
+            count: document.blocks.count
+        )
         let displayTitle = library.queries.item(itemID)?.title ?? package.material.title
         let reader = ReaderCoordinator(
             document: document,
@@ -117,18 +143,22 @@ private struct ArticleOpener: View {
             source: library.snapshot.source(of: itemID),
             baseURL: baseURL,
             kind: package.material.kind,
-            place: place,
+            place: initialPiece,
             note: startPiece,
             showsLine: showsLine,
             library: library,
             plainText: { MarkedMarkdown.plainText($0, baseURL: baseURL) }
         )
+
         return .article(reader, sourceURL: package.material.sourceURL)
     }
 
     @concurrent
     private static func document(of package: ImportPackage) async -> ReaderDocument {
-        ReaderDocument(markdown: ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks), title: package.material.title)
+        ReaderDocument(
+            markdown: ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks),
+            title: package.material.title
+        )
     }
 }
 
@@ -141,15 +171,20 @@ struct MaterialHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let source {
-                Button(source.name) { navigation.open(.source(source.id)) }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.plain)
+                Button(source.name) {
+                    navigation.open(.source(source.id))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
             }
+
             Text(title)
                 .font(readerFont.font(.largeTitle).bold())
                 .contextMenu {
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = title }
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = title
+                    }
                 }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

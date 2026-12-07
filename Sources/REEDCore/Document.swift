@@ -68,7 +68,14 @@ public struct ImportPackage: Codable, Equatable, Sendable {
     public let folders: [String]
     public let body: String?
 
-    public init(version: Int = 1, material: Material, sections: [Section], blocks: [Block], folders: [String] = [], body: String? = nil) {
+    public init(
+        version: Int = 1,
+        material: Material,
+        sections: [Section],
+        blocks: [Block],
+        folders: [String] = [],
+        body: String? = nil
+    ) {
         self.version = version
         self.material = material
         self.sections = sections
@@ -80,35 +87,54 @@ public struct ImportPackage: Codable, Equatable, Sendable {
 
 extension ImportPackage {
     public static func link(_ url: URL) -> ImportPackage {
-        let path = ((url.host() ?? "") + url.path(percentEncoded: true))
-        let title = path.hasSuffix("/") ? String(path.dropLast()) : path
+        let hostAndPath = (url.host() ?? "") + url.path(percentEncoded: true)
+        let trimmedTitle = hostAndPath.hasSuffix("/") ? String(hostAndPath.dropLast()) : hostAndPath
         return ImportPackage(
-            material: Material(id: "link:\(url.absoluteString)", kind: .link, title: title.isEmpty ? url.absoluteString : title, sourceURL: url),
-            sections: [], blocks: []
+            material: Material(
+                id: "link:\(url.absoluteString)",
+                kind: .link,
+                title: trimmedTitle.isEmpty ? url.absoluteString : trimmedTitle,
+                sourceURL: url
+            ),
+            sections: [],
+            blocks: []
         )
     }
 
     public static func file(_ file: URL) throws -> ImportPackage {
-        let name = file.deletingPathExtension().lastPathComponent
+        let baseName = file.deletingPathExtension().lastPathComponent
         return ImportPackage(
-            material: Material(id: try fileID(file), kind: .link, title: name.isEmpty ? file.lastPathComponent : name, sourceURL: nil),
-            sections: [], blocks: []
+            material: Material(
+                id: try fileID(file),
+                kind: .link,
+                title: baseName.isEmpty ? file.lastPathComponent : baseName,
+                sourceURL: nil
+            ),
+            sections: [],
+            blocks: []
         )
     }
 
     static func fileID(_ file: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hash = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hash.update(data: chunk)
+        let fileHandle = try FileHandle(forReadingFrom: file)
+        defer { try? fileHandle.close() }
+        var digestHasher = SHA256()
+        while let chunkData = try fileHandle.read(upToCount: 1 << 20), !chunkData.isEmpty {
+            digestHasher.update(data: chunkData)
         }
-        return "file:" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return "file:" + digestHasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
 public struct Material: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case article, video, book, link, hub }
+    public enum Kind: String, Codable, Sendable {
+        case article
+        case video
+        case book
+        case link
+        case hub
+    }
+
     public let id: String
     public let kind: Kind
     public let title: String
@@ -116,7 +142,14 @@ public struct Material: Codable, Equatable, Identifiable, Sendable {
     public let byline: String?
     public let source: PageSource?
 
-    public init(id: String, kind: Kind, title: String, sourceURL: URL?, byline: String? = nil, source: PageSource? = nil) {
+    public init(
+        id: String,
+        kind: Kind,
+        title: String,
+        sourceURL: URL?,
+        byline: String? = nil,
+        source: PageSource? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -143,7 +176,13 @@ public struct Section: Codable, Equatable, Identifiable, Sendable {
     public let level: Int
     public let firstBlockID: String
 
-    public init(id: String, parentID: String?, title: String, level: Int, firstBlockID: String) {
+    public init(
+        id: String,
+        parentID: String?,
+        title: String,
+        level: Int,
+        firstBlockID: String
+    ) {
         self.id = id
         self.parentID = parentID
         self.title = title
@@ -153,7 +192,15 @@ public struct Section: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct Block: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case heading, paragraph, image, formula, video, transcript }
+    public enum Kind: String, Codable, Sendable {
+        case heading
+        case paragraph
+        case image
+        case formula
+        case video
+        case transcript
+    }
+
     public let id: String
     public let sectionID: String?
     public let kind: Kind
@@ -162,7 +209,15 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     public let mediaURL: URL?
     public let startSeconds: Double?
 
-    public init(id: String, sectionID: String?, kind: Kind, html: String, sourceFragment: String? = nil, mediaURL: URL? = nil, startSeconds: Double? = nil) {
+    public init(
+        id: String,
+        sectionID: String?,
+        kind: Kind,
+        html: String,
+        sourceFragment: String? = nil,
+        mediaURL: URL? = nil,
+        startSeconds: Double? = nil
+    ) {
         self.id = id
         self.sectionID = sectionID
         self.kind = kind
@@ -203,7 +258,9 @@ extension ReadingPosition {
     }
 
     public var pieceIndex: Int? {
-        guard blockID.hasPrefix("piece:") else { return nil }
+        guard blockID.hasPrefix("piece:") else {
+            return nil
+        }
         return Int(blockID.dropFirst(6))
     }
 }

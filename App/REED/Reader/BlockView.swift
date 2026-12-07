@@ -342,56 +342,59 @@ struct PlateView: View {
     }
 
     private var selectionMenu: TextSelectionMenu {
-        let reader = reader
-        let index = blockIndex
+        let coordinator = reader
+        let pieceIndex = blockIndex
         let annotations = blockAnnotations
         let markdown = blockMarkdown
         let folderURL = articleFolderURL
 
         return TextSelectionMenu(
             key: [
-                AnyHashable(reader.materialID),
-                AnyHashable(index),
+                AnyHashable(coordinator.materialID),
+                AnyHashable(pieceIndex),
                 AnyHashable(annotations),
             ]
         ) { selected in
-            var items: [UIMenuElement] = []
+            var menuItems: [UIMenuElement] = []
 
             if !selected.text.isEmpty {
-                let text = MarkedMarkdown.plainText(markdown, baseURL: folderURL)
-                let target = reader.target(index, text: text, quote: selected.text)
+                let renderedText = MarkedMarkdown.plainText(markdown, baseURL: folderURL)
+                let annotationTarget = coordinator.target(pieceIndex, text: renderedText, quote: selected.text)
 
-                items += annotationCommands(annotations, at: target).map { command in
+                menuItems += annotationCommands(annotations, at: annotationTarget).map { command in
                     UIAction(title: command.title, image: UIImage(systemName: command.systemImage)) { _ in
-                        reader.send(.mark(command, target))
+                        coordinator.send(.mark(command, annotationTarget))
                     }
                 }
-                items.append(
-                    UIAction(title: "Ask ChatGPT", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { _ in
-                        reader.send(.ask(selected.text))
+                menuItems.append(
+                    UIAction(
+                        title: "Ask ChatGPT",
+                        image: UIImage(systemName: "bubble.left.and.text.bubble.right")
+                    ) { _ in
+                        coordinator.send(.ask(selected.text))
                     }
                 )
-                items.append(
+                menuItems.append(
                     UIAction(title: "Copy as Prompt", image: UIImage(systemName: "text.quote")) { _ in
-                        reader.send(.copyPrompt(selected.text))
+                        coordinator.send(.copyPrompt(selected.text))
                     }
                 )
             }
 
             if !selected.images.isEmpty {
-                let title = selected.images.count == 1
+                let saveTitle = selected.images.count == 1
                     ? "Save Picture to Photos"
                     : "Save \(selected.images.count) Pictures to Photos"
-                items.append(
-                    UIAction(title: title, image: UIImage(systemName: "square.and.arrow.down")) { _ in
-                        for image in selected.images {
-                            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                menuItems.append(
+                    UIAction(title: saveTitle, image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                        for selectedImage in selected.images {
+                            UIImageWriteToSavedPhotosAlbum(selectedImage, nil, nil, nil)
                         }
                     }
                 )
             }
 
-            return items
+            return menuItems
         }
     }
 
@@ -506,16 +509,16 @@ private struct MarginNote: View {
         .onChange(of: active) {
             guard active else {
                 focused = false
-                if let text = note.finish() {
-                    save(text)
+                if let finishedNote = note.finish() {
+                    save(finishedNote)
                 }
                 return
             }
             note.begin()
         }
         .onDisappear {
-            if let text = note.abandon() {
-                save(text)
+            if let abandonedNote = note.abandon() {
+                save(abandonedNote)
             }
         }
     }

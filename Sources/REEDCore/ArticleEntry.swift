@@ -23,10 +23,13 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         case (.articleFile?, _?): .stored(materialID: package.material.id)
         case let (cover, _): cover
         }
-        let markdown = ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks)
-        let fields = [package.material.title, package.material.sourceURL?.absoluteString ?? "", package.material.byline ?? ""]
-            + package.sections.map(\.title) + ArticleBody.headings(in: markdown).map(\.title)
-        searchText = TextFold.folded(fields.joined(separator: "\n"))
+        let readingMarkdown = ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks)
+        let searchFields = [
+            package.material.title,
+            package.material.sourceURL?.absoluteString ?? "",
+            package.material.byline ?? ""
+        ] + package.sections.map(\.title) + ArticleBody.headings(in: readingMarkdown).map(\.title)
+        searchText = TextFold.folded(searchFields.joined(separator: "\n"))
         textDigest = Self.digest(package)
     }
 
@@ -57,15 +60,15 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
             byline: material.byline,
             source: material.source
         )
-        let oldFolded = TextFold.folded(material.title)
-        let newFolded = TextFold.folded(title)
+        let previousFoldedTitle = TextFold.folded(material.title)
+        let updatedFoldedTitle = TextFold.folded(title)
         let updatedSearchText: String
-        if searchText.hasPrefix(oldFolded + "\n") {
-            updatedSearchText = newFolded + String(searchText.dropFirst(oldFolded.count))
-        } else if searchText == oldFolded {
-            updatedSearchText = newFolded
+        if searchText.hasPrefix(previousFoldedTitle + "\n") {
+            updatedSearchText = updatedFoldedTitle + String(searchText.dropFirst(previousFoldedTitle.count))
+        } else if searchText == previousFoldedTitle {
+            updatedSearchText = updatedFoldedTitle
         } else {
-            updatedSearchText = newFolded + "\n" + searchText
+            updatedSearchText = updatedFoldedTitle + "\n" + searchText
         }
         return ArticleEntry(
             material: updatedMaterial,
@@ -81,10 +84,10 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
     private static func digest(_ package: ImportPackage) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        var hash = SHA256()
-        hash.update(data: Data((package.body ?? "").utf8))
-        hash.update(data: (try? encoder.encode(package.blocks)) ?? Data())
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        var digestHasher = SHA256()
+        digestHasher.update(data: Data((package.body ?? "").utf8))
+        digestHasher.update(data: (try? encoder.encode(package.blocks)) ?? Data())
+        return digestHasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -105,7 +108,9 @@ extension ImportPackage {
                 .flatMap { URL(string: "https://i.ytimg.com/vi/\($0)/hqdefault.jpg") }
                 .map(Cover.remote)
         }
-        guard let body, let path = ArticleBody.firstImagePath(body) else { return nil }
-        return .articleFile(materialID: material.id, path: path)
+        guard let body, let imagePath = ArticleBody.firstImagePath(body) else {
+            return nil
+        }
+        return .articleFile(materialID: material.id, path: imagePath)
     }
 }

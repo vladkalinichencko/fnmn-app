@@ -7,15 +7,21 @@ public enum YouTube {
             let candidate = url.path.split(separator: "/").first.map(String.init) ?? ""
             return isVideoID(candidate) ? candidate : nil
         }
-        guard host == "youtube.com" || host.hasSuffix(".youtube.com") else { return nil }
-        if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-           let value = query.first(where: { $0.name == "v" })?.value,
-           isVideoID(value) {
-            return value
+        guard host == "youtube.com" || host.hasSuffix(".youtube.com") else {
+            return nil
         }
-        let parts = url.path.split(separator: "/").map(String.init)
-        if parts.count >= 2, ["embed", "shorts", "live", "v"].contains(parts[0]), isVideoID(parts[1]) {
-            return parts[1]
+
+        if let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+           let videoQueryValue = queryItems.first(where: { $0.name == "v" })?.value,
+           isVideoID(videoQueryValue) {
+            return videoQueryValue
+        }
+
+        let pathSegments = url.path.split(separator: "/").map(String.init)
+        if pathSegments.count >= 2,
+           ["embed", "shorts", "live", "v"].contains(pathSegments[0]),
+           isVideoID(pathSegments[1]) {
+            return pathSegments[1]
         }
         return nil
     }

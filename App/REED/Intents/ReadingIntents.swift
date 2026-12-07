@@ -9,10 +9,10 @@ struct ContinueReadingIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let url = URL(string: "reed://continue") else {
+        guard let continueURL = URL(string: "reed://continue") else {
             return .result()
         }
-        await UIApplication.shared.open(url)
+        await UIApplication.shared.open(continueURL)
         return .result()
     }
 }
@@ -25,7 +25,8 @@ struct AddLinkIntent: AppIntent {
     @Parameter(title: "Link")
     var link: URL
 
-    init() {}
+    init() {
+    }
 
     init(link: URL) {
         self.link = link
@@ -33,8 +34,10 @@ struct AddLinkIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let handoff = CaptureHandoff.link(for: link) else { return .result() }
-        await UIApplication.shared.open(handoff)
+        guard let handoffURL = CaptureHandoff.link(for: link) else {
+            return .result()
+        }
+        await UIApplication.shared.open(handoffURL)
         return .result()
     }
 }
@@ -46,33 +49,42 @@ struct AskAboutSelectionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let stored = UserDefaults.standard.string(forKey: ChatGPTHandoff.passageKey)?
+        let storedPrompt = UserDefaults.standard.string(forKey: ChatGPTHandoff.passageKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !stored.isEmpty else {
+        guard !storedPrompt.isEmpty else {
             throw NoPassageError()
         }
 
-        if let parts = Self.splitPrompt(stored) {
-            ChatGPTHandoff.copyAndOpen(title: parts.title, passage: parts.passage)
+        if let promptParts = Self.splitPrompt(storedPrompt) {
+            ChatGPTHandoff.copyAndOpen(title: promptParts.title, passage: promptParts.passage)
         } else {
-            UIPasteboard.general.string = stored
-            if let url = ChatGPTHandoff.destination(for: stored) {
-                await UIApplication.shared.open(url)
+            UIPasteboard.general.string = storedPrompt
+            if let destinationURL = ChatGPTHandoff.destination(for: storedPrompt) {
+                await UIApplication.shared.open(destinationURL)
             }
         }
 
         return .result(dialog: "Opening ChatGPT with your passage.")
     }
 
-    private static func splitPrompt(_ stored: String) -> (title: String, passage: String)? {
-        let prefix = ChatGPTHandoff.instruction + "\n\n"
-        guard stored.hasPrefix(prefix) else { return nil }
-        let rest = String(stored.dropFirst(prefix.count))
-        guard let separator = rest.range(of: "\n\n") else { return nil }
-        let title = String(rest[..<separator.lowerBound])
-        let passage = String(rest[separator.upperBound...])
-        guard !title.isEmpty, !passage.isEmpty else { return nil }
-        return (title, passage)
+    private static func splitPrompt(_ storedPrompt: String) -> (title: String, passage: String)? {
+        let instructionPrefix = ChatGPTHandoff.instruction + "\n\n"
+        guard storedPrompt.hasPrefix(instructionPrefix) else {
+            return nil
+        }
+
+        let remainingText = String(storedPrompt.dropFirst(instructionPrefix.count))
+        guard let separatorRange = remainingText.range(of: "\n\n") else {
+            return nil
+        }
+
+        let materialTitle = String(remainingText[..<separatorRange.lowerBound])
+        let selectedPassage = String(remainingText[separatorRange.upperBound...])
+        guard !materialTitle.isEmpty, !selectedPassage.isEmpty else {
+            return nil
+        }
+
+        return (materialTitle, selectedPassage)
     }
 }
 

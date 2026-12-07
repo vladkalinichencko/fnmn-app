@@ -9,48 +9,74 @@ public struct ReaderDocument: Equatable, Sendable {
     public let plates: [Int]
 
     public init(markdown: String, title: String) {
-        let blocks = ArticleBody.blocks(in: markdown)
-        self.blocks = blocks
-        let repeatedTitle = blocks.firstIndex { block in
-            if case let .heading(_, heading) = block {
-                return heading == title
+        let parsedBlocks = ArticleBody.blocks(in: markdown)
+        self.blocks = parsedBlocks
+
+        let repeatedTitleIndex = parsedBlocks.firstIndex { block in
+            if case let .heading(_, headingTitle) = block {
+                return headingTitle == title
             }
             return false
         }
-        self.repeatedTitle = repeatedTitle
-        let lead = blocks.firstIndex { if case .heading = $0 { false } else { true } }.flatMap { index in
-            if case .image = blocks[index] { index } else { nil }
+        self.repeatedTitle = repeatedTitleIndex
+
+        let firstNonHeadingIndex = parsedBlocks.firstIndex { block in
+            !Self.isHeading(block)
         }
-        self.lead = lead
-        sections = Self.sections(blocks)
-        headings = blocks.enumerated().compactMap { index, block in
-            guard index != repeatedTitle, case let .heading(level, headingTitle) = block else {
+        let leadImageIndex = firstNonHeadingIndex.flatMap { index -> Int? in
+            if case .image = parsedBlocks[index] {
+                return index
+            }
+            return nil
+        }
+        self.lead = leadImageIndex
+
+        sections = Self.sections(parsedBlocks)
+        headings = parsedBlocks.enumerated().compactMap { index, block in
+            guard index != repeatedTitleIndex, case let .heading(level, headingTitle) = block else {
                 return nil
             }
             return ArticleHeading(level: level, title: headingTitle, piece: index)
         }
-        plates = blocks.indices.filter { index in
-            if case .heading = blocks[index] { false } else { index != lead }
+        plates = parsedBlocks.indices.filter { index in
+            !Self.isHeading(parsedBlocks[index]) && index != leadImageIndex
         }
     }
 
     public func heading(before index: Int) -> (index: Int, title: String)? {
-        for candidate in blocks.indices.prefix(min(max(index, 0), blocks.count)).reversed() {
-            if case let .heading(_, title) = blocks[candidate] { return (candidate, title) }
+        let searchUpperBound = min(max(index, 0), blocks.count)
+        for candidateIndex in blocks.indices.prefix(searchUpperBound).reversed() {
+            if case let .heading(_, title) = blocks[candidateIndex] {
+                return (candidateIndex, title)
+            }
         }
         return nil
     }
 
-    private static func sections(_ blocks: [DocumentBlock]) -> [Int: HeadingSection] {
-        var sections: [Int: HeadingSection] = [:]
-        for (index, block) in blocks.enumerated() {
-            guard case let .heading(level, _) = block else { continue }
-            let rest = blocks[(index + 1)...]
-            let end = rest.firstIndex { if case let .heading(other, _) = $0 { other <= level } else { false } } ?? blocks.endIndex
-            let size = blocks[(index + 1)..<end].filter { if case .heading = $0 { false } else { true } }.count
-            sections[index] = HeadingSection(size: size, end: end)
+    private static func isHeading(_ block: DocumentBlock) -> Bool {
+        if case .heading = block {
+            return true
         }
-        return sections
+        return false
+    }
+
+    private static func sections(_ blocks: [DocumentBlock]) -> [Int: HeadingSection] {
+        var sectionsByHeadingIndex: [Int: HeadingSection] = [:]
+        for (headingIndex, block) in blocks.enumerated() {
+            guard case let .heading(level, _) = block else {
+                continue
+            }
+            let trailingBlocks = blocks[(headingIndex + 1)...]
+            let sectionEndIndex = trailingBlocks.firstIndex { candidate in
+                if case let .heading(otherLevel, _) = candidate {
+                    return otherLevel <= level
+                }
+                return false
+            } ?? blocks.endIndex
+            let plateCount = blocks[(headingIndex + 1)..<sectionEndIndex].filter { !isHeading($0) }.count
+            sectionsByHeadingIndex[headingIndex] = HeadingSection(size: plateCount, end: sectionEndIndex)
+        }
+        return sectionsByHeadingIndex
     }
 }
 

@@ -2,8 +2,12 @@ import SwiftUI
 import UIKit
 
 struct HorizontalPan: UIGestureRecognizerRepresentable {
-    var starts: (_ translation: CGFloat) -> Bool = { _ in true }
-    var allowed: (_ point: CGPoint) -> Bool = { _ in true }
+    var starts: (_ translation: CGFloat) -> Bool = { _ in
+        true
+    }
+    var allowed: (_ point: CGPoint) -> Bool = { _ in
+        true
+    }
     var changed: (CGFloat) -> Void
     var ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
 
@@ -12,9 +16,9 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
     }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.delegate = context.coordinator
-        return pan
+        let panRecognizer = UIPanGestureRecognizer()
+        panRecognizer.delegate = context.coordinator
+        return panRecognizer
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
@@ -23,12 +27,13 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        let translation = recognizer.translation(in: recognizer.view).x
+        let horizontalTranslation = recognizer.translation(in: recognizer.view).x
+
         switch recognizer.state {
         case .began, .changed:
-            changed(translation)
+            changed(horizontalTranslation)
         case .ended:
-            ended(translation, recognizer.velocity(in: recognizer.view).x)
+            ended(horizontalTranslation, recognizer.velocity(in: recognizer.view).x)
         case .cancelled, .failed:
             ended(0, 0)
         default:
@@ -37,31 +42,63 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var starts: (CGFloat) -> Bool = { _ in true }
-        var allowed: (CGPoint) -> Bool = { _ in true }
+        var starts: (CGFloat) -> Bool = { _ in
+            true
+        }
+        var allowed: (CGPoint) -> Bool = { _ in
+            true
+        }
         private static let backEdge: CGFloat = 24
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
-            let moved = pan.translation(in: view)
-            guard abs(moved.x) > abs(moved.y), starts(moved.x), allowed(pan.location(in: view)) else { return false }
-            if moved.x > 0, pan.location(in: view.window).x - moved.x < Self.backEdge { return false }
-            var touched = view.hitTest(pan.location(in: view), with: nil)
-            while let current = touched, current !== view {
-                if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
-                touched = current.superview
+            guard let panRecognizer = recognizer as? UIPanGestureRecognizer,
+                  let hostView = panRecognizer.view else {
+                return false
             }
+
+            let translation = panRecognizer.translation(in: hostView)
+            let touchPoint = panRecognizer.location(in: hostView)
+            guard abs(translation.x) > abs(translation.y),
+                  starts(translation.x),
+                  allowed(touchPoint) else {
+                return false
+            }
+
+            let startWindowX = panRecognizer.location(in: hostView.window).x - translation.x
+            if translation.x > 0, startWindowX < Self.backEdge {
+                return false
+            }
+
+            var hitView = hostView.hitTest(touchPoint, with: nil)
+            while let ancestorView = hitView, ancestorView !== hostView {
+                if let scrollView = ancestorView as? UIScrollView,
+                   scrollView.contentSize.width > scrollView.bounds.width + 1 {
+                    return false
+                }
+                hitView = ancestorView.superview
+            }
+
             return true
         }
 
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            !(other.view is UIScrollView)
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            !(otherGestureRecognizer.view is UIScrollView)
         }
 
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard other is UIPanGestureRecognizer else { return false }
-            guard let scroll = other.view as? UIScrollView else { return true }
-            return other !== scroll.panGestureRecognizer
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard otherGestureRecognizer is UIPanGestureRecognizer else {
+                return false
+            }
+            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else {
+                return true
+            }
+            return otherGestureRecognizer !== scrollView.panGestureRecognizer
         }
     }
 }

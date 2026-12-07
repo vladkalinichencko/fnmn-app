@@ -22,28 +22,32 @@ public struct SearchIndex: Sendable {
     }
 
     private func makeEntry(_ raw: SearchBody) -> Entry {
-        let body = SearchBody(
+        let plainBody = SearchBody(
             materialID: raw.materialID,
             paragraphs: raw.paragraphs.map { SearchParagraph(piece: $0.piece, markdown: plainText($0.markdown)) },
             cues: raw.cues.map { SearchCue(seconds: $0.seconds, text: plainText($0.text)) }
         )
         return Entry(
-            body: body,
-            foldedParagraphs: Dictionary(uniqueKeysWithValues: body.paragraphs.map { ($0.piece, TextFold.folded($0.markdown)) }),
-            foldedCues: Dictionary(uniqueKeysWithValues: body.cues.enumerated().map { ($0.offset, TextFold.folded($0.element.text)) })
+            body: plainBody,
+            foldedParagraphs: Dictionary(
+                uniqueKeysWithValues: plainBody.paragraphs.map { ($0.piece, TextFold.folded($0.markdown)) }
+            ),
+            foldedCues: Dictionary(
+                uniqueKeysWithValues: plainBody.cues.enumerated().map { ($0.offset, TextFold.folded($0.element.text)) }
+            )
         )
     }
 
     private func entry(for materialID: String) -> Entry? {
-        if let cached = cache.withLock({ $0[materialID] }) {
-            return cached
+        if let cachedEntry = cache.withLock({ $0[materialID] }) {
+            return cachedEntry
         }
-        guard !Task.isCancelled, let raw = bodies[materialID] else {
+        guard !Task.isCancelled, let rawBody = bodies[materialID] else {
             return nil
         }
-        let made = makeEntry(raw)
-        cache.withLock { $0[materialID] = made }
-        return made
+        let builtEntry = makeEntry(rawBody)
+        cache.withLock { $0[materialID] = builtEntry }
+        return builtEntry
     }
 
     public func hits(
@@ -53,81 +57,117 @@ public struct SearchIndex: Sendable {
         addedAt: [String: Date],
         yield: @MainActor ([SearchHit]) -> Void = { _ in }
     ) async -> [SearchHit] {
-        let needle = query
-        guard needle.contains(where: { !$0.isWhitespace }) else {
+        guard query.contains(where: { !$0.isWhitespace }) else {
             return []
         }
-        let folded = TextFold.folded(needle)
-        var hits: [SearchHit] = articles.compactMap { article in
-            guard article.searchText.contains(folded) else {
+
+        let foldedQuery = TextFold.folded(query)
+        var collectedHits: [SearchHit] = articles.compactMap { article in
+            guard article.searchText.contains(foldedQuery) else {
                 return nil
             }
-            let text = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-            return SearchHit(itemID: article.material.id, source: .material, text: text)
+            let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
+            return SearchHit(itemID: article.material.id, source: .material, text: summaryText)
         }
-        var pending = hits
-        var lastFlush = ContinuousClock.now
+
+        var pendingHits = collectedHits
+        var lastFlushTime = ContinuousClock.now
+
         func flush() async {
-            guard !pending.isEmpty else {
+            guard !pendingHits.isEmpty else {
                 return
             }
-            let chunk = pending
-            pending = []
-            await yield(chunk)
-            lastFlush = .now
+            let batch = pendingHits
+            pendingHits = []
+            await yield(batch)
+            lastFlushTime = .now
         }
+
         await flush()
-        var cancelled = false
+
+        var wasCancelled = false
         await withTaskGroup(of: Entry?.self, returning: Void.self) { group in
             for materialID in bodies.keys {
                 group.addTask { self.entry(for: materialID) }
             }
             for await entry in group {
                 if Task.isCancelled {
-                    cancelled = true
+                    wasCancelled = true
                     break
                 }
                 guard let entry else {
                     continue
                 }
-                var found: [SearchHit] = []
-                for paragraph in entry.body.paragraphs where entry.foldedParagraphs[paragraph.piece]?.contains(folded) == true {
-                    found += Self.matches(in: paragraph.markdown, of: needle, itemID: entry.body.materialID, source: .text, piece: paragraph.piece)
+                var entryHits: [SearchHit] = []
+                for paragraph in entry.body.paragraphs where entry.foldedParagraphs[paragraph.piece]?.contains(foldedQuery) == true {
+                    entryHits += Self.matches(
+                        in: paragraph.markdown,
+                        of: query,
+                        itemID: entry.body.materialID,
+                        source: .text,
+                        piece: paragraph.piece
+                    )
                 }
-                for (index, cue) in entry.body.cues.enumerated() where entry.foldedCues[index]?.contains(folded) == true {
-                    found += Self.matches(in: cue.text, of: needle, itemID: entry.body.materialID, source: .transcript, seconds: cue.seconds)
+                for (cueIndex, cue) in entry.body.cues.enumerated() where entry.foldedCues[cueIndex]?.contains(foldedQuery) == true {
+                    entryHits += Self.matches(
+                        in: cue.text,
+                        of: query,
+                        itemID: entry.body.materialID,
+                        source: .transcript,
+                        seconds: cue.seconds
+                    )
                 }
-                if !found.isEmpty {
-                    hits += found
-                    pending += found
-                    if pending.count >= 150 || ContinuousClock.now - lastFlush >= .milliseconds(120) {
+                if !entryHits.isEmpty {
+                    collectedHits += entryHits
+                    pendingHits += entryHits
+                    if pendingHits.count >= 150 || ContinuousClock.now - lastFlushTime >= .milliseconds(120) {
                         await flush()
                     }
                 }
             }
         }
-        if cancelled {
+        if wasCancelled {
             return []
         }
-        var noted: [SearchHit] = []
+
+        var annotationHits: [SearchHit] = []
         for annotation in annotations {
-            if !annotation.note.isEmpty, TextFold.folded(annotation.note).contains(folded) {
-                noted += Self.matches(in: annotation.note, of: needle, itemID: annotation.materialID, source: .annotation, piece: annotation.piece)
-            } else if let mark = annotation.marks.first(where: { TextFold.folded($0.quote).contains(folded) }) {
-                noted += Self.matches(in: mark.quote, of: needle, itemID: annotation.materialID, source: .annotation, piece: annotation.piece)
-            } else if TextFold.folded(annotation.text).contains(folded) {
-                noted += Self.matches(in: annotation.text, of: needle, itemID: annotation.materialID, source: .annotation, piece: annotation.piece)
+            if !annotation.note.isEmpty, TextFold.folded(annotation.note).contains(foldedQuery) {
+                annotationHits += Self.matches(
+                    in: annotation.note,
+                    of: query,
+                    itemID: annotation.materialID,
+                    source: .annotation,
+                    piece: annotation.piece
+                )
+            } else if let matchingMark = annotation.marks.first(where: { TextFold.folded($0.quote).contains(foldedQuery) }) {
+                annotationHits += Self.matches(
+                    in: matchingMark.quote,
+                    of: query,
+                    itemID: annotation.materialID,
+                    source: .annotation,
+                    piece: annotation.piece
+                )
+            } else if TextFold.folded(annotation.text).contains(foldedQuery) {
+                annotationHits += Self.matches(
+                    in: annotation.text,
+                    of: query,
+                    itemID: annotation.materialID,
+                    source: .annotation,
+                    piece: annotation.piece
+                )
             }
         }
-        if !noted.isEmpty {
-            hits += noted
-            pending += noted
+        if !annotationHits.isEmpty {
+            collectedHits += annotationHits
+            pendingHits += annotationHits
         }
         await flush()
-        let order = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })
-        return hits.sorted { left, right in
-            let leftOrder = order[left.source] ?? 0
-            let rightOrder = order[right.source] ?? 0
+
+        let sourceOrder = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })
+        return collectedHits.sorted { left, right in
+            let leftOrder = sourceOrder[left.source] ?? 0
+            let rightOrder = sourceOrder[right.source] ?? 0
             if leftOrder != rightOrder {
                 return leftOrder < rightOrder
             }
@@ -143,10 +183,24 @@ public struct SearchIndex: Sendable {
         }
     }
 
-    private static func matches(in text: String, of needle: String, itemID: String, source: SearchSource, piece: Int? = nil, seconds: Double? = nil) -> [SearchHit] {
+    private static func matches(
+        in text: String,
+        of needle: String,
+        itemID: String,
+        source: SearchSource,
+        piece: Int? = nil,
+        seconds: Double? = nil
+    ) -> [SearchHit] {
         ReadingSearch.spans(of: needle, in: text).map { span in
             let excerpt = SearchExcerpt.around(text, span: span)
-            return SearchHit(itemID: itemID, source: source, piece: piece, seconds: seconds, text: excerpt.text, span: excerpt.span)
+            return SearchHit(
+                itemID: itemID,
+                source: source,
+                piece: piece,
+                seconds: seconds,
+                text: excerpt.text,
+                span: excerpt.span
+            )
         }
     }
 }

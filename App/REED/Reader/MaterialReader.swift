@@ -22,18 +22,29 @@ struct MaterialReader: View {
                 ToolbarItem(placement: .principal) {
                     SectionTitle(reader: reader)
                 }
-                ToolbarItem(placement: .primaryAction) { ReaderMenu(reader: reader, page: sourceURL) }
+
+                ToolbarItem(placement: .primaryAction) {
+                    ReaderMenu(reader: reader, page: sourceURL)
+                }
             }
-            .fullScreenCover(isPresented: Binding(
-                get: { reader.state.speedStart != nil },
-                set: { if !$0 { reader.send(.speedReading(false)) } }
-            )) {
-                if let start = reader.state.speedStart {
-                    SpeedReader(reader: reader, start: start)
+            .fullScreenCover(
+                isPresented: Binding(
+                    get: { reader.state.speedStart != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            reader.send(.speedReading(false))
+                        }
+                    }
+                )
+            ) {
+                if let speedStart = reader.state.speedStart {
+                    SpeedReader(reader: reader, start: speedStart)
                         .environment(library)
                 }
             }
-            .onDisappear { Task { await library.saveProgress() } }
+            .onDisappear {
+                Task { await library.saveProgress() }
+            }
     }
 }
 
@@ -41,7 +52,7 @@ private struct SectionTitle: View {
     let reader: ReaderCoordinator
     @State private var showsContents = false
 
-    private var heading: (index: Int, title: String)? {
+    private var passedHeading: (index: Int, title: String)? {
         reader.passedHeading
     }
 
@@ -75,25 +86,28 @@ private struct SectionTitle: View {
 
     private var plainTitle: some View {
         ZStack(alignment: .leading) {
-            if let heading {
-                Text(reader.headingTitle(at: heading.index) ?? MarkedMarkdown.plainText(heading.title, baseURL: nil))
+            if let passedHeading {
+                let headingTitle = reader.headingTitle(at: passedHeading.index)
+                    ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
+                Text(headingTitle)
                     .font(.headline)
                     .lineLimit(1)
-                    .id(heading.index)
+                    .id(passedHeading.index)
                     .transition(.blurReplace)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.smooth(duration: 0.35), value: heading?.index)
+        .animation(.smooth(duration: 0.35), value: passedHeading?.index)
     }
 
     private var titleText: some View {
-        let label = heading.map {
-            reader.headingTitle(at: $0.index) ?? MarkedMarkdown.plainText($0.title, baseURL: nil)
+        let headingLabel = passedHeading.map { heading in
+            reader.headingTitle(at: heading.index) ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
         } ?? reader.title
-        let transitionID = heading?.index ?? -1
+        let transitionID = passedHeading?.index ?? -1
+
         return ZStack(alignment: .leading) {
-            Text(label)
+            Text(headingLabel)
                 .font(.headline)
                 .lineLimit(1)
                 .id(transitionID)
@@ -107,30 +121,35 @@ private struct ContentsPopover: View {
     let reader: ReaderCoordinator
     let dismiss: () -> Void
 
-    private var minLevel: Int {
+    private var minimumHeadingLevel: Int {
         reader.document.headings.map(\.level).min() ?? 1
     }
 
     var body: some View {
-        let active = reader.activeHeading
-        let baseLevel = minLevel
+        let activeHeadingPiece = reader.activeHeading
+        let baseLevel = minimumHeadingLevel
+
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(reader.document.headings) { heading in
-                        let isCurrent = heading.piece == active
+                        let isCurrent = heading.piece == activeHeadingPiece
                         let indent = CGFloat(max(heading.level - baseLevel, 0)) * 14
+                        let headingTitle = reader.headingTitle(at: heading.piece)
+                            ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+
                         Button {
                             dismiss()
                             reader.send(.jumpToHeading(heading.piece))
                         } label: {
                             HStack(spacing: 8) {
-                                Text(reader.headingTitle(at: heading.piece) ?? MarkedMarkdown.plainText(heading.title, baseURL: nil))
+                                Text(headingTitle)
                                     .font(heading.level == baseLevel ? .subheadline.weight(.semibold) : .subheadline)
                                     .foregroundStyle(isCurrent ? Tokens.accent : .primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+
                                 if isCurrent {
                                     Image(systemName: "checkmark")
                                         .font(.caption.weight(.semibold))
@@ -149,8 +168,8 @@ private struct ContentsPopover: View {
                 .padding(.vertical, 8)
             }
             .onAppear {
-                if let active {
-                    proxy.scrollTo(active, anchor: .center)
+                if let activeHeadingPiece {
+                    proxy.scrollTo(activeHeadingPiece, anchor: .center)
                 }
             }
         }

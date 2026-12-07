@@ -15,21 +15,28 @@ protocol ServerPort {
 
 extension ServerPort {
     func finished(_ job: ServerJob, connection: ServerConnection, onStep: (ImportStep) -> Void) async throws -> ServerJob {
-        var job = job
-        var pause = 1
-        while job.isWaiting {
-            onStep(job.step)
-            try await Task.sleep(for: .seconds(pause))
-            let next = try await self.job(job.id, connection: connection)
-            pause = next.step == job.step ? min(pause + 1, 5) : 1
-            job = next
+        var currentJob = job
+        var retryPauseSeconds = 1
+
+        while currentJob.isWaiting {
+            onStep(currentJob.step)
+            try await Task.sleep(for: .seconds(retryPauseSeconds))
+            let updatedJob = try await self.job(currentJob.id, connection: connection)
+            retryPauseSeconds = updatedJob.step == currentJob.step ? min(retryPauseSeconds + 1, 5) : 1
+            currentJob = updatedJob
         }
-        return job
+
+        return currentJob
     }
 }
 
 struct ServerJob: Decodable, Equatable {
-    enum Phase: String, Decodable { case queued, running, done, failed }
+    enum Phase: String, Decodable {
+        case queued
+        case running
+        case done
+        case failed
+    }
 
     let id: String
     let phase: Phase
@@ -38,28 +45,51 @@ struct ServerJob: Decodable, Equatable {
     let total: Int?
     let error: String?
 
-    var isWaiting: Bool { phase == .queued || phase == .running }
+    var isWaiting: Bool {
+        phase == .queued || phase == .running
+    }
 
     var step: ImportStep {
-        let fraction = total.flatMap { total in done.map { total > 0 ? Double($0) / Double(total) : 0 } }
-        let (text, symbol) = described
-        return ImportStep(text: text, fraction: fraction, symbol: symbol)
+        let progressFraction = total.flatMap { totalCount in
+            done.map { completedCount in
+                totalCount > 0 ? Double(completedCount) / Double(totalCount) : 0
+            }
+        }
+        let (stepText, symbolName) = described
+        return ImportStep(text: stepText, fraction: progressFraction, symbol: symbolName)
     }
 
     private var described: (text: String, symbol: String) {
-        let count = total.map { " \(done ?? 0) of \($0)" } ?? ""
+        let progressSuffix = total.map { totalCount in
+            " \(done ?? 0) of \(totalCount)"
+        } ?? ""
+
         switch phase == .queued ? "queued" : stage ?? "" {
-        case "queued": return ("Waiting for the server", "clock")
-        case "fetchingPage": return ("Fetching the page", "globe")
-        case "fetchingAssets": return ("Downloading files" + count, "arrow.down.circle")
-        case "waitingForOCR": return ("Waiting for another PDF to finish", "clock")
-        case "ocr": return ("Reading page" + count, "doc.text.viewfinder")
-        case "assembly": return ("Joining OCR with the PDF text", "doc.on.doc")
-        case "footnotes": return ("Re-reading footnotes" + count, "doc.text.viewfinder")
-        case "formulas": return ("Re-reading formulas" + count, "function")
-        case "export": return ("Checking the result", "checkmark.seal")
-        case "downloadingVideo": return ("Downloading the video" + (total.map { " \(done ?? 0) of \($0) MB" } ?? ""), "arrow.down.circle")
-        case let other: return (other, "gearshape")
+        case "queued":
+            return ("Waiting for the server", "clock")
+        case "fetchingPage":
+            return ("Fetching the page", "globe")
+        case "fetchingAssets":
+            return ("Downloading files" + progressSuffix, "arrow.down.circle")
+        case "waitingForOCR":
+            return ("Waiting for another PDF to finish", "clock")
+        case "ocr":
+            return ("Reading page" + progressSuffix, "doc.text.viewfinder")
+        case "assembly":
+            return ("Joining OCR with the PDF text", "doc.on.doc")
+        case "footnotes":
+            return ("Re-reading footnotes" + progressSuffix, "doc.text.viewfinder")
+        case "formulas":
+            return ("Re-reading formulas" + progressSuffix, "function")
+        case "export":
+            return ("Checking the result", "checkmark.seal")
+        case "downloadingVideo":
+            let megabyteSuffix = total.map { totalMegabytes in
+                " \(done ?? 0) of \(totalMegabytes) MB"
+            } ?? ""
+            return ("Downloading the video" + megabyteSuffix, "arrow.down.circle")
+        case let customStage:
+            return (customStage, "gearshape")
         }
     }
 }
@@ -75,137 +105,205 @@ struct ServerClient: ServerPort {
     var pauses: [Duration] = [.seconds(2), .seconds(5)]
 
     func check(connection: ServerConnection) async throws {
-        var request = authorizedRequest(path: "health", connection: connection)
-        request.timeoutInterval = 10
-        let health = try await repeatingDrops {
-            let (data, response) = try await session.data(for: request)
-            try accept(response, data: data)
-            return try JSONDecoder().decode(Health.self, from: data)
+        var healthRequest = authorizedRequest(path: "health", connection: connection)
+        healthRequest.timeoutInterval = 10
+
+        let healthStatus = try await repeatingDrops {
+            let (responseData, response) = try await session.data(for: healthRequest)
+            try accept(response, data: responseData)
+            return try JSONDecoder().decode(Health.self, from: responseData)
         }
-        guard health.status == "ok" else {
+
+        guard healthStatus.status == "ok" else {
             throw URLError(.badServerResponse)
         }
     }
 
     func startJob(url: URL, connection: ServerConnection) async throws -> ServerJob {
-        var request = authorizedRequest(path: "jobs", connection: connection)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(JobRequest(url: url, folders: []))
-        return try await repeatingDrops { try await decoded(ServerJob.self, for: request) }
+        var jobRequest = authorizedRequest(path: "jobs", connection: connection)
+        jobRequest.httpMethod = "POST"
+        jobRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        jobRequest.httpBody = try JSONEncoder().encode(JobRequest(url: url, folders: []))
+
+        return try await repeatingDrops {
+            try await decoded(ServerJob.self, for: jobRequest)
+        }
     }
 
-    func startFileJob(file: URL, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> ServerJob {
-        var request = authorizedRequest(path: "files", connection: connection)
-        request.url?.append(queryItems: [URLQueryItem(name: "name", value: file.lastPathComponent)])
-        request.httpMethod = "POST"
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 600
+    func startFileJob(
+        file: URL,
+        connection: ServerConnection,
+        onStep: @escaping @MainActor (ImportStep) -> Void
+    ) async throws -> ServerJob {
+        var uploadRequest = authorizedRequest(path: "files", connection: connection)
+        uploadRequest.url?.append(queryItems: [URLQueryItem(name: "name", value: file.lastPathComponent)])
+        uploadRequest.httpMethod = "POST"
+        uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        uploadRequest.timeoutInterval = 600
+
         return try await repeatingDrops {
-            let (data, response) = try await session.upload(for: request, fromFile: file, delegate: Transfer(.sending, onStep: onStep))
-            try accept(response, data: data)
-            return try JSONDecoder().decode(ServerJob.self, from: data)
+            let (responseData, response) = try await session.upload(
+                for: uploadRequest,
+                fromFile: file,
+                delegate: Transfer(.sending, onStep: onStep)
+            )
+            try accept(response, data: responseData)
+            return try JSONDecoder().decode(ServerJob.self, from: responseData)
         }
     }
 
     func job(_ id: String, connection: ServerConnection) async throws -> ServerJob {
-        try await repeatingDrops { try await decoded(ServerJob.self, for: authorizedRequest(path: "jobs/\(id)", connection: connection)) }
+        let statusRequest = authorizedRequest(path: "jobs/\(id)", connection: connection)
+        return try await repeatingDrops {
+            try await decoded(ServerJob.self, for: statusRequest)
+        }
     }
 
-    func delivery(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL {
-        var request = authorizedRequest(path: "jobs/\(id)/package", connection: connection)
-        request.timeoutInterval = 600
+    func delivery(
+        of id: String,
+        connection: ServerConnection,
+        onStep: @escaping @MainActor (ImportStep) -> Void
+    ) async throws -> URL {
+        var packageRequest = authorizedRequest(path: "jobs/\(id)/package", connection: connection)
+        packageRequest.timeoutInterval = 600
+
         return try await repeatingDrops {
-            let (file, response) = try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+            let (downloadedFileURL, response) = try await session.download(
+                for: packageRequest,
+                delegate: Transfer(.receiving, onStep: onStep)
+            )
             try accept(response, data: Data())
-            return file
+            return downloadedFileURL
         }
     }
 
     func forget(_ id: String, connection: ServerConnection) async throws {
-        var request = authorizedRequest(path: "jobs/\(id)", connection: connection)
-        request.httpMethod = "DELETE"
+        var deleteRequest = authorizedRequest(path: "jobs/\(id)", connection: connection)
+        deleteRequest.httpMethod = "DELETE"
+
         _ = try await repeatingDrops {
-            let (data, response) = try await session.data(for: request)
-            try accept(response, data: data)
-            return data
+            let (responseData, response) = try await session.data(for: deleteRequest)
+            try accept(response, data: responseData)
+            return responseData
         }
     }
 
     func startVideoDownload(url: URL, connection: ServerConnection) async throws -> ServerJob {
-        var request = authorizedRequest(path: "videos", connection: connection)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(VideoRequest(url: url))
-        return try await repeatingDrops { try await decoded(ServerJob.self, for: request) }
+        var videoRequest = authorizedRequest(path: "videos", connection: connection)
+        videoRequest.httpMethod = "POST"
+        videoRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        videoRequest.httpBody = try JSONEncoder().encode(VideoRequest(url: url))
+
+        return try await repeatingDrops {
+            try await decoded(ServerJob.self, for: videoRequest)
+        }
     }
 
-    func videoFile(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL {
-        var request = authorizedRequest(path: "jobs/\(id)/file", connection: connection)
-        request.timeoutInterval = 600
-        let (download, response) = try await repeatingDrops {
-            let (file, response) = try await session.download(for: request, delegate: Transfer(.receiving, onStep: onStep))
+    func videoFile(
+        of id: String,
+        connection: ServerConnection,
+        onStep: @escaping @MainActor (ImportStep) -> Void
+    ) async throws -> URL {
+        var videoDownloadRequest = authorizedRequest(path: "jobs/\(id)/file", connection: connection)
+        videoDownloadRequest.timeoutInterval = 600
+
+        let (downloadedFileURL, response) = try await repeatingDrops {
+            let (tempFileURL, response) = try await session.download(
+                for: videoDownloadRequest,
+                delegate: Transfer(.receiving, onStep: onStep)
+            )
             try accept(response, data: Data())
-            return (file, response)
+            return (tempFileURL, response)
         }
-        let name = response.suggestedFilename.map { URL(filePath: $0).pathExtension } ?? ""
-        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-            .appendingPathExtension(name.isEmpty ? "mp4" : name)
-        try FileManager.default.moveItem(at: download, to: file)
-        return file
+
+        let suggestedExtension = response.suggestedFilename.map { filename in
+            URL(filePath: filename).pathExtension
+        } ?? ""
+        let destinationVideoURL = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString)
+            .appendingPathExtension(suggestedExtension.isEmpty ? "mp4" : suggestedExtension)
+        try FileManager.default.moveItem(at: downloadedFileURL, to: destinationVideoURL)
+        return destinationVideoURL
     }
 
     private func decoded<Value: Decodable>(_ type: Value.Type, for request: URLRequest) async throws -> Value {
-        let (data, response) = try await session.data(for: request)
-        try accept(response, data: data)
-        return try JSONDecoder().decode(type, from: data)
+        let (responseData, response) = try await session.data(for: request)
+        try accept(response, data: responseData)
+        return try JSONDecoder().decode(type, from: responseData)
     }
 
     private func repeatingDrops<Value>(_ request: () async throws -> Value) async throws -> Value {
-        let dropped: Set<URLError.Code> = [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost]
-        for pause in pauses {
+        let transientErrorCodes: Set<URLError.Code> = [
+            .networkConnectionLost,
+            .timedOut,
+            .cannotConnectToHost,
+            .notConnectedToInternet,
+            .dnsLookupFailed,
+            .cannotFindHost
+        ]
+
+        for pauseDuration in pauses {
             do {
                 return try await request()
-            } catch let error as URLError where dropped.contains(error.code) {
-                try await Task.sleep(for: pause)
+            } catch let urlError as URLError where transientErrorCodes.contains(urlError.code) {
+                try await Task.sleep(for: pauseDuration)
             } catch ServerError.unavailable {
-                try await Task.sleep(for: pause)
+                try await Task.sleep(for: pauseDuration)
             }
         }
+
         return try await request()
     }
 
     private func authorizedRequest(path: String, connection: ServerConnection) -> URLRequest {
-        var request = URLRequest(url: connection.endpoint.appending(path: path))
-        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
-        return request
+        var urlRequest = URLRequest(url: connection.endpoint.appending(path: path))
+        urlRequest.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
+        return urlRequest
     }
 
     private func accept(_ response: URLResponse, data: Data) throws {
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard 200 ..< 300 ~= http.statusCode else {
-            let detail = (try? JSONDecoder().decode(FailureBody.self, from: data))?.detail
-            let message = detail ?? "The server returned HTTP \(http.statusCode)."
-            if [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
-                throw ServerError.unavailable(message)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+
+        guard 200 ..< 300 ~= httpResponse.statusCode else {
+            let serverDetail = (try? JSONDecoder().decode(FailureBody.self, from: data))?.detail
+            let errorMessage = serverDetail ?? "The server returned HTTP \(httpResponse.statusCode)."
+            if [408, 429, 500, 502, 503, 504].contains(httpResponse.statusCode) {
+                throw ServerError.unavailable(errorMessage)
             }
-            throw ServerError.rejected(message)
+            throw ServerError.rejected(errorMessage)
         }
     }
 
-    private struct Health: Decodable { let status: String }
-    private struct JobRequest: Encodable { let url: URL; let folders: [String] }
-    private struct VideoRequest: Encodable { let url: URL }
-    private struct FailureBody: Decodable { let detail: String }
+    private struct Health: Decodable {
+        let status: String
+    }
+
+    private struct JobRequest: Encodable {
+        let url: URL
+        let folders: [String]
+    }
+
+    private struct VideoRequest: Encodable {
+        let url: URL
+    }
+
+    private struct FailureBody: Decodable {
+        let detail: String
+    }
 }
 
 private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    enum Direction { case sending, receiving }
+    enum Direction {
+        case sending
+        case receiving
+    }
 
     private let direction: Direction
     private let onStep: @MainActor (ImportStep) -> Void
     private var observation: NSKeyValueObservation?
-    private var percent = -1
+    private var lastReportedPercent = -1
 
     init(_ direction: Direction, onStep: @escaping @MainActor (ImportStep) -> Void) {
         self.direction = direction
@@ -214,28 +312,42 @@ private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Senda
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         observation = switch direction {
-        case .sending: task.observe(\.countOfBytesSent) { [weak self] task, _ in self?.moved(task.countOfBytesSent, of: task.countOfBytesExpectedToSend) }
-        case .receiving: task.observe(\.countOfBytesReceived) { [weak self] task, _ in self?.moved(task.countOfBytesReceived, of: task.countOfBytesExpectedToReceive) }
-        }
-    }
-
-    private func moved(_ done: Int64, of total: Int64) {
-        guard total > 0 else { return }
-        DispatchQueue.main.async { [self] in
-            MainActor.assumeIsolated {
-                let now = Int(done * 100 / total)
-                guard now != percent else { return }
-                percent = now
-                onStep(step(done, of: total))
+        case .sending:
+            task.observe(\.countOfBytesSent) { [weak self] observedTask, _ in
+                self?.moved(observedTask.countOfBytesSent, of: observedTask.countOfBytesExpectedToSend)
+            }
+        case .receiving:
+            task.observe(\.countOfBytesReceived) { [weak self] observedTask, _ in
+                self?.moved(observedTask.countOfBytesReceived, of: observedTask.countOfBytesExpectedToReceive)
             }
         }
     }
 
-    private func step(_ done: Int64, of total: Int64) -> ImportStep {
-        let count = "\(done.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
+    private func moved(_ completedBytes: Int64, of totalBytes: Int64) {
+        guard totalBytes > 0 else {
+            return
+        }
+
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                let currentPercent = Int(completedBytes * 100 / totalBytes)
+                guard currentPercent != lastReportedPercent else {
+                    return
+                }
+                lastReportedPercent = currentPercent
+                onStep(step(completedBytes, of: totalBytes))
+            }
+        }
+    }
+
+    private func step(_ completedBytes: Int64, of totalBytes: Int64) -> ImportStep {
+        let formattedProgress = "\(completedBytes.formatted(.byteCount(style: .file))) of \(totalBytes.formatted(.byteCount(style: .file)))"
+        let fraction = Double(completedBytes) / Double(totalBytes)
         return switch direction {
-        case .sending: ImportStep(text: "Sending to the server \(count)", fraction: Double(done) / Double(total), symbol: "arrow.up.circle")
-        case .receiving: ImportStep(text: "Downloading \(count)", fraction: Double(done) / Double(total), symbol: "arrow.down.circle")
+        case .sending:
+            ImportStep(text: "Sending to the server \(formattedProgress)", fraction: fraction, symbol: "arrow.up.circle")
+        case .receiving:
+            ImportStep(text: "Downloading \(formattedProgress)", fraction: fraction, symbol: "arrow.down.circle")
         }
     }
 }

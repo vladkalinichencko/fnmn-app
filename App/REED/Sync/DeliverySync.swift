@@ -21,42 +21,50 @@ enum DeliverySync {
     static func run(
         _ target: some DeliveryTarget,
         in folder: URL?,
-        download: @escaping (URL) async throws -> Void = { try await CloudFolder.requestDownload($0) }
+        download: @escaping (URL) async throws -> Void = { archiveURL in
+            try await CloudFolder.requestDownload(archiveURL)
+        }
     ) async -> (failures: [String], pending: [URL]) {
-        let archives: [URL]
+        let archiveURLs: [URL]
         do {
-            archives = try await CloudFolder.archives(in: folder, subfolder: target.subfolder)
+            archiveURLs = try await CloudFolder.archives(in: folder, subfolder: target.subfolder)
         } catch {
             return (["the \(target.subfolder) folder could not be read: \(error.localizedDescription)"], [])
         }
-        let changed: [URL]
+
+        let changedArchiveURLs: [URL]
         do {
-            changed = try await target.changed(archives)
+            changedArchiveURLs = try await target.changed(archiveURLs)
         } catch {
             return (["the \(target.subfolder) index could not be read: \(error.localizedDescription)"], [])
         }
-        SyncLog.library.log("Changed \(target.subfolder, privacy: .public): \(changed.map(\.lastPathComponent), privacy: .public)")
-        var failures: [String] = []
-        var pending: [URL] = []
-        for (index, archive) in changed.enumerated() {
+
+        SyncLog.library.log("Changed \(target.subfolder, privacy: .public): \(changedArchiveURLs.map(\.lastPathComponent), privacy: .public)")
+
+        var failureMessages: [String] = []
+        var pendingArchiveURLs: [URL] = []
+
+        for (archiveIndex, archiveURL) in changedArchiveURLs.enumerated() {
             do {
-                try await download(archive)
-                try await target.add(archive, index: index, total: changed.count)
-                SyncLog.library.log("Imported \(archive.lastPathComponent, privacy: .public)")
+                try await download(archiveURL)
+                try await target.add(archiveURL, index: archiveIndex, total: changedArchiveURLs.count)
+                SyncLog.library.log("Imported \(archiveURL.lastPathComponent, privacy: .public)")
             } catch CloudFolderError.notDownloaded(_, _) {
-                pending.append(archive)
-                SyncLog.library.log("Pending \(archive.lastPathComponent, privacy: .public): waiting for iCloud")
+                pendingArchiveURLs.append(archiveURL)
+                SyncLog.library.log("Pending \(archiveURL.lastPathComponent, privacy: .public): waiting for iCloud")
             } catch {
-                failures.append("\(archive.lastPathComponent): \(error.localizedDescription)")
-                SyncLog.library.error("Failed \(archive.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                failureMessages.append("\(archiveURL.lastPathComponent): \(error.localizedDescription)")
+                SyncLog.library.error("Failed \(archiveURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
+
         do {
-            try await target.finish(archives)
+            try await target.finish(archiveURLs)
         } catch {
-            failures.append("the \(target.subfolder) folder could not be finished: \(error.localizedDescription)")
+            failureMessages.append("the \(target.subfolder) folder could not be finished: \(error.localizedDescription)")
         }
-        return (failures, pending)
+
+        return (failureMessages, pendingArchiveURLs)
     }
 }
 
@@ -65,7 +73,8 @@ enum DeliverySyncError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case let .failed(message): message
+        case let .failed(message):
+            message
         }
     }
 }

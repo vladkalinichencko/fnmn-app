@@ -9,17 +9,17 @@ struct DigestSearchResults: View {
 
     private var groups: [(digest: Digest, posts: [DigestPackage.Post])] {
         digests.digests.compactMap { digest in
-            let found = digest.package.posts(matching: query)
-            return found.isEmpty ? nil : (digest, found)
+            let matchingPosts = digest.package.posts(matching: query)
+            return matchingPosts.isEmpty ? nil : (digest, matchingPosts)
         }
     }
 
     var body: some View {
         SearchResultsList(query: query, searching: false, empty: groups.isEmpty) {
-            ForEach(groups, id: \.digest.id) { group in
-                Section(Self.title(of: group.digest)) {
-                    ForEach(group.posts) { post in
-                        row(post)
+            ForEach(groups, id: \.digest.id) { digestGroup in
+                Section(Self.title(of: digestGroup.digest)) {
+                    ForEach(digestGroup.posts) { digestPost in
+                        row(digestPost)
                     }
                 }
             }
@@ -30,12 +30,12 @@ struct DigestSearchResults: View {
         Button {
             onOpen(post)
         } label: {
-            if let excerpt = post.excerpt(matching: query) {
+            if let matchedExcerpt = post.excerpt(matching: query) {
                 ResultRow(
                     title: post.author.name,
                     subtitle: "@\(post.author.handle)",
-                    excerpt: excerpt.text,
-                    spans: [excerpt.span]
+                    excerpt: matchedExcerpt.text,
+                    spans: [matchedExcerpt.span]
                 )
             } else {
                 ResultRow(title: post.author.name, subtitle: "@\(post.author.handle)")
@@ -51,8 +51,8 @@ struct DigestSearchResults: View {
     }
 
     private static func title(of digest: Digest) -> String {
-        let end = digest.package.window.to
-        let period = Calendar.current.component(.hour, from: end) < 16 ? "Morning" : "Evening"
-        return "\(period), \(end.formatted(.dateTime.month(.abbreviated).day()))"
+        let windowEnd = digest.package.window.to
+        let dayPeriod = Calendar.current.component(.hour, from: windowEnd) < 16 ? "Morning" : "Evening"
+        return "\(dayPeriod), \(windowEnd.formatted(.dateTime.month(.abbreviated).day()))"
     }
 }

@@ -11,59 +11,72 @@ struct MarkedMarkdown: MarkupParser {
     var activeFind: TextSpan?
 
     func attributedString(for input: String) throws -> AttributedString {
-        var text = try Self.parse(input, baseURL: baseURL)
-        Self.placePictures(&text, within: width)
-        Self.markEqualsHighlights(&text)
+        var attributedText = try Self.parse(input, baseURL: baseURL)
+        Self.placePictures(&attributedText, within: width)
+        Self.markEqualsHighlights(&attributedText)
+
         for mark in marks {
-            Self.apply(mark, to: &text)
+            Self.apply(mark, to: &attributedText)
         }
-        for find in finds {
-            Self.paint(find, .find, in: &text)
+        for findSpan in finds {
+            Self.paint(findSpan, .find, in: &attributedText)
         }
         if let activeFind {
-            Self.paint(activeFind, .findActive, in: &text)
+            Self.paint(activeFind, .findActive, in: &attributedText)
         }
-        if boldsWordStarts { Self.boldWordStarts(&text) }
-        return text
+        if boldsWordStarts {
+            Self.boldWordStarts(&attributedText)
+        }
+
+        return attributedText
     }
 
-    private static func paint(_ span: TextSpan, _ color: Color, in text: inout AttributedString) {
-        guard let range = range(of: span, in: text) else {
+    private static func paint(_ span: TextSpan, _ color: Color, in attributedText: inout AttributedString) {
+        guard let attributedRange = range(of: span, in: attributedText) else {
             return
         }
-        text[range].backgroundColor = color
+        attributedText[attributedRange].backgroundColor = color
     }
 
-    private static func range(of span: TextSpan, in text: AttributedString) -> Range<AttributedString.Index>? {
-        let plain = String(text.characters)
-        guard let found = span.range(in: plain) else {
+    private static func range(of span: TextSpan, in attributedText: AttributedString) -> Range<AttributedString.Index>? {
+        let plainString = String(attributedText.characters)
+        guard let characterRange = span.range(in: plainString) else {
             return nil
         }
-        let start = plain.distance(from: plain.startIndex, to: found.lowerBound)
-        let end = plain.distance(from: plain.startIndex, to: found.upperBound)
-        let from = text.characters.index(text.startIndex, offsetBy: start)
-        return from..<text.characters.index(text.startIndex, offsetBy: end)
+
+        let startOffset = plainString.distance(from: plainString.startIndex, to: characterRange.lowerBound)
+        let endOffset = plainString.distance(from: plainString.startIndex, to: characterRange.upperBound)
+        let startIndex = attributedText.characters.index(attributedText.startIndex, offsetBy: startOffset)
+        let endIndex = attributedText.characters.index(attributedText.startIndex, offsetBy: endOffset)
+        return startIndex..<endIndex
     }
 
-    private static func boldWordStarts(_ text: inout AttributedString) {
-        var index = text.startIndex
-        var offset = 0
-        for range in WordStarts.ranges(in: String(text.characters)) {
-            let start = text.characters.index(index, offsetBy: range.lowerBound - offset)
-            let end = text.characters.index(start, offsetBy: range.count)
-            (index, offset) = (end, range.upperBound)
-            for run in text[start..<end].runs where run.textual.attachment == nil {
+    private static func boldWordStarts(_ attributedText: inout AttributedString) {
+        var cursorIndex = attributedText.startIndex
+        var cursorOffset = 0
+
+        for wordRange in WordStarts.ranges(in: String(attributedText.characters)) {
+            let startIndex = attributedText.characters.index(cursorIndex, offsetBy: wordRange.lowerBound - cursorOffset)
+            let endIndex = attributedText.characters.index(startIndex, offsetBy: wordRange.count)
+            cursorIndex = endIndex
+            cursorOffset = wordRange.upperBound
+
+            for run in attributedText[startIndex..<endIndex].runs where run.textual.attachment == nil {
                 let intent = run.inlinePresentationIntent ?? []
-                guard !intent.contains(.code) else { continue }
-                text[run.range].inlinePresentationIntent = intent.union(.stronglyEmphasized)
+                guard !intent.contains(.code) else {
+                    continue
+                }
+                attributedText[run.range].inlinePresentationIntent = intent.union(.stronglyEmphasized)
             }
         }
     }
 
     static func plainText(_ markdown: String, baseURL: URL?) -> String {
-        guard var text = try? parse(markdown, baseURL: baseURL) else { return markdown }
-        markEqualsHighlights(&text)
-        return String(text.characters)
+        guard var attributedText = try? parse(markdown, baseURL: baseURL) else {
+            return markdown
+        }
+        markEqualsHighlights(&attributedText)
+        return String(attributedText.characters)
     }
 
     private static func parse(_ markdown: String, baseURL: URL?) throws -> AttributedString {
@@ -73,17 +86,21 @@ struct MarkedMarkdown: MarkupParser {
 
     static func protectingMath(_ markdown: String) -> String {
         markdown.replacing(/(?s)(```.+?```|`[^`\n]+`|\\\\|\\\$)|\\\[(.+?)\\\]|\\\((.+?)\\\)|[ \t]*\n?[ \t]*\$\$(.+?)\$\$[ \t]*\n?|\$(?!\$)((?:[^$\n]|\n(?![ \t]*\n))+?)\$/) { match in
-            if let code = match.output.1 { return String(code) }
-            if let display = match.output.2 ?? match.output.4 {
-                return "\n\n$$" + escaped(flattened(String(display))) + "$$\n\n"
+            if let codeSnippet = match.output.1 {
+                return String(codeSnippet)
             }
-            if let inline = match.output.3 ?? match.output.5 {
-                let latex = flattened(String(inline))
-                if InlineMath.looksLikeProse(latex) {
-                    return "\\$" + latex + "\\$"
+            if let displayMath = match.output.2 ?? match.output.4 {
+                return "\n\n$$" + escaped(flattened(String(displayMath))) + "$$\n\n"
+            }
+            if let inlineMath = match.output.3 ?? match.output.5 {
+                let normalizedLatex = flattened(String(inlineMath))
+                if InlineMath.looksLikeProse(normalizedLatex) {
+                    return "\\$" + normalizedLatex + "\\$"
                 }
-                if latex.count > Self.longestInline { return "\n\n$$" + escaped(latex) + "$$\n\n" }
-                return "$" + escaped(latex) + "$"
+                if normalizedLatex.count > Self.longestInline {
+                    return "\n\n$$" + escaped(normalizedLatex) + "$$\n\n"
+                }
+                return "$" + escaped(normalizedLatex) + "$"
             }
             return String(match.output.0)
         }
@@ -93,55 +110,80 @@ struct MarkedMarkdown: MarkupParser {
     private static let longestInline = 56
 
     private static func flattened(_ latex: String) -> String {
-        latex.replacing(/\s*\n\s*/, with: " ").replacing(/(\\\$)|\$/) { $0.output.1.map(String.init) ?? "" }
+        latex
+            .replacing(/\s*\n\s*/, with: " ")
+            .replacing(/(\\\$)|\$/) {
+                $0.output.1.map(String.init) ?? ""
+            }
     }
 
     private static func escaped(_ latex: String) -> String {
-        var out = ""
+        var escapedLatex = ""
         for character in latex {
-            if character.isASCII, character.isPunctuation || character.isSymbol { out.append("\\") }
-            out.append(character)
-        }
-        return out
-    }
-
-    private static func placePictures(_ text: inout AttributedString, within limit: CGFloat?) {
-        for run in text.runs {
-            guard let url = run.imageURL, url.isFileURL, let size = ImageFiles.headerSize(of: url) else { continue }
-            let width = min(size.width, limit ?? size.width)
-            let picture = ParagraphPicture(url: url, width: width, height: width * size.height / size.width, description: String(text[run.range].characters))
-            text[run.range].textual.attachment = AnyAttachment(picture)
-            text[run.range].imageURL = nil
-            text[run.range].link = url
-        }
-    }
-
-    private static func apply(_ mark: QuoteMark, to text: inout AttributedString) {
-        var searchStart = text.startIndex
-        while searchStart < text.endIndex, let found = text[searchStart...].range(of: mark.quote) {
-            switch mark.mark {
-            case .highlight: text[found].backgroundColor = .highlight
-            case .strikethrough: text[found].strikethroughStyle = .single
+            if character.isASCII, character.isPunctuation || character.isSymbol {
+                escapedLatex.append("\\")
             }
-            searchStart = found.upperBound
+            escapedLatex.append(character)
         }
+        return escapedLatex
     }
 
-    private static func markEqualsHighlights(_ text: inout AttributedString) {
-        var searchStart = text.startIndex
-        while searchStart < text.endIndex,
-              let open = text[searchStart...].range(of: "=="),
-              let close = text[open.upperBound...].range(of: "==") {
-            let inside = open.upperBound..<close.lowerBound
-            guard !inside.isEmpty, !isCode(text[open]) else {
-                searchStart = open.upperBound
+    private static func placePictures(_ attributedText: inout AttributedString, within limit: CGFloat?) {
+        for run in attributedText.runs {
+            guard let imageURL = run.imageURL,
+                  imageURL.isFileURL,
+                  let imageSize = ImageFiles.headerSize(of: imageURL) else {
                 continue
             }
-            text[inside].backgroundColor = .highlight
-            let resume = text.characters.distance(from: text.startIndex, to: close.lowerBound) - 2
-            text.removeSubrange(close)
-            text.removeSubrange(open)
-            searchStart = text.characters.index(text.startIndex, offsetBy: resume)
+
+            let clampedWidth = min(imageSize.width, limit ?? imageSize.width)
+            let picture = ParagraphPicture(
+                url: imageURL,
+                width: clampedWidth,
+                height: clampedWidth * imageSize.height / imageSize.width,
+                description: String(attributedText[run.range].characters)
+            )
+            attributedText[run.range].textual.attachment = AnyAttachment(picture)
+            attributedText[run.range].imageURL = nil
+            attributedText[run.range].link = imageURL
+        }
+    }
+
+    private static func apply(_ mark: QuoteMark, to attributedText: inout AttributedString) {
+        var searchStart = attributedText.startIndex
+
+        while searchStart < attributedText.endIndex,
+              let matchedRange = attributedText[searchStart...].range(of: mark.quote) {
+            switch mark.mark {
+            case .highlight:
+                attributedText[matchedRange].backgroundColor = .highlight
+            case .strikethrough:
+                attributedText[matchedRange].strikethroughStyle = .single
+            }
+            searchStart = matchedRange.upperBound
+        }
+    }
+
+    private static func markEqualsHighlights(_ attributedText: inout AttributedString) {
+        var searchStart = attributedText.startIndex
+
+        while searchStart < attributedText.endIndex,
+              let openMarker = attributedText[searchStart...].range(of: "=="),
+              let closeMarker = attributedText[openMarker.upperBound...].range(of: "==") {
+            let highlightedRange = openMarker.upperBound..<closeMarker.lowerBound
+            guard !highlightedRange.isEmpty, !isCode(attributedText[openMarker]) else {
+                searchStart = openMarker.upperBound
+                continue
+            }
+
+            attributedText[highlightedRange].backgroundColor = .highlight
+            let resumeOffset = attributedText.characters.distance(
+                from: attributedText.startIndex,
+                to: closeMarker.lowerBound
+            ) - 2
+            attributedText.removeSubrange(closeMarker)
+            attributedText.removeSubrange(openMarker)
+            searchStart = attributedText.characters.index(attributedText.startIndex, offsetBy: resumeOffset)
         }
     }
 
@@ -163,8 +205,8 @@ private struct ParagraphPicture: Attachment {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, in _: TextEnvironmentValues) -> CGSize {
-        let shown = min(proposal.width ?? width, width)
-        return CGSize(width: shown, height: shown * height / width)
+        let fittedWidth = min(proposal.width ?? width, width)
+        return CGSize(width: fittedWidth, height: fittedWidth * height / width)
     }
 }
 

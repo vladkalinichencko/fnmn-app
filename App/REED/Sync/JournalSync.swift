@@ -16,13 +16,14 @@ final class JournalSync {
 
     init(file: LibraryFile) {
         self.file = file
-        if let id = UserDefaults.standard.string(forKey: "deviceID") {
-            device = id
+        if let storedDeviceID = UserDefaults.standard.string(forKey: "deviceID") {
+            device = storedDeviceID
             return
         }
-        let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: "deviceID")
-        device = id
+
+        let generatedDeviceID = UUID().uuidString
+        UserDefaults.standard.set(generatedDeviceID, forKey: "deviceID")
+        device = generatedDeviceID
     }
 
     func load() async throws {
@@ -30,38 +31,44 @@ final class JournalSync {
     }
 
     func record(_ change: JournalEvent.Change) {
-        for event in JournalEvent.events(for: change, at: .now) {
-            known.record(event)
-            pending.append(event)
+        for journalEvent in JournalEvent.events(for: change, at: .now) {
+            known.record(journalEvent)
+            pending.append(journalEvent)
         }
     }
 
     func flush() async throws {
-        let events = pending
+        let eventsToFlush = pending
         pending = []
         do {
-            try await file.appendJournal(events, device: device)
+            try await file.appendJournal(eventsToFlush, device: device)
             try await persist()
         } catch {
-            pending = events + pending
+            pending = eventsToFlush + pending
             throw error
         }
     }
 
     func folderToRead() async -> URL? {
-        guard let folder = await file.journalFolder() else {
+        guard let journalFolderURL = await file.journalFolder() else {
             return nil
         }
-        return CloudFolder.contains(folder) ? folder : nil
+        return CloudFolder.contains(journalFolderURL) ? journalFolderURL : nil
     }
 
     func pendingRead() async throws -> JournalRead {
-        let unread = try await file.unreadJournalEvents(except: "", sync: known)
-        return JournalRead(events: unread.events, applied: unread.applied, waiting: unread.waiting)
+        let unreadBatch = try await file.unreadJournalEvents(except: "", sync: known)
+        return JournalRead(
+            events: unreadBatch.events,
+            applied: unreadBatch.applied,
+            waiting: unreadBatch.waiting
+        )
     }
 
     func merging(
-        _ events: [JournalEvent], into snapshot: LibrarySnapshot, _ progress: ReadingProgress
+        _ events: [JournalEvent],
+        into snapshot: LibrarySnapshot,
+        _ progress: ReadingProgress
     ) -> (catalog: LibrarySnapshot, progress: ReadingProgress, sync: JournalKnowledge) {
         merge(events, into: snapshot, progress, sync: known)
     }
@@ -72,8 +79,8 @@ final class JournalSync {
 
     func commit(_ sync: JournalKnowledge? = nil, applied: [String: Int]) {
         known.applied = applied
-        for (key, date) in sync?.clock ?? [:] {
-            known.clock[key] = max(known.clock[key] ?? .distantPast, date)
+        for (clockKey, clockDate) in sync?.clock ?? [:] {
+            known.clock[clockKey] = max(known.clock[clockKey] ?? .distantPast, clockDate)
         }
     }
 

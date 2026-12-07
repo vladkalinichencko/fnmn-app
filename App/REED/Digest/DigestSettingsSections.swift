@@ -36,25 +36,29 @@ struct DigestSettingsSections: View {
 
     private func hourBinding(_ index: Int, fallback: Int) -> Binding<Int> {
         Binding(
-            get: { settings.hours.count > index ? settings.hours[index] : fallback },
-            set: { value in
-                var hours = settings.hours
-                while hours.count <= index {
-                    hours.append(fallback)
+            get: {
+                settings.hours.count > index ? settings.hours[index] : fallback
+            },
+            set: { selectedHour in
+                var updatedHours = settings.hours
+                while updatedHours.count <= index {
+                    updatedHours.append(fallback)
                 }
-                hours[index] = value
-                settings.hours = hours.sorted()
+                updatedHours[index] = selectedHour
+                settings.hours = updatedHours.sorted()
             }
         )
     }
 
     private func networkTopicsBinding(_ network: DigestPackage.Network) -> Binding<[String]> {
         Binding(
-            get: { settings.networks[network.rawValue]?.topics ?? [] },
-            set: { topics in
-                var entry = settings.networks[network.rawValue] ?? DigestSettings.Network()
-                entry.topics = topics
-                settings.networks[network.rawValue] = entry == DigestSettings.Network() ? nil : entry
+            get: {
+                settings.networks[network.rawValue]?.topics ?? []
+            },
+            set: { updatedTopics in
+                var networkSettings = settings.networks[network.rawValue] ?? DigestSettings.Network()
+                networkSettings.topics = updatedTopics
+                settings.networks[network.rawValue] = networkSettings == DigestSettings.Network() ? nil : networkSettings
             }
         )
     }
@@ -65,11 +69,13 @@ struct DigestSettingsSections: View {
 
     private func recommendationsBinding(_ network: DigestPackage.Network) -> Binding<Bool> {
         Binding(
-            get: { settings.networks[network.rawValue]?.recommendations ?? false },
-            set: { value in
-                var entry = settings.networks[network.rawValue] ?? DigestSettings.Network()
-                entry.recommendations = value
-                settings.networks[network.rawValue] = entry == DigestSettings.Network() ? nil : entry
+            get: {
+                settings.networks[network.rawValue]?.recommendations ?? false
+            },
+            set: { includeRecommendations in
+                var networkSettings = settings.networks[network.rawValue] ?? DigestSettings.Network()
+                networkSettings.recommendations = includeRecommendations
+                settings.networks[network.rawValue] = networkSettings == DigestSettings.Network() ? nil : networkSettings
             }
         )
     }
@@ -79,7 +85,7 @@ private struct TopicListScreen: View {
     let title: String
     var detail: String?
     @Binding var topics: [String]
-    @State private var draft = ""
+    @State private var draftTopic = ""
 
     var body: some View {
         List {
@@ -91,14 +97,16 @@ private struct TopicListScreen: View {
                 }
             }
             Section {
-                TextField("Add a topic", text: $draft)
+                TextField("Add a topic", text: $draftTopic)
                     .onSubmit(commit)
             }
             Section("Topics") {
                 ForEach(topics, id: \.self) { topic in
                     Text(topic)
                 }
-                .onDelete { topics.remove(atOffsets: $0) }
+                .onDelete { deletedOffsets in
+                    topics.remove(atOffsets: deletedOffsets)
+                }
             }
         }
         .navigationTitle(title)
@@ -106,11 +114,11 @@ private struct TopicListScreen: View {
     }
 
     private func commit() {
-        let topic = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = ""
-        guard !topic.isEmpty, !topics.contains(topic) else {
+        let trimmedTopic = draftTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftTopic = ""
+        guard !trimmedTopic.isEmpty, !topics.contains(trimmedTopic) else {
             return
         }
-        topics.append(topic)
+        topics.append(trimmedTopic)
     }
 }

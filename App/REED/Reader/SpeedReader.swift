@@ -34,21 +34,29 @@ final class SpeedPlayer {
     }
 
     func load(_ document: ReaderDocument, from start: ReadingLine) async {
-        guard text == nil else { return }
+        guard text == nil else {
+            return
+        }
         reportedAt = .now
-        let text = await Task.detached(priority: .userInitiated) { SpeedText(document: document, from: start) }.value
-        self.text = text
-        frame = text.frame(at: 0, words: wordsPerFrame)
+        let loadedText = await Task.detached(priority: .userInitiated) {
+            SpeedText(document: document, from: start)
+        }.value
+        text = loadedText
+        frame = loadedText.frame(at: 0, words: wordsPerFrame)
         enter(.paused)
     }
 
     var token: SpeedToken? {
-        guard let text, text.tokens.indices.contains(frame.lowerBound) else { return nil }
+        guard let text, text.tokens.indices.contains(frame.lowerBound) else {
+            return nil
+        }
         return text.tokens[frame.lowerBound]
     }
 
     var isAtEnd: Bool {
-        guard let text else { return true }
+        guard let text else {
+            return true
+        }
         return frame.upperBound >= text.tokens.count
     }
 
@@ -64,7 +72,9 @@ final class SpeedPlayer {
     }
 
     var shown: ReadingLine? {
-        guard let text, let furthest else { return nil }
+        guard let text, let furthest else {
+            return nil
+        }
         return ReadingLine(piece: text.tokens[furthest].block, fraction: text.tokens[furthest].share)
     }
 
@@ -95,34 +105,36 @@ final class SpeedPlayer {
         guard let text else {
             return
         }
-        let target = text.sentenceStart(before: frame.lowerBound)
-        if target != frame.lowerBound {
+        let targetTokenIndex = text.sentenceStart(before: frame.lowerBound)
+        if targetTokenIndex != frame.lowerBound {
             backs += 1
         }
-        jump(to: target)
+        jump(to: targetTokenIndex)
     }
 
     func summary(itemID: String, wordsPerMinute: Int, pauses: String) -> ReadingModeEvent {
-        let shown = (furthest ?? -1) + 1
-        let event = ReadingModeEvent(
+        let shownTokenCount = (furthest ?? -1) + 1
+        let modeEvent = ReadingModeEvent(
             itemID: itemID,
             mode: .rsvp,
             wordsPerMinute: wordsPerMinute,
             pauses: pauses,
-            words: max(shown - reportedWords, 0),
+            words: max(shownTokenCount - reportedWords, 0),
             backs: max(backs - reportedBacks, 0),
             startedAt: reportedAt,
             endedAt: .now
         )
-        reportedWords = shown
+        reportedWords = shownTokenCount
         reportedBacks = backs
         reportedAt = .now
-        return event
+        return modeEvent
     }
 
     func sentenceForward() {
-        guard let next = text?.sentenceStart(after: frame.lowerBound) else { return }
-        jump(to: next)
+        guard let nextSentenceIndex = text?.sentenceStart(after: frame.lowerBound) else {
+            return
+        }
+        jump(to: nextSentenceIndex)
     }
 
     func wordBack() {
@@ -140,28 +152,32 @@ final class SpeedPlayer {
         jump(to: frame.lowerBound + 1)
     }
 
-    private func enter(_ next: SpeedPlayback) {
+    private func enter(_ nextPlayback: SpeedPlayback) {
         clock?.cancel()
         clock = nil
-        mode = next
-        guard next == .playing else {
+        mode = nextPlayback
+        guard nextPlayback == .playing else {
             return
         }
-        clock = Task { [weak self] in await self?.run() }
+        clock = Task { [weak self] in
+            await self?.run()
+        }
     }
 
-    private func jump(to index: Int) {
-        let playing = isPlaying
+    private func jump(to tokenIndex: Int) {
+        let wasPlaying = isPlaying
         pause()
-        show(index)
-        if playing {
+        show(tokenIndex)
+        if wasPlaying {
             play()
         }
     }
 
-    private func show(_ index: Int) {
-        guard let text else { return }
-        frame = text.frame(at: index, words: wordsPerFrame)
+    private func show(_ tokenIndex: Int) {
+        guard let text else {
+            return
+        }
+        frame = text.frame(at: tokenIndex, words: wordsPerFrame)
         markShown()
     }
 
@@ -174,8 +190,8 @@ final class SpeedPlayer {
 
     private func run() async {
         while mode == .playing, let text {
-            let seconds = text.duration(of: frame, wordsPerMinute: wordsPerMinute, pauses: pauseProfile)
-            try? await Task.sleep(for: .seconds(seconds))
+            let stepSeconds = text.duration(of: frame, wordsPerMinute: wordsPerMinute, pauses: pauseProfile)
+            try? await Task.sleep(for: .seconds(stepSeconds))
             guard !Task.isCancelled, mode == .playing else {
                 return
             }
@@ -237,7 +253,9 @@ struct SpeedReader: View {
         .onChange(of: wordsPerFrame) { player.wordsPerFrame = wordsPerFrame }
         .onChange(of: pauseProfileJSON) { player.pauseProfile = pauseProfile }
         .onChange(of: scenePhase) {
-            guard scenePhase != .active else { return }
+            guard scenePhase != .active else {
+                return
+            }
             player.pause()
             saveShown()
             if scenePhase == .background {
@@ -291,18 +309,19 @@ struct SpeedReader: View {
     }
 
     private func set(_ level: SpeedPauseLevel, for kind: SpeedPauseKind) {
-        var next = pauseProfile
-        next.set(level, for: kind)
-        pauseProfileJSON = next.json
+        var updatedProfile = pauseProfile
+        updatedProfile.set(level, for: kind)
+        pauseProfileJSON = updatedProfile.json
     }
 
     private var progress: some View {
-        let token = player.token
-        let blocks = max(reader.document.blocks.count, 1)
-        let share = token.map { (Double($0.block) + $0.share) / Double(blocks) } ?? 0
+        let activeToken = player.token
+        let blockCount = max(reader.document.blocks.count, 1)
+        let progressShare = activeToken.map { (Double($0.block) + $0.share) / Double(blockCount) } ?? 0
+
         return VStack(alignment: .leading, spacing: 8) {
-            ReaderProgressBar(share: share)
-            Text(sectionTitle(of: token?.block ?? start.piece))
+            ReaderProgressBar(share: progressShare)
+            Text(sectionTitle(of: activeToken?.block ?? start.piece))
                 .font(.headline)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,9 +330,9 @@ struct SpeedReader: View {
 
     @ViewBuilder
     private var stage: some View {
-        if let text = player.text {
-            if let token = player.token {
-                words(in: text, token: token)
+        if let speedText = player.text {
+            if let activeToken = player.token {
+                words(in: speedText, token: activeToken)
             } else {
                 Text("Nothing left to read.")
                     .foregroundStyle(.secondary)
@@ -323,36 +342,43 @@ struct SpeedReader: View {
         }
     }
 
-    private func words(in text: SpeedText, token: SpeedToken) -> some View {
+    private func words(in speedText: SpeedText, token: SpeedToken) -> some View {
         let frame = player.frame
-        let shown = text.tokens[frame].map(\.text).joined(separator: " ")
-        let before = frame.lowerBound > 0 ? text.tokens[frame.lowerBound - 1] : nil
-        let after = frame.upperBound < text.tokens.count ? text.tokens[frame.upperBound] : nil
-        let neighbor = { (other: SpeedToken?) in
-            other.flatMap { $0.block != token.block ? nil : $0.text } ?? ""
+        let displayedWords = speedText.tokens[frame].map(\.text).joined(separator: " ")
+        let previousToken = frame.lowerBound > 0 ? speedText.tokens[frame.lowerBound - 1] : nil
+        let nextToken = frame.upperBound < speedText.tokens.count ? speedText.tokens[frame.upperBound] : nil
+        let adjacentWordText = { (neighborToken: SpeedToken?) in
+            neighborToken.flatMap { $0.block != token.block ? nil : $0.text } ?? ""
         }
-        return PivotWord(text: shown, before: neighbor(before), after: neighbor(after))
-            .font(font.font(.largeTitle))
-            .id(frame.lowerBound)
-            .transition(.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(touch)
-            .accessibilityElement()
-            .accessibilityLabel(shown)
-            .accessibilityHint("Tap to play or pause")
-            .accessibilityAction { player.toggle() }
+
+        return PivotWord(
+            text: displayedWords,
+            before: adjacentWordText(previousToken),
+            after: adjacentWordText(nextToken)
+        )
+        .font(font.font(.largeTitle))
+        .id(frame.lowerBound)
+        .transition(.opacity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(touch)
+        .accessibilityElement()
+        .accessibilityLabel(displayedWords)
+        .accessibilityHint("Tap to play or pause")
+        .accessibilityAction { player.toggle() }
     }
 
     private var touch: some Gesture {
         DragGesture(minimumDistance: 0)
-            .onEnded { value in
-                let dx = value.translation.width, dy = value.translation.height
-                if abs(dx) > 50, abs(dx) > abs(dy) {
+            .onEnded { dragValue in
+                let horizontalDrag = dragValue.translation.width
+                let verticalDrag = dragValue.translation.height
+
+                if abs(horizontalDrag) > 50, abs(horizontalDrag) > abs(verticalDrag) {
                     withAnimation(Self.stepAnimation) {
-                        dx > 0 ? player.sentenceBack() : player.sentenceForward()
+                        horizontalDrag > 0 ? player.sentenceBack() : player.sentenceForward()
                     }
-                } else if abs(dx) < 12, abs(dy) < 12 {
+                } else if abs(horizontalDrag) < 12, abs(verticalDrag) < 12 {
                     player.toggle()
                 }
             }
@@ -418,7 +444,9 @@ struct SpeedReader: View {
     }
 
     private func saveShown() {
-        if let shown = player.shown { reader.send(.speedRead(shown)) }
+        if let shownLine = player.shown {
+            reader.send(.speedRead(shownLine))
+        }
     }
 
     private func recordSummary() {
@@ -511,40 +539,48 @@ private struct PivotWord: View {
 
 private struct PivotLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = idealSize(of: subviews)
-        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+        let idealContainerSize = idealSize(of: subviews)
+        return CGSize(
+            width: proposal.width ?? idealContainerSize.width,
+            height: proposal.height ?? idealContainerSize.height
+        )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 3 else {
             return
         }
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let total = max(sizes.reduce(0) { $0 + $1.width }, 1)
-        let scale = max(min(bounds.width / total, 1), 0.15)
-        let scaled = sizes.map { CGSize(width: $0.width * scale, height: $0.height * scale) }
-        let width = scaled.reduce(0) { $0 + $1.width }
-        let lowest = bounds.minX
-        let highest = bounds.maxX - width
-        var x = min(max(bounds.midX - scaled[1].width / 2 - scaled[0].width, lowest), max(highest, lowest))
+
+        let subviewSizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let totalWidth = max(subviewSizes.reduce(0) { $0 + $1.width }, 1)
+        let fitScale = max(min(bounds.width / totalWidth, 1), 0.15)
+        let scaledSizes = subviewSizes.map {
+            CGSize(width: $0.width * fitScale, height: $0.height * fitScale)
+        }
+        let totalScaledWidth = scaledSizes.reduce(0) { $0 + $1.width }
+        let minimumOriginX = bounds.minX
+        let maximumOriginX = bounds.maxX - totalScaledWidth
+        let centeredOriginX = bounds.midX - scaledSizes[1].width / 2 - scaledSizes[0].width
+        var currentOriginX = min(max(centeredOriginX, minimumOriginX), max(maximumOriginX, minimumOriginX))
+
         for (index, subview) in subviews.enumerated() {
-            let size = scaled[index]
+            let subviewSize = scaledSizes[index]
             subview.place(
-                at: CGPoint(x: x, y: bounds.midY - size.height / 2),
+                at: CGPoint(x: currentOriginX, y: bounds.midY - subviewSize.height / 2),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(width: size.width, height: size.height)
+                proposal: ProposedViewSize(width: subviewSize.width, height: subviewSize.height)
             )
-            x += size.width
+            currentOriginX += subviewSize.width
         }
     }
 
     private func idealSize(of subviews: Subviews) -> CGSize {
-        var size = CGSize.zero
+        var totalSize = CGSize.zero
         for subview in subviews {
-            let ideal = subview.sizeThatFits(.unspecified)
-            size.width += ideal.width
-            size.height = max(size.height, ideal.height)
+            let subviewSize = subview.sizeThatFits(.unspecified)
+            totalSize.width += subviewSize.width
+            totalSize.height = max(totalSize.height, subviewSize.height)
         }
-        return size
+        return totalSize
     }
 }

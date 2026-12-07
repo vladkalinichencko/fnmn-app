@@ -14,7 +14,16 @@ public struct ReadingModeEvent: Codable, Equatable, Sendable {
     public let startedAt: Date
     public let endedAt: Date
 
-    public init(itemID: String, mode: Mode, wordsPerMinute: Int, pauses: String, words: Int, backs: Int, startedAt: Date, endedAt: Date) {
+    public init(
+        itemID: String,
+        mode: Mode,
+        wordsPerMinute: Int,
+        pauses: String,
+        words: Int,
+        backs: Int,
+        startedAt: Date,
+        endedAt: Date
+    ) {
         self.itemID = itemID
         self.mode = mode
         self.wordsPerMinute = wordsPerMinute

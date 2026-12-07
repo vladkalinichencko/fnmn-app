@@ -8,8 +8,10 @@ extension View {
 
     func noResults(for query: String, when empty: Bool) -> some View {
         overlay {
-            let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !query.isEmpty, empty { ContentUnavailableView.search(text: query) }
+            let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedQuery.isEmpty, empty {
+                ContentUnavailableView.search(text: trimmedQuery)
+            }
         }
     }
 
@@ -30,10 +32,14 @@ private struct SearchResultsOverlay<Results: View>: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             content
-            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if active, !needle.isEmpty {
+            let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if active, !trimmedQuery.isEmpty {
                 results(query)
-                    .background { Rectangle().fill(.thickMaterial).ignoresSafeArea() }
+                    .background {
+                        Rectangle()
+                            .fill(.thickMaterial)
+                            .ignoresSafeArea()
+                    }
             }
         }
     }

@@ -114,39 +114,48 @@ private struct WindowRoot: View {
             }
             Task { await digests.sync(folder: folder) }
         }
-        .onOpenURL { url in
-            if url.scheme == "reed", url.host == "continue" {
+        .onOpenURL { incomingURL in
+            if incomingURL.scheme == "reed", incomingURL.host == "continue" {
                 navigation.pending = .continueReading
                 navigation.showPending(phase: library.phase) {
                     continuedRoute()
                 }
-            } else if url.scheme == "reed", url.host == "digest" {
+            } else if incomingURL.scheme == "reed", incomingURL.host == "digest" {
                 navigation.tab = .digest
-                if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                   let id = components.queryItems?.first(where: { $0.name == "post" })?.value,
-                   !id.isEmpty {
-                    navigation.digestPost = id
+                if let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+                   let postID = components.queryItems?.first(where: { $0.name == "post" })?.value,
+                   !postID.isEmpty {
+                    navigation.digestPost = postID
                 }
-            } else if url.scheme == "reed", url.host == "item",
-                      let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                      let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
-                      !id.isEmpty {
-                let piece = components.queryItems?.first { $0.name == "piece" }?.value.flatMap(Int.init)
-                let seconds = components.queryItems?.first { $0.name == "seconds" }?.value.flatMap(Double.init)
+            } else if incomingURL.scheme == "reed", incomingURL.host == "item",
+                      let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+                      let itemID = components.queryItems?.first(where: { $0.name == "id" })?.value,
+                      !itemID.isEmpty {
+                let startPiece = components.queryItems?.first { $0.name == "piece" }?.value.flatMap(Int.init)
+                let startSeconds = components.queryItems?.first { $0.name == "seconds" }?.value.flatMap(Double.init)
                 if library.phase == .ready {
-                    navigation.show(.item(id, piece: piece, seconds: seconds))
+                    navigation.show(.item(itemID, piece: startPiece, seconds: startSeconds))
                 } else {
-                    navigation.pendingItems.append(.item(id, piece: piece, seconds: seconds))
+                    navigation.pendingItems.append(.item(itemID, piece: startPiece, seconds: startSeconds))
                 }
-            } else if let shared = CaptureHandoff.sharedURL(from: url) {
-                dialogs.send(.addLink(shared.absoluteString))
+            } else if let sharedURL = CaptureHandoff.sharedURL(from: incomingURL) {
+                dialogs.send(.addLink(sharedURL.absoluteString))
             }
         }
-        .alert(library.failure?.title ?? "Something went wrong", isPresented: Binding(
-            get: { library.failure != nil },
-            set: { if !$0 { library.failure = nil } }
-        )) {
-            Button("OK") { library.failure = nil }
+        .alert(
+            library.failure?.title ?? "Something went wrong",
+            isPresented: Binding(
+                get: { library.failure != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        library.failure = nil
+                    }
+                }
+            )
+        ) {
+            Button("OK") {
+                library.failure = nil
+            }
         } message: {
             Text(library.failure?.message ?? "")
         }
@@ -164,19 +173,24 @@ private struct WindowRoot: View {
     }
 
     private func takeSharedItems() {
-        guard let inbox = CaptureInbox() else { return }
+        guard let inbox = CaptureInbox() else {
+            return
+        }
+
         for entry in inbox.take() {
             switch entry {
-            case let .link(url): imports.send(.submit(.link(url), id: UUID()))
-            case let .file(url): imports.send(.submit(.file(url), id: UUID()))
+            case let .link(sharedURL):
+                imports.send(.submit(.link(sharedURL), id: UUID()))
+            case let .file(sharedFileURL):
+                imports.send(.submit(.file(sharedFileURL), id: UUID()))
             }
         }
     }
 
     private func continuedRoute() -> Route? {
-        guard let id = library.snapshot.continuedID(library.progress) else {
+        guard let continuedItemID = library.snapshot.continuedID(library.progress) else {
             return nil
         }
-        return .item(id)
+        return .item(continuedItemID)
     }
 }

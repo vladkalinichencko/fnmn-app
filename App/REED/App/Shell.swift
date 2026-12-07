@@ -159,8 +159,8 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
     @Binding var path: [Path]
     let root: Root
     let destination: (Path) -> Destination
-    @State private var locked = false
-    @State private var unlock: Task<Void, Never>?
+    @State private var isInteractionLocked = false
+    @State private var unlockTask: Task<Void, Never>?
 
     init(
         path: Binding<[Path]>,
@@ -175,20 +175,22 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             root
-                .navigationDestination(for: Path.self) { destination($0) }
+                .navigationDestination(for: Path.self) {
+                    destination($0)
+                }
         }
         .environment(\.stackTop, path.last.map { AnyHashable($0) })
         .toolbarVisibility(path.isEmpty ? .automatic : .hidden, for: .tabBar)
-        .allowsHitTesting(!locked)
+        .allowsHitTesting(!isInteractionLocked)
         .onChange(of: path) {
-            locked = true
-            unlock?.cancel()
-            unlock = Task {
+            isInteractionLocked = true
+            unlockTask?.cancel()
+            unlockTask = Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else {
                     return
                 }
-                locked = false
+                isInteractionLocked = false
             }
         }
     }
@@ -204,17 +206,17 @@ struct RouteScreen: View {
 
     @ViewBuilder private var content: some View {
         switch route {
-        case let .item(id, piece, seconds):
-            ItemScreen(itemID: id, startPiece: piece, startSeconds: seconds)
-                .modifier(ZoomDestinationModifier(id: id))
-        case let .album(name):
-            AlbumScreen(name: name)
+        case let .item(itemID, startPiece, startSeconds):
+            ItemScreen(itemID: itemID, startPiece: startPiece, startSeconds: startSeconds)
+                .modifier(ZoomDestinationModifier(id: itemID))
+        case let .album(albumName):
+            AlbumScreen(name: albumName)
                 .modifier(ZoomDestinationModifier(id: route))
-        case let .source(id):
-            SourceScreen(id: id)
+        case let .source(sourceID):
+            SourceScreen(id: sourceID)
                 .modifier(ZoomDestinationModifier(id: route))
-        case let .group(grouping, key):
-            GroupScreen(grouping: grouping, key: key)
+        case let .group(grouping, groupKey):
+            GroupScreen(grouping: grouping, key: groupKey)
                 .modifier(ZoomDestinationModifier(id: route))
         case .annotations:
             AnnotationsScreen()
