@@ -239,8 +239,6 @@ private extension LibraryGrouping {
         switch self {
         case .albums:
             "My Collections"
-        case .publishers:
-            "Publishers"
         case .authors:
             "Authors"
         case .types:

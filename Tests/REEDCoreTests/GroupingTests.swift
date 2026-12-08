@@ -18,12 +18,12 @@ import Testing
         )
     }
 
-    @Test func aMaterialWithoutASourceIsInNoPublisherGroup() throws {
+    @Test func aMaterialWithoutASourceOrBylineIsInNoAuthorGroup() throws {
         var library = LibrarySnapshot()
         try library.importPackage(package("a", source: "alpha", title: "A"), at: Date(timeIntervalSince1970: 1_000))
         try library.importPackage(package("b", kind: .book, source: nil, title: "B"), at: Date(timeIntervalSince1970: 2_000))
         let queries = LibraryQueries(library)
-        #expect(queries.groups(by: .publishers, sortedBy: .standard).map(\.name) == ["alpha"])
+        #expect(queries.groups(by: .authors, sortedBy: .standard).map(\.name) == ["alpha"])
         #expect(queries.items.count == 2)
     }
 
@@ -41,12 +41,12 @@ import Testing
         #expect(arranged.last?.title == "Earlier")
     }
 
-    @Test func arrangingByPublisherPutsASourcelessItemUnderOther() throws {
+    @Test func arrangingByAuthorPutsAnUnattributedItemUnderOther() throws {
         var library = LibrarySnapshot()
         try library.importPackage(package("a", source: "alpha", title: "A"), at: Date(timeIntervalSince1970: 1_000))
         try library.importPackage(package("b", kind: .book, source: nil, title: "B"), at: Date(timeIntervalSince1970: 2_000))
         let queries = LibraryQueries(library)
-        let sections = LibraryQueries.arrange(queries.items, sortedBy: .title, groupedBy: .publishers)
+        let sections = LibraryQueries.arrange(queries.items, sortedBy: .title, groupedBy: .authors)
         #expect(sections.map(\.title) == ["alpha", "Other"])
         #expect(sections.last?.items.map(\.id) == ["b"])
     }

@@ -50,8 +50,6 @@ extension AlbumSummary {
         switch grouping {
         case .albums:
             .album(name)
-        case .publishers:
-            .source(key)
         case .authors, .types, .months:
             .group(grouping, key)
         }
@@ -307,10 +305,12 @@ struct GroupScreen: View {
     @State private var debouncedQuery = ""
 
     var body: some View {
+        let groupItems = library.queries.items(in: grouping, key: key)
         let matchingItems = library.queries.search(
             debouncedQuery,
-            in: library.queries.items(in: grouping, key: key)
+            in: groupItems
         )
+        let homepages = Set(groupItems.compactMap(\.source?.homepage))
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
@@ -323,6 +323,14 @@ struct GroupScreen: View {
         .navigationTitle(library.queries.groupName(grouping, key: key))
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(grouping, key)))
+        }
+        .toolbar {
+            if grouping == .authors, homepages.count == 1, let homepage = homepages.first {
+                Link(destination: homepage) {
+                    Label("Open Site", systemImage: "arrow.up.right")
+                        .foregroundStyle(.primary)
+                }
+            }
         }
     }
 }
@@ -464,7 +472,8 @@ struct SourceScreen: View {
         .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle(sourceItems.first?.source?.name ?? "")
         .task {
-            library.apply(.openGroup(id: AlbumSummary.id(.publishers, id)))
+            let groupKey = TextFold.folded(sourceItems.first?.source?.name ?? id)
+            library.apply(.openGroup(id: AlbumSummary.id(.authors, groupKey)))
         }
         .toolbar {
             if let sourceHomepage = sourceItems.lazy.compactMap(\.source?.homepage).first {

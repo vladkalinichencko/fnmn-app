@@ -25,7 +25,7 @@ import Testing
         try library.importPackage(package(source: declared), at: Date(timeIntervalSince1970: 1_000))
         let queries = LibraryQueries(library)
         #expect(queries.item("article:source")?.source?.name == "The Blog")
-        #expect(queries.groups(by: .publishers, sortedBy: .name).map(\.name) == ["The Blog"])
+        #expect(queries.groups(by: .authors, sortedBy: .name).map(\.name) == ["The Blog"])
     }
 
     @Test func aDeclaredSourceWithoutANameUsesItsHost() throws {

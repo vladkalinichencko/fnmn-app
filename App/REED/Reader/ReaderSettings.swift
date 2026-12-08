@@ -349,18 +349,28 @@ struct ReaderAppearanceControls: View {
 
     var body: some View {
         ControlGroup {
-            Button("Smaller", systemImage: "textformat.size.smaller") { size -= 1 }
-                .disabled(size <= 0)
-            Button("Larger", systemImage: "textformat.size.larger") { size += 1 }
-                .disabled(size >= ReaderAppearance.sizes.count - 1)
+            Button("Smaller", systemImage: "textformat.size.smaller") {
+                size = max(size - 1, 0)
+            }
+            .disabled(size <= 0)
+            Button("Larger", systemImage: "textformat.size.larger") {
+                size = min(size + 1, ReaderAppearance.sizes.count - 1)
+            }
+            .disabled(size >= ReaderAppearance.sizes.count - 1)
         }
+        .menuActionDismissBehavior(.disabled)
         Picker("Background", selection: $background) {
             ForEach(ReaderBackground.allCases) { option in
-                Label { Text(option.name) } icon: { option.swatch }
-                    .tag(option)
+                Label {
+                    Text(option.name)
+                } icon: {
+                    option.swatch
+                }
+                .tag(option)
             }
         }
         .pickerStyle(.palette)
+        .menuActionDismissBehavior(.disabled)
         Picker(selection: $font) {
             ForEach(ReaderFont.allCases) { option in
                 Text(option.name).tag(option)
@@ -396,33 +406,6 @@ struct ReaderAppearanceControls: View {
 struct ReaderMenu: View {
     let reader: ReaderCoordinator
     let page: URL?
-    @State private var isPresented = false
-
-    var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            Label("Reading Options", systemImage: "ellipsis")
-                .foregroundStyle(.primary)
-        }
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            ReaderOptionsPopover(reader: reader, page: page) {
-                isPresented = false
-            }
-            .presentationCompactAdaptation(.popover)
-        }
-    }
-}
-
-private struct ReaderOptionsPopover: View {
-    let reader: ReaderCoordinator
-    let page: URL?
-    let dismiss: () -> Void
-    @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
-    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
-    @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
-    @AppStorage(ReaderAppearance.lineSpacingKey) private var spacing = ReaderLineSpacing.regular
-    @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
@@ -432,154 +415,50 @@ private struct ReaderOptionsPopover: View {
 
     var body: some View {
         let isColumn = reader.state.speedStart == nil
-        VStack(alignment: .leading, spacing: 14) {
+        Menu {
             Picker("Reading Mode", selection: mode) {
-                Label("Reader", systemImage: "doc.plaintext").tag(ReadingMode.column)
-                Label("Fast", systemImage: "bolt.fill").tag(ReadingMode.fast)
+                Label("Reader", systemImage: "doc.plaintext")
+                    .tag(ReadingMode.column)
+                Label("Fast", systemImage: "bolt.fill")
+                    .tag(ReadingMode.fast)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .pickerStyle(.palette)
 
-            HStack(spacing: 10) {
-                Button {
-                    size = max(size - 1, 0)
-                } label: {
-                    Image(systemName: "textformat.size.smaller")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .disabled(size <= 0)
-                .accessibilityLabel("Smaller")
-
-                Button {
-                    size = min(size + 1, ReaderAppearance.sizes.count - 1)
-                } label: {
-                    Image(systemName: "textformat.size.larger")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .disabled(size >= ReaderAppearance.sizes.count - 1)
-                .accessibilityLabel("Larger")
+            Section {
+                ReaderAppearanceControls()
             }
 
-            HStack(spacing: 12) {
-                ForEach(ReaderBackground.allCases) { option in
-                    Button {
-                        background = option
-                    } label: {
-                        HStack(spacing: 6) {
-                            option.swatch
-                            Text(option.name)
-                                .font(.caption)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(background == option ? Tokens.accent : Color.secondary.opacity(0.25), lineWidth: background == option ? 2 : 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Divider()
-
-            VStack(spacing: 10) {
-                HStack {
-                    Label("Font", systemImage: "textformat")
-                    Spacer()
-                    Picker("Font", selection: $font) {
-                        ForEach(ReaderFont.allCases) { option in
-                            Text(option.name).tag(option)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                HStack {
-                    Label("Line Spacing", systemImage: "arrow.up.and.down.text.horizontal")
-                    Spacer()
-                    Picker("Line Spacing", selection: $spacing) {
-                        ForEach(ReaderLineSpacing.allCases) { option in
-                            Text(option.name).tag(option)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                HStack {
-                    Label("Column Width", systemImage: "arrow.left.and.right.text.vertical")
-                    Spacer()
-                    Picker("Column Width", selection: $column) {
-                        ForEach(ReaderColumn.allCases) { option in
-                            Text(option.name).tag(option)
-                        }
-                    }
-                    .labelsHidden()
-                }
-            }
-            .font(.subheadline)
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 10) {
+            Section {
                 if isColumn {
-                    Toggle(isOn: $showsLine) {
-                        Label("Reading Line", systemImage: "ruler")
-                    }
+                    Toggle("Reading Line", systemImage: "ruler", isOn: $showsLine)
                 }
-                Toggle(isOn: $boldsWordStarts) {
-                    Label("Bold Word Starts", systemImage: "bold")
-                }
+                Toggle("Bold Word Starts", systemImage: "bold", isOn: $boldsWordStarts)
             }
-            .font(.subheadline)
 
             if isColumn {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        dismiss()
+                Section {
+                    Button("Find in Text", systemImage: "magnifyingglass") {
                         reader.send(.find(true))
-                    } label: {
-                        Label("Find in Text", systemImage: "magnifyingglass")
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-
                     let lowestHeadingIndices = reader.document.lowestHeadings
                     if !lowestHeadingIndices.isEmpty {
                         if lowestHeadingIndices.isSubset(of: reader.state.folded) {
-                            Button {
-                                dismiss()
+                            Button("Expand All", systemImage: "arrow.up.left.and.arrow.down.right") {
                                 reader.send(.foldAll(false))
-                            } label: {
-                                Label("Expand All", systemImage: "arrow.up.left.and.arrow.down.right")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
                         } else {
-                            Button {
-                                dismiss()
+                            Button("Collapse All", systemImage: "arrow.down.right.and.arrow.up.left") {
                                 reader.send(.foldAll(true))
-                            } label: {
-                                Label("Collapse All", systemImage: "arrow.down.right.and.arrow.up.left")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     OpenOriginalButton(itemID: reader.materialID, page: page)
-                        .buttonStyle(.plain)
                 }
-                .font(.subheadline)
             }
+        } label: {
+            Label("Reading Options", systemImage: "ellipsis")
+                .foregroundStyle(.primary)
         }
-        .padding(16)
-        .frame(width: 296)
-        .tint(Tokens.accent)
     }
 
     private var mode: Binding<ReadingMode> {
@@ -588,7 +467,6 @@ private struct ReaderOptionsPopover: View {
                 reader.state.speedStart == nil ? .column : .fast
             },
             set: { selectedMode in
-                dismiss()
                 Task { @MainActor in
                     reader.send(.speedReading(selectedMode == .fast))
                 }

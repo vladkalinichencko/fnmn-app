@@ -922,17 +922,17 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     return (package, Date(timeIntervalSince1970: date))
 }
 
-@Test func collectionsGatherTheSameMaterialsByPublisherTypeAndMonth() throws {
+@Test func collectionsGatherTheSameMaterialsByAuthorTypeAndMonth() throws {
     var library = LibrarySnapshot()
     for (id, kind, source, date) in [("a", Material.Kind.article, "alpha", 1_000_000.0), ("b", .video, "alpha", 1_000_020), ("c", .article, "beta", 90_000_000)] {
         let (package, delivered) = try prepared(id, kind: kind, source: source, at: date)
         try library.importPackage(package, at: delivered)
     }
     let queries = LibraryQueries(library)
-    let publishers = queries.groups(by: .publishers, sortedBy: .standard)
-    #expect(publishers.map(\.name) == ["alpha", "beta"])
-    #expect(publishers.map(\.count) == [2, 1])
-    #expect(queries.groups(by: .publishers, sortedBy: .size).first?.name == "alpha")
+    let authors = queries.groups(by: .authors, sortedBy: .standard)
+    #expect(authors.map(\.name) == ["alpha", "beta"])
+    #expect(authors.map(\.count) == [2, 1])
+    #expect(queries.groups(by: .authors, sortedBy: .size).first?.name == "alpha")
     #expect(queries.groups(by: .types, sortedBy: .name).map(\.name) == ["Articles", "Videos"])
     #expect(queries.groups(by: .months, sortedBy: .standard).count == 2)
     let articles = queries.items(in: .types, key: "article")
@@ -946,10 +946,11 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
         try library.importPackage(package, at: delivered)
     }
     let queries = LibraryQueries(library)
+    let betaKey = TextFold.folded(try #require(queries.item("b")?.source?.name))
     let progress = ReadingProgress()
         .applying(.open(itemID: "a"), at: Date(timeIntervalSince1970: 10))
-        .applying(.openGroup(id: AlbumSummary.id(.publishers, queries.item("b")!.source!.id)), at: Date(timeIntervalSince1970: 20))
-    #expect(queries.groups(by: .publishers, sortedBy: .opened, progress: progress).map(\.name) == ["beta", "alpha", "gamma"])
+        .applying(.openGroup(id: AlbumSummary.id(.authors, betaKey)), at: Date(timeIntervalSince1970: 20))
+    #expect(queries.groups(by: .authors, sortedBy: .opened, progress: progress).map(\.name) == ["beta", "alpha", "gamma"])
     let opened = progress.readings.compactMapValues(\.openedAt)
     let arranged = LibraryQueries.arrange(queries.items, sortedBy: .opened, groupedBy: .none, opened: opened)
     #expect(arranged.first?.items.map(\.id) == ["a", "c", "b"])
@@ -1007,6 +1008,55 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     #expect(queries.hubItems.map(\.id) == ["hub:playlist"])
     #expect(!queries.unsortedItems.contains { $0.id == "hub:playlist" })
     #expect(queries.groups(by: .types, sortedBy: .name).map(\.name) == ["Articles", "Sources"])
+}
+
+@Test func authorsGroupingFallsBackToSourceNameAndMergesMatchingNames() throws {
+    var library = LibrarySnapshot()
+    let bylinedPost = ImportPackage(
+        material: Material(
+            id: "article:karpathy-byline",
+            kind: .article,
+            title: "Bylined",
+            sourceURL: URL(string: "https://karpathy.bearblog.dev/post-1")!,
+            byline: "Andrej Karpathy",
+            source: PageSource(name: "Karpathy Blog", homepage: URL(string: "https://karpathy.bearblog.dev/")!)
+        ),
+        sections: article.sections,
+        blocks: article.blocks
+    )
+    let channelVideo = ImportPackage(
+        material: Material(
+            id: "youtube:karpathy-channel",
+            kind: .video,
+            title: "Channel Video",
+            sourceURL: URL(string: "https://www.youtube.com/watch?v=12345678901")!,
+            byline: nil,
+            source: PageSource(name: "andrej karpathy", homepage: URL(string: "https://www.youtube.com/@AndrejKarpathy")!)
+        ),
+        sections: article.sections,
+        blocks: article.blocks
+    )
+    let siteOnlyPost = ImportPackage(
+        material: Material(
+            id: "article:blog-only",
+            kind: .article,
+            title: "Site Post",
+            sourceURL: URL(string: "https://blog.example.org/entry")!,
+            byline: nil,
+            source: PageSource(name: "Example Lab", homepage: URL(string: "https://blog.example.org/")!)
+        ),
+        sections: article.sections,
+        blocks: article.blocks
+    )
+    try library.importPackage(bylinedPost, at: Date(timeIntervalSince1970: 100))
+    try library.importPackage(channelVideo, at: Date(timeIntervalSince1970: 200))
+    try library.importPackage(siteOnlyPost, at: Date(timeIntervalSince1970: 300))
+
+    let queries = LibraryQueries(library)
+    let authors = queries.groups(by: .authors, sortedBy: .name)
+    #expect(authors.count == 2)
+    #expect(authors.map(\.count) == [2, 1])
+    #expect(authors.last?.name == "Example Lab")
 }
 
 @Test func archiveOrdersMostRecentlyReadAndArchivedFirst() throws {

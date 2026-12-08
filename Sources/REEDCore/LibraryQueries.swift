@@ -343,13 +343,11 @@ public struct LibraryQueries: Sendable {
         switch grouping {
         case .albums:
             return nil
-        case .publishers:
-            return item.source.map { ($0.id, $0.name) }
         case .authors:
-            guard let byline = item.byline else {
+            guard let name = item.byline ?? item.source?.name else {
                 return nil
             }
-            return (TextFold.folded(byline), byline)
+            return (TextFold.folded(name), name)
         case .types:
             switch item.kind {
             case .article:

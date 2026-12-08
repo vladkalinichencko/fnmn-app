@@ -27,13 +27,19 @@ struct DigestScreen: View {
                 .appRefresh(title: "Digest")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Settings", systemImage: "gearshape") {
+                        Button {
                             dialogs.send(.openSettings(.digest))
+                        } label: {
+                            Label("Settings", systemImage: "gearshape")
+                                .foregroundStyle(.primary)
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Menu("Display", systemImage: "textformat") {
+                        Menu {
                             ReaderAppearanceControls()
+                        } label: {
+                            Label("Display", systemImage: "textformat")
+                                .foregroundStyle(.primary)
                         }
                     }
                 }

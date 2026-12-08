@@ -187,4 +187,28 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
     }
+
+    func testAllReaderMenusShareAppearanceControls() throws {
+        let readerSettings = try contents(of: "ReaderSettings.swift")
+        let readerMenu = try XCTUnwrap(body(of: "struct ReaderMenu", in: readerSettings))
+        XCTAssertTrue(
+            readerMenu.contains("ReaderAppearanceControls("),
+            "ReaderMenu must reuse ReaderAppearanceControls instead of duplicating appearance controls"
+        )
+        XCTAssertTrue(
+            readerMenu.contains("Menu {"),
+            "ReaderMenu must stay a native Menu matching Digest, SpeedReader, and VideoReaderView"
+        )
+        XCTAssertFalse(
+            readerSettings.contains("ReaderOptionsPopover"),
+            "ReaderSettings must not reintroduce a divergent custom popover alongside ReaderAppearanceControls"
+        )
+        for fileName in ["DigestScreen.swift", "SpeedReader.swift", "VideoReaderView.swift"] {
+            let source = try contents(of: fileName)
+            XCTAssertTrue(
+                source.contains("ReaderAppearanceControls("),
+                "\(fileName) must reuse ReaderAppearanceControls"
+            )
+        }
+    }
 }

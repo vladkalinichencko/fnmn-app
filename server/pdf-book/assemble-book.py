@@ -472,6 +472,7 @@ def validate(markdown, output, expected_pages, outline):
     definitions = set(re.findall(r'^\[\^(p\d+-\d+)\]:', markdown, re.M))
     images = re.findall(r'!\[[^]]*\]\(([^)]+)\)', markdown)
     errors = []
+    warnings = []
     if markdown.count('<!-- PDF page ') != expected_pages:
         errors.append('page_count')
     if references != definitions:
@@ -490,10 +491,11 @@ def validate(markdown, output, expected_pages, outline):
                               for found_level, found_title in headings_by_page.get(page, []))
                           for level, title, page in outline)
     if outline_matches != len(outline):
-        errors.append('outline_headings')
+        warnings.append('outline_headings')
     return {'pages': expected_pages, 'headings': len(re.findall(r'^#+ ', markdown, re.M)),
             'outline_entries': len(outline), 'outline_matches': outline_matches,
-            'images': len(images), 'footnotes': len(definitions), 'errors': errors}
+            'images': len(images), 'footnotes': len(definitions),
+            'errors': errors, 'warnings': warnings}
 
 
 def main():

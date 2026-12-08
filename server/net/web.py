@@ -7,12 +7,23 @@ so each adapter owns its exact escalation policy.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
 from net import chrome, http
-from net.errors import HttpStatusError
+from net.errors import BrowserError, HttpStatusError
+
+TRANSIENT_BROWSER_ERRORS = (
+    "ERR_TIMED_OUT",
+    "ERR_CONNECTION_TIMED_OUT",
+    "ERR_CONNECTION_RESET",
+    "ERR_CONNECTION_CLOSED",
+    "ERR_NETWORK_CHANGED",
+    "the browser connection dropped",
+)
+RENDERED_RETRY_PAUSE = 1.5
 
 
 @dataclass(frozen=True)
@@ -24,8 +35,12 @@ class Web:
     browser: Callable[[str], AbstractContextManager[chrome.Tab]] = chrome.job
 
 
-def _rendered(url: str) -> str:
-    """Open the page in headless Chrome on the `web` profile and verify it loaded cleanly."""
+def _is_transient_browser_error(error: BrowserError) -> bool:
+    detail = str(error)
+    return any(marker in detail for marker in TRANSIENT_BROWSER_ERRORS)
+
+
+def _rendered_once(url: str) -> str:
     with chrome.job("web") as tab:
         tab.goto(url)
         tab.settle()
@@ -35,6 +50,24 @@ def _rendered(url: str) -> str:
         page = tab.html()
         chrome.check_error_page(page, url)
         return http.with_base(page, tab.url or url)
+
+
+def _rendered(url: str) -> str:
+    """Open the page in headless Chrome on the `web` profile and retry once on transient network drops."""
+    for attempt in range(2):
+        try:
+            return _rendered_once(url)
+        except BrowserError as error:
+            if attempt == 0 and _is_transient_browser_error(error):
+                time.sleep(RENDERED_RETRY_PAUSE)
+                continue
+            raise
+        except HttpStatusError as error:
+            if attempt == 0 and error.status in http.RETRYABLE_STATUSES:
+                time.sleep(RENDERED_RETRY_PAUSE)
+                continue
+            raise
+    raise BrowserError(f"the browser could not open {url}")
 
 
 LIVE = Web(

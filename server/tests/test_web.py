@@ -1,11 +1,12 @@
 import socket
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import httpx
 
 from net import http, web
-from net.errors import BrowserError, DnsError, HttpStatusError, NetworkError
+from net.errors import BrowserError, DnsError, HttpStatusError, NetworkError, SizeLimitError
 
 
 class FakeTab:
@@ -54,6 +55,38 @@ class RenderedTests(unittest.TestCase):
         page = self.rendered(FakeTab("<html><head></head><body>text</body></html>"))
         self.assertIn('<base href="https://example.com/final">', page)
 
+    def test_browser_error_surfaces_chrome_error_code_and_retries_transient_timeout(self):
+        tabs = iter([
+            FakeTab('<html><body><div id="main-frame-error">ERR_TIMED_OUT</div></body></html>'),
+            FakeTab("<html><head></head><body>recovered</body></html>"),
+        ])
+
+        @contextmanager
+        def fake_job(_network: str):
+            yield next(tabs)
+
+        with patch("net.web.chrome.job", side_effect=fake_job) as job, patch("net.web.time.sleep") as sleep:
+            page = web._rendered("https://example.com")
+        self.assertIn("recovered", page)
+        self.assertEqual(job.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_browser_error_keeps_chrome_code_when_retries_exhaust(self):
+        tab = FakeTab('<html><body><div id="main-frame-error">ERR_TIMED_OUT</div></body></html>')
+        with patch("net.web.time.sleep"), self.assertRaises(BrowserError) as caught:
+            self.rendered(tab)
+        self.assertIn("ERR_TIMED_OUT", str(caught.exception))
+
+    def test_non_transient_browser_error_does_not_retry(self):
+        tab = FakeTab('<html><body><div id="main-frame-error">ERR_CERT_AUTHORITY_INVALID</div></body></html>')
+        with patch("net.web.chrome.job") as job, patch("net.web.time.sleep") as sleep:
+            job.return_value.__enter__.return_value = tab
+            with self.assertRaises(BrowserError) as caught:
+                web._rendered("https://example.com")
+        self.assertIn("ERR_CERT_AUTHORITY_INVALID", str(caught.exception))
+        self.assertEqual(job.call_count, 1)
+        sleep.assert_not_called()
+
 
 class HttpPortTests(unittest.TestCase):
     def test_live_page_is_pure_http_and_never_opens_chrome(self):
@@ -81,6 +114,72 @@ class HttpPortTests(unittest.TestCase):
         self.assertFalse(HttpStatusError(404, "https://example.com").may_need_browser)
         self.assertFalse(HttpStatusError(410, "https://example.com").may_need_browser)
         self.assertTrue(NetworkError("tls timeout").may_need_browser)
+
+    def test_stream_retries_transient_timeout_and_succeeds(self):
+        request = httpx.Request("GET", "https://example.com")
+        ok = httpx.Response(200, request=request, content=b"hello")
+        calls = 0
+
+        @contextmanager
+        def fake_stream(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise httpx.ConnectTimeout("The handshake operation timed out")
+            yield ok
+
+        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.http.time.sleep") as sleep:
+            data, final_url, _ = http.stream("https://example.com")
+        self.assertEqual(data, b"hello")
+        self.assertEqual(final_url, "https://example.com")
+        self.assertEqual(calls, 2)
+        sleep.assert_called_once()
+
+    def test_stream_retries_http_503_and_does_not_retry_404_or_size_limit(self):
+        request = httpx.Request("GET", "https://example.com")
+        unavailable = httpx.Response(503, request=request)
+        ok = httpx.Response(200, request=request, content=b"ok")
+        responses = iter([unavailable, ok])
+
+        @contextmanager
+        def fake_stream(*args, **kwargs):
+            yield next(responses)
+
+        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.http.time.sleep") as sleep:
+            data, _, _ = http.stream("https://example.com")
+        self.assertEqual(data, b"ok")
+        sleep.assert_called_once()
+
+        not_found = httpx.Response(404, request=request)
+
+        @contextmanager
+        def always_404(*args, **kwargs):
+            yield not_found
+
+        with (
+            patch("net.http.httpx.stream", side_effect=always_404) as mocked,
+            patch("net.http.time.sleep") as sleep_404,
+            self.assertRaises(HttpStatusError) as caught,
+        ):
+            http.stream("https://example.com")
+        self.assertEqual(caught.exception.status, 404)
+        self.assertEqual(mocked.call_count, 1)
+        sleep_404.assert_not_called()
+
+        huge = httpx.Response(200, request=request, headers={"content-length": "9999"})
+
+        @contextmanager
+        def always_huge(*args, **kwargs):
+            yield huge
+
+        with (
+            patch("net.http.httpx.stream", side_effect=always_huge) as mocked_huge,
+            patch("net.http.time.sleep") as sleep_huge,
+            self.assertRaises(SizeLimitError),
+        ):
+            http.stream("https://example.com", limit=100)
+        self.assertEqual(mocked_huge.call_count, 1)
+        sleep_huge.assert_not_called()
 
 
 if __name__ == "__main__":

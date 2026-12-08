@@ -111,8 +111,11 @@ struct VideoReaderView: View {
             )
             .disabled(!hasCaptions)
 
-            Menu("More", systemImage: "ellipsis") {
+            Menu {
                 videoMenu
+            } label: {
+                Label("More", systemImage: "ellipsis")
+                    .foregroundStyle(.primary)
             }
         }
         .onDisappear {

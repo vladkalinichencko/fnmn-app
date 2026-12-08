@@ -86,7 +86,7 @@ public enum Cover: Codable, Hashable, Sendable {
 }
 
 public enum LibraryGrouping: String, CaseIterable, Hashable, Sendable {
-    case albums, publishers, authors, types, months
+    case albums, authors, types, months
 }
 
 public enum GroupSort: String, CaseIterable, Hashable, Sendable {
@@ -98,12 +98,11 @@ public enum ItemSort: String, CaseIterable, Hashable, Sendable {
 }
 
 public enum ItemGrouping: String, CaseIterable, Hashable, Sendable {
-    case none, publishers, authors, types, months
+    case none, authors, types, months
 
     var grouping: LibraryGrouping? {
         switch self {
         case .none: nil
-        case .publishers: .publishers
         case .authors: .authors
         case .types: .types
         case .months: .months

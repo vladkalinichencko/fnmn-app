@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import subprocess
 import threading
 import time
@@ -436,11 +437,18 @@ def _evict(network: str, browser: Browser) -> None:
         browser.close()
 
 
+_ERROR_CODE_RE = re.compile(r"\b(ERR_[A-Z0-9_]+)\b")
+
+
 def check_error_page(page: str, url: str) -> None:
     if 'id="main-frame-error"' not in page:
         return
-    if "ERR_NAME_NOT_RESOLVED" in page:
-        raise DnsError(urlparse(url).hostname or url, "ERR_NAME_NOT_RESOLVED")
+    match = _ERROR_CODE_RE.search(page)
+    code = match.group(1) if match else ""
+    if code == "ERR_NAME_NOT_RESOLVED":
+        raise DnsError(urlparse(url).hostname or url, code)
+    if code:
+        raise BrowserError(f"the browser could not open {url} ({code})")
     raise BrowserError(f"the browser could not open {url}")
 
 
