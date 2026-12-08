@@ -415,16 +415,45 @@ def lint_self_test():
 
 
 def simulator_udid():
-    """The first available iPhone simulator, for the app unit tests."""
+    """An available iPhone simulator, preferring already-booted or standard models over beta form factors."""
     result = run(["xcrun", "simctl", "list", "devices", "available", "--json"])
     if result.returncode != 0:
         sys.exit(f"xcrun simctl failed: {result.stderr.strip()}")
     devices = json.loads(result.stdout).get("devices", {})
-    for runtime in sorted(devices, reverse=True):
-        for device in devices[runtime]:
-            if device.get("isAvailable") and device["name"].startswith("iPhone"):
-                return device["udid"]
-    sys.exit("no available iPhone simulator for the app unit tests")
+    candidates = [
+        device
+        for runtime in sorted(devices, reverse=True)
+        for device in devices[runtime]
+        if device.get("isAvailable") and device["name"].startswith("iPhone")
+    ]
+    if not candidates:
+        sys.exit("no available iPhone simulator for the app unit tests")
+    for device in candidates:
+        if device.get("state") == "Booted":
+            return device["udid"]
+    for device in candidates:
+        if "Duo" not in device["name"]:
+            return device["udid"]
+    return candidates[0]["udid"]
+
+
+def run_app_tests():
+    udid = simulator_udid()
+    command = [
+        "xcodebuild", "-project", "App/REED.xcodeproj", "-scheme", "REED",
+        "-destination", f"id={udid}", "-configuration", "Debug",
+        "-only-testing:REEDTests", "test", "CODE_SIGNING_ALLOWED=NO",
+    ]
+    for attempt in (1, 2):
+        print(f"==> test REED app (attempt {attempt})", flush=True)
+        run(["xcrun", "simctl", "bootstatus", udid, "-b"])
+        completed = subprocess.run(command, cwd=ROOT)
+        if completed.returncode == 0:
+            return
+        if attempt == 1:
+            print("retrying test REED app after simulator reset", flush=True)
+            run(["xcrun", "simctl", "shutdown", udid])
+    sys.exit("FAILED: test REED app")
 
 
 def main():
@@ -480,14 +509,7 @@ def main():
                 "build", "CODE_SIGNING_ALLOWED=NO",
             ],
         )
-        step(
-            "test REED app",
-            [
-                "xcodebuild", "-project", "App/REED.xcodeproj", "-scheme", "REED",
-                "-destination", f"id={simulator_udid()}", "-configuration", "Debug",
-                "-only-testing:REEDTests", "test", "CODE_SIGNING_ALLOWED=NO",
-            ],
-        )
+        run_app_tests()
     print("All guards passed.")
 
 

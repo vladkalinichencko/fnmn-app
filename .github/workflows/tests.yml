@@ -3,7 +3,15 @@ name: Tests and guards
 on:
   push:
     branches: [master, 'refactor/**']
+    paths-ignore:
+      - 'notes/**'
   pull_request:
+    paths-ignore:
+      - 'notes/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   guards:
