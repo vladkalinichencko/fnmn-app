@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import argparse
 import traceback
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 
-from digest import instagram, settings as digest_settings, subscriptions, telegram, x
+from digest import instagram, subscriptions, telegram, x
+from digest import settings as digest_settings
 from digest.reading import SourceFailure, SourceResult, browser, mark_threads, needs_browser
 from digest.store import Store, iso
 from net import chrome
@@ -32,15 +32,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     subscription_data = subscriptions.load()
     sources = list(subscription_data["sources"])
-    for network in digest_settings.RECOMMENDATION_NETWORKS:
-        if digest_settings.recommendations(prefs, network):
-            sources.append({
-                "id": f"{network}/recommendations",
-                "network": network,
-                "name": "Recommendations",
-                "scope": "recommendations",
-                "folders": [],
-            })
+    sources.extend(
+        {
+            "id": f"{network}/recommendations",
+            "network": network,
+            "name": "Recommendations",
+            "scope": "recommendations",
+            "folders": [],
+        }
+        for network in digest_settings.RECOMMENDATION_NETWORKS
+        if digest_settings.recommendations(prefs, network)
+    )
     store = Store()
     statuses = {status["id"]: status for status in store.source_statuses()}
 
@@ -66,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             run(source)
     ordered = [statuses[source["id"]] for source in sources if source["id"] in statuses]
     store.save_source_statuses(ordered)
-    print(f"{iso(datetime.now(timezone.utc))}: {len(ordered)} sources, statuses written")
+    print(f"{iso(datetime.now(UTC))}: {len(ordered)} sources, statuses written")
     return 0
 
 
@@ -80,23 +82,21 @@ def _run(source: dict, folders: list[str], store: Store, verbose: bool) -> tuple
         module = SOURCES[source["network"]]
     except KeyError:
         return {"status": "failed", "detail": f"unknown network {source['network']}"}, False
-    try:
-        result = _collect(source, module, store, report)
-    except SourceFailure as failure:
-        if source["network"] != "x" or not _warm_x(source, verbose):
-            print(f"{source['id']}: failed: {failure.reason}")
-            return {"status": "failed", "detail": failure.reason}, False
+    result: SourceResult | None = None
+    for attempt in (1, 2):
         try:
             result = _collect(source, module, store, report)
-        except SourceFailure as retry:
-            print(f"{source['id']}: failed: {retry.reason}")
-            return {"status": "failed", "detail": retry.reason}, False
-        except Exception as error:
+        except SourceFailure as failure:
+            if attempt == 1 and source["network"] == "x" and _warm_x(source, verbose):
+                continue
+            print(f"{source['id']}: failed: {failure.reason}")
+            return {"status": "failed", "detail": failure.reason}, False
+        except (OSError, ValueError, RuntimeError, LookupError) as error:
             traceback.print_exc()
             return {"status": "failed", "detail": str(error)}, True
-    except Exception as error:
-        traceback.print_exc()
-        return {"status": "failed", "detail": str(error)}, True
+        break
+    if result is None:
+        return {"status": "failed", "detail": "collection produced no result"}, False
     mark_threads(result.posts, store)
     added = store.append(result.posts)
     print(f"{source['id']}: {added} new of {len(result.posts)} read")

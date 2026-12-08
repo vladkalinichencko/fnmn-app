@@ -274,6 +274,11 @@ def extract_image(page, block, number, index, assets):
     return f'![Figure from PDF page {number}](assets/{name})'
 
 
+def valid_override(overrides, key):
+    value = overrides.get(key)
+    return value if isinstance(value, str) and value.strip() else None
+
+
 class PageBuild:
     def __init__(self, page, number, ocr, outline, level, assets, repeated_margins, footnote_overrides, formula_overrides):
         self.page = page
@@ -303,6 +308,10 @@ class PageBuild:
         self.pairs = align(self.prose, self.textual)
         self.paired_pdf = {index for pair in self.pairs for index in pair['pdf']}
         self.note_numbers = {note['number'] for note in self.notes}
+        self.defined_notes = {
+            note['number'] for note in self.notes
+            if not note['needs_ocr'] or valid_override(self.footnote_overrides, f'{self.number}:{note["number"]}')
+        }
         self.reference_targets, self.missing_references = missing_footnote_targets(
             pdf, self.prose, self.textual, self.pairs, self.notes, note_blocks, body_size)
         equations = [block for block in self.ocr if block['kind'] == 'equation']
@@ -330,7 +339,7 @@ class PageBuild:
                 self.changes.append({'type': 'removed_margin', 'text': text})
                 continue
             if kind == 'equation':
-                override = self.formula_overrides.get(f'{self.number}:{equation_index + 1}')
+                override = valid_override(self.formula_overrides, f'{self.number}:{equation_index + 1}')
                 if override:
                     text = override
                     self.changes.append({'type': 'replaced_formula', 'equation': equation_index + 1})
@@ -359,9 +368,10 @@ class PageBuild:
                     heading_level = min(self.level + 1, 6) if self.level else 2
                 text = '#' * heading_level + ' ' + title
             for note_number in self.reference_targets.get(id(block), []):
-                text += rf' \(^{{{note_number}}}\)'
-                self.changes.append({'type': 'restored_footnote_reference', 'number': note_number})
-            for note_number in self.note_numbers:
+                if note_number in self.defined_notes:
+                    text += rf' \(^{{{note_number}}}\)'
+                    self.changes.append({'type': 'restored_footnote_reference', 'number': note_number})
+            for note_number in self.defined_notes:
                 text = re.sub(r'\\\(\s*\^\{' + re.escape(note_number) + r'\}\s*\\\)',
                               f'[^p{self.number}-{note_number}]', text)
             rendered = latex(text)
@@ -379,7 +389,7 @@ class PageBuild:
     def footnote_definitions(self):
         definitions = []
         for note in self.notes:
-            override = self.footnote_overrides.get(f'{self.number}:{note["number"]}')
+            override = valid_override(self.footnote_overrides, f'{self.number}:{note["number"]}')
             if override or not note['needs_ocr']:
                 definitions.append(footnote_definition(
                     f'p{self.number}-{note["number"]}', latex(override) if override else note['text']))

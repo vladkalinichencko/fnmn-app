@@ -18,8 +18,20 @@ def select_footnote(text, number):
     for index, marker in enumerate(markers):
         if marker[1] == str(number):
             end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
-            return text[marker.end():end].strip()
-    return text
+            value = text[marker.end():end].strip()
+            return value or None
+    value = text.strip()
+    return value or None
+
+
+def record_footnote(overrides: dict, page: int, number: object, text: str) -> str | None:
+    key = f"{page}:{number}"
+    value = select_footnote(markdown(text), number)
+    if value:
+        overrides[key] = value
+    else:
+        overrides[key] = {"status": "rejected", "reason": "empty"}
+    return value
 
 
 def main() -> None:
@@ -32,13 +44,12 @@ def main() -> None:
     overrides = json.loads(options.output.read_text()) if options.output.exists() else {}
 
     def select(page, issue, text):
-        value = select_footnote(markdown(text), issue["number"])
-        overrides[f"{page}:{issue['number']}"] = value
-        return value
+        return record_footnote(overrides, page, issue["number"], text)
 
     def metrics(issue, result, seconds, value):
         return {
             "number": issue["number"],
+            "accepted": value is not None,
             "generation_tokens": result.generation_tokens,
             "finish_reason": result.finish_reason,
             "wall_seconds": seconds,
@@ -46,7 +57,9 @@ def main() -> None:
 
     if options.rebuild_only:
         for page, issue in jobs:
-            select(page, issue, (raw / f"{page}-{issue['number']}.md").read_text())
+            raw_path = raw / f"{page}-{issue['number']}.md"
+            if raw_path.exists():
+                select(page, issue, raw_path.read_text())
         ocr_jobs.save(options.output, overrides)
         return
 

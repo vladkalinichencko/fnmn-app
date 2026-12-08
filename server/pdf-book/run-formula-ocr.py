@@ -1,10 +1,19 @@
 """Re-OCR formula crops whose braces or delimiters do not determine one repair."""
 
 import json
-from pathlib import Path
 
 import ocr_jobs
 from math_issues import formula_jobs, select_formula
+
+
+def record_formula(overrides: dict, page: int, equation: object, text: str) -> str | None:
+    key = f"{page}:{equation}"
+    formula = select_formula(text)
+    if formula:
+        overrides[key] = formula
+    else:
+        overrides[key] = {"status": "rejected", "reason": "unbalanced"}
+    return formula
 
 
 def main() -> None:
@@ -16,13 +25,7 @@ def main() -> None:
     overrides = json.loads(options.output.read_text()) if options.output.exists() else {}
 
     def select(page, issue, text):
-        key = f"{page}:{issue['equation']}"
-        formula = select_formula(text)
-        if formula:
-            overrides[key] = formula
-        else:
-            overrides.pop(key, None)
-        return formula
+        return record_formula(overrides, page, issue["equation"], text)
 
     def metrics(issue, result, seconds, value):
         return {
@@ -35,7 +38,9 @@ def main() -> None:
 
     if options.rebuild_only:
         for page, issue in jobs:
-            select(page, issue, (raw / f"{page}-{issue['equation']}.md").read_text())
+            raw_path = raw / f"{page}-{issue['equation']}.md"
+            if raw_path.exists():
+                select(page, issue, raw_path.read_text())
         ocr_jobs.save(options.output, overrides)
         return
 

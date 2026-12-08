@@ -17,7 +17,7 @@ every other delivery.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from digest import settings as digest_settings
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     if not prefs["enabled"]:
         print("the digest is off in its settings")
         return 0
-    now = datetime.fromisoformat(options.now) if options.now else datetime.now(timezone.utc)
+    now = datetime.fromisoformat(options.now) if options.now else datetime.now(UTC)
     store = Store(Path(options.root)) if options.root else Store()
     folder = Path(options.folder) / "digests"
     pending = store.unconsumed(deliveries=folder)
@@ -54,43 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         print("the next build time has not come yet")
         return 0
     subscription_data = subscriptions.load(Path(options.subscriptions) if options.subscriptions else None)
-    skipped = {}
-    for post in pending:
-        reason = _unshowable(post) or _available(post, store)
-        if reason:
-            skipped[post.id] = reason
-    buildable = [post for post in pending if post.id not in skipped]
-    buildable, text_over = _dedup_texts(buildable)
-    skipped.update(text_over)
-    scores = topics.classify(_threads(buildable), prefs)
-    filtered = []
-    for thread in _threads(buildable):
-        if _below_threshold(thread, prefs):
-            for post in thread:
-                skipped[post.id] = "below the topic threshold"
-        else:
-            filtered.extend(thread)
-    buildable = filtered
-    scores = _author_decay(_threads(buildable), scores)
-    per_network: dict[str, list[list[Post]]] = {}
-    for thread in _threads(buildable):
-        per_network.setdefault(thread[0].network, []).append(thread)
-    kept, over = [], {}
-    for network, groups in per_network.items():
-        net_kept, net_over = _cap_network(groups, scores, prefs, network)
-        kept += net_kept
-        over.update(net_over)
-    buildable = kept
-    rotated, rot_over = _rotate(buildable, scores, store, prefs.get("rotation") or {})
-    buildable = rotated
-    over.update(rot_over)
-    ranked, rank_over = _cap_ranked(buildable, scores, prefs)
-    buildable = ranked
-    over.update(rank_over)
-    if not digest_settings.any_topics(prefs):
-        buildable, feed_over = topics.cap(_threads(buildable), scores, FEED_LIMIT)
-        over.update(feed_over)
-    skipped.update(over)
+    buildable, skipped = _select_posts(pending, store, prefs)
     if not buildable:
         store.record_build({"at": iso(now), "post_ids": list(skipped), "skipped": skipped, "file": None})
         for post_id, reason in skipped.items():
@@ -118,6 +82,48 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{post_id}: skipped: {reason}")
     print(f"{folder / name}: {len(buildable)} posts")
     return 0
+
+
+def _select_posts(pending: list[Post], store: Store, prefs: dict) -> tuple[list[Post], dict[str, str]]:
+    skipped: dict[str, str] = {}
+    for post in pending:
+        reason = _unshowable(post) or _available(post, store)
+        if reason:
+            skipped[post.id] = reason
+    buildable = [post for post in pending if post.id not in skipped]
+    buildable, text_over = _dedup_texts(buildable)
+    skipped.update(text_over)
+    scores = topics.classify(_threads(buildable), prefs)
+    filtered = []
+    for thread in _threads(buildable):
+        if _below_threshold(thread, prefs):
+            for post in thread:
+                skipped[post.id] = "below the topic threshold"
+        else:
+            filtered.extend(thread)
+    buildable = filtered
+    scores = _author_decay(_threads(buildable), scores)
+    per_network: dict[str, list[list[Post]]] = {}
+    for thread in _threads(buildable):
+        per_network.setdefault(thread[0].network, []).append(thread)
+    kept: list[Post] = []
+    over: dict[str, str] = {}
+    for network, groups in per_network.items():
+        net_kept, net_over = _cap_network(groups, scores, prefs, network)
+        kept += net_kept
+        over.update(net_over)
+    buildable = kept
+    rotated, rot_over = _rotate(buildable, scores, store, prefs.get("rotation") or {})
+    buildable = rotated
+    over.update(rot_over)
+    ranked, rank_over = _cap_ranked(buildable, scores, prefs)
+    buildable = ranked
+    over.update(rank_over)
+    if not digest_settings.any_topics(prefs):
+        buildable, feed_over = topics.cap(_threads(buildable), scores, FEED_LIMIT)
+        over.update(feed_over)
+    skipped.update(over)
+    return buildable, skipped
 
 
 def due(store: Store, now: datetime, prefs: dict | None = None) -> bool:
@@ -356,9 +362,11 @@ def _attachment_paths(post: Post) -> list[str]:
     """Every file an attachment names — image, video file and poster, card picture — as store paths."""
     paths = []
     for attachment in post.attachments:
-        for entry in [attachment, *(attachment.get(key) for key in ("file", "poster", "image"))]:
-            if isinstance(entry, dict) and entry.get("path"):
-                paths.append(entry["path"])
+        paths.extend(
+            entry["path"]
+            for entry in [attachment, *(attachment.get(key) for key in ("file", "poster", "image"))]
+            if isinstance(entry, dict) and entry.get("path")
+        )
     return paths
 
 
@@ -367,7 +375,7 @@ def _package(posts: list[Post], store: Store, subscriptions: dict, now: datetime
     start = last or min(datetime.fromisoformat(post.posted_at) for post in posts)
     return {
         "schema": 1,
-        "id": f"digest-{now.astimezone(timezone.utc):%Y-%m-%dT%H-%M-%SZ}",
+        "id": f"digest-{now.astimezone(UTC):%Y-%m-%dT%H-%M-%SZ}",
         "window": {"from": iso(start), "to": iso(now)},
         "folders": subscriptions["folders"],
         "sources": store.source_statuses(),

@@ -14,15 +14,34 @@ protocol ServerPort {
 }
 
 extension ServerPort {
-    func finished(_ job: ServerJob, connection: ServerConnection, onStep: (ImportStep) -> Void) async throws -> ServerJob {
+    func finished(
+        _ job: ServerJob,
+        connection: ServerConnection,
+        maxWait: Duration = .seconds(1800),
+        pollStep: Duration = .seconds(1),
+        onStep: (ImportStep) -> Void
+    ) async throws -> ServerJob {
+        let deadline = ContinuousClock.now + maxWait
         var currentJob = job
-        var retryPauseSeconds = 1
+        var backoffSteps = 1
 
         while currentJob.isWaiting {
+            if ContinuousClock.now >= deadline {
+                throw ServerError.timedOut
+            }
+
             onStep(currentJob.step)
-            try await Task.sleep(for: .seconds(retryPauseSeconds))
+            let remaining = deadline - ContinuousClock.now
+            let stepDuration = min(pollStep * backoffSteps, remaining)
+            if stepDuration > .zero {
+                try await Task.sleep(for: stepDuration)
+            }
+            if ContinuousClock.now >= deadline {
+                throw ServerError.timedOut
+            }
+
             let updatedJob = try await self.job(currentJob.id, connection: connection)
-            retryPauseSeconds = updatedJob.step == currentJob.step ? min(retryPauseSeconds + 1, 5) : 1
+            backoffSteps = updatedJob.step == currentJob.step ? min(backoffSteps + 1, 5) : 1
             currentJob = updatedJob
         }
 
@@ -101,7 +120,17 @@ struct ImportStep: Equatable {
 }
 
 struct ServerClient: ServerPort {
-    var session: URLSession = .shared
+    static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.waitsForConnectivity = true
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 900
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    var session: URLSession = ServerClient.defaultSession
     var pauses: [Duration] = [.seconds(2), .seconds(5)]
 
     func check(connection: ServerConnection) async throws {
@@ -168,11 +197,7 @@ struct ServerClient: ServerPort {
         packageRequest.timeoutInterval = 600
 
         return try await repeatingDrops {
-            let (downloadedFileURL, response) = try await session.download(
-                for: packageRequest,
-                delegate: Transfer(.receiving, onStep: onStep)
-            )
-            try accept(response, data: Data())
+            let (downloadedFileURL, _) = try await downloadedFile(for: packageRequest, onStep: onStep)
             return downloadedFileURL
         }
     }
@@ -208,12 +233,7 @@ struct ServerClient: ServerPort {
         videoDownloadRequest.timeoutInterval = 600
 
         let (downloadedFileURL, response) = try await repeatingDrops {
-            let (tempFileURL, response) = try await session.download(
-                for: videoDownloadRequest,
-                delegate: Transfer(.receiving, onStep: onStep)
-            )
-            try accept(response, data: Data())
-            return (tempFileURL, response)
+            try await downloadedFile(for: videoDownloadRequest, onStep: onStep)
         }
 
         let suggestedExtension = response.suggestedFilename.map { filename in
@@ -224,6 +244,23 @@ struct ServerClient: ServerPort {
             .appendingPathExtension(suggestedExtension.isEmpty ? "mp4" : suggestedExtension)
         try FileManager.default.moveItem(at: downloadedFileURL, to: destinationVideoURL)
         return destinationVideoURL
+    }
+
+    private func downloadedFile(
+        for request: URLRequest,
+        onStep: @escaping @MainActor (ImportStep) -> Void
+    ) async throws -> (URL, URLResponse) {
+        let (tempFileURL, response) = try await session.download(
+            for: request,
+            delegate: Transfer(.receiving, onStep: onStep)
+        )
+        do {
+            try accept(response, data: Data())
+        } catch {
+            try? FileManager.default.removeItem(at: tempFileURL)
+            throw error
+        }
+        return (tempFileURL, response)
     }
 
     private func decoded<Value: Decodable>(_ type: Value.Type, for request: URLRequest) async throws -> Value {
@@ -352,14 +389,17 @@ private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Senda
     }
 }
 
-enum ServerError: Error, LocalizedError {
+enum ServerError: Error, LocalizedError, Equatable {
     case rejected(String)
     case unavailable(String)
+    case timedOut
 
     var errorDescription: String? {
         switch self {
         case let .rejected(message), let .unavailable(message):
             return message
+        case .timedOut:
+            return "The server took too long to finish this job."
         }
     }
 }

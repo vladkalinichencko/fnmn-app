@@ -100,6 +100,40 @@ final class ServerClientTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data("mp4-bytes".utf8))
     }
 
+    func testDefaultSessionConfiguresConnectivityAndCache() {
+        let configuration = ServerClient.defaultSession.configuration
+        XCTAssertTrue(configuration.waitsForConnectivity)
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60)
+        XCTAssertEqual(configuration.timeoutIntervalForResource, 900)
+        XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalCacheData)
+    }
+
+    func testFinishedThrowsTimedOutWhenJobStaysRunningPastMaxWait() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 200, body: #"{"id":"one","phase":"running","stage":"ocr"}"#),
+            .response(status: 200, body: #"{"id":"one","phase":"running","stage":"ocr"}"#),
+            .response(status: 200, body: #"{"id":"one","phase":"running","stage":"ocr"}"#),
+            .response(status: 200, body: #"{"id":"one","phase":"running","stage":"ocr"}"#),
+        ])
+        let client = try makeClient()
+        let job = ServerJob(id: "one", phase: .running, stage: "ocr", done: nil, total: nil, error: nil)
+
+        do {
+            _ = try await client.finished(
+                job,
+                connection: connection(),
+                maxWait: .milliseconds(30),
+                pollStep: .milliseconds(10)
+            ) { _ in
+            }
+            XCTFail("Expected ServerError.timedOut")
+        } catch let error as ServerError {
+            XCTAssertEqual(error, .timedOut)
+            XCTAssertEqual(error.errorDescription, "The server took too long to finish this job.")
+        }
+    }
+
     private func makeClient() throws -> ServerClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]

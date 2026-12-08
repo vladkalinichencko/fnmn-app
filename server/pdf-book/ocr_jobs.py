@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 PROMPT = "<|grounding|>Convert the document to markdown."
 MODEL = "mlx-community/DeepSeek-OCR-2-bf16"
@@ -41,19 +41,18 @@ def run(
 ) -> None:
     """`key` names a job in `overrides`; `select` writes the chosen answer there and returns it; `metrics`
     describes one call."""
-    if not jobs:
+    pending = [(page, issue) for page, issue in jobs if f"{page}:{key(issue)}" not in overrides]
+    if not pending:
         save(output, overrides)
         return
-    from tqdm import tqdm
     from mlx_vlm import generate, load
     from mlx_vlm.prompt_utils import apply_chat_template
+    from tqdm import tqdm
 
     model, processor = load(model_name, trust_remote_code=False)
     prompt = apply_chat_template(processor, model.config, PROMPT, num_images=1)
-    for page, issue in tqdm(jobs, desc=label, unit=unit):
+    for page, issue in tqdm(pending, desc=label, unit=unit):
         name = key(issue)
-        if f"{page}:{name}" in overrides:
-            continue
         started = time.monotonic()
         image = candidates.parent / issue["image"]
         result = generate(model, processor, prompt=prompt, image=str(image), max_tokens=3072, temperature=0.0)
