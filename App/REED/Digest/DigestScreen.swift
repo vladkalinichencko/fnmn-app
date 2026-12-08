@@ -31,7 +31,6 @@ struct DigestScreen: View {
                             dialogs.send(.openSettings(.digest))
                         }
                     }
-                    .sharedBackgroundVisibility(.hidden)
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             ReaderAppearanceControls()

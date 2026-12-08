@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import REED
 
@@ -48,5 +50,70 @@ final class LibraryDialogsTests: XCTestCase {
         XCTAssertEqual(dialogReduce(.none, .typeMaterialTitle("X")), .none)
         XCTAssertEqual(dialogReduce(.renamingAlbum(name: "A", draft: "A"), .typeMaterialTitle("X")), .renamingAlbum(name: "A", draft: "A"))
         XCTAssertEqual(dialogReduce(typed, .dismiss), .none)
+    }
+
+    @MainActor
+    func testSettingsToolbarButtonMatchesAddMenuBarItem() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let rootView = TabView {
+            Tab("Library", systemImage: "books.vertical") {
+                NavigationStack {
+                    Color.clear
+                        .navigationTitle("Library")
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                SettingsToolbarButton {}
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Menu {
+                                    Button("Link") {}
+                                } label: {
+                                    Label("Add", systemImage: "plus")
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+        .tint(Tokens.accent)
+
+        let host = UIHostingController(rootView: rootView)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        func findNavigationController(in controller: UIViewController) -> UINavigationController? {
+            if let navigation = controller as? UINavigationController {
+                return navigation
+            }
+            for child in controller.children {
+                if let navigation = findNavigationController(in: child) {
+                    return navigation
+                }
+            }
+            return nil
+        }
+
+        let navigation = try XCTUnwrap(findNavigationController(in: host))
+        let navigationItem = try XCTUnwrap(navigation.topViewController?.navigationItem)
+        let leadingItems = (navigationItem.leftBarButtonItems ?? [])
+            + navigationItem.leadingItemGroups.flatMap(\.barButtonItems)
+        let trailingItems = (navigationItem.rightBarButtonItems ?? [])
+            + navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
+
+        let settingsItem = try XCTUnwrap(leadingItems.first { $0.title == "Settings" })
+        let addItem = try XCTUnwrap(trailingItems.first { $0.title == "Add" })
+
+        XCTAssertEqual(settingsItem.style, addItem.style)
+        XCTAssertNil(settingsItem.tintColor)
+        XCTAssertEqual(settingsItem.hidesSharedBackground, addItem.hidesSharedBackground)
+        XCTAssertEqual(settingsItem.sharesBackground, addItem.sharesBackground)
     }
 }

@@ -30,7 +30,6 @@ struct LibraryScreen: View {
                         dialogs.send(.openSettings(.library))
                     }
                 }
-                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Link", systemImage: "link") {

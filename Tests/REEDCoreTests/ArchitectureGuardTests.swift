@@ -215,17 +215,17 @@ final class ArchitectureGuardTests: XCTestCase {
     func testSettingsToolbarButtonsAvoidAccentFill() throws {
         let appRefresh = try contents(of: "AppRefresh.swift")
         let settingsButton = try XCTUnwrap(body(of: "struct SettingsToolbarButton", in: appRefresh))
-        XCTAssertTrue(settingsButton.contains(".buttonStyle(.glass)"))
         XCTAssertTrue(settingsButton.contains(".tint(nil)"))
+        XCTAssertFalse(settingsButton.contains(".buttonStyle(.glass)"))
         for fileName in ["LibraryScreen.swift", "DigestScreen.swift"] {
             let source = try contents(of: fileName)
             XCTAssertTrue(
                 source.contains("SettingsToolbarButton {"),
                 "\(fileName) must reuse SettingsToolbarButton"
             )
-            XCTAssertTrue(
+            XCTAssertFalse(
                 source.contains(".sharedBackgroundVisibility(.hidden)"),
-                "\(fileName) must hide Catalyst's tinted toolbar container behind SettingsToolbarButton"
+                "\(fileName) must keep the standard Liquid Glass toolbar circle on SettingsToolbarButton"
             )
         }
     }

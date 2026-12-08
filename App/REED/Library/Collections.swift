@@ -330,6 +330,7 @@ struct GroupScreen: View {
                     Label("Open Site", systemImage: "arrow.up.right")
                         .foregroundStyle(.primary)
                 }
+                .tint(nil)
             }
         }
     }
@@ -420,6 +421,7 @@ struct AlbumPicker: View {
                         Label("Cancel", systemImage: "xmark")
                             .foregroundStyle(.primary)
                     }
+                    .tint(nil)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -438,6 +440,7 @@ struct AlbumPicker: View {
                         Label("New Collection", systemImage: "plus")
                             .foregroundStyle(.primary)
                     }
+                    .tint(nil)
                 }
             }
         }

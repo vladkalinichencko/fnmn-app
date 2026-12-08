@@ -64,11 +64,8 @@ struct SettingsToolbarButton: View {
     var body: some View {
         Button(action: action) {
             Label("Settings", systemImage: "gearshape")
-                .labelStyle(.iconOnly)
                 .foregroundStyle(.primary)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
         .tint(nil)
     }
 }
