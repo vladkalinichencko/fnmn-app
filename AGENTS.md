@@ -52,6 +52,7 @@ The question for every check: which values can reach this line, where do they co
 
 - One implementation per query. Do not add a second overload that exists only to accept a cached list (for example `among:` with a fallback to the collecting path). Make the cache once, and let the query read it.
 - Every block body is written on separate lines: function and computed-property bodies, initializers, `if`, `else`, `guard … else`, `for`, `while`, `switch` cases, and nested functions. Closures passed as arguments (`sorted { $0 < $1 }`, `map { … }`) may stay on one line when they are a single expression.
+- Write one `let`/`var` declaration per line (never comma-chained `let a = 1, b = 2`), format signatures and calls with more than 2–3 parameters vertically, separate logical phases and functions with blank lines, and give local/private variables self-describing domain names that read clearly out of file context.
 - Keep an expanded `if`/`else` expanded. Do not condense it back during a formatting pass.
 - Write no comments in the code, neither `///` nor `//`. A name or a shape that needs a sentence beside it is the thing to change. `guards.py` refuses a comment on an added line.
 - Do not reformat lines or files the change does not need to touch.
@@ -174,11 +175,17 @@ Rules for server changes:
 - **One place per platform.** `sources.SPECS` declares every known source's hosts and suffixes; `adapters/registry.py` binds every importable spec to its adapter; shared platform parsing rules live in `adapters/<platform>.py` and are reused by `digest/<platform>.py` (for example `adapters/x.py` owns `HOME`, `SYNDICATION`, `fetch_tweet`, `permalink`, `expand_urls`, and `best_video_stream`).
 - **No silent transport fallbacks or blind excepts.** `net/web.py` exposes pure HTTP (`page`) and explicit browser (`rendered`, `browser`) with no hidden fallback loop. Adapters own escalation explicitly and catch only typed `FetchError` / `OSError` / `ValueError`, never blind `except Exception`.
 - **Thread-safe, leak-free Chrome.** Every CDP roundtrip holds the connection lock; `Browser.close()` closes the WebSocket unconditionally and terminates/kills any process it started; a dropped connection evicts its pooled session immediately regardless of refcount.
-- **Restart after server edits.** `local.reed.service` runs a persistent `uvicorn` process; run `server/reed-server.sh on` (or reload the launchd agent) after changing server code so the live daemon picks up the edits.
+- **Restart after server edits.** `local.reed.service` runs a persistent `uvicorn` process; whenever no active jobs are running, restart it directly with `launchctl kickstart -k "gui/$(id -u)/local.reed.service"` (no need to ask first) so the live daemon picks up server edits.
 
 ## Runtime state stays out of the repo
 
 The Xcode project references the repository root as a local package (`"path": ".."`), so Xcode watches every file in the tree. Any process that writes inside the repo — logs, caches, browser profiles, collected data — makes Xcode rebuild on every write. Runtime state lives in `~/Library/Application Support/REED/` (including `jobs/`, `Tailscale/`, and symlinked `server/digest/out` and `server/digest/profiles`); never add a new runtime directory inside the repo. Build artifacts (`.build/`, DerivedData) are fine — they are toolchain-owned and gitignored.
+
+## Local Mac install & product choices
+
+- **Update `/Applications/REED.app` on every push.** Whenever pushing commits, build the signed Release Mac Catalyst app (`xcodebuild -project App/REED.xcodeproj -scheme REED -destination "platform=macOS,variant=Mac Catalyst" -configuration Release build`) and install the built `REED.app` into `/Applications/REED.app` (moving the old bundle to `~/.Trash`) so the owner can test immediately on Mac.
+- **Keep Liquid Glass and 2s progress debounce.** Do not remove `.glassEffect` from `Plate` / cards or `.scrollEdgeEffectStyle` as a performance shortcut, and keep `progress.json` save debounce at 2 seconds.
+- **Group work by subsystem.** Batch backlog items by the code area they touch (features, performance fixes, and bugs together in one pass) rather than scattering isolated fixes across subsystems.
 
 ## Pipeline
 
