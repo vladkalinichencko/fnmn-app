@@ -74,6 +74,9 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
             nextState.pinnedCue = cues[cueIndex].id
         }
     case let .jumped(cueIndex):
+        guard cues.indices.contains(cueIndex) else {
+            return state
+        }
         nextState.activeIndex = cueIndex
         nextState.seekTo = cues[cueIndex].startSeconds
         nextState.followsCaptions = true
@@ -186,6 +189,9 @@ final class VideoCoordinator {
             currentSeconds = playbackSeconds
             save(force: false)
         case let .jumped(cueIndex):
+            guard cues.indices.contains(cueIndex) else {
+                return
+            }
             currentSeconds = cues[cueIndex].startSeconds
             save(force: true)
         case .paused:

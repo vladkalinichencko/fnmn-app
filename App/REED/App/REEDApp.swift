@@ -84,7 +84,6 @@ private struct WindowRoot: View {
                 takeSharedItems()
                 Task {
                     await library.syncWithOtherDevices()
-                    await digests.sync(folder: library.cloudFolder)
                 }
             default: break
             }
@@ -94,7 +93,6 @@ private struct WindowRoot: View {
                 return
             }
             takeSharedItems()
-            Task { await digests.sync(folder: library.cloudFolder) }
             navigation.showPending(phase: phase) {
                 continuedRoute()
             }
@@ -117,11 +115,11 @@ private struct WindowRoot: View {
             }
             Task { await WidgetSnapshotBuilder.refresh(library: library, digests: digests) }
         }
-        .onChange(of: library.cloudFolder) { _, folder in
-            guard let folder else {
+        .task(id: DigestSyncTrigger(phase: library.phase, cloudFolder: library.cloudFolder, scenePhase: scenePhase)) {
+            guard library.phase == .ready, scenePhase == .active else {
                 return
             }
-            Task { await digests.sync(folder: folder) }
+            await digests.sync(folder: library.cloudFolder)
         }
         .onOpenURL { incomingURL in
             if incomingURL.scheme == "reed", incomingURL.host == "continue" {
@@ -202,4 +200,10 @@ private struct WindowRoot: View {
         }
         return .item(continuedItemID)
     }
+}
+
+private struct DigestSyncTrigger: Equatable {
+    let phase: LibraryPhase
+    let cloudFolder: URL?
+    let scenePhase: ScenePhase
 }

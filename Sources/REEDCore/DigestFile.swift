@@ -44,16 +44,31 @@ public actor DigestFile {
         return Digest(package: package, folder: digestFolder)
     }
 
-    public func packages() throws -> [Digest] {
+    public func packages(existing: [Digest] = []) throws -> [Digest] {
         let digestsDirectory = cache.appending(path: "digests")
         guard FileManager.default.fileExists(atPath: digestsDirectory.path) else {
             return []
         }
 
-        let digestFolders = try FileManager.default.contentsOfDirectory(at: digestsDirectory, includingPropertiesForKeys: nil)
+        var existingByFolderName: [String: Digest] = [:]
+        for existingDigest in existing {
+            existingByFolderName[existingDigest.folder.lastPathComponent] = existingDigest
+        }
+
+        let digestFolders = try FileManager.default.contentsOfDirectory(
+            at: digestsDirectory,
+            includingPropertiesForKeys: nil
+        )
         var digests: [Digest] = []
         for digestFolder in digestFolders {
             let packageURL = digestFolder.appending(path: "package.json")
+            guard FileManager.default.fileExists(atPath: packageURL.path) else {
+                continue
+            }
+            if let cachedDigest = existingByFolderName[digestFolder.lastPathComponent] {
+                digests.append(cachedDigest)
+                continue
+            }
             guard let packageData = try? Data(contentsOf: packageURL),
                   let package = try? Self.decoder().decode(DigestPackage.self, from: packageData) else {
                 continue
@@ -63,8 +78,8 @@ public actor DigestFile {
         return digests.sorted { $0.package.window.to > $1.package.window.to }
     }
 
-    public func evict(keeping: Int) throws {
-        let digests = try packages()
+    public func evict(keeping: Int, existing: [Digest] = []) throws {
+        let digests = try packages(existing: existing)
         for digest in digests.dropFirst(keeping) {
             try? FileManager.default.removeItem(at: digest.folder)
         }

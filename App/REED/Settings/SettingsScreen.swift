@@ -39,6 +39,8 @@ struct SettingsScreen: View {
     @State private var serverToken = ""
     @State private var connectionCheck = ConnectionCheck.editing
     @State private var digestSettings = DigestSettings()
+    @State private var lastSavedDigestSettings: DigestSettings?
+    @State private var digestSettingsSaveTask: Task<Void, Never>?
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
 
     var body: some View {
@@ -69,13 +71,32 @@ struct SettingsScreen: View {
             }
         }
         .onAppear {
-            loadPaneState()
+            loadConnectionState()
         }
-        .onChange(of: digestSettings) {
-            guard let cloudFolderURL = library.cloudFolder else {
+        .task(id: pane == .digest ? library.cloudFolder : nil) {
+            guard pane == .digest, let cloudFolderURL = library.cloudFolder else {
                 return
             }
-            try? digestSettings.save(to: cloudFolderURL)
+            let loadedSettings = await Self.loadDigestSettings(from: cloudFolderURL)
+            guard !Task.isCancelled else {
+                return
+            }
+            lastSavedDigestSettings = loadedSettings
+            digestSettings = loadedSettings
+        }
+        .onChange(of: digestSettings) { _, updatedSettings in
+            guard pane == .digest,
+                  let lastSavedDigestSettings,
+                  updatedSettings != lastSavedDigestSettings,
+                  let cloudFolderURL = library.cloudFolder else {
+                return
+            }
+            self.lastSavedDigestSettings = updatedSettings
+            let previousSaveTask = digestSettingsSaveTask
+            digestSettingsSaveTask = Task {
+                _ = await previousSaveTask?.value
+                await Self.saveDigestSettings(updatedSettings, to: cloudFolderURL)
+            }
         }
         .onChange(of: serverAddress) {
             connectionCheck = connectionCheck.send(.edited)
@@ -138,17 +159,23 @@ struct SettingsScreen: View {
         }
     }
 
-    private func loadPaneState() {
-        switch pane {
-        case .library:
-            let savedConnection = server.savedConnection()
-            serverAddress = savedConnection?.endpoint.absoluteString ?? ""
-            serverToken = savedConnection?.token ?? ""
-        case .digest:
-            if let cloudFolderURL = library.cloudFolder {
-                digestSettings = DigestSettings.load(from: cloudFolderURL)
-            }
+    private func loadConnectionState() {
+        guard pane == .library else {
+            return
         }
+        let savedConnection = server.savedConnection()
+        serverAddress = savedConnection?.endpoint.absoluteString ?? ""
+        serverToken = savedConnection?.token ?? ""
+    }
+
+    @concurrent
+    private static func loadDigestSettings(from folder: URL) async -> DigestSettings {
+        DigestSettings.load(from: folder)
+    }
+
+    @concurrent
+    private static func saveDigestSettings(_ settings: DigestSettings, to folder: URL) async {
+        try? settings.save(to: folder)
     }
 
     private func saveAndCheck() {

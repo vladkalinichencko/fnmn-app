@@ -2,7 +2,14 @@ import Foundation
 
 public struct DigestSettings: Codable, Equatable, Sendable {
     public var enabled: Bool
-    public var hours: [Int]
+    public var hours: [Int] {
+        didSet {
+            let normalized = Self.normalizedHours(hours)
+            if hours != normalized {
+                hours = normalized
+            }
+        }
+    }
     public var threshold: Double
     public var limit: Int
     public var networks: [String: Network]
@@ -73,7 +80,7 @@ public struct DigestSettings: Codable, Equatable, Sendable {
         sources: [String: Source] = [:]
     ) {
         self.enabled = enabled
-        self.hours = hours
+        self.hours = Self.normalizedHours(hours)
         self.threshold = threshold
         self.limit = limit
         self.networks = networks
@@ -87,7 +94,8 @@ public struct DigestSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        hours = try container.decodeIfPresent([Int].self, forKey: .hours) ?? [8, 20]
+        let decodedHours = try container.decodeIfPresent([Int].self, forKey: .hours) ?? [8, 20]
+        hours = Self.normalizedHours(decodedHours)
         threshold = try container.decodeIfPresent(Double.self, forKey: .threshold) ?? 0.5
         limit = try container.decodeIfPresent(Int.self, forKey: .limit) ?? 40
         networks = try container.decodeIfPresent([String: Network].self, forKey: .networks) ?? [:]
@@ -102,6 +110,14 @@ public struct DigestSettings: Codable, Equatable, Sendable {
         try container.encode(limit, forKey: .limit)
         try container.encode(networks, forKey: .networks)
         try container.encode(sources, forKey: .sources)
+    }
+
+    public static func normalizedHours(_ rawHours: [Int]) -> [Int] {
+        var uniqueHours = Set<Int>()
+        for hour in rawHours {
+            uniqueHours.insert(min(max(hour, 0), 23))
+        }
+        return uniqueHours.sorted()
     }
 
     public static func load(from folder: URL) -> DigestSettings {

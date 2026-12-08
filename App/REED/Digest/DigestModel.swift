@@ -15,9 +15,15 @@ final class DigestModel {
     private(set) var index = DigestIndex()
     private(set) var lastError: String?
     private(set) var pendingDownloads: [URL] = []
-    private(set) var deliveryFailed = false
+
+    var deliveryFailed: Bool {
+        lastError != nil
+    }
+
     private let file: DigestFile
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var sectionsByDigestID: [String: [DigestPackage.NetworkSection]] = [:]
+    @ObservationIgnored private var postsByID: [String: (digest: Digest, post: DigestPackage.Post)] = [:]
+    @ObservationIgnored private var contextPostsByID: [String: DigestPackage.Post.ContextPost] = [:]
     @ObservationIgnored private var indexSave: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
 
@@ -33,35 +39,24 @@ final class DigestModel {
         index.folded
     }
 
+    func sections(of digest: Digest) -> [DigestPackage.NetworkSection] {
+        sectionsByDigestID[digest.id] ?? []
+    }
+
     func digest(of postID: String) -> Digest? {
-        digests.first { digest in
-            digest.package.posts.contains { digestPost in
-                digestPost.id == postID
-            }
-        }
+        postsByID[postID]?.digest
     }
 
     func post(_ postID: String) -> DigestPackage.Post? {
-        digests.lazy
-            .compactMap { digest in
-                digest.package.posts.first { digestPost in
-                    digestPost.id == postID
-                }
-            }
-            .first
+        postsByID[postID]?.post
+    }
+
+    func postEntry(_ postID: String) -> (digest: Digest, post: DigestPackage.Post)? {
+        postsByID[postID]
     }
 
     func contextPost(_ postID: String) -> DigestPackage.Post.ContextPost? {
-        digests.lazy
-            .flatMap { digest in
-                digest.package.posts
-            }
-            .compactMap { digestPost in
-                digestPost.context?.post
-            }
-            .first { contextPost in
-                contextPost.id == postID
-            }
+        contextPostsByID[postID]
     }
 
     func sync(folder: URL?) async {
@@ -81,37 +76,42 @@ final class DigestModel {
             }
         }
 
-        if state == .idle {
+        let wasReady = state == .ready
+        if !wasReady {
             state = .loading
         }
 
         do {
-            try await load()
-            digests = try await file.packages()
+            if !wasReady {
+                index = try await file.loadIndex()
+            }
+            let cachedDigests = try await file.packages(existing: digests)
+            applyDigestsIfNeeded(cachedDigests)
             pendingDownloads = []
-            deliveryFailed = false
+            lastError = nil
 
             if let cloudFolderURL = folder {
-                let deliveryOutcome = await take(in: cloudFolderURL)
+                let deliveryOutcome = await take(in: cloudFolderURL, cached: cachedDigests)
                 lastError = deliveryOutcome.failures.isEmpty
                     ? nil
                     : deliveryOutcome.failures.joined(separator: "; ")
                 pendingDownloads = deliveryOutcome.pending
-                deliveryFailed = !deliveryOutcome.failures.isEmpty
-                if deliveryOutcome.took {
-                    digests = try await file.packages()
+                if !deliveryOutcome.added.isEmpty {
+                    let refreshedDigests = try await file.packages(existing: cachedDigests + deliveryOutcome.added)
+                    applyDigestsIfNeeded(refreshedDigests)
                 }
             }
 
             state = .ready
         } catch is CancellationError {
-            if state == .loading {
+            if !wasReady {
                 state = .idle
             }
         } catch {
-            if state == .ready {
+            if wasReady {
                 lastError = error.localizedDescription
             } else {
+                lastError = nil
                 state = .failed(error.localizedDescription)
             }
         }
@@ -129,23 +129,42 @@ final class DigestModel {
         indexSave?.cancel()
     }
 
-    private func load() async throws {
-        guard !loaded else {
+    private func applyDigestsIfNeeded(_ nextDigests: [Digest]) {
+        guard nextDigests != digests else {
             return
         }
-        index = try await file.loadIndex()
-        loaded = true
+
+        var nextSections: [String: [DigestPackage.NetworkSection]] = [:]
+        var nextPosts: [String: (digest: Digest, post: DigestPackage.Post)] = [:]
+        var nextContextPosts: [String: DigestPackage.Post.ContextPost] = [:]
+
+        for digest in nextDigests {
+            nextSections[digest.id] = digest.package.sections()
+            for digestPost in digest.package.posts {
+                if nextPosts[digestPost.id] == nil {
+                    nextPosts[digestPost.id] = (digest, digestPost)
+                }
+                if let contextPost = digestPost.context?.post, nextContextPosts[contextPost.id] == nil {
+                    nextContextPosts[contextPost.id] = contextPost
+                }
+            }
+        }
+
+        sectionsByDigestID = nextSections
+        postsByID = nextPosts
+        contextPostsByID = nextContextPosts
+        digests = nextDigests
     }
 
-    private func take(in folder: URL) async -> (failures: [String], pending: [URL], took: Bool) {
+    private func take(in folder: URL, cached: [Digest]) async -> (failures: [String], pending: [URL], added: [Digest]) {
         let deliveryTarget = DigestDeliveries(
             file: file,
             index: index,
-            unpacked: Set(digests.map(\.id))
+            existing: cached
         )
         let syncResult = await DeliverySync.run(deliveryTarget, in: folder)
         index = deliveryTarget.index
-        return (syncResult.failures, syncResult.pending, deliveryTarget.took)
+        return (syncResult.failures, syncResult.pending, deliveryTarget.added)
     }
 
     private func scheduleIndexSave() {
@@ -170,14 +189,16 @@ private final class DigestDeliveries: DeliveryTarget {
     let subfolder = "digests"
     private let file: DigestFile
     private var unpacked: Set<String>
+    private let existingDigests: [Digest]
     private var imported: [String: String]
-    private(set) var took = false
+    private(set) var added: [Digest] = []
     var index: DigestIndex
 
-    init(file: DigestFile, index: DigestIndex, unpacked: Set<String>) {
+    init(file: DigestFile, index: DigestIndex, existing: [Digest]) {
         self.file = file
         self.index = index
-        self.unpacked = unpacked
+        self.existingDigests = existing
+        self.unpacked = Set(existing.map(\.id))
         let importedPairs = index.imported.map { importedRecord in
             (importedRecord.file, importedRecord.id)
         }
@@ -195,7 +216,7 @@ private final class DigestDeliveries: DeliveryTarget {
 
     func add(_ archive: URL, index: Int, total: Int) async throws {
         let importedDigest = try await file.add(tar: archive)
-        took = true
+        added.append(importedDigest)
         unpacked.insert(importedDigest.id)
         if imported.updateValue(importedDigest.id, forKey: archive.lastPathComponent) == nil {
             self.index.imported.append(
@@ -205,10 +226,10 @@ private final class DigestDeliveries: DeliveryTarget {
     }
 
     func finish(_ archives: [URL]) async throws {
-        guard !archives.isEmpty else {
+        guard !archives.isEmpty, !added.isEmpty else {
             return
         }
-        try await file.evict(keeping: 4)
+        try await file.evict(keeping: 4, existing: existingDigests + added)
         try await file.saveIndex(index)
     }
 }

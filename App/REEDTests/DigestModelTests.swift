@@ -156,6 +156,7 @@ final class DigestModelTests: XCTestCase {
         XCTAssertEqual(digests.state, .ready)
         XCTAssertEqual(digests.digests.map(\.id), ["digest-good"])
         XCTAssertNotNil(digests.lastError)
+        XCTAssertTrue(digests.deliveryFailed)
     }
 
     func testACachePurgeRestoresTheDigest() async throws {
@@ -297,6 +298,84 @@ final class DigestModelTests: XCTestCase {
         XCTAssertNil(digests.contextPost("x/9"))
     }
 
+    func testRetryingSyncAfterFailureEntersLoadingAndClearsDeliveryErrorOnCleanSync() async throws {
+        let indexURL = root.appending(path: "digests.json")
+        try Data("not-json".utf8).write(to: indexURL)
+
+        let digests = model()
+        await digests.sync(folder: nil)
+        guard case .failed = digests.state else {
+            return XCTFail("expected failed state on corrupt index")
+        }
+        XCTAssertFalse(digests.deliveryFailed)
+
+        try FileManager.default.removeItem(at: indexURL)
+        let recorder = StateRecorder()
+        withObservationTracking {
+            _ = digests.state
+        } onChange: {
+            Task { @MainActor in
+                recorder.states.append(digests.state)
+            }
+        }
+        await digests.sync(folder: nil)
+        await Task.yield()
+        XCTAssertTrue(recorder.states.contains(.loading))
+        XCTAssertEqual(digests.state, .ready)
+        XCTAssertNil(digests.lastError)
+        XCTAssertFalse(digests.deliveryFailed)
+
+        let folder = root.appending(path: "REED")
+        let newer = DigestPackage(
+            schema: DigestPackage.supportedSchema + 1,
+            id: "digest-bad",
+            window: .init(from: Date(timeIntervalSince1970: 1_759_999_000), to: Date(timeIntervalSince1970: 1_760_001_000))
+        )
+        _ = try writeDigest(newer, into: folder.appending(path: "digests"), name: "a-bad.tar", files: [])
+        await digests.sync(folder: folder)
+        XCTAssertTrue(digests.deliveryFailed)
+        XCTAssertNotNil(digests.lastError)
+
+        await digests.sync(folder: nil)
+        XCTAssertNil(digests.lastError)
+        XCTAssertFalse(digests.deliveryFailed)
+    }
+
+    func testIndexedSectionsAndPostsMatchPackage() async throws {
+        let folder = root.appending(path: "REED")
+        _ = try writeDigest(package(id: "digest-indexed"), into: folder.appending(path: "digests"), name: "digest-1.tar")
+
+        let digests = model()
+        await digests.sync(folder: folder)
+        let loaded = try XCTUnwrap(digests.current)
+
+        XCTAssertEqual(digests.sections(of: loaded), loaded.package.sections())
+        XCTAssertEqual(digests.digest(of: "x/1")?.id, "digest-indexed")
+        XCTAssertEqual(digests.post("x/2")?.text, "A second post.")
+        XCTAssertEqual(digests.postEntry("x/1")?.post.id, "x/1")
+        XCTAssertNil(digests.digest(of: "missing"))
+        XCTAssertNil(digests.post("missing"))
+        XCTAssertNil(digests.postEntry("missing"))
+
+        await digests.sync(folder: folder)
+        XCTAssertEqual(digests.digests.map(\.id), ["digest-indexed"])
+        XCTAssertEqual(digests.sections(of: loaded), loaded.package.sections())
+    }
+
+    func testDigestSettingsSectionsKeepMorningBeforeEveningWithoutSwapping() {
+        XCTAssertEqual(
+            DigestSettingsSections.updatingBuildHour(.morning, to: 22, in: [8, 20]),
+            [19, 20]
+        )
+        XCTAssertEqual(
+            DigestSettingsSections.updatingBuildHour(.evening, to: 6, in: [8, 20]),
+            [8, 9]
+        )
+        let singleLate = DigestSettingsSections.buildHourPair(from: [23])
+        XCTAssertEqual(singleLate.morning, 8)
+        XCTAssertEqual(singleLate.evening, 23)
+    }
+
 
 }
 
@@ -342,4 +421,9 @@ private struct FakeStorage: ServerConnectionStorage {
 
     func save(_ connection: ServerConnection) throws {
     }
+}
+
+@MainActor
+private final class StateRecorder {
+    var states: [LoadState] = []
 }

@@ -37,6 +37,24 @@ final class HotPathGuardTests: XCTestCase {
         )
     }
 
+    func testDigestViewsDoNotScanPostsOrRebuildSections() throws {
+        let files = try AppSources.files()
+            .filter { $0.lastPathComponent != "DigestModel.swift" }
+
+        var hits: [String] = []
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated()
+            where line.contains(".package.sections(") || line.contains(".package.posts.first") {
+                hits.append("\(file.lastPathComponent):\(index + 1) — \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        XCTAssertTrue(
+            hits.isEmpty,
+            "View code rebuilds digest sections or scans package posts instead of reading DigestModel indexes:\n\(hits.joined(separator: "\n"))"
+        )
+    }
+
     func testAppDoesNotGroupDictionariesInViewCode() throws {
         var hits: [String] = []
         for file in try AppSources.files() {

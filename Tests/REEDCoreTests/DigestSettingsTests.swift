@@ -57,4 +57,22 @@ struct DigestSettingsTests {
         #expect(settings.networks["x"]?.topics == ["rust"])
         #expect(settings.networks["x"]?.recommendations == false)
     }
+
+    @Test func hoursAreClampedDeduplicatedAndSortedOnInitAndDecode() throws {
+        let initialized = DigestSettings(hours: [25, 20, -3, 8, 20, 0])
+        #expect(initialized.hours == [0, 8, 20, 23])
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"hours": [29, 19, -5, 7, 19, 7]}"#.utf8)
+            .write(to: folder.appending(path: DigestSettings.fileName))
+
+        let decoded = DigestSettings.load(from: folder)
+        #expect(decoded.hours == [0, 7, 19, 23])
+
+        var mutated = DigestSettings()
+        mutated.hours = [24, 10, 10, -1]
+        #expect(mutated.hours == [0, 10, 23])
+    }
 }

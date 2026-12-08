@@ -37,9 +37,6 @@ struct DigestScreen: View {
                         }
                     }
                 }
-                .task {
-                    await digests.sync(folder: library.cloudFolder)
-                }
         } destination: { route in
             switch route {
             case let .thread(postID):
@@ -93,7 +90,7 @@ struct DigestScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(digests.digests) { digest in
-                        let networkSections = digest.package.sections()
+                        let networkSections = digests.sections(of: digest)
                         VStack(spacing: 0) {
                             digestHeader(digest, networks: networkSections)
                             sections(of: digest, networks: networkSections)
@@ -118,10 +115,11 @@ struct DigestScreen: View {
         guard let pendingPostID = navigation.digestPost else {
             return
         }
-        guard let targetDigest = digests.digest(of: pendingPostID),
-              let targetPost = targetDigest.package.posts.first(where: { $0.id == pendingPostID }) else {
+        guard let entry = digests.postEntry(pendingPostID) else {
             return
         }
+        let targetDigest = entry.digest
+        let targetPost = entry.post
 
         let foldsToExpand = [
             DigestFold.digest(targetDigest.id),

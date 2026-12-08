@@ -62,4 +62,10 @@ final class VideoStateTests: XCTestCase {
         let asked = videoReduce(state, .jumped(toCue: 1), cues: cues)
         XCTAssertNil(videoReduce(asked, .left, cues: cues).seekTo)
     }
+
+    func testAnOutOfBoundsJumpLeavesStateUnchanged() {
+        XCTAssertEqual(videoReduce(state, .jumped(toCue: -1), cues: cues), state)
+        XCTAssertEqual(videoReduce(state, .jumped(toCue: cues.count), cues: cues), state)
+        XCTAssertEqual(videoReduce(state, .jumped(toCue: 0), cues: []), state)
+    }
 }

@@ -12,6 +12,7 @@ struct VideoReaderView: View {
     @State private var downloading: URL?
     @State private var downloadFailure: URL?
     @State private var stageHeight: CGFloat = 0
+    @State private var containerSize: CGSize = .zero
 
     private var hasCaptions: Bool {
         !video.cues.isEmpty
@@ -51,51 +52,54 @@ struct VideoReaderView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let isSideBySide = geometry.size.width > geometry.size.height
-            let showsCaptions = hasCaptions && video.state.showsCaptions
+        let isSideBySide = containerSize.width > containerSize.height
+        let showsCaptions = hasCaptions && video.state.showsCaptions
 
-            Group {
-                if isSideBySide {
-                    HStack(spacing: 0) {
-                        stage
-                            .padding(Tokens.gutter)
-                            .frame(
-                                width: showsCaptions ? geometry.size.width * 0.58 : geometry.size.width,
-                                height: geometry.size.height
-                            )
-                        if showsCaptions {
-                            captions
-                                .frame(width: geometry.size.width * 0.42, height: geometry.size.height)
-                                .transition(.opacity)
-                        }
+        Group {
+            if isSideBySide {
+                HStack(spacing: 0) {
+                    stage
+                        .padding(Tokens.gutter)
+                        .frame(
+                            width: showsCaptions ? containerSize.width * 0.58 : containerSize.width,
+                            height: containerSize.height
+                        )
+                    if showsCaptions {
+                        captions
+                            .frame(width: containerSize.width * 0.42, height: containerSize.height)
+                            .transition(.opacity)
                     }
-                } else {
-                    ZStack(alignment: showsCaptions ? .top : .center) {
-                        if showsCaptions {
-                            captions
-                                .contentMargins(.top, stageHeight + Tokens.gap, for: .scrollContent)
-                                .contentMargins(.top, stageHeight, for: .scrollIndicators)
-                                .transition(.opacity)
-                        }
-                        stage
-                            .padding(.horizontal, Tokens.gutter)
-                            .onGeometryChange(for: CGFloat.self) {
-                                $0.size.height
-                            } action: {
-                                stageHeight = $0
-                            }
-                    }
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: .infinity,
-                        alignment: showsCaptions ? .top : .center
-                    )
                 }
+            } else {
+                ZStack(alignment: showsCaptions ? .top : .center) {
+                    if showsCaptions {
+                        captions
+                            .contentMargins(.top, stageHeight + Tokens.gap, for: .scrollContent)
+                            .contentMargins(.top, stageHeight, for: .scrollIndicators)
+                            .transition(.opacity)
+                    }
+                    stage
+                        .padding(.horizontal, Tokens.gutter)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            stageHeight = $0
+                        }
+                }
+                .frame(
+                    maxWidth: .infinity,
+                    maxHeight: .infinity,
+                    alignment: showsCaptions ? .top : .center
+                )
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.smooth, value: showsCaptions)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) {
+            $0.size
+        } action: {
+            containerSize = $0
+        }
+        .animation(.smooth, value: showsCaptions)
         .modifier(ReaderAppearanceModifier())
         .navigationTitle(library.queries.item(package.material.id)?.title ?? package.material.title)
         .navigationBarTitleDisplayMode(.inline)

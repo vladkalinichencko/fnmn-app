@@ -8,8 +8,9 @@ struct ThreadScreen: View {
 
     var body: some View {
         ScrollView {
-            if let digest = digests.digest(of: postID),
-               let focalPost = digest.package.posts.first(where: { $0.id == postID }) {
+            if let entry = digests.postEntry(postID) {
+                let digest = entry.digest
+                let focalPost = entry.post
                 let authorComments = focalPost.comments.filter { comment in
                     isAuthor(comment, of: focalPost)
                 }
