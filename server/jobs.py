@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from importer import download_video, import_file, import_link, link_title
+from net.retry import retrying
 from net.web import LIVE
 from package import Delivery, ImportFailure, file_delivery, link_delivery, write_delivery
 
@@ -186,7 +187,12 @@ def _run(job: Job) -> None:
     try:
         _FILES.mkdir(parents=True, exist_ok=True)
         if job.kind == "videoFile":
-            file = download_video(job.url, _FILES, report)
+            file = retrying(
+                lambda: download_video(job.url, _FILES, report),
+                attempts=2,
+                pauses=(2.0,),
+                exceptions=(OSError, RuntimeError),
+            )
         else:
             archive = _FILES / f"{job.id}.tar"
             write_delivery(archive, _delivery(job, report))

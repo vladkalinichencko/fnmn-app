@@ -26,13 +26,11 @@ struct LibraryScreen: View {
             .appRefresh(title: "Library")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    SettingsToolbarButton {
                         dialogs.send(.openSettings(.library))
-                    } label: {
-                        Label("Settings", systemImage: "gearshape")
-                            .foregroundStyle(.primary)
                     }
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Link", systemImage: "link") {

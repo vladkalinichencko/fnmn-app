@@ -132,6 +132,12 @@ class ServerArchitectureTests(unittest.TestCase):
     def test_chrome_profiles_point_at_server_digest_profiles(self):
         self.assertEqual(chrome.PROFILES, SERVER / "digest" / "profiles")
 
+    def test_http_and_web_delegate_retries_to_net_retry(self):
+        for name in ("http.py", "web.py"):
+            imported = _imported_modules(SERVER / "net" / name)
+            self.assertIn("net.retry", imported, f"net/{name} must delegate retries to net.retry")
+            self.assertNotIn("time", imported, f"net/{name} must not hand-roll retry sleeps")
+
 
 if __name__ == "__main__":
     unittest.main()

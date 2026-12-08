@@ -7,23 +7,13 @@ so each adapter owns its exact escalation policy.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
 from net import chrome, http
-from net.errors import BrowserError, HttpStatusError
-
-TRANSIENT_BROWSER_ERRORS = (
-    "ERR_TIMED_OUT",
-    "ERR_CONNECTION_TIMED_OUT",
-    "ERR_CONNECTION_RESET",
-    "ERR_CONNECTION_CLOSED",
-    "ERR_NETWORK_CHANGED",
-    "the browser connection dropped",
-)
-RENDERED_RETRY_PAUSE = 1.5
+from net.errors import HttpStatusError
+from net.retry import retrying
 
 
 @dataclass(frozen=True)
@@ -33,11 +23,6 @@ class Web:
     page: Callable[[str], str]
     rendered: Callable[[str], str]
     browser: Callable[[str], AbstractContextManager[chrome.Tab]] = chrome.job
-
-
-def _is_transient_browser_error(error: BrowserError) -> bool:
-    detail = str(error)
-    return any(marker in detail for marker in TRANSIENT_BROWSER_ERRORS)
 
 
 def _rendered_once(url: str) -> str:
@@ -53,21 +38,8 @@ def _rendered_once(url: str) -> str:
 
 
 def _rendered(url: str) -> str:
-    """Open the page in headless Chrome on the `web` profile and retry once on transient network drops."""
-    for attempt in range(2):
-        try:
-            return _rendered_once(url)
-        except BrowserError as error:
-            if attempt == 0 and _is_transient_browser_error(error):
-                time.sleep(RENDERED_RETRY_PAUSE)
-                continue
-            raise
-        except HttpStatusError as error:
-            if attempt == 0 and error.status in http.RETRYABLE_STATUSES:
-                time.sleep(RENDERED_RETRY_PAUSE)
-                continue
-            raise
-    raise BrowserError(f"the browser could not open {url}")
+    """Open the page in headless Chrome on the `web` profile, delegating retries to `net.retry`."""
+    return retrying(lambda: _rendered_once(url), attempts=2, pauses=(1.5,))
 
 
 LIVE = Web(

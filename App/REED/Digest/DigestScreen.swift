@@ -27,13 +27,11 @@ struct DigestScreen: View {
                 .appRefresh(title: "Digest")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button {
+                        SettingsToolbarButton {
                             dialogs.send(.openSettings(.digest))
-                        } label: {
-                            Label("Settings", systemImage: "gearshape")
-                                .foregroundStyle(.primary)
                         }
                     }
+                    .sharedBackgroundVisibility(.hidden)
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             ReaderAppearanceControls()

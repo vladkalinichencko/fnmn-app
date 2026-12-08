@@ -58,6 +58,21 @@ private struct AppRefresh: ViewModifier {
     }
 }
 
+struct SettingsToolbarButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Settings", systemImage: "gearshape")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .tint(nil)
+    }
+}
+
 struct CloudStatusIcon: View {
     let label: String
     var failed = false

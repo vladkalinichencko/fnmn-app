@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import re
 import socket
-import time
 from html import escape
 from urllib.parse import urlparse
 
 import httpx
 
 from net.errors import DnsError, FetchError, HttpStatusError, NetworkError, SizeLimitError
+from net.retry import DEFAULT_PAUSES, retrying
 
 USER_AGENT = "REED/1.0 (https://github.com/vladkalinichencko/reed-app) article reader"
 MAX_BYTES = 500 * 1024 * 1024
-RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
-RETRY_PAUSES = (1.0, 3.0)
 
 
 def read_bounded(response: httpx.Response, limit: int = MAX_BYTES) -> bytes:
@@ -33,50 +31,50 @@ def read_bounded(response: httpx.Response, limit: int = MAX_BYTES) -> bytes:
     return b"".join(chunks)
 
 
+def _stream_once(
+    url: str,
+    merged: dict[str, str],
+    timeout: float,
+    limit: int,
+) -> tuple[bytes, str, str | None]:
+    try:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=timeout, headers=merged) as response:
+            response.raise_for_status()
+            return read_bounded(response, limit=limit), str(response.url), response.charset_encoding
+    except FetchError:
+        raise
+    except httpx.HTTPStatusError as error:
+        final = str(error.response.url) if error.response is not None else url
+        status = error.response.status_code if error.response is not None else 0
+        raise HttpStatusError(status, final) from error
+    except httpx.HTTPError as error:
+        dns = _dns_cause(error)
+        if dns is not None:
+            host = urlparse(url).hostname or url
+            raise DnsError(host, str(dns)) from error
+        raise NetworkError(str(error)) from error
+    except socket.gaierror as error:
+        host = urlparse(url).hostname or url
+        raise DnsError(host, str(error)) from error
+    except OSError as error:
+        raise NetworkError(str(error)) from error
+
+
 def stream(
     url: str,
     headers: dict[str, str] | None = None,
     timeout: float = 30,
     limit: int = MAX_BYTES,
-    retries: int = len(RETRY_PAUSES),
+    retries: int = len(DEFAULT_PAUSES),
 ) -> tuple[bytes, str, str | None]:
-    """Return `(body, final_url, charset)` for one GET, retrying transient drops and 429/502/503/504."""
+    """Return `(body, final_url, charset)` for one GET, delegating retries to `net.retry`."""
     merged = {"User-Agent": USER_AGENT}
     if headers:
         merged.update(headers)
-    attempts = max(retries, 0) + 1
-    for attempt in range(attempts):
-        try:
-            with httpx.stream("GET", url, follow_redirects=True, timeout=timeout, headers=merged) as response:
-                response.raise_for_status()
-                return read_bounded(response, limit=limit), str(response.url), response.charset_encoding
-        except FetchError:
-            raise
-        except httpx.HTTPStatusError as error:
-            final = str(error.response.url) if error.response is not None else url
-            status = error.response.status_code if error.response is not None else 0
-            if status in RETRYABLE_STATUSES and attempt + 1 < attempts:
-                time.sleep(RETRY_PAUSES[min(attempt, len(RETRY_PAUSES) - 1)])
-                continue
-            raise HttpStatusError(status, final) from error
-        except httpx.HTTPError as error:
-            dns = _dns_cause(error)
-            if dns is not None:
-                host = urlparse(url).hostname or url
-                raise DnsError(host, str(dns)) from error
-            if attempt + 1 < attempts:
-                time.sleep(RETRY_PAUSES[min(attempt, len(RETRY_PAUSES) - 1)])
-                continue
-            raise NetworkError(str(error)) from error
-        except socket.gaierror as error:
-            host = urlparse(url).hostname or url
-            raise DnsError(host, str(error)) from error
-        except OSError as error:
-            if attempt + 1 < attempts:
-                time.sleep(RETRY_PAUSES[min(attempt, len(RETRY_PAUSES) - 1)])
-                continue
-            raise NetworkError(str(error)) from error
-    raise NetworkError(f"failed to fetch {url}")
+    return retrying(
+        lambda: _stream_once(url, merged, timeout, limit),
+        attempts=max(retries, 0) + 1,
+    )
 
 
 def fetch_text(url: str) -> str:

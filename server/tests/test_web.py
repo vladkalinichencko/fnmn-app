@@ -38,7 +38,7 @@ class RenderedTests(unittest.TestCase):
 
     def test_a_browser_error_page_raises_browser_error(self):
         tab = FakeTab('<html><body><div id="main-frame-error">dino</div></body></html>')
-        with self.assertRaises(BrowserError):
+        with patch("net.retry.time.sleep"), self.assertRaises(BrowserError):
             self.rendered(tab)
 
     def test_a_browser_dns_error_page_raises_dns_error(self):
@@ -55,7 +55,7 @@ class RenderedTests(unittest.TestCase):
         page = self.rendered(FakeTab("<html><head></head><body>text</body></html>"))
         self.assertIn('<base href="https://example.com/final">', page)
 
-    def test_browser_error_surfaces_chrome_error_code_and_retries_transient_timeout(self):
+    def test_browser_error_retries_through_shared_retry_and_surfaces_chrome_code(self):
         tabs = iter([
             FakeTab('<html><body><div id="main-frame-error">ERR_TIMED_OUT</div></body></html>'),
             FakeTab("<html><head></head><body>recovered</body></html>"),
@@ -65,7 +65,7 @@ class RenderedTests(unittest.TestCase):
         def fake_job(_network: str):
             yield next(tabs)
 
-        with patch("net.web.chrome.job", side_effect=fake_job) as job, patch("net.web.time.sleep") as sleep:
+        with patch("net.web.chrome.job", side_effect=fake_job) as job, patch("net.retry.time.sleep") as sleep:
             page = web._rendered("https://example.com")
         self.assertIn("recovered", page)
         self.assertEqual(job.call_count, 2)
@@ -73,17 +73,17 @@ class RenderedTests(unittest.TestCase):
 
     def test_browser_error_keeps_chrome_code_when_retries_exhaust(self):
         tab = FakeTab('<html><body><div id="main-frame-error">ERR_TIMED_OUT</div></body></html>')
-        with patch("net.web.time.sleep"), self.assertRaises(BrowserError) as caught:
+        with patch("net.retry.time.sleep") as sleep, self.assertRaises(BrowserError) as caught:
             self.rendered(tab)
         self.assertIn("ERR_TIMED_OUT", str(caught.exception))
+        sleep.assert_called_once()
 
-    def test_non_transient_browser_error_does_not_retry(self):
-        tab = FakeTab('<html><body><div id="main-frame-error">ERR_CERT_AUTHORITY_INVALID</div></body></html>')
-        with patch("net.web.chrome.job") as job, patch("net.web.time.sleep") as sleep:
+    def test_dns_browser_error_does_not_retry(self):
+        tab = FakeTab('<html><body><div id="main-frame-error">ERR_NAME_NOT_RESOLVED</div></body></html>')
+        with patch("net.web.chrome.job") as job, patch("net.retry.time.sleep") as sleep:
             job.return_value.__enter__.return_value = tab
-            with self.assertRaises(BrowserError) as caught:
+            with self.assertRaises(DnsError):
                 web._rendered("https://example.com")
-        self.assertIn("ERR_CERT_AUTHORITY_INVALID", str(caught.exception))
         self.assertEqual(job.call_count, 1)
         sleep.assert_not_called()
 
@@ -128,7 +128,7 @@ class HttpPortTests(unittest.TestCase):
                 raise httpx.ConnectTimeout("The handshake operation timed out")
             yield ok
 
-        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.http.time.sleep") as sleep:
+        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.retry.time.sleep") as sleep:
             data, final_url, _ = http.stream("https://example.com")
         self.assertEqual(data, b"hello")
         self.assertEqual(final_url, "https://example.com")
@@ -145,7 +145,7 @@ class HttpPortTests(unittest.TestCase):
         def fake_stream(*args, **kwargs):
             yield next(responses)
 
-        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.http.time.sleep") as sleep:
+        with patch("net.http.httpx.stream", side_effect=fake_stream), patch("net.retry.time.sleep") as sleep:
             data, _, _ = http.stream("https://example.com")
         self.assertEqual(data, b"ok")
         sleep.assert_called_once()
@@ -158,7 +158,7 @@ class HttpPortTests(unittest.TestCase):
 
         with (
             patch("net.http.httpx.stream", side_effect=always_404) as mocked,
-            patch("net.http.time.sleep") as sleep_404,
+            patch("net.retry.time.sleep") as sleep_404,
             self.assertRaises(HttpStatusError) as caught,
         ):
             http.stream("https://example.com")
@@ -174,7 +174,7 @@ class HttpPortTests(unittest.TestCase):
 
         with (
             patch("net.http.httpx.stream", side_effect=always_huge) as mocked_huge,
-            patch("net.http.time.sleep") as sleep_huge,
+            patch("net.retry.time.sleep") as sleep_huge,
             self.assertRaises(SizeLimitError),
         ):
             http.stream("https://example.com", limit=100)
