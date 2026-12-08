@@ -26,13 +26,15 @@ struct LibraryScreen: View {
             .appRefresh(title: "Library")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Settings", systemImage: "gearshape") {
+                    Button {
                         dialogs.send(.openSettings(.library))
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu("Add", systemImage: "plus") {
+                    Menu {
                         Button("Link", systemImage: "link") {
                             dialogs.send(.addLink(""))
                         }
@@ -42,8 +44,10 @@ struct LibraryScreen: View {
                         Button("New Collection", systemImage: "rectangle.stack.badge.plus") {
                             dialogs.send(.nameAlbum(adding: nil))
                         }
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
             }
         } destination: { route in

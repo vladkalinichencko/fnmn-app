@@ -77,15 +77,20 @@ public struct SearchExcerpt: Equatable, Sendable {
 
 extension SearchExcerpt {
     public static func around(_ text: String, span: TextSpan, limit: Int = 180) -> SearchExcerpt {
-        let trimmedParagraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadingTrimCount = Self.leadingWhitespaceUTF16Count(in: text)
+        let trimmedParagraph = trimmedText as NSString
+        let adjustedStart = max(span.start - leadingTrimCount, 0)
+        let adjustedLength = max(span.length, 0)
         let clampedRange = NSIntersectionRange(
-            NSRange(location: span.start, length: span.length),
+            NSRange(location: adjustedStart, length: adjustedLength),
             NSRange(location: 0, length: trimmedParagraph.length)
         )
         guard trimmedParagraph.length > limit else {
+            let safeLocation = clampedRange.length > 0 ? clampedRange.location : 0
             return SearchExcerpt(
-                text: trimmedParagraph as String,
-                span: TextSpan(start: clampedRange.location, length: clampedRange.length)
+                text: trimmedText,
+                span: TextSpan(start: safeLocation, length: clampedRange.length)
             )
         }
 
@@ -106,23 +111,40 @@ extension SearchExcerpt {
                 options: .backwards,
                 range: NSRange(location: windowStart, length: windowEnd - windowStart)
             )
-            windowEnd = trailingSpace.location == NSNotFound
+            let candidateEnd = trailingSpace.location == NSNotFound
                 ? trimmedParagraph.rangeOfComposedCharacterSequence(at: windowEnd).location
                 : trailingSpace.location
+            if candidateEnd > clampedRange.location {
+                windowEnd = candidateEnd
+            }
         }
 
         let leadingEllipsis = windowStart > 0 ? "…" : ""
         let trailingEllipsis = windowEnd < trimmedParagraph.length ? "…" : ""
-        let windowRange = NSRange(location: windowStart, length: windowEnd - windowStart)
+        let windowRange = NSRange(location: windowStart, length: max(windowEnd - windowStart, 0))
         let clippedRange = NSIntersectionRange(clampedRange, windowRange)
-        let shiftedSpan = TextSpan(
-            start: clippedRange.location - windowStart + leadingEllipsis.utf16.count,
-            length: clippedRange.length
-        )
+        let shiftedSpan = clippedRange.length > 0
+            ? TextSpan(
+                start: clippedRange.location - windowStart + leadingEllipsis.utf16.count,
+                length: clippedRange.length
+            )
+            : TextSpan(start: 0, length: 0)
         return SearchExcerpt(
             text: leadingEllipsis + trimmedParagraph.substring(with: windowRange) + trailingEllipsis,
             span: shiftedSpan
         )
+    }
+
+    private static func leadingWhitespaceUTF16Count(in text: String) -> Int {
+        var count = 0
+        for scalar in text.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                count += scalar.utf16.count
+            } else {
+                break
+            }
+        }
+        return count
     }
 }
 

@@ -66,6 +66,10 @@ public struct TextSpan: Codable, Equatable, Hashable, Sendable {
     }
 
     public func range(in text: String) -> Range<String.Index>? {
+        guard start >= 0, length >= 0 else {
+            return nil
+        }
+
         let utf16View = text.utf16
         guard let lowerUTF16 = utf16View.index(utf16View.startIndex, offsetBy: start, limitedBy: utf16View.endIndex),
               let upperUTF16 = utf16View.index(lowerUTF16, offsetBy: length, limitedBy: utf16View.endIndex),

@@ -20,9 +20,10 @@ private struct AppRefresh: ViewModifier {
             .toolbarTitleDisplayMode(.automatic)
             .toolbar {
                 #if targetEnvironment(macCatalyst)
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigation) {
                     syncIndicator
                 }
+                .sharedBackgroundVisibility(.hidden)
                 #else
                 ToolbarItem(placement: .largeTitle) {
                     HStack(spacing: 10) {
@@ -41,7 +42,11 @@ private struct AppRefresh: ViewModifier {
     private var syncIndicator: some View {
         if library.syncState == .syncing || digests.syncState == .syncing {
             ProgressView()
+                #if targetEnvironment(macCatalyst)
+                .controlSize(.small)
+                #else
                 .controlSize(.regular)
+                #endif
                 .progressViewStyle(GraySpinner())
         } else if case let .waiting(pending) = library.syncState {
             CloudStatusIcon(label: "Waiting for \(pending) iCloud files")

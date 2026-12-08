@@ -18,12 +18,22 @@ struct MaterialReader: View {
             .animation(.smooth(duration: 0.22), value: reader.state.find != nil)
             .modifier(ReaderAppearanceModifier())
             .navigationBarTitleDisplayMode(.inline)
+            #if targetEnvironment(macCatalyst)
+            .navigationTitle(currentHeadingTitle)
+            .toolbarTitleMenu {
+                if !reader.document.headings.isEmpty {
+                    contentsMenuItems
+                }
+            }
+            #endif
             .toolbar {
+                #if !targetEnvironment(macCatalyst)
                 ToolbarItem(placement: .principal) {
                     SectionTitle(reader: reader)
                 }
+                #endif
 
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     ReaderMenu(reader: reader, page: sourceURL)
                 }
             }
@@ -45,6 +55,36 @@ struct MaterialReader: View {
             .onDisappear {
                 Task { await library.saveProgress() }
             }
+    }
+
+    private var currentHeadingTitle: String {
+        if let passedHeading = reader.passedHeading {
+            return reader.headingTitle(at: passedHeading.index)
+                ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
+        }
+        return reader.title
+    }
+
+    @ViewBuilder
+    private var contentsMenuItems: some View {
+        let activeHeadingPiece = reader.activeHeading
+        let baseLevel = reader.document.headings.map(\.level).min() ?? 1
+
+        ForEach(reader.document.headings) { heading in
+            let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
+            let headingTitle = reader.headingTitle(at: heading.piece)
+                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+
+            Button {
+                reader.send(.jumpToHeading(heading.piece))
+            } label: {
+                if heading.piece == activeHeadingPiece {
+                    Label(indent + headingTitle, systemImage: "checkmark")
+                } else {
+                    Text(indent + headingTitle)
+                }
+            }
+        }
     }
 }
 

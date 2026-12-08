@@ -177,4 +177,14 @@ final class ArchitectureGuardTests: XCTestCase {
             "AlbumFan nests Liquid Glass plates on its three mini-cards, which stalls sheet scrolling on macOS"
         )
     }
+
+    func testToolbarButtonsDoNotUsePrimaryTintFill() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(
+                source.contains(".tint(.primary)"),
+                "\(file.lastPathComponent) uses .tint(.primary), which renders toolbar buttons as solid black circles under Liquid Glass; style the label with .foregroundStyle(.primary) instead"
+            )
+        }
+    }
 }

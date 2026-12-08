@@ -69,3 +69,24 @@ private func package(_ body: String, title: String = "Paper") -> ImportPackage {
     #expect(hits.count == 2)
     #expect(hits.map(\.start) == [0, 13])
 }
+
+@Test func negativeTextSpansReturnNilAndExcerptNeverProducesNegativeSpan() {
+    #expect(TextSpan(start: -5, length: 3).range(in: "hello") == nil)
+    #expect(TextSpan(start: 1, length: -2).range(in: "hello") == nil)
+
+    let leadingWhitespaceText = "   " + String(repeating: "alpha ", count: 60) + "needle"
+    let found = (leadingWhitespaceText as NSString).range(of: "needle")
+    let excerpt = SearchExcerpt.around(leadingWhitespaceText, span: TextSpan(start: found.location, length: found.length))
+    #expect(excerpt.span.start >= 0)
+    #expect(excerpt.span.length == 6)
+    let matchedRange = excerpt.span.range(in: excerpt.text)
+    #expect(matchedRange.map { String(excerpt.text[$0]) } == "needle")
+
+    let outOfBoundsExcerpt = SearchExcerpt.around(
+        String(repeating: "word ", count: 60),
+        span: TextSpan(start: 9999, length: 5)
+    )
+    #expect(outOfBoundsExcerpt.span.start >= 0)
+    #expect(outOfBoundsExcerpt.span.length == 0)
+    #expect(outOfBoundsExcerpt.span.range(in: outOfBoundsExcerpt.text) != nil)
+}

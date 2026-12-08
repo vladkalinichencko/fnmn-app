@@ -57,10 +57,12 @@ struct SettingsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") {
+                    Button {
                         dialogs.send(.dismiss)
+                    } label: {
+                        Label("Close", systemImage: "xmark")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
                 if pane == .library {
                     ToolbarItem(placement: .confirmationAction) {

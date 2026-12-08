@@ -399,10 +399,12 @@ struct ReaderMenu: View {
     @State private var isPresented = false
 
     var body: some View {
-        Button("Reading Options", systemImage: "ellipsis") {
+        Button {
             isPresented.toggle()
+        } label: {
+            Label("Reading Options", systemImage: "ellipsis")
+                .foregroundStyle(.primary)
         }
-        .tint(.primary)
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             ReaderOptionsPopover(reader: reader, page: page) {
                 isPresented = false

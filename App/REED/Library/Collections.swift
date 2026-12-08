@@ -77,8 +77,7 @@ private struct AlbumRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                AlbumFan(front: album.front)
-                    .frame(width: 44, height: 60)
+                AlbumRowStack(front: album.front)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(album.name)
                         .font(.headline)
@@ -187,6 +186,74 @@ private struct AlbumFan: View {
     private static let shifts: [CGFloat] = [-10, 0, 10]
 }
 
+private struct AlbumRowStack: View {
+    let front: [LibraryItem]
+
+    private static let cardWidth: CGFloat = 34
+    private static let cardHeight: CGFloat = 46
+    private static let cornerRadius: CGFloat = min(cardWidth, cardHeight) * 0.18
+    private static let angles: [Double] = [-4, 2, 6]
+    private static let horizontalStep: CGFloat = 15
+    private static let verticalShifts: [CGFloat] = [0, 1, 2]
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if front.isEmpty {
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .fill(Tokens.plateTint)
+                    .overlay {
+                        Image(systemName: "rectangle.stack")
+                            .font(.callout)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                            .stroke(.primary.opacity(0.08), lineWidth: 0.5)
+                    }
+                    .frame(width: Self.cardWidth, height: Self.cardHeight)
+                    .rotationEffect(.degrees(-4))
+                    .offset(x: 4)
+            } else {
+                let visibleCards = Array(front.prefix(3))
+                ForEach(Array(visibleCards.enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
+                    rowCard(materialItem)
+                        .rotationEffect(.degrees(Self.angles[cardIndex]))
+                        .offset(
+                            x: 4 + CGFloat(cardIndex) * Self.horizontalStep,
+                            y: Self.verticalShifts[cardIndex]
+                        )
+                }
+            }
+        }
+        .frame(width: 76, height: 54, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func rowCard(_ item: LibraryItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+
+        Group {
+            if let itemCover = item.cover {
+                CoverImage(cover: itemCover, cornerRadius: Self.cornerRadius)
+            } else {
+                Text(item.title)
+                    .font(.system(size: 7.5, weight: .bold))
+                    .lineLimit(4)
+                    .multilineTextAlignment(.leading)
+                    .padding(4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Tokens.plateTint)
+            }
+        }
+        .frame(width: Self.cardWidth, height: Self.cardHeight)
+        .clipShape(shape)
+        .overlay {
+            shape.stroke(.primary.opacity(0.10), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.10), radius: 2.5, y: 1)
+    }
+}
+
 private struct AlbumZoomSource: ViewModifier {
     let route: Route?
 
@@ -292,15 +359,17 @@ struct AlbumScreen: View {
             library.apply(.openGroup(id: AlbumSummary.id(.albums, name)))
         }
         .toolbar {
-            Menu("More", systemImage: "ellipsis") {
+            Menu {
                 Button("Rename", systemImage: "pencil") {
                     dialogs.send(.renameAlbum(name))
                 }
                 Button("Delete Collection", systemImage: "trash", role: .destructive) {
                     dialogs.sendAfterMenu(.confirmAlbumDelete(name))
                 }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+                    .foregroundStyle(.primary)
             }
-            .tint(.primary)
         }
     }
 }
@@ -337,24 +406,30 @@ struct AlbumPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") {
+                    Button {
                         dialogs.send(.dismiss)
+                    } label: {
+                        Label("Cancel", systemImage: "xmark")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu("View Options", systemImage: "eye") {
+                    Menu {
                         Section("Layout") {
                             LayoutPicker(selection: $layout)
                         }
+                    } label: {
+                        Label("View Options", systemImage: "eye")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Collection", systemImage: "plus") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         dialogs.send(.nameAlbum(adding: itemIDs))
+                    } label: {
+                        Label("New Collection", systemImage: "plus")
+                            .foregroundStyle(.primary)
                     }
-                    .tint(.primary)
                 }
             }
         }

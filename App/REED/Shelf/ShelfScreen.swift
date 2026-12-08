@@ -278,12 +278,14 @@ struct ArchiveScreen: View {
         .itemSelection()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu("View Options", systemImage: "eye") {
+                Menu {
                     Section("Layout") {
                         LayoutPicker(selection: $layout)
                     }
+                } label: {
+                    Label("View Options", systemImage: "eye")
+                        .foregroundStyle(.primary)
                 }
-                .tint(.primary)
             }
         }
     }
