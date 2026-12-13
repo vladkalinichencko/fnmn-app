@@ -1,0 +1,696 @@
+import AppKit
+import Foundation
+
+public struct LiveServerControlConfig: Sendable {
+    public let localBaseURL: URL
+    public let tailscaleSocketPath: String
+    public let keychainService: String
+    public let keychainAccount: String
+    public let launchdServiceLabel: String
+    public let serverScriptURL: URL?
+    public let jobsStateDirectory: URL
+    public let cloudFolderURL: URL
+    public let serverLogURL: URL
+
+    public init(
+        localBaseURL: URL = URL(string: "http://127.0.0.1:8765")!,
+        tailscaleSocketPath: String = "/private/tmp/reed-tailscaled.sock",
+        keychainService: String = "local.reed.mac-service",
+        keychainAccount: String = "reed",
+        launchdServiceLabel: String = "local.reed.service",
+        serverScriptURL: URL? = nil,
+        jobsStateDirectory: URL? = nil,
+        cloudFolderURL: URL? = nil,
+        serverLogURL: URL? = nil
+    ) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        self.localBaseURL = localBaseURL
+        self.tailscaleSocketPath = tailscaleSocketPath
+        self.keychainService = keychainService
+        self.keychainAccount = keychainAccount
+        self.launchdServiceLabel = launchdServiceLabel
+        self.serverScriptURL = serverScriptURL ?? LiveServerControlConfig.locateServerScript(home: home)
+        self.jobsStateDirectory = jobsStateDirectory ?? home
+            .appendingPathComponent("Library/Application Support/REED/jobs/state", isDirectory: true)
+        self.cloudFolderURL = cloudFolderURL ?? home
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/REED", isDirectory: true)
+        self.serverLogURL = serverLogURL ?? home
+            .appendingPathComponent("Library/Logs/REED/local.reed.service.log", isDirectory: false)
+    }
+
+    private static func locateServerScript(home: URL) -> URL? {
+        let fileManager = FileManager.default
+        if let infoPath = Bundle.main.object(forInfoDictionaryKey: "REEDServerScriptPath") as? String {
+            let trimmed = infoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                if fileManager.isExecutableFile(atPath: trimmed) {
+                    return URL(fileURLWithPath: trimmed)
+                }
+            }
+        }
+        var searchRoots: [URL] = [
+            URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true),
+            Bundle.main.bundleURL,
+        ]
+        if let executableURL = Bundle.main.executableURL {
+            searchRoots.append(executableURL.deletingLastPathComponent())
+        }
+        for start in searchRoots {
+            var cursor = start.standardizedFileURL
+            for _ in 0..<8 {
+                let candidate = cursor.appendingPathComponent("server/reed-server.sh", isDirectory: false)
+                if fileManager.isExecutableFile(atPath: candidate.path) {
+                    return candidate
+                }
+                let parent = cursor.deletingLastPathComponent()
+                if parent.path == cursor.path {
+                    break
+                }
+                cursor = parent
+            }
+        }
+        let defaultRepoScript = home.appendingPathComponent("VSCodeProjects/REED/server/reed-server.sh", isDirectory: false)
+        if fileManager.isExecutableFile(atPath: defaultRepoScript.path) {
+            return defaultRepoScript
+        }
+        return nil
+    }
+}
+
+public final class LiveServerControlAdapter: ServerControlPort, @unchecked Sendable {
+    private static let maxUploadBytes = 500 * 1024 * 1024
+
+    private let config: LiveServerControlConfig
+    private let session: URLSession
+
+    public init(config: LiveServerControlConfig = LiveServerControlConfig()) {
+        self.config = config
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.timeoutIntervalForRequest = 15
+        sessionConfig.timeoutIntervalForResource = 120
+        self.session = URLSession(configuration: sessionConfig)
+    }
+
+    public func fetchSnapshot() async throws -> ServerSnapshot {
+        let token = try await readToken()
+        let tailscale = await queryTailscaleStatus()
+        let healthResult = try await checkLocalHealth(token: token)
+        if !healthResult {
+            let narrationOffline = NarrationBackendStatus.unavailable(
+                model: "",
+                backend: "mlx-audio",
+                reason: "Start the REED server to check audio narration availability."
+            )
+            return ServerSnapshot(
+                localAddress: config.localBaseURL.absoluteString,
+                isLocalHealthy: false,
+                tailscale: tailscale,
+                narration: narrationOffline,
+                checkedAt: Date()
+            )
+        }
+        let narration = await queryNarrationStatus(token: token)
+        return ServerSnapshot(
+            localAddress: config.localBaseURL.absoluteString,
+            isLocalHealthy: true,
+            tailscale: tailscale,
+            narration: narration,
+            checkedAt: Date()
+        )
+    }
+
+    public func startServer() async throws {
+        let script = try requireServerScript()
+        let result = try await runProcess(
+            executable: "/bin/zsh",
+            arguments: [script.path, "on"]
+        )
+        if result.exitCode != 0 {
+            throw ServerControlError(
+                summary: "Could not start the REED server.",
+                code: "start_failed",
+                technicalDetail: processFailureDetail(
+                    command: "\(script.path) on",
+                    result: result
+                )
+            )
+        }
+    }
+
+    public func stopServer() async throws {
+        let script = try requireServerScript()
+        let result = try await runProcess(
+            executable: "/bin/zsh",
+            arguments: [script.path, "off"]
+        )
+        if result.exitCode != 0 {
+            throw ServerControlError(
+                summary: "Could not stop the REED server.",
+                code: "stop_failed",
+                technicalDetail: processFailureDetail(
+                    command: "\(script.path) off",
+                    result: result
+                )
+            )
+        }
+    }
+
+    public func restartServer() async throws {
+        let uid = getuid()
+        let target = "gui/\(uid)/\(config.launchdServiceLabel)"
+        let result = try await runProcess(
+            executable: "/bin/launchctl",
+            arguments: ["kickstart", "-k", target]
+        )
+        if result.exitCode != 0 {
+            let combined = (result.stderr + "\n" + result.stdout).lowercased()
+            let summary: String
+            if combined.contains("could not find service") || combined.contains("no such process") {
+                summary = "REED server service is not loaded. Use Start Server instead."
+            } else {
+                summary = "Could not restart the REED server."
+            }
+            throw ServerControlError(
+                summary: summary,
+                code: "restart_failed",
+                technicalDetail: processFailureDetail(
+                    command: "launchctl kickstart -k \(target)",
+                    result: result
+                )
+            )
+        }
+    }
+
+    public func readToken() async throws -> String {
+        let result = try await runProcess(
+            executable: "/usr/bin/security",
+            arguments: [
+                "find-generic-password",
+                "-s", config.keychainService,
+                "-a", config.keychainAccount,
+                "-w",
+            ]
+        )
+        if result.exitCode != 0 {
+            throw ServerControlError(
+                summary: "Server token was not found in Keychain.",
+                code: "keychain_missing",
+                technicalDetail: processFailureDetail(
+                    command: "security find-generic-password -s \(config.keychainService) -a \(config.keychainAccount) -w",
+                    result: result
+                )
+            )
+        }
+        let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty {
+            throw ServerControlError(
+                summary: "Server token in Keychain is empty.",
+                code: "keychain_empty",
+                technicalDetail: "Keychain entry \(config.keychainService)/\(config.keychainAccount) returned empty output."
+            )
+        }
+        return token
+    }
+
+    public func submitWebsite(
+        url: URL,
+        folders: [String]
+    ) async throws -> ServerJob {
+        let token = try await readToken()
+        let endpoint = config.localBaseURL.appendingPathComponent("jobs")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body = SubmitWebsitePayload(url: url.absoluteString, folders: folders)
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let data = try await performAuthorizedRequest(
+            request,
+            failureSummary: "Could not submit website to REED server."
+        )
+        do {
+            return try ServerWireDecoder.decodeJob(
+                from: data,
+                overrideSource: .website(url: url.absoluteString, folders: folders)
+            )
+        } catch {
+            throw ServerControlError(
+                summary: "REED server returned an unexpected response.",
+                code: "invalid_response",
+                technicalDetail: "POST /jobs decode failed: \(error)"
+            )
+        }
+    }
+
+    public func importFile(at fileURL: URL) async throws -> ServerJob {
+        let fileData: Data
+        do {
+            fileData = try Data(contentsOf: fileURL)
+        } catch {
+            throw ServerControlError(
+                summary: "Could not read '\(fileURL.lastPathComponent)'.",
+                code: "file_unreadable",
+                technicalDetail: "Reading \(fileURL.path) failed: \(error)"
+            )
+        }
+        if fileData.count > LiveServerControlAdapter.maxUploadBytes {
+            throw ServerControlError(
+                summary: "File is larger than the 500 MB upload limit.",
+                code: "file_too_large",
+                technicalDetail: "\(fileURL.lastPathComponent) is \(fileData.count) bytes."
+            )
+        }
+
+        let token = try await readToken()
+        guard var components = URLComponents(
+            url: config.localBaseURL.appendingPathComponent("files"),
+            resolvingAgainstBaseURL: false
+        ) else {
+            throw ServerControlError(
+                summary: "Could not prepare upload address.",
+                code: "invalid_endpoint",
+                technicalDetail: "Failed to create URLComponents for /files."
+            )
+        }
+        components.queryItems = [
+            URLQueryItem(name: "name", value: fileURL.lastPathComponent)
+        ]
+        guard let endpoint = components.url else {
+            throw ServerControlError(
+                summary: "Could not prepare upload address.",
+                code: "invalid_endpoint",
+                technicalDetail: "URLComponents.url was nil for file \(fileURL.lastPathComponent)."
+            )
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.httpBody = fileData
+
+        let data = try await performAuthorizedRequest(
+            request,
+            failureSummary: "Could not upload '\(fileURL.lastPathComponent)' to REED server."
+        )
+        do {
+            return try ServerWireDecoder.decodeJob(
+                from: data,
+                overrideSource: .localFile(fileURL: fileURL)
+            )
+        } catch {
+            throw ServerControlError(
+                summary: "REED server returned an unexpected response.",
+                code: "invalid_response",
+                technicalDetail: "POST /files decode failed: \(error)"
+            )
+        }
+    }
+
+    public func pollJob(id: String) async throws -> ServerJob {
+        let token = try await readToken()
+        let endpoint = config.localBaseURL
+            .appendingPathComponent("jobs")
+            .appendingPathComponent(id)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let data = try await performAuthorizedRequest(
+            request,
+            failureSummary: "Could not check job progress."
+        )
+        do {
+            return try ServerWireDecoder.decodeJob(from: data)
+        } catch {
+            throw ServerControlError(
+                summary: "REED server returned unreadable job status.",
+                code: "invalid_response",
+                technicalDetail: "GET /jobs/\(id) decode failed: \(error)"
+            )
+        }
+    }
+
+    public func listDiskJobs() async -> [ServerJob] {
+        let directory = config.jobsStateDirectory
+        let fileManager = FileManager.default
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        let jsonFiles = entries.filter { $0.pathExtension == "json" }
+        var loaded: [ServerJob] = []
+        for file in jsonFiles {
+            guard let data = try? Data(contentsOf: file) else {
+                continue
+            }
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
+            let modifiedAt = values?.contentModificationDate ?? Date.distantPast
+            if let job = try? ServerWireDecoder.decodeJob(from: data, updatedAt: modifiedAt) {
+                loaded.append(job)
+            }
+        }
+        return loaded
+    }
+
+    public func copyToPasteboard(_ text: String) async {
+        await MainActor.run {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+    }
+
+    public func openCloudFolder() async throws {
+        let target = config.cloudFolderURL
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            throw ServerControlError(
+                summary: "REED iCloud folder does not exist yet.",
+                code: "folder_missing",
+                technicalDetail: "Expected folder at \(target.path)"
+            )
+        }
+        let opened = await MainActor.run {
+            NSWorkspace.shared.open(target)
+        }
+        if !opened {
+            throw ServerControlError(
+                summary: "Finder could not open the REED iCloud folder.",
+                code: "open_failed",
+                technicalDetail: "NSWorkspace.open returned false for \(target.path)"
+            )
+        }
+    }
+
+    public func openServerLogs() async throws {
+        let fileManager = FileManager.default
+        let logFile = config.serverLogURL
+        let logsFolder = logFile.deletingLastPathComponent()
+        let target: URL
+        if fileManager.fileExists(atPath: logFile.path) {
+            target = logFile
+        } else if fileManager.fileExists(atPath: logsFolder.path) {
+            target = logsFolder
+        } else {
+            throw ServerControlError(
+                summary: "Server log file has not been created yet.",
+                code: "logs_missing",
+                technicalDetail: "Neither \(logFile.path) nor \(logsFolder.path) exists."
+            )
+        }
+        let opened = await MainActor.run {
+            NSWorkspace.shared.open(target)
+        }
+        if !opened {
+            throw ServerControlError(
+                summary: "macOS could not open the REED server logs.",
+                code: "open_failed",
+                technicalDetail: "NSWorkspace.open returned false for \(target.path)"
+            )
+        }
+    }
+
+    private func checkLocalHealth(token: String) async throws -> Bool {
+        let endpoint = config.localBaseURL.appendingPathComponent("health")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw ServerControlError(
+                    summary: "Received an invalid response from the local server.",
+                    code: "invalid_response",
+                    technicalDetail: "GET \(endpoint.absoluteString) did not return an HTTPURLResponse."
+                )
+            }
+            if http.statusCode == 200 {
+                return true
+            }
+            if http.statusCode == 401 {
+                throw ServerControlError(
+                    summary: "Server rejected the Keychain token.",
+                    code: "unauthorized",
+                    technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
+                )
+            }
+            throw ServerControlError(
+                summary: "Local server returned HTTP \(http.statusCode).",
+                code: "http_\(http.statusCode)",
+                technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
+            )
+        } catch let error as ServerControlError {
+            throw error
+        } catch let urlError as URLError {
+            if isServerOfflineError(urlError) {
+                return false
+            }
+            throw ServerControlError(
+                summary: "Could not reach the local REED server.",
+                code: "network_error",
+                technicalDetail: "GET \(endpoint.absoluteString): \(urlError)"
+            )
+        } catch {
+            throw ServerControlError(
+                summary: "Could not reach the local REED server.",
+                code: "network_error",
+                technicalDetail: "GET \(endpoint.absoluteString): \(error)"
+            )
+        }
+    }
+
+    private func queryNarrationStatus(token: String) async -> NarrationBackendStatus {
+        let endpoint = config.localBaseURL
+            .appendingPathComponent("narration")
+            .appendingPathComponent("status")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let data = try await performAuthorizedRequest(
+                request,
+                failureSummary: "Could not read audio narration status."
+            )
+            return try ServerWireDecoder.decodeNarrationStatus(from: data)
+        } catch {
+            let diagnostic = ServerControlError.from(
+                error,
+                fallbackSummary: "Could not read audio narration status."
+            )
+            return .unknown(diagnostic)
+        }
+    }
+
+    private func queryTailscaleStatus() async -> TailscaleStatus {
+        guard let executable = locateTailscaleExecutable() else {
+            return .offline(reason: "tailscale CLI is not installed.")
+        }
+        guard FileManager.default.fileExists(atPath: config.tailscaleSocketPath) else {
+            return .offline(reason: "Tailscale daemon socket is not active.")
+        }
+        do {
+            let result = try await runProcess(
+                executable: executable,
+                arguments: [
+                    "--socket=\(config.tailscaleSocketPath)",
+                    "status",
+                    "--json",
+                ]
+            )
+            if result.exitCode != 0 {
+                return .offline(reason: "Tailscale is offline.")
+            }
+            let data = Data(result.stdout.utf8)
+            return try ServerWireDecoder.decodeTailscaleStatus(from: data)
+        } catch {
+            return .offline(reason: "Could not query Tailscale status.")
+        }
+    }
+
+    private func locateTailscaleExecutable() -> String? {
+        let candidates = [
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        ]
+        for candidate in candidates {
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func requireServerScript() throws -> URL {
+        guard let script = config.serverScriptURL else {
+            throw ServerControlError(
+                summary: "Could not locate server/reed-server.sh.",
+                code: "script_missing",
+                technicalDetail: "server/reed-server.sh was not found in Info.plist or repository paths."
+            )
+        }
+        return script
+    }
+
+    private func performAuthorizedRequest(
+        _ request: URLRequest,
+        failureSummary: String
+    ) async throws -> Data {
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw ServerControlError(
+                    summary: failureSummary,
+                    code: "invalid_response",
+                    technicalDetail: "Non-HTTP response for \(request.url?.absoluteString ?? "unknown")"
+                )
+            }
+            if (200..<300).contains(http.statusCode) {
+                return data
+            }
+            let summary: String
+            let code: String
+            switch http.statusCode {
+            case 401:
+                summary = "Server rejected the Keychain token."
+                code = "unauthorized"
+            case 404:
+                summary = "Requested server item was not found."
+                code = "not_found"
+            case 413:
+                summary = "File is larger than the server upload limit."
+                code = "file_too_large"
+            case 503:
+                summary = "Server token is not configured on the running daemon."
+                code = "service_unavailable"
+            default:
+                summary = "\(failureSummary) (HTTP \(http.statusCode))"
+                code = "http_\(http.statusCode)"
+            }
+            throw ServerControlError(
+                summary: summary,
+                code: code,
+                technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
+            )
+        } catch let error as ServerControlError {
+            throw error
+        } catch let urlError as URLError {
+            let summary = isServerOfflineError(urlError)
+                ? "REED server is offline. Start the server first."
+                : failureSummary
+            throw ServerControlError(
+                summary: summary,
+                code: isServerOfflineError(urlError) ? "server_offline" : "network_error",
+                technicalDetail: "\(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? ""): \(urlError)"
+            )
+        } catch {
+            throw ServerControlError(
+                summary: failureSummary,
+                code: "network_error",
+                technicalDetail: "\(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? ""): \(error)"
+            )
+        }
+    }
+
+    private func isServerOfflineError(_ error: URLError) -> Bool {
+        switch error.code {
+        case .cannotConnectToHost:
+            return true
+        case .networkConnectionLost:
+            return true
+        case .notConnectedToInternet:
+            return true
+        case .timedOut:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func httpDetail(
+        request: URLRequest,
+        status: Int,
+        data: Data
+    ) -> String {
+        let method = request.httpMethod ?? "GET"
+        let urlString = request.url?.absoluteString ?? "unknown"
+        let bodyText = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if bodyText.isEmpty {
+            return "\(method) \(urlString) returned HTTP \(status)"
+        }
+        return "\(method) \(urlString) returned HTTP \(status): \(bodyText)"
+    }
+
+    private func processFailureDetail(
+        command: String,
+        result: ProcessResult
+    ) -> String {
+        let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stdout = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts = [
+            "Command: \(command)",
+            "Exit code: \(result.exitCode)",
+        ]
+        if !stderr.isEmpty {
+            parts.append("stderr: \(stderr)")
+        }
+        if !stdout.isEmpty {
+            parts.append("stdout: \(stdout)")
+        }
+        return parts.joined(separator: " | ")
+    }
+
+    private func runProcess(
+        executable: String,
+        arguments: [String]
+    ) async throws -> ProcessResult {
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = arguments
+
+            let stdoutPipe = Pipe()
+            let stderrPipe = Pipe()
+            process.standardOutput = stdoutPipe
+            process.standardError = stderrPipe
+
+            do {
+                try process.run()
+            } catch {
+                throw ServerControlError(
+                    summary: "Could not run system tool '\(URL(fileURLWithPath: executable).lastPathComponent)'.",
+                    code: "process_launch_failed",
+                    technicalDetail: "Launching \(executable) \(arguments.joined(separator: " ")) failed: \(error)"
+                )
+            }
+
+            let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+
+            return ProcessResult(
+                exitCode: process.terminationStatus,
+                stdout: String(data: stdoutData, encoding: .utf8) ?? "",
+                stderr: String(data: stderrData, encoding: .utf8) ?? ""
+            )
+        }.value
+    }
+}
+
+private struct SubmitWebsitePayload: Encodable {
+    let url: String
+    let folders: [String]
+}
+
+private struct ProcessResult: Sendable {
+    let exitCode: Int32
+    let stdout: String
+    let stderr: String
+}

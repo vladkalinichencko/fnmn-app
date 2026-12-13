@@ -1,0 +1,190 @@
+import Foundation
+
+public enum ServerLifecycleAction: Equatable, Sendable {
+    case starting
+    case stopping
+    case restarting
+
+    public var progressLabel: String {
+        switch self {
+        case .starting:
+            return "Starting Server..."
+        case .stopping:
+            return "Stopping Server..."
+        case .restarting:
+            return "Restarting Server..."
+        }
+    }
+
+    public var retryAction: ServerRetryAction {
+        switch self {
+        case .starting:
+            return .startServer
+        case .stopping:
+            return .stopServer
+        case .restarting:
+            return .restartServer
+        }
+    }
+}
+
+public enum ServerRetryAction: Equatable, Sendable {
+    case refresh
+    case startServer
+    case stopServer
+    case restartServer
+
+    public var buttonTitle: String {
+        switch self {
+        case .refresh:
+            return "Retry Status Check"
+        case .startServer:
+            return "Retry Start"
+        case .stopServer:
+            return "Retry Stop"
+        case .restartServer:
+            return "Retry Restart"
+        }
+    }
+}
+
+public enum ServerPhase: Equatable, Sendable {
+    case idle
+    case refreshing(requestID: UUID, previous: ServerSnapshot?)
+    case running(ServerSnapshot)
+    case offline(ServerSnapshot?)
+    case changing(ServerLifecycleAction, requestID: UUID, previous: ServerSnapshot?)
+    case failed(DiagnosticError, retryAction: ServerRetryAction, previous: ServerSnapshot?)
+
+    public var snapshot: ServerSnapshot? {
+        switch self {
+        case .idle:
+            return nil
+        case let .refreshing(_, previous):
+            return previous
+        case let .running(snapshot):
+            return snapshot
+        case let .offline(snapshot):
+            return snapshot
+        case let .changing(_, _, previous):
+            return previous
+        case let .failed(_, _, previous):
+            return previous
+        }
+    }
+
+    public var isBusy: Bool {
+        switch self {
+        case .refreshing:
+            return true
+        case .changing:
+            return true
+        case .idle:
+            return false
+        case .running:
+            return false
+        case .offline:
+            return false
+        case .failed:
+            return false
+        }
+    }
+}
+
+public enum WebsiteSubmitPhase: Equatable, Sendable {
+    case idle
+    case submitting(requestID: UUID, url: String)
+    case failed(DiagnosticError, url: String, collection: String)
+}
+
+public enum FileImportPhase: Equatable, Sendable {
+    case idle
+    case importing(requestID: UUID, fileName: String)
+    case failed(DiagnosticError, fileURL: URL)
+}
+
+public enum UtilityRetryAction: Equatable, Sendable {
+    case copyAddress
+    case copyToken
+    case openCloudFolder
+    case openServerLogs
+
+    public var buttonTitle: String {
+        switch self {
+        case .copyAddress:
+            return "Retry Copy Address"
+        case .copyToken:
+            return "Retry Copy Token"
+        case .openCloudFolder:
+            return "Retry Open Folder"
+        case .openServerLogs:
+            return "Retry Open Logs"
+        }
+    }
+}
+
+public enum NoticePhase: Equatable, Sendable {
+    case none
+    case info(id: UUID, message: String)
+    case failed(DiagnosticError, retryAction: UtilityRetryAction)
+}
+
+public struct ServerState: Equatable, Sendable {
+    public var serverPhase: ServerPhase
+    public var websiteDraft: String
+    public var collectionDraft: String
+    public var websiteSubmitPhase: WebsiteSubmitPhase
+    public var fileImportPhase: FileImportPhase
+    public var jobs: [ServerJob]
+    public var noticePhase: NoticePhase
+
+    public init(
+        serverPhase: ServerPhase = .idle,
+        websiteDraft: String = "",
+        collectionDraft: String = "",
+        websiteSubmitPhase: WebsiteSubmitPhase = .idle,
+        fileImportPhase: FileImportPhase = .idle,
+        jobs: [ServerJob] = [],
+        noticePhase: NoticePhase = .none
+    ) {
+        self.serverPhase = serverPhase
+        self.websiteDraft = websiteDraft
+        self.collectionDraft = collectionDraft
+        self.websiteSubmitPhase = websiteSubmitPhase
+        self.fileImportPhase = fileImportPhase
+        self.jobs = jobs
+        self.noticePhase = noticePhase
+    }
+}
+
+public enum ServerAction: Equatable, Sendable {
+    case refreshRequested(requestID: UUID)
+    case refreshSucceeded(requestID: UUID, snapshot: ServerSnapshot)
+    case refreshFailed(requestID: UUID, error: DiagnosticError)
+
+    case lifecycleRequested(ServerLifecycleAction, requestID: UUID)
+    case lifecycleSucceeded(requestID: UUID, nextRefreshID: UUID)
+    case lifecycleFailed(requestID: UUID, error: DiagnosticError)
+
+    case websiteDraftChanged(String)
+    case collectionDraftChanged(String)
+    case submitWebsiteRequested(requestID: UUID)
+    case submitWebsiteSucceeded(requestID: UUID, job: ServerJob)
+    case submitWebsiteFailed(requestID: UUID, error: DiagnosticError)
+
+    case importFileRequested(requestID: UUID, fileURL: URL)
+    case importFileSucceeded(requestID: UUID, job: ServerJob)
+    case importFileFailed(requestID: UUID, fileURL: URL, error: DiagnosticError)
+
+    case diskJobsLoaded([ServerJob])
+    case jobPolled(ServerJob)
+    case jobPollFailed(jobID: String, error: DiagnosticError)
+
+    case retryJobRequested(jobID: String, requestID: UUID)
+    case retryJobSucceeded(oldJobID: String, requestID: UUID, replacement: ServerJob)
+    case retryJobFailed(jobID: String, requestID: UUID, error: DiagnosticError)
+
+    case noticeShown(id: UUID, message: String)
+    case noticeFailed(error: DiagnosticError, retryAction: UtilityRetryAction)
+    case noticeDismissed(id: UUID?)
+}

@@ -1,0 +1,687 @@
+import Foundation
+import REEDServerCore
+import XCTest
+
+final class ServerStateTests: XCTestCase {
+    private let healthySnapshot = ServerSnapshot(
+        localAddress: "http://127.0.0.1:8765",
+        isLocalHealthy: true,
+        tailscale: .connected(address: "https://mac.tailnet.ts.net"),
+        narration: .ready(
+            model: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+            backend: "mlx-audio"
+        ),
+        checkedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+
+    private let offlineSnapshot = ServerSnapshot(
+        localAddress: "http://127.0.0.1:8765",
+        isLocalHealthy: false,
+        tailscale: .offline(reason: "Tailscale daemon socket is not active."),
+        narration: .unavailable(
+            model: "",
+            backend: "mlx-audio",
+            reason: "Start the REED server to check audio narration availability."
+        ),
+        checkedAt: Date(timeIntervalSince1970: 1_700_000_010)
+    )
+
+    func testRefreshTransitionsIdleToRunningOfflineAndFailed() {
+        let initial = ServerState()
+        let firstID = UUID()
+
+        let refreshing = serverReduce(initial, .refreshRequested(requestID: firstID))
+        XCTAssertEqual(refreshing.serverPhase, .refreshing(requestID: firstID, previous: nil))
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: refreshing), "arrow.triangle.2.circlepath")
+
+        let running = serverReduce(
+            refreshing,
+            .refreshSucceeded(requestID: firstID, snapshot: healthySnapshot)
+        )
+        XCTAssertEqual(running.serverPhase, .running(healthySnapshot))
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: running), "server.rack")
+        XCTAssertEqual(ServerSelectors.preferredAddress(for: running), "https://mac.tailnet.ts.net")
+
+        let secondID = UUID()
+        let secondRefreshing = serverReduce(running, .refreshRequested(requestID: secondID))
+        XCTAssertEqual(
+            secondRefreshing.serverPhase,
+            .refreshing(requestID: secondID, previous: healthySnapshot)
+        )
+
+        let offline = serverReduce(
+            secondRefreshing,
+            .refreshSucceeded(requestID: secondID, snapshot: offlineSnapshot)
+        )
+        XCTAssertEqual(offline.serverPhase, .offline(offlineSnapshot))
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: offline), "bolt.slash.circle")
+        XCTAssertTrue(ServerSelectors.canStartServer(in: offline))
+        XCTAssertFalse(ServerSelectors.canStopServer(in: offline))
+
+        let thirdID = UUID()
+        let thirdRefreshing = serverReduce(offline, .refreshRequested(requestID: thirdID))
+        let failure = DiagnosticError(
+            summary: "Server rejected the Keychain token.",
+            code: "unauthorized",
+            technicalDetail: "GET http://127.0.0.1:8765/health returned HTTP 401"
+        )
+        let failed = serverReduce(
+            thirdRefreshing,
+            .refreshFailed(requestID: thirdID, error: failure)
+        )
+        XCTAssertEqual(
+            failed.serverPhase,
+            .failed(failure, retryAction: .refresh, previous: offlineSnapshot)
+        )
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: failed), "exclamationmark.triangle.fill")
+    }
+
+    func testOverlappingRefreshDropsStaleResponse() {
+        let firstID = UUID()
+        let secondID = UUID()
+
+        var state = ServerState()
+        state = serverReduce(state, .refreshRequested(requestID: firstID))
+        state = serverReduce(state, .refreshRequested(requestID: secondID))
+
+        let afterStaleSuccess = serverReduce(
+            state,
+            .refreshSucceeded(requestID: firstID, snapshot: offlineSnapshot)
+        )
+        XCTAssertEqual(
+            afterStaleSuccess.serverPhase,
+            .refreshing(requestID: secondID, previous: nil)
+        )
+
+        let staleError = DiagnosticError(
+            summary: "Stale timeout",
+            code: "timed_out",
+            technicalDetail: "first request timed out"
+        )
+        let afterStaleFailure = serverReduce(
+            afterStaleSuccess,
+            .refreshFailed(requestID: firstID, error: staleError)
+        )
+        XCTAssertEqual(
+            afterStaleFailure.serverPhase,
+            .refreshing(requestID: secondID, previous: nil)
+        )
+
+        let finalState = serverReduce(
+            afterStaleFailure,
+            .refreshSucceeded(requestID: secondID, snapshot: healthySnapshot)
+        )
+        XCTAssertEqual(finalState.serverPhase, .running(healthySnapshot))
+    }
+
+    func testLifecycleStartStopRestartWaitingStatesAndTargetedRetry() {
+        let startID = UUID()
+        let startRefreshID = UUID()
+        var state = ServerState(serverPhase: .offline(offlineSnapshot))
+
+        state = serverReduce(state, .lifecycleRequested(.starting, requestID: startID))
+        XCTAssertEqual(
+            state.serverPhase,
+            .changing(.starting, requestID: startID, previous: offlineSnapshot)
+        )
+        XCTAssertFalse(ServerSelectors.canStartServer(in: state))
+        XCTAssertFalse(ServerSelectors.canStopServer(in: state))
+        XCTAssertFalse(ServerSelectors.canRestartServer(in: state))
+
+        let startError = DiagnosticError(
+            summary: "Could not start the REED server.",
+            code: "start_failed",
+            technicalDetail: "exit code 1"
+        )
+        state = serverReduce(state, .lifecycleFailed(requestID: startID, error: startError))
+        XCTAssertEqual(
+            state.serverPhase,
+            .failed(startError, retryAction: .startServer, previous: offlineSnapshot)
+        )
+
+        let retryStartID = UUID()
+        state = serverReduce(state, .lifecycleRequested(.starting, requestID: retryStartID))
+        state = serverReduce(
+            state,
+            .lifecycleSucceeded(requestID: retryStartID, nextRefreshID: startRefreshID)
+        )
+        XCTAssertEqual(
+            state.serverPhase,
+            .refreshing(requestID: startRefreshID, previous: offlineSnapshot)
+        )
+        state = serverReduce(
+            state,
+            .refreshSucceeded(requestID: startRefreshID, snapshot: healthySnapshot)
+        )
+        XCTAssertEqual(state.serverPhase, .running(healthySnapshot))
+
+        let restartID = UUID()
+        state = serverReduce(state, .lifecycleRequested(.restarting, requestID: restartID))
+        XCTAssertEqual(
+            state.serverPhase,
+            .changing(.restarting, requestID: restartID, previous: healthySnapshot)
+        )
+        let restartError = DiagnosticError(
+            summary: "Could not restart the REED server.",
+            code: "restart_failed",
+            technicalDetail: "launchctl failed"
+        )
+        state = serverReduce(state, .lifecycleFailed(requestID: restartID, error: restartError))
+        XCTAssertEqual(
+            state.serverPhase,
+            .failed(restartError, retryAction: .restartServer, previous: healthySnapshot)
+        )
+
+        let stopID = UUID()
+        let stopRefreshID = UUID()
+        state = serverReduce(state, .lifecycleRequested(.stopping, requestID: stopID))
+        XCTAssertEqual(
+            state.serverPhase,
+            .changing(.stopping, requestID: stopID, previous: healthySnapshot)
+        )
+        state = serverReduce(state, .lifecycleSucceeded(requestID: stopID, nextRefreshID: stopRefreshID))
+        state = serverReduce(state, .refreshSucceeded(requestID: stopRefreshID, snapshot: offlineSnapshot))
+        XCTAssertEqual(state.serverPhase, .offline(offlineSnapshot))
+    }
+
+    func testWebsiteURLValidationRejectsEmptyAndInvalidURLs() {
+        let invalidInputs = [
+            "",
+            "   \n  ",
+            "example.com/article",
+            "ftp://example.com/file.pdf",
+            "javascript:alert(1)",
+            "https://",
+            "https://example.com/has spaces",
+        ]
+        for input in invalidInputs {
+            let result = WebsiteURLValidator.validate(input)
+            if case .success = result {
+                XCTFail("Expected invalid URL for input: \(input)")
+            }
+        }
+
+        let validHTTP = WebsiteURLValidator.validate("  http://example.com/post?id=1  ")
+        switch validHTTP {
+        case let .success(url):
+            XCTAssertEqual(url.absoluteString, "http://example.com/post?id=1")
+        case let .failure(error):
+            XCTFail("Expected valid HTTP URL, got \(error)")
+        }
+
+        let validHTTPS = WebsiteURLValidator.validate("https://arxiv.org/abs/2501.00001")
+        switch validHTTPS {
+        case let .success(url):
+            XCTAssertEqual(url.absoluteString, "https://arxiv.org/abs/2501.00001")
+        case let .failure(error):
+            XCTFail("Expected valid HTTPS URL, got \(error)")
+        }
+    }
+
+    @MainActor
+    func testCoordinatorLifecycleErrorAndTargetedRetry() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let gate = AsyncGate()
+        let attemptCounter = LockedCounter()
+
+        await port.setStartHandler {
+            let count = await attemptCounter.increment()
+            if count == 1 {
+                await gate.wait()
+                throw ServerControlError(
+                    summary: "Could not start the REED server.",
+                    code: "start_failed",
+                    technicalDetail: "launchctl bootstrap failed"
+                )
+            }
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+        coordinator.startServer()
+
+        guard case .changing(.starting, _, _) = coordinator.state.serverPhase else {
+            XCTFail("Expected changing(.starting) immediately after startServer()")
+            return
+        }
+
+        await gate.open()
+        await waitUntil {
+            if case .failed(_, .startServer, _) = coordinator.state.serverPhase {
+                return true
+            }
+            return false
+        }
+
+        if case let .failed(error, retryAction, _) = coordinator.state.serverPhase {
+            XCTAssertEqual(error.summary, "Could not start the REED server.")
+            XCTAssertEqual(retryAction, .startServer)
+            coordinator.retryServerAction(retryAction)
+        } else {
+            XCTFail("Expected failed state with .startServer retry")
+        }
+
+        await waitUntil {
+            if case .running = coordinator.state.serverPhase {
+                return true
+            }
+            return false
+        }
+
+        let totalStarts = await port.startCalls
+        XCTAssertEqual(totalStarts, 2)
+        coordinator.stopAllTasks()
+    }
+
+    @MainActor
+    func testCoordinatorSubmitWebsiteImportFilePollingAndTargetedJobRetry() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let websiteURL = "https://example.com/deep-dive"
+        let sampleFileURL = URL(fileURLWithPath: "/tmp/research-paper.pdf")
+        let submitCounter = LockedCounter()
+        let pollCounter = LockedCounter()
+
+        await port.setSubmitWebsiteHandler { url, folders in
+            let attempt = await submitCounter.increment()
+            return ServerJob(
+                id: "web-job-\(attempt)",
+                source: .website(url: url.absoluteString, folders: folders),
+                phase: .queued,
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(attempt))
+            )
+        }
+
+        await port.setImportFileHandler { fileURL in
+            ServerJob(
+                id: "file-job-1",
+                source: .localFile(fileURL: fileURL),
+                phase: .running(stage: "ocr", done: 4, total: 20),
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_050)
+            )
+        }
+
+        await port.setPollJobHandler { jobID in
+            let count = await pollCounter.increment()
+            if jobID == "web-job-1" {
+                let error = DiagnosticError(
+                    summary: "Site temporarily rate-limited requests",
+                    code: "rate_limited",
+                    technicalDetail: "HTTP 429 from https://example.com/deep-dive"
+                )
+                return ServerJob(
+                    id: jobID,
+                    source: .website(url: websiteURL, folders: ["AI"]),
+                    phase: .failed(error, warnings: []),
+                    updatedAt: Date(timeIntervalSince1970: 1_700_000_060)
+                )
+            }
+            if jobID == "file-job-1" {
+                let warning = JobWarning(
+                    code: "ocr_fallback",
+                    summary: "Two scanned pages had low contrast.",
+                    detail: "Pages 7 and 12 fell back to text layer."
+                )
+                return ServerJob(
+                    id: jobID,
+                    source: .remoteFile(fileName: "research-paper.pdf"),
+                    phase: .succeeded(warnings: [warning]),
+                    updatedAt: Date(timeIntervalSince1970: 1_700_000_070)
+                )
+            }
+            return ServerJob(
+                id: jobID,
+                source: .website(url: websiteURL, folders: ["AI"]),
+                phase: count > 2 ? .succeeded(warnings: []) : .running(stage: "fetchingPage", done: 1, total: 2),
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_080)
+            )
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+
+        coordinator.updateWebsiteDraft("not-a-valid-url")
+        coordinator.submitWebsite()
+        if case let .failed(validationError, _, _) = coordinator.state.websiteSubmitPhase {
+            XCTAssertEqual(validationError.code, "invalid_url_scheme")
+        } else {
+            XCTFail("Expected URL validation failure")
+        }
+        let submissionsBeforeValid = await port.submittedWebsites.count
+        XCTAssertEqual(submissionsBeforeValid, 0)
+
+        coordinator.updateWebsiteDraft(websiteURL)
+        XCTAssertEqual(coordinator.state.websiteSubmitPhase, .idle)
+        coordinator.updateCollectionDraft("AI")
+        coordinator.submitWebsite()
+
+        await waitUntil {
+            coordinator.state.jobs.contains(where: { $0.id == "web-job-1" })
+        }
+        XCTAssertEqual(coordinator.state.websiteDraft, "")
+        XCTAssertEqual(coordinator.state.websiteSubmitPhase, .idle)
+
+        coordinator.importFile(at: sampleFileURL)
+        await waitUntil {
+            coordinator.state.jobs.contains(where: { $0.id == "file-job-1" })
+        }
+        XCTAssertEqual(coordinator.state.fileImportPhase, .idle)
+
+        await coordinator.pollActiveJobsOnce()
+
+        guard let failedWebJob = coordinator.state.jobs.first(where: { $0.id == "web-job-1" }) else {
+            XCTFail("Expected web-job-1 in jobs")
+            return
+        }
+        guard case let .failed(jobError, _) = failedWebJob.phase else {
+            XCTFail("Expected web-job-1 to fail after poll")
+            return
+        }
+        XCTAssertEqual(jobError.summary, "Site temporarily rate-limited requests")
+        XCTAssertTrue(jobError.copyableReport.contains("Code: rate_limited"))
+        XCTAssertTrue(jobError.copyableReport.contains("HTTP 429"))
+
+        coordinator.copyDiagnostic(jobError.copyableReport)
+        await waitUntil {
+            if case .info(_, "Error details copied") = coordinator.state.noticePhase {
+                return true
+            }
+            return false
+        }
+        let copied = await port.copiedStrings
+        XCTAssertEqual(copied.last, jobError.copyableReport)
+
+        guard let finishedFileJob = coordinator.state.jobs.first(where: { $0.id == "file-job-1" }) else {
+            XCTFail("Expected file-job-1 in jobs")
+            return
+        }
+        XCTAssertEqual(finishedFileJob.source, .localFile(fileURL: sampleFileURL))
+        guard case let .succeeded(warnings) = finishedFileJob.phase else {
+            XCTFail("Expected file-job-1 to succeed with warnings")
+            return
+        }
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertEqual(warnings[0].summary, "Two scanned pages had low contrast.")
+
+        coordinator.retryJob(id: "web-job-1")
+        await waitUntil {
+            coordinator.state.jobs.contains(where: { $0.id == "web-job-2" })
+        }
+        XCTAssertFalse(coordinator.state.jobs.contains(where: { $0.id == "web-job-1" }))
+
+        await coordinator.pollActiveJobsOnce()
+        guard let retriedJob = coordinator.state.jobs.first(where: { $0.id == "web-job-2" }) else {
+            XCTFail("Expected web-job-2 in jobs")
+            return
+        }
+        XCTAssertEqual(retriedJob.phase, .succeeded(warnings: []))
+        coordinator.stopAllTasks()
+    }
+
+    @MainActor
+    func testCoordinatorCopyAddressCopyTokenAndUtilityErrorRetry() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let folderCounter = LockedCounter()
+        await port.setOpenCloudFolderHandler {
+            let attempt = await folderCounter.increment()
+            if attempt == 1 {
+                throw ServerControlError(
+                    summary: "REED iCloud folder does not exist yet.",
+                    code: "folder_missing",
+                    technicalDetail: "Missing ~/Library/Mobile Documents/com~apple~CloudDocs/REED"
+                )
+            }
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+        coordinator.refresh()
+        await waitUntil {
+            if case .running = coordinator.state.serverPhase {
+                return true
+            }
+            return false
+        }
+
+        coordinator.copyServerAddress()
+        await waitUntil {
+            if case .info(_, "Server address copied") = coordinator.state.noticePhase {
+                return true
+            }
+            return false
+        }
+
+        coordinator.copyToken()
+        await waitUntil {
+            if case .info(_, "Server token copied") = coordinator.state.noticePhase {
+                return true
+            }
+            return false
+        }
+
+        let copied = await port.copiedStrings
+        XCTAssertEqual(copied, ["https://mac.tailnet.ts.net", "secret-reed-token"])
+
+        coordinator.openCloudFolder()
+        await waitUntil {
+            if case .failed(_, .openCloudFolder) = coordinator.state.noticePhase {
+                return true
+            }
+            return false
+        }
+        coordinator.retryUtilityAction(.openCloudFolder)
+        await waitUntil {
+            let calls = await port.openCloudFolderCalls
+            return calls == 2
+        }
+        coordinator.stopAllTasks()
+    }
+
+    func testWireDecodersParseServerAndTailscalePayloads() throws {
+        let runningJobJSON = Data(
+            """
+            {
+              "id": "abc123",
+              "url": "https://example.com/post",
+              "phase": "running",
+              "stage": "fetchingPage",
+              "done": 2,
+              "total": 5,
+              "error": null,
+              "error_code": null,
+              "error_detail": null,
+              "warnings": []
+            }
+            """.utf8
+        )
+        let runningJob = try ServerWireDecoder.decodeJob(from: runningJobJSON)
+        XCTAssertEqual(runningJob.id, "abc123")
+        XCTAssertEqual(runningJob.phase, .running(stage: "fetchingPage", done: 2, total: 5))
+
+        let fallbackErrorJobJSON = Data(
+            """
+            {
+              "id": "def456",
+              "url": "https://paywalled.example/article",
+              "phase": "done",
+              "stage": null,
+              "done": null,
+              "total": null,
+              "error": "Page requires login or subscription",
+              "error_code": "access_denied",
+              "error_detail": "HTTP 403 for https://paywalled.example/article",
+              "warnings": [
+                {
+                  "code": "captions_unavailable",
+                  "summary": "Captions were unavailable.",
+                  "detail": "No subtitle track found"
+                }
+              ]
+            }
+            """.utf8
+        )
+        let fallbackJob = try ServerWireDecoder.decodeJob(from: fallbackErrorJobJSON)
+        guard case let .failed(error, warnings) = fallbackJob.phase else {
+            XCTFail("Expected done job with error to decode as .failed")
+            return
+        }
+        XCTAssertEqual(error.summary, "Page requires login or subscription")
+        XCTAssertEqual(error.code, "access_denied")
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertEqual(warnings[0].summary, "Captions were unavailable.")
+
+        let narrationReadyJSON = Data(
+            """
+            {
+              "available": true,
+              "model": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+              "backend": "mlx-audio",
+              "reason": null
+            }
+            """.utf8
+        )
+        let narrationReady = try ServerWireDecoder.decodeNarrationStatus(from: narrationReadyJSON)
+        XCTAssertEqual(
+            narrationReady,
+            .ready(model: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16", backend: "mlx-audio")
+        )
+
+        let narrationUnavailableJSON = Data(
+            """
+            {
+              "available": false,
+              "model": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+              "backend": "mlx-audio",
+              "reason": "mlx-audio is not installed on Mac."
+            }
+            """.utf8
+        )
+        let narrationUnavailable = try ServerWireDecoder.decodeNarrationStatus(from: narrationUnavailableJSON)
+        XCTAssertEqual(
+            narrationUnavailable,
+            .unavailable(
+                model: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+                backend: "mlx-audio",
+                reason: "mlx-audio is not installed on Mac."
+            )
+        )
+
+        let tailscaleJSON = Data(
+            """
+            {
+              "BackendState": "Running",
+              "Self": {
+                "DNSName": "vlad-mac.tail1234.ts.net.",
+                "Online": true
+              }
+            }
+            """.utf8
+        )
+        let tailscaleStatus = try ServerWireDecoder.decodeTailscaleStatus(from: tailscaleJSON)
+        XCTAssertEqual(tailscaleStatus, .connected(address: "https://vlad-mac.tail1234.ts.net"))
+    }
+
+    @MainActor
+    func testCoordinatorOverlappingRefreshDropsLateResponse() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let firstEntered = AsyncGate()
+        let firstRelease = AsyncGate()
+        let callCounter = LockedCounter()
+        let offline = offlineSnapshot
+        let healthy = healthySnapshot
+
+        await port.setSnapshotHandler {
+            let index = await callCounter.increment()
+            if index == 1 {
+                await firstEntered.open()
+                await firstRelease.wait()
+                return offline
+            }
+            return healthy
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+        coordinator.refresh()
+        await firstEntered.wait()
+
+        coordinator.refresh()
+        await waitUntil {
+            coordinator.state.serverPhase == .running(healthy)
+        }
+
+        await firstRelease.open()
+        try? await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(coordinator.state.serverPhase, .running(healthy))
+        coordinator.stopAllTasks()
+    }
+
+    @MainActor
+    func testCoordinatorFileImportFailureAndTargetedRetry() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let fileURL = URL(fileURLWithPath: "/tmp/book.epub")
+        let counter = LockedCounter()
+
+        await port.setImportFileHandler { url in
+            let attempt = await counter.increment()
+            if attempt == 1 {
+                throw ServerControlError(
+                    summary: "REED server is offline. Start the server first.",
+                    code: "server_offline",
+                    technicalDetail: "POST /files failed with connection refused"
+                )
+            }
+            return ServerJob(
+                id: "epub-job-1",
+                source: .localFile(fileURL: url),
+                phase: .queued
+            )
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+        coordinator.importFile(at: fileURL)
+
+        await waitUntil {
+            if case .failed(_, fileURL) = coordinator.state.fileImportPhase {
+                return true
+            }
+            return false
+        }
+
+        if case let .failed(error, failedURL) = coordinator.state.fileImportPhase {
+            XCTAssertEqual(error.code, "server_offline")
+            XCTAssertEqual(failedURL, fileURL)
+        } else {
+            XCTFail("Expected file import failure state")
+        }
+
+        coordinator.retryFileImport()
+        await waitUntil {
+            coordinator.state.fileImportPhase == .idle
+                && coordinator.state.jobs.contains(where: { $0.id == "epub-job-1" })
+        }
+
+        let totalImports = await port.importedFiles.count
+        XCTAssertEqual(totalImports, 2)
+        coordinator.stopAllTasks()
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeoutSeconds: Double = 2.0,
+        condition: @escaping () async -> Bool
+    ) async {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if await condition() {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+private actor LockedCounter {
+    private var value = 0
+
+    func increment() -> Int {
+        value += 1
+        return value
+    }
+}
