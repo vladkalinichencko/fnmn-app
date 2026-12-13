@@ -237,6 +237,7 @@ class NarrationServiceTests(unittest.TestCase):
                 time.sleep(0.02)
 
             self.assertEqual(status["phase"], "done")
+            self.assertEqual((status["kind"], status["folders"]), ("narration", []))
             self.assertEqual((status["stage"], status["done"], status["total"]), ("narrating", 2, 2))
             self.assertEqual(self.client.get(f"/jobs/{job_id}/package").status_code, 409)
 

@@ -13,7 +13,7 @@ from adapters.arxiv import paper_id
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
-from package import Document, ImportFailure, ImportWarning, Video, package
+from package import Document, ImportFailure, UserIssue, Video, package
 from sources import source_kind
 from tests import fakes
 
@@ -672,7 +672,7 @@ deforestation in the Amazon rainforest.
         self.assertEqual(caught.exception.reason, "Captions could not be loaded")
         self.assertEqual(caught.exception.retry_action, "retry_captions")
         self.assertEqual(
-            ImportWarning(
+            UserIssue(
                 code="captions_unavailable",
                 summary="Captions could not be loaded",
                 detail="429",

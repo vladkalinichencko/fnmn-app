@@ -27,6 +27,7 @@ _PIPELINE = Path(__file__).resolve().parents[1] / "pdf-book"
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv-ocr" / "bin" / "python"
 _HEADING = re.compile(r"^(#+) (.+)$", re.MULTILINE)
 _OCR = threading.Lock()
+MUPDF_LOCK = threading.Lock()
 
 
 def _formula_jobs(candidates: list) -> list:
@@ -52,7 +53,7 @@ def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Repor
         root = Path(work)
         source = root / "document.pdf"
         source.write_bytes(pdf)
-        with pymupdf.open(source) as document:
+        with MUPDF_LOCK, pymupdf.open(source) as document:
             pages = len(document)
             metadata = document.metadata or {}
             title = title or (metadata.get("title") or "").strip() or None

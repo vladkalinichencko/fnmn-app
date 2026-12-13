@@ -52,15 +52,23 @@ class Job:
     file: Path | None = None
     upload: bytes | None = None
     payload: dict[str, Any] | None = None
-    key: tuple = ()
+    digest: str | None = None
+    companion: bool = False
     gone: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @property
+    def key(self) -> tuple:
+        return self.kind, self.url, tuple(self.folders), self.digest, self.companion
 
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "id": self.id,
                 "url": self.url,
+                "kind": self.kind,
+                "folders": list(self.folders),
+                "companion": self.companion,
                 "phase": self.phase,
                 "stage": self.stage,
                 "done": self.done,
@@ -72,32 +80,25 @@ class Job:
             }
 
 
-def submit(url: str, folders: list[str], kind: str = "import", upload: bytes | None = None) -> Job:
-    """The same ask finds its unfinished job or completed result again."""
+def submit(url: str, folders: list[str], kind: str = "import", upload: bytes | None = None, *, companion: bool = False) -> Job:
     digest = hashlib.sha256(upload).hexdigest() if upload is not None else None
-    key = (kind, url, tuple(folders), digest)
-    with _LOCK:
-        for known in _JOBS.values():
-            result_kept = known.phase != "done" or _result_exists(known)
-            if known.key == key and known.error is None and known.phase != "failed" and result_kept:
-                return known
-        job = Job(uuid.uuid4().hex, url, folders, kind, upload=upload, key=key)
-        _JOBS[job.id] = job
-    _save(job)
-    _POOL.submit(_run, job)
-    return job
+    return _submit(Job(uuid.uuid4().hex, url, folders, kind, upload=upload, digest=digest, companion=companion))
 
 
 def submit_narration(item_id: str, title: str, blocks: list[dict[str, Any]], voice: str | None = None) -> Job:
     payload = {"item_id": item_id, "title": title, "blocks": blocks, "voice": voice}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-    key = ("narration", item_id, (), digest)
+    return _submit(Job(uuid.uuid4().hex, item_id, [], kind="narration", payload=payload, digest=digest))
+
+
+def _submit(job: Job) -> Job:
+    """The same client finds its unfinished job or completed result again."""
     with _LOCK:
         for known in _JOBS.values():
-            result_kept = known.phase != "done" or _result_exists(known)
-            if known.key == key and known.error is None and known.phase != "failed" and result_kept:
+            if known.key != job.key or known.error is not None or known.phase == "failed":
+                continue
+            if known.phase != "done" or _result_exists(known):
                 return known
-        job = Job(uuid.uuid4().hex, item_id, [], kind="narration", payload=payload, key=key)
         _JOBS[job.id] = job
     _save(job)
     _POOL.submit(_run, job)
@@ -119,7 +120,6 @@ def restore() -> None:
         try:
             saved = json.loads(state.read_text(encoding="utf-8"))
             upload_path = state.with_suffix(".upload")
-            upload = upload_path.read_bytes() if upload_path.exists() else None
             file = Path(saved["file"]) if saved.get("file") else None
             if file is not None and (
                 not file.exists()
@@ -129,6 +129,9 @@ def restore() -> None:
             phase = saved["phase"]
             if phase == "running" or (phase == "done" and file is None):
                 phase = "queued"
+            upload = upload_path.read_bytes() if phase == "queued" and upload_path.exists() else None
+            if upload is not None and hashlib.sha256(upload).hexdigest() != saved["digest"]:
+                upload = None
             job = Job(
                 id=saved["id"],
                 url=saved["url"],
@@ -145,7 +148,8 @@ def restore() -> None:
                 file=file,
                 upload=upload,
                 payload=saved.get("payload"),
-                key=(saved["kind"], saved["url"], tuple(saved["folders"]), saved["digest"]),
+                digest=saved["digest"],
+                companion=saved.get("companion", False),
             )
         except (OSError, KeyError, TypeError, ValueError):
             _LOG.exception("job state %s could not be restored", state)
@@ -193,34 +197,21 @@ def _upload_file(job: Job) -> Path:
 def _save(job: Job) -> None:
     if job.gone:
         return
-    with job._lock:
-        saved = {
-            "id": job.id,
-            "url": job.url,
-            "folders": job.folders,
-            "kind": job.kind,
-            "phase": job.phase,
-            "stage": job.stage,
-            "done": job.done,
-            "total": job.total,
-            "error": job.error,
-            "error_code": job.error_code,
-            "error_detail": job.error_detail,
-            "warnings": list(job.warnings),
-            "file": str(job.file) if job.file is not None else None,
-            "payload": job.payload,
-            "digest": job.key[3] if len(job.key) == 4 else None,
-        }
-        upload = job.upload
+    saved = {
+        **job.status(),
+        "file": str(job.file) if job.file is not None else None,
+        "payload": job.payload,
+        "digest": job.digest,
+    }
     state = _state_file(job)
     state.parent.mkdir(parents=True, exist_ok=True)
+    upload_path = _upload_file(job)
+    if job.upload is not None and not upload_path.exists():
+        upload_path.write_bytes(job.upload)
     incoming = state.with_suffix(".incoming")
     incoming.write_text(json.dumps(saved), encoding="utf-8")
     incoming.replace(state)
-    upload_path = _upload_file(job)
-    if upload is not None and not upload_path.exists():
-        upload_path.write_bytes(upload)
-    elif upload is None:
+    if not job.companion and job.phase in {"done", "failed"}:
         upload_path.unlink(missing_ok=True)
 
 
@@ -257,14 +248,8 @@ def _run(job: Job) -> None:
                 report=report,
             )
             file = result.audio_path
-        elif job.kind == "captions":
-            delivery = import_captions(job.url, job.folders, report)
-            warnings = list(delivery.package.get("warnings") or [])
-            archive = _FILES / f"{job.id}.tar"
-            write_delivery(archive, delivery)
-            file = archive
         else:
-            delivery = _delivery(job, report)
+            delivery = import_captions(job.url, job.folders, report) if job.kind == "captions" else _delivery(job, report)
             warnings = list(delivery.package.get("warnings") or [])
             archive = _FILES / f"{job.id}.tar"
             write_delivery(archive, delivery)
@@ -305,7 +290,9 @@ def _run(job: Job) -> None:
 
 def _delivery(job: Job, report) -> Delivery:
     if job.kind == "file":
-        data, job.upload = job.upload or b"", None
+        if job.upload is None:
+            raise ImportFailure("saving", "Upload incomplete. Please send the file again.", code="upload_missing")
+        data = job.upload
         try:
             return import_file(job.url, data, LIVE, report)
         except (ImportFailure, OSError, ValueError) as failure:

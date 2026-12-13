@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -14,9 +16,13 @@ from fastapi.testclient import TestClient
 
 import jobs
 from net.errors import BrowserError, DnsError, HttpStatusError, NetworkError, SizeLimitError
-from package import Delivery, Document, ImportFailure, ImportWarning, Video, package
+from package import Delivery, Document, ImportFailure, UserIssue, Video, package
 from service import app
 from tests import fakes
+
+PICTURE = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADUlEQVR4nGNgGAWkAwABNgABVtF/yAAAAABJRU5ErkJggg=="
+)
 
 
 class ServiceTests(unittest.TestCase):
@@ -45,6 +51,7 @@ class ServiceTests(unittest.TestCase):
             while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] != "done":
                 time.sleep(0.05)
         self.assertEqual((status["stage"], status["done"], status["total"]), ("ocr", 2, 2))
+        self.assertEqual((status["kind"], status["folders"]), ("import", ["Books"]))
         response = self.client.get(f"/jobs/{job['id']}/package")
         self.assertEqual(response.headers["content-type"], "application/x-tar")
         with tarfile.open(fileobj=io.BytesIO(response.content)) as archive:
@@ -65,15 +72,21 @@ class ServiceTests(unittest.TestCase):
 
         with patch("jobs.import_link", fake_import), patch("jobs.import_file", lambda name, data, web, report: Delivery({"material": {}}, {})):
             first = self.client.post("/jobs", json={"url": "https://example.com/b.pdf"}).json()
+            companion = self.client.post("/jobs?companion=true", json={"url": "https://example.com/b.pdf"}).json()
             again = self.client.post("/jobs", json={"url": "https://example.com/b.pdf"}).json()
             other = self.client.post("/jobs", json={"url": "https://example.com/c.pdf"}).json()
             file = self.client.post("/files", params={"name": "a.pdf"}, content=b"one").json()
+            companion_file = self.client.post("/files", params={"name": "a.pdf", "companion": True}, content=b"one").json()
             file_again = self.client.post("/files", params={"name": "a.pdf"}, content=b"one").json()
             file_changed = self.client.post("/files", params={"name": "a.pdf"}, content=b"two").json()
             while self.client.get(f"/jobs/{first['id']}").json()["phase"] != "done":
                 time.sleep(0.05)
             after_done = self.client.post("/jobs", json={"url": "https://example.com/b.pdf"}).json()
         self.assertEqual(first["id"], again["id"])
+        self.assertNotEqual(first["id"], companion["id"])
+        self.assertTrue(companion["companion"])
+        self.assertNotEqual(file["id"], companion_file["id"])
+        self.assertFalse(file["companion"])
         self.assertEqual(first["id"], after_done["id"])
         self.assertNotEqual(first["id"], other["id"])
         self.assertEqual(file["id"], file_again["id"])
@@ -129,6 +142,63 @@ class ServiceTests(unittest.TestCase):
         self.assertIn(".key", status["error"])
         self.assertEqual(package["material"], {"id": "file:" + hashlib.sha256(b"keynote").hexdigest(),
                                                "kind": "link", "title": "slides"})
+
+    def test_epub_reads_the_spine_in_order_with_metadata_and_an_embedded_picture(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as book:
+            book.writestr("mimetype", "application/epub+zip")
+            book.writestr("META-INF/container.xml", """
+                <container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""")
+            book.writestr("book.opf", """
+                <package xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <metadata><dc:title>Two parts</dc:title><dc:creator>Reader</dc:creator></metadata>
+                <manifest>
+                  <item id="two" href="2.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="one" href="1.xhtml" media-type="application/xhtml+xml"/>
+                  <item id="pic" href="picture.png" media-type="image/png"/>
+                </manifest>
+                <spine><itemref idref="one"/><itemref idref="two"/></spine>
+                </package>""")
+            book.writestr("2.xhtml", "<html><body><p>Last chapter.</p></body></html>")
+            book.writestr("1.xhtml", '<html><body><p>First chapter.</p><img src="picture.png"/></body></html>')
+            book.writestr("picture.png", PICTURE)
+
+        status, result = self._package_of_file("notes.EPUB", data.getvalue())
+        self.assertIsNone(status["error"])
+        self.assertEqual(result["material"]["title"], "Two parts")
+        self.assertEqual(result["material"]["byline"], "Reader")
+        self.assertEqual(result["material"]["id"], "file:" + hashlib.sha256(data.getvalue()).hexdigest())
+        self.assertLess(result["body"].index("First chapter."), result["body"].index("Last chapter."))
+        with tarfile.open(fileobj=io.BytesIO(self.client.get(f"/jobs/{status['id']}/package").content)) as archive:
+            _, image = archive.getnames()
+            self.assertIn(image, result["body"])
+            self.assertTrue(archive.extractfile(image).read())
+
+    def test_unreadable_epub_keeps_the_file_identity_and_explains_the_failure(self):
+        status, result = self._package_of_file("damaged.epub", b"bad book")
+        self.assertEqual(status["error_code"], "epub_failed")
+        self.assertEqual(result["material"]["id"], "file:" + hashlib.sha256(b"bad book").hexdigest())
+
+    def test_shared_image_is_read_from_the_delivery(self):
+        status, result = self._package_of_file("photo.png", PICTURE)
+        self.assertIsNone(status["error"])
+        with tarfile.open(fileobj=io.BytesIO(self.client.get(f"/jobs/{status['id']}/package").content)) as archive:
+            _, image = archive.getnames()
+            self.assertIn(image, result["body"])
+            self.assertEqual(archive.extractfile(image).read(), PICTURE)
+
+    def test_progress_preserves_the_upload_until_the_delivery_is_finished(self):
+        def read_file(name, data, web, report):
+            report("ocr", 1, 2)
+            saved.append(next((Path(folder) / "state").glob("*.upload")).read_bytes())
+            return Delivery({"material": {}}, {})
+
+        saved = []
+        with tempfile.TemporaryDirectory() as folder, patch("jobs._FILES", Path(folder)), patch("jobs.import_file", read_file):
+            job = jobs.Job("uploading", "paper.pdf", [], kind="file", upload=b"paper")
+            jobs._run(job)
+            self.assertEqual(saved, [b"paper"])
+            self.assertFalse(jobs._upload_file(job).exists())
 
     def test_a_pdf_file_goes_through_the_pdf_pipeline(self):
         def fake_transcribe(pdf, title, authors, report):
@@ -198,7 +268,7 @@ class ServiceTests(unittest.TestCase):
     def test_an_unfinished_job_runs_again_after_a_service_restart(self):
         delivery = Delivery({"material": {"sourceURL": "https://example.com/resumed"}}, {})
         with tempfile.TemporaryDirectory() as folder, patch("jobs._FILES", Path(folder)), patch.dict(jobs._JOBS, {}, clear=True), patch("jobs.import_link", return_value=delivery) as imported:
-            job = jobs.Job("interrupted", "https://example.com/resumed", [], phase="running", key=("import", "https://example.com/resumed", (), None))
+            job = jobs.Job("interrupted", "https://example.com/resumed", [], phase="running")
             jobs._save(job)
             jobs._JOBS.clear()
 
@@ -209,6 +279,25 @@ class ServiceTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(restored.phase, "done")
             imported.assert_called_once()
+
+    def test_companion_original_survives_restart_until_acknowledgement(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
+        ):
+            for name in ("notes.md", "damaged.epub"):
+                job = jobs.submit(name, [], kind="file", upload=b"saved", companion=True)
+                original = Path(folder) / "state" / f"{job.id}.upload"
+                jobs._JOBS.clear()
+                jobs.restore()
+                self.assertTrue(jobs.find(job.id).status()["companion"])
+                self.assertEqual(original.read_bytes(), b"saved")
+                if job.error is None:
+                    self.assertEqual(jobs.submit(name, [], kind="file", upload=b"saved", companion=True).id, job.id)
+                jobs.forget(job.id)
+                self.assertFalse(original.exists())
 
     def test_job_files_persist_under_application_support_not_tmp(self):
         self.assertEqual(jobs._FILES.parts[-3:], ("Application Support", "REED", "jobs"))
@@ -300,7 +389,7 @@ class ServiceTests(unittest.TestCase):
             self.assertIn(url, status["error_detail"])
 
     def test_job_status_surfaces_package_warnings(self):
-        warning = ImportWarning(
+        warning = UserIssue(
             code="captions_unavailable",
             summary="Captions could not be loaded",
             detail="429 Too Many Requests",

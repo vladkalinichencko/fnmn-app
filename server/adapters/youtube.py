@@ -21,7 +21,7 @@ from lxml.etree import LxmlError
 
 from markdown import page_title
 from net.web import Web
-from package import Hub, ImportFailure, ImportWarning, Report, Video
+from package import Hub, ImportFailure, Report, UserIssue, Video
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _OPTIONS = {"skip_download": True, "noplaylist": True, "quiet": True, "noprogress": True,
@@ -57,7 +57,7 @@ def read(url: str, web: Web, report: Report) -> Video | Hub:
     try:
         cues = _download_cues(watch_url, language)
     except (OSError, ValueError, RuntimeError) as error:
-        warning = ImportWarning(
+        warning = UserIssue(
             code="captions_unavailable",
             summary="Captions could not be loaded",
             detail=str(error),

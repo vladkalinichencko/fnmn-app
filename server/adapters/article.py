@@ -18,7 +18,7 @@ from adapters.html_markdown import article_markdown
 from markdown import page_title
 from net.errors import FetchError, HttpStatusError
 from net.web import Web
-from package import Document, Hub, ImportFailure, ImportWarning, Report
+from package import Document, Hub, ImportFailure, Report, UserIssue
 from publisher import publisher_of
 from sources import source_kind
 
@@ -107,10 +107,10 @@ def document(source: str, markdown: str, assets: dict[str, str], web: Web, repor
     parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
     page_heading = parsed.xpath("string(//title)").strip() or None
     author = next(iter(parsed.xpath("//meta[@name='author']/@content")), None)
-    warnings: tuple[ImportWarning, ...] = ()
+    warnings: tuple[UserIssue, ...] = ()
     if failed_assets:
         warnings = (
-            ImportWarning(
+            UserIssue(
                 code="assets_unavailable",
                 summary="Some images could not be loaded",
                 detail="; ".join(failed_assets),

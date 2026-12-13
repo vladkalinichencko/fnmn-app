@@ -29,23 +29,7 @@ Report = Callable[[str, int | None, int | None], None]
 
 
 @dataclass(frozen=True)
-class ImportWarning:
-    code: str
-    summary: str
-    detail: str
-    retry_action: str | None = None
-
-    def to_dict(self) -> dict[str, str | None]:
-        return {
-            "code": self.code,
-            "summary": self.summary,
-            "detail": self.detail,
-            "retry_action": self.retry_action,
-        }
-
-
-@dataclass(frozen=True)
-class UserError:
+class UserIssue:
     code: str
     summary: str
     detail: str
@@ -78,74 +62,74 @@ class ImportFailure(Exception):
         super().__init__(f"{phase}: {reason}")
 
 
-def describe_error(error: BaseException, url: str = "", *, default_retry: str | None = "retry_import") -> UserError:
+def describe_error(error: BaseException, url: str = "", *, default_retry: str | None = "retry_import") -> UserIssue:
     if isinstance(error, ImportFailure) and error.code is not None:
         detail = error.detail or _with_url(str(error), url)
-        return UserError(error.code, error.reason, detail, error.retry_action)
+        return UserIssue(error.code, error.reason, detail, error.retry_action)
     raw_detail = _with_url(str(error), url)
     cause: BaseException = error
     if isinstance(error, ImportFailure) and isinstance(error.__cause__, FetchError):
         cause = error.__cause__
     if isinstance(cause, DnsError):
-        return UserError("dns_error", "Site could not be reached", raw_detail, default_retry)
+        return UserIssue("dns_error", "Site could not be reached", raw_detail, default_retry)
     if isinstance(cause, HttpStatusError):
         if cause.status in {401, 402, 403}:
-            return UserError("access_denied", "Page requires login or subscription", raw_detail, default_retry)
+            return UserIssue("access_denied", "Page requires login or subscription", raw_detail, default_retry)
         if cause.status in {404, 410}:
-            return UserError("not_found", "Page was not found", raw_detail, None)
+            return UserIssue("not_found", "Page was not found", raw_detail, None)
         if cause.status == 429:
-            return UserError("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
+            return UserIssue("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
         if cause.status >= 500:
-            return UserError("site_unavailable", "Site is temporarily unavailable", raw_detail, default_retry)
-        return UserError(f"http_{cause.status}", f"Site returned an error (HTTP {cause.status})", raw_detail, default_retry)
+            return UserIssue("site_unavailable", "Site is temporarily unavailable", raw_detail, default_retry)
+        return UserIssue(f"http_{cause.status}", f"Site returned an error (HTTP {cause.status})", raw_detail, default_retry)
     if isinstance(cause, SizeLimitError):
-        return UserError("size_limit", "File or page is too large to import", raw_detail, None)
+        return UserIssue("size_limit", "File or page is too large to import", raw_detail, None)
     if isinstance(cause, NetworkError):
-        return UserError("network_error", "Site could not be reached", raw_detail, default_retry)
+        return UserIssue("network_error", "Site could not be reached", raw_detail, default_retry)
     if isinstance(cause, BrowserError):
-        return UserError("browser_error", "Could not load page in browser", raw_detail, default_retry)
+        return UserIssue("browser_error", "Could not load page in browser", raw_detail, default_retry)
     if isinstance(error, ImportFailure):
         return _describe_import_failure(error, raw_detail, default_retry)
     if isinstance(error, ValueError):
         if "article markdown is empty" in str(error).lower():
-            return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
-        return UserError("import_failed", str(error) or "Could not extract article text", raw_detail, default_retry)
+            return UserIssue("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+        return UserIssue("import_failed", str(error) or "Could not extract article text", raw_detail, default_retry)
     if isinstance(error, OSError):
-        return UserError("network_error", "Site could not be reached", raw_detail, default_retry)
-    return UserError("internal_error", "Server could not complete the request", raw_detail, default_retry)
+        return UserIssue("network_error", "Site could not be reached", raw_detail, default_retry)
+    return UserIssue("internal_error", "Server could not complete the request", raw_detail, default_retry)
 
 
-def _describe_import_failure(error: ImportFailure, raw_detail: str, default_retry: str | None) -> UserError:
+def _describe_import_failure(error: ImportFailure, raw_detail: str, default_retry: str | None) -> UserIssue:
     lower = error.reason.lower()
     if "error page" in lower:
         if "404" in lower or "not found" in lower:
-            return UserError("not_found", "Page was not found", raw_detail, None)
-        return UserError("error_page", "Site returned an error page", raw_detail, default_retry)
+            return UserIssue("not_found", "Page was not found", raw_detail, None)
+        return UserIssue("error_page", "Site returned an error page", raw_detail, default_retry)
     if "article markdown is empty" in lower:
-        return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+        return UserIssue("extraction_failed", "Could not extract article text", raw_detail, default_retry)
     if "must be an absolute http" in lower:
-        return UserError("invalid_url", "Link is not a valid web address", raw_detail, None)
+        return UserIssue("invalid_url", "Link is not a valid web address", raw_detail, None)
     if "does not prepare it yet" in lower:
-        return UserError("unsupported_source", error.reason, raw_detail, None)
+        return UserIssue("unsupported_source", error.reason, raw_detail, None)
     if "does not read" in lower and "files" in lower:
-        return UserError("unsupported_file", error.reason, raw_detail, None)
+        return UserIssue("unsupported_file", error.reason, raw_detail, None)
     if "not utf-8 text" in lower:
-        return UserError("invalid_encoding", "File is not readable UTF-8 text", raw_detail, None)
+        return UserIssue("invalid_encoding", "File is not readable UTF-8 text", raw_detail, None)
     if any(token in lower for token in ("401", "403", "forbidden", "unauthorized")):
-        return UserError("access_denied", "Page requires login or subscription", raw_detail, default_retry)
+        return UserIssue("access_denied", "Page requires login or subscription", raw_detail, default_retry)
     if "429" in lower or "too many requests" in lower:
-        return UserError("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
+        return UserIssue("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
     if "404" in lower or "not found" in lower:
-        return UserError("not_found", "Page was not found", raw_detail, None)
+        return UserIssue("not_found", "Page was not found", raw_detail, None)
     if error.phase == "downloadingVideo":
-        return UserError("video_download_failed", "Video could not be downloaded", raw_detail, default_retry)
+        return UserIssue("video_download_failed", "Video could not be downloaded", raw_detail, default_retry)
     if error.phase in {"ocr", "assembly", "footnotes", "formulas", "export"}:
-        return UserError("pdf_failed", "Could not extract text from PDF", raw_detail, default_retry)
+        return UserIssue("pdf_failed", "Could not extract text from PDF", raw_detail, default_retry)
     if error.phase == "narrating":
-        return UserError("narration_failed", error.reason, raw_detail, "retry_narration")
+        return UserIssue("narration_failed", error.reason, raw_detail, "retry_narration")
     if error.phase == "fetchingPage":
-        return UserError("fetch_failed", "Site could not be reached", raw_detail, default_retry)
-    return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+        return UserIssue("fetch_failed", "Site could not be reached", raw_detail, default_retry)
+    return UserIssue("extraction_failed", "Could not extract article text", raw_detail, default_retry)
 
 
 def _with_url(detail: str, url: str) -> str:
@@ -162,7 +146,7 @@ class Document:
     files: dict[str, bytes] = field(default_factory=dict)
     publisher: dict | None = None
     """The app's `PageSource`: the page that stands for the publisher, and its name when the site gives one."""
-    warnings: tuple[ImportWarning, ...] = ()
+    warnings: tuple[UserIssue, ...] = ()
 
 
 @dataclass
@@ -174,7 +158,7 @@ class Video:
     page: str | None = None
     """The address the video was read from. The file a download makes from it plays offline; the page also
     stands for Open Original. YouTube videos leave it out, because their id names both."""
-    warnings: tuple[ImportWarning, ...] = ()
+    warnings: tuple[UserIssue, ...] = ()
 
 
 @dataclass
@@ -183,7 +167,7 @@ class Hub:
     url: str
     author: str | None = None
     publisher: dict | None = None
-    warnings: tuple[ImportWarning, ...] = ()
+    warnings: tuple[UserIssue, ...] = ()
 
 
 @dataclass

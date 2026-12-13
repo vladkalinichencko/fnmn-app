@@ -82,8 +82,8 @@ def health() -> dict[str, str]:
 
 
 @app.post("/jobs", status_code=202)
-def start_job(request: ImportRequest) -> dict[str, Any]:
-    return jobs.submit(request.url, request.folders).status()
+def start_job(request: ImportRequest, companion: bool = False) -> dict[str, Any]:
+    return jobs.submit(request.url, request.folders, companion=companion).status()
 
 
 @app.post("/jobs/captions", status_code=202)
@@ -93,7 +93,7 @@ def start_captions(request: CaptionsRequest) -> dict[str, Any]:
 
 
 @app.post("/files", status_code=202)
-async def start_file(request: Request, name: str) -> dict[str, Any]:
+async def start_file(request: Request, name: str, companion: bool = False) -> dict[str, Any]:
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
@@ -101,7 +101,7 @@ async def start_file(request: Request, name: str) -> dict[str, Any]:
         if size > MAX_UPLOAD:
             raise HTTPException(413, "the file is larger than the importer accepts")
         chunks.append(chunk)
-    return jobs.submit(name, [], kind="file", upload=b"".join(chunks)).status()
+    return jobs.submit(name, [], kind="file", upload=b"".join(chunks), companion=companion).status()
 
 
 @app.get("/jobs/{job_id}")
