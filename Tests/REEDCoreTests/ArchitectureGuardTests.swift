@@ -91,8 +91,11 @@ final class ArchitectureGuardTests: XCTestCase {
                 continue
             }
             XCTAssertTrue(source.contains("ItemLayout"), "\(file.lastPathComponent) lays out library cards without the list layout")
-            XCTAssertTrue(source.contains("LayoutPicker("), "\(file.lastPathComponent) lays out library cards without a way to switch layouts")
         }
+        let settings = try contents(of: "SettingsScreen.swift")
+        XCTAssertTrue(settings.contains("LayoutPicker("), "SettingsScreen.swift must expose LayoutPicker for global layout switching")
+        let library = try contents(of: "LibraryScreen.swift")
+        XCTAssertFalse(library.contains("LayoutPicker("), "LibraryScreen.swift must not duplicate LayoutPicker inside CollectionOptions")
     }
 
     func testMaterialContainersOfferSelection() throws {
@@ -156,6 +159,40 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertFalse(
             fan.contains(".plate(in:"),
             "AlbumFan nests Liquid Glass plates on its three mini-cards, which stalls sheet scrolling on macOS"
+        )
+        XCTAssertFalse(
+            fan.contains(".drawingGroup("),
+            "AlbumFan uses .drawingGroup(), which clips rotated and offset mini-cards at container bounds"
+        )
+    }
+
+    func testCardListStaysDividerlessWithoutGiantGlassSlab() throws {
+        let source = try contents(of: "ItemList.swift")
+        let cardList = try XCTUnwrap(body(of: "struct CardList", in: source))
+        XCTAssertFalse(cardList.contains("Divider("), "CardList must stay dividerless")
+        XCTAssertFalse(cardList.contains(".plate("), "CardList must not wrap rows in one giant glass slab")
+    }
+
+    func testUnifiedArticleCardsShareOneLayout() throws {
+        let source = try contents(of: "ItemTile.swift")
+        let itemTile = try XCTUnwrap(body(of: "struct ItemTile:", in: source))
+        XCTAssertFalse(itemTile.contains("TileCard("), "ItemTile must use one unified layout for cover and text-only cards")
+        XCTAssertTrue(itemTile.contains(".glassEffect("), "ItemTile must keep the Liquid Glass caption pill")
+    }
+
+    func testMacCatalystAppRefreshPairsTitleAndSyncIndicator() throws {
+        let source = try contents(of: "AppRefresh.swift")
+        XCTAssertFalse(
+            source.contains("ToolbarItem(placement: .navigation)"),
+            "AppRefresh.swift must not place the Mac Catalyst sync spinner in .navigation between Settings and the tab bar"
+        )
+        XCTAssertTrue(
+            source.contains("ToolbarItem(placement: .title)"),
+            "AppRefresh.swift must pair the Mac Catalyst title and sync indicator in .title"
+        )
+        XCTAssertTrue(
+            source.contains("retryWaitingDownloads()"),
+            "AppRefresh.swift must let the user tap the waiting iCloud icon to retry downloads"
         )
     }
 

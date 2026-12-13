@@ -51,7 +51,7 @@ private struct SearchResultsOverlay<Results: View>: ViewModifier {
                 results(query)
                     .background {
                         Rectangle()
-                            .fill(.thickMaterial)
+                            .fill(Tokens.canvas)
                             .ignoresSafeArea()
                     }
             }
@@ -66,15 +66,24 @@ struct SearchResultsList<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        List {
-            content()
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+                content()
+                if searching, !empty {
+                    ProgressView()
+                        .progressViewStyle(GraySpinner())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+            }
+            .padding(.horizontal, Tokens.gutter)
+            .padding(.vertical, Tokens.gap)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .overlay {
             if empty {
                 if searching {
                     ProgressView()
+                        .progressViewStyle(GraySpinner())
                 } else {
                     ContentUnavailableView.search(text: query)
                 }

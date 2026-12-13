@@ -1,8 +1,35 @@
 import REEDCore
 import SwiftUI
 
+enum CollectionMembership: Equatable {
+    case none
+    case partial
+    case all
+
+    static func state(
+        of itemIDs: [String],
+        in collectionName: String,
+        albumsOf: (String) -> [String]
+    ) -> CollectionMembership {
+        guard !itemIDs.isEmpty else {
+            return .none
+        }
+        let matchingCount = itemIDs.filter { itemID in
+            albumsOf(itemID).contains(collectionName)
+        }.count
+        if matchingCount == 0 {
+            return .none
+        }
+        if matchingCount == itemIDs.count {
+            return .all
+        }
+        return .partial
+    }
+}
+
 struct AlbumTile: View {
     let album: AlbumSummary
+    var membership: CollectionMembership?
     var pick: (() -> Void)?
     @Environment(WindowNavigation.self) private var navigation
 
@@ -31,17 +58,56 @@ struct AlbumTile: View {
         VStack(alignment: .leading, spacing: 4) {
             AlbumFan(front: album.front)
                 .aspectRatio(Tokens.tileAspect, contentMode: .fit)
+                .overlay {
+                    if membership == .all {
+                        RoundedRectangle(cornerRadius: Tokens.tileRadius, style: .continuous)
+                            .stroke(Tokens.accent, lineWidth: 2.5)
+                            .padding(4)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let membership {
+                        CollectionMembershipBadge(state: membership)
+                            .padding(8)
+                    }
+                }
             HStack(alignment: .firstTextBaseline) {
                 Text(album.name)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(album.count, format: .number)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.metaText)
             }
             .font(.title3.weight(.black))
             .padding(.horizontal, 4)
         }
         .contentShape(.rect)
+    }
+}
+
+private struct CollectionMembershipBadge: View {
+    let state: CollectionMembership
+
+    var body: some View {
+        let symbolName: String
+        let tintColor: Color
+        switch state {
+        case .all:
+            symbolName = "checkmark.circle.fill"
+            tintColor = Tokens.accent
+        case .partial:
+            symbolName = "minus.circle.fill"
+            tintColor = Tokens.accent
+        case .none:
+            symbolName = "circle"
+            tintColor = Tokens.metaText
+        }
+
+        return Image(systemName: symbolName)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(tintColor)
+            .padding(6)
+            .background(.ultraThinMaterial, in: .circle)
     }
 }
 
@@ -58,17 +124,23 @@ extension AlbumSummary {
 
 struct AlbumList: View {
     let albums: [AlbumSummary]
+    var membership: ((AlbumSummary) -> CollectionMembership)?
     var pick: ((AlbumSummary) -> Void)?
 
     var body: some View {
         CardList(items: albums) { album in
-            AlbumRow(album: album, pick: pick)
+            AlbumRow(
+                album: album,
+                membership: membership?(album),
+                pick: pick
+            )
         }
     }
 }
 
 private struct AlbumRow: View {
     let album: AlbumSummary
+    var membership: CollectionMembership?
     var pick: ((AlbumSummary) -> Void)?
     @Environment(WindowNavigation.self) private var navigation
 
@@ -81,12 +153,15 @@ private struct AlbumRow: View {
                         .font(.headline)
                         .lineLimit(1)
                     Text("^[\(album.count) item](inflect: true)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Tokens.metaText)
                 }
                 Spacer(minLength: 4)
+                if let membership {
+                    CollectionMembershipBadge(state: membership)
+                }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .contentShape(.rect)
         }
@@ -114,16 +189,16 @@ private struct AlbumFan: View {
                 if front.isEmpty {
                     Image(systemName: "rectangle.stack")
                         .font(.largeTitle)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Tokens.metaText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .plate(cornerRadius: Tokens.tileRadius)
                 } else {
                     ZStack {
-                        ForEach(Array(front.enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
+                        ForEach(Array(front.prefix(3).enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
                             card(materialItem, place: place(cardIndex))
                         }
                     }
-                    .drawingGroup()
+                    .padding(2)
                 }
             }
     }
@@ -136,63 +211,65 @@ private struct AlbumFan: View {
 
     private func place(_ index: Int) -> Place {
         Place(
-            degrees: front.count == 1 ? -4 : Self.angles[index],
-            scale: 0.86,
-            offset: CGSize(width: Self.shifts[index], height: index == 0 ? 4 : -4)
+            degrees: front.count == 1 ? -3 : Self.angles[index],
+            scale: 0.80,
+            offset: CGSize(width: Self.shifts[index], height: index == 0 ? 3 : -3)
         )
     }
 
-    @ViewBuilder
     private func card(_ item: LibraryItem, place: Place) -> some View {
-        let turnedCardShape = TurnedRectangle(
-            cornerRadius: Tokens.tileRadius,
-            degrees: place.degrees,
-            scale: place.scale,
-            offset: place.offset
-        )
+        let cardShape = RoundedRectangle(cornerRadius: Tokens.tileRadius, style: .continuous)
 
-        if let itemCover = item.cover {
-            CoverImage(cover: itemCover, cornerRadius: Tokens.tileRadius)
-                .scaleEffect(place.scale)
-                .rotationEffect(.degrees(place.degrees))
-                .offset(place.offset)
-                .background {
-                    turnedCardShape
-                        .fill(Tokens.plateTint)
-                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+        return Group {
+            if let itemCover = item.cover {
+                CoverImage(cover: itemCover, cornerRadius: Tokens.tileRadius) {
+                    titleFace(item)
                 }
-        } else {
-            Text(item.title)
-                .font(.headline.weight(.black))
-                .lineLimit(5)
-                .padding(Tokens.tilePadding)
-                .padding(.top, 4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .scaleEffect(place.scale)
-                .rotationEffect(.degrees(place.degrees))
-                .offset(place.offset)
-                .background {
-                    turnedCardShape
-                        .fill(Tokens.plateTint)
-                        .overlay(turnedCardShape.stroke(.primary.opacity(0.08), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
-                }
+            } else {
+                titleFace(item)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(cardShape.fill(Tokens.plateTint))
+        .clipShape(cardShape)
+        .overlay {
+            cardShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .shadow(
+            color: .black.opacity(Tokens.cardShadowOpacity),
+            radius: Tokens.cardShadowRadius,
+            y: 1
+        )
+        .scaleEffect(place.scale)
+        .rotationEffect(.degrees(place.degrees))
+        .offset(place.offset)
     }
 
-    private static let angles: [Double] = [-4, 0, 6]
-    private static let shifts: [CGFloat] = [-10, 0, 10]
+    private func titleFace(_ item: LibraryItem) -> some View {
+        Text(item.title)
+            .font(.headline.weight(.black))
+            .foregroundStyle(.primary)
+            .lineLimit(5)
+            .multilineTextAlignment(.leading)
+            .padding(Tokens.tilePadding)
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Tokens.plateTint)
+    }
+
+    private static let angles: [Double] = [-4, 0, 5]
+    private static let shifts: [CGFloat] = [-6, 0, 6]
 }
 
 private struct AlbumRowStack: View {
     let front: [LibraryItem]
 
-    private static let cardWidth: CGFloat = 34
-    private static let cardHeight: CGFloat = 46
+    private static let cardWidth: CGFloat = 32
+    private static let cardHeight: CGFloat = 44
     private static let cornerRadius: CGFloat = min(cardWidth, cardHeight) * 0.18
-    private static let angles: [Double] = [-4, 2, 6]
-    private static let horizontalStep: CGFloat = 15
-    private static let verticalShifts: [CGFloat] = [0, 1, 2]
+    private static let angles: [Double] = [-4, 1, 5]
+    private static let horizontalStep: CGFloat = 14
+    private static let verticalShifts: [CGFloat] = [-1, 0, 1]
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -202,7 +279,7 @@ private struct AlbumRowStack: View {
                     .overlay {
                         Image(systemName: "rectangle.stack")
                             .font(.callout)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Tokens.metaText)
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -210,45 +287,55 @@ private struct AlbumRowStack: View {
                     }
                     .frame(width: Self.cardWidth, height: Self.cardHeight)
                     .rotationEffect(.degrees(-4))
-                    .offset(x: 4)
+                    .offset(x: 5)
             } else {
                 let visibleCards = Array(front.prefix(3))
                 ForEach(Array(visibleCards.enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
                     rowCard(materialItem)
                         .rotationEffect(.degrees(Self.angles[cardIndex]))
                         .offset(
-                            x: 4 + CGFloat(cardIndex) * Self.horizontalStep,
+                            x: 5 + CGFloat(cardIndex) * Self.horizontalStep,
                             y: Self.verticalShifts[cardIndex]
                         )
                 }
             }
         }
-        .frame(width: 76, height: 54, alignment: .leading)
+        .frame(width: 72, height: 54, alignment: .leading)
     }
 
-    @ViewBuilder
     private func rowCard(_ item: LibraryItem) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
 
-        Group {
+        return Group {
             if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: Self.cornerRadius)
+                CoverImage(cover: itemCover, cornerRadius: Self.cornerRadius) {
+                    rowTitleFace(item)
+                }
             } else {
-                Text(item.title)
-                    .font(.system(size: 7.5, weight: .bold))
-                    .lineLimit(4)
-                    .multilineTextAlignment(.leading)
-                    .padding(4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(Tokens.plateTint)
+                rowTitleFace(item)
             }
         }
         .frame(width: Self.cardWidth, height: Self.cardHeight)
         .clipShape(shape)
         .overlay {
-            shape.stroke(.primary.opacity(0.10), lineWidth: 0.5)
+            shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
-        .shadow(color: .black.opacity(0.10), radius: 2.5, y: 1)
+        .shadow(
+            color: .black.opacity(Tokens.cardShadowOpacity),
+            radius: Tokens.cardShadowRadius,
+            y: 1
+        )
+    }
+
+    private func rowTitleFace(_ item: LibraryItem) -> some View {
+        Text(item.title)
+            .font(.system(size: 7.5, weight: .bold))
+            .foregroundStyle(.primary)
+            .lineLimit(4)
+            .multilineTextAlignment(.leading)
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Tokens.plateTint)
     }
 }
 
@@ -387,51 +474,46 @@ struct AlbumPicker: View {
     let itemIDs: [String]
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
-    @AppStorage("itemLayout.albumPicker") private var layout = ItemLayout.grid
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
-        let availableAlbums = library.queries.albumSummaries.filter { albumSummary in
-            itemIDs.contains { itemID in
-                !library.snapshot.albums(of: itemID).contains(albumSummary.name)
-            }
-        }
+        let allAlbums = library.queries.albumSummaries
 
         NavigationStack {
             ScrollView {
                 Group {
                     if layout == .grid {
-                        CardColumns(items: availableAlbums, idealWidth: 170) { albumSummary in
-                            AlbumTile(album: albumSummary) {
-                                choose(albumSummary)
+                        CardColumns(items: allAlbums, idealWidth: 170) { albumSummary in
+                            AlbumTile(
+                                album: albumSummary,
+                                membership: membership(of: albumSummary)
+                            ) {
+                                toggle(albumSummary)
                             }
                         }
                     } else {
-                        AlbumList(albums: availableAlbums, pick: choose)
+                        AlbumList(
+                            albums: allAlbums,
+                            membership: membership(of:),
+                            pick: toggle
+                        )
                     }
                 }
                 .padding(.horizontal, Tokens.gutter)
+                .padding(.vertical, Tokens.gap)
             }
-            .navigationTitle("Add to Collection")
+            .background(Tokens.canvas)
+            .navigationTitle("Collections")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
                         dialogs.send(.dismiss)
                     } label: {
-                        Label("Cancel", systemImage: "xmark")
+                        Label("Done", systemImage: "xmark")
                             .foregroundStyle(.primary)
                     }
                     .tint(nil)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Section("Layout") {
-                            LayoutPicker(selection: $layout)
-                        }
-                    } label: {
-                        Label("View Options", systemImage: "eye")
-                            .foregroundStyle(.primary)
-                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -447,10 +529,25 @@ struct AlbumPicker: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func choose(_ album: AlbumSummary) {
-        dialogs.send(.dismiss)
+    private func membership(of album: AlbumSummary) -> CollectionMembership {
+        CollectionMembership.state(
+            of: itemIDs,
+            in: album.name
+        ) { itemID in
+            library.snapshot.albums(of: itemID)
+        }
+    }
+
+    private func toggle(_ album: AlbumSummary) {
+        let currentState = membership(of: album)
         Task {
-            await library.apply(.addToCollection(album.name, itemIDs: itemIDs))
+            if currentState == .all {
+                for itemID in itemIDs {
+                    await library.apply(.removeFromCollection(album.name, itemID: itemID))
+                }
+            } else {
+                await library.apply(.addToCollection(album.name, itemIDs: itemIDs))
+            }
         }
     }
 }

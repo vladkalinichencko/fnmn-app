@@ -36,9 +36,12 @@ struct ProgressLine: View {
     let progress: Double?
     var color: Color = .red
 
-    static let inset: CGFloat = 9
-    static let thickness: CGFloat = 5
-    static var clearance: CGFloat { inset + thickness + 6 }
+    static let inset: CGFloat = 8
+    static let thickness: CGFloat = 3
+    static let rowMaxWidth: CGFloat = 140
+    static var clearance: CGFloat {
+        inset + thickness + 5
+    }
 
     var body: some View {
         GeometryReader { geometry in

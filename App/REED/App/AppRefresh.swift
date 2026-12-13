@@ -15,13 +15,21 @@ private struct AppRefresh: ViewModifier {
             .refreshable {
                 await library.syncWithOtherDevices()
             }
+            #if targetEnvironment(macCatalyst)
+            .toolbarTitleDisplayMode(.inline)
+            #else
             .toolbarTitleDisplayMode(.automatic)
+            #endif
             .toolbar {
                 #if targetEnvironment(macCatalyst)
-                ToolbarItem(placement: .navigation) {
-                    syncIndicator
+                ToolbarItem(placement: .title) {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.headline.weight(.semibold))
+                            .lineLimit(1)
+                        syncIndicator
+                    }
                 }
-                .sharedBackgroundVisibility(.hidden)
                 #else
                 ToolbarItem(placement: .largeTitle) {
                     HStack(spacing: 10) {
@@ -47,7 +55,15 @@ private struct AppRefresh: ViewModifier {
                 #endif
                 .progressViewStyle(GraySpinner())
         } else if case let .waiting(pending) = library.syncState {
-            CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
+            Button {
+                Task {
+                    await library.retryWaitingDownloads()
+                }
+            } label: {
+                CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Retry downloading waiting iCloud files")
         }
     }
 }

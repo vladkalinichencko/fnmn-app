@@ -36,15 +36,11 @@ struct CardList<Item: Identifiable, Content: View>: View {
         if items.isEmpty {
             EmptyView()
         } else {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { rowIndex, rowItem in
-                    if rowIndex > 0 {
-                        Divider()
-                    }
+            LazyVStack(spacing: Tokens.listRowSpacing) {
+                ForEach(items) { rowItem in
                     content(rowItem)
                 }
             }
-            .plate(cornerRadius: Tokens.plateRadius)
         }
     }
 }
@@ -90,7 +86,7 @@ struct ItemRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     itemText(item.title, matching: query)
                         .font(.headline)
-                        .foregroundStyle(dimmed ? .secondary : .primary)
+                        .foregroundStyle(dimmed ? Tokens.metaText : .primary)
                         .lineLimit(2)
                     meta(activeImportJob)
                     if let activeImportJob {
@@ -99,7 +95,7 @@ struct ItemRow: View {
                     if let itemExcerpt = item.excerpt {
                         itemText(itemExcerpt, matching: query)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Tokens.metaText)
                             .lineLimit(2)
                     }
                     if let displayedProgress = activeImportJob?.fraction ?? progress, displayedProgress > 0 {
@@ -107,11 +103,13 @@ struct ItemRow: View {
                             progress: displayedProgress,
                             color: activeImportJob == nil ? Tokens.accent : .secondary
                         )
+                        .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
+                        .padding(.top, 2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .contentShape(.rect)
             .overlay(alignment: .topTrailing) {
@@ -129,20 +127,26 @@ struct ItemRow: View {
     private var thumb: some View {
         Group {
             if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: WidgetLayout.coverRadius, side: 48)
-                    .saturation(dimmed ? 0.4 : 1)
-                    .opacity(dimmed ? 0.78 : 1)
+                CoverImage(cover: itemCover, cornerRadius: WidgetLayout.coverRadius, side: 48) {
+                    fallbackThumb
+                }
+                .saturation(dimmed ? 0.4 : 1)
+                .opacity(dimmed ? 0.78 : 1)
             } else {
-                RoundedRectangle(cornerRadius: WidgetLayout.coverRadius, style: .continuous)
-                    .fill(.quaternary)
-                    .overlay {
-                        Image(systemName: item.kind.badge ?? "doc.text")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
+                fallbackThumb
             }
         }
         .frame(width: 48, height: 48)
+    }
+
+    private var fallbackThumb: some View {
+        RoundedRectangle(cornerRadius: WidgetLayout.coverRadius, style: .continuous)
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: item.kind.badge ?? "doc.text")
+                    .font(.title3)
+                    .foregroundStyle(Tokens.metaText)
+            }
     }
 
     private func meta(_ job: ImportJob?) -> some View {
@@ -158,8 +162,8 @@ struct ItemRow: View {
                 Image(systemName: badgeSymbol)
             }
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(Tokens.metaText)
     }
 
     private func open() {
@@ -177,26 +181,30 @@ struct ItemRow: View {
 
 struct PreparingRow: View {
     let job: ImportJob
+    var item: LibraryItem?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: job.symbol)
                 .font(.title3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.metaText)
                 .frame(width: 48, height: 48)
                 .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.title)
+                Text(item?.title ?? job.title)
                     .font(.headline)
                     .lineLimit(2)
                 JobStatus(phase: job.phase)
                 if let importFraction = job.fraction, importFraction > 0 {
                     ProgressLine(progress: importFraction, color: .secondary)
+                        .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
+                        .padding(.top, 2)
                 }
+                JobInlineActions(job: job)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .contentShape(.rect)
         .contextMenu {

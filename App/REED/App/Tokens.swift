@@ -12,9 +12,13 @@ enum Tokens {
     static let embedHeight: CGFloat = 180
     static let readOpacity = 0.6
     static let canvas = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0.05, alpha: 1) : UIColor(white: 0.965, alpha: 1)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.05, alpha: 1) : UIColor(white: 0.985, alpha: 1)
     })
     static let plateTint = Color(uiColor: .secondarySystemGroupedBackground)
+    static let metaText = Color.primary.opacity(0.72)
+    static let cardShadowOpacity: Double = 0.04
+    static let cardShadowRadius: CGFloat = 1.5
+    static let listRowSpacing: CGFloat = 6
     static let sectionTitle = Font.title.bold()
 
     static let readingFraction: CGFloat = 0.6

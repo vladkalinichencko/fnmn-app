@@ -7,7 +7,7 @@ struct ArrangedItems: View {
     @Environment(LibraryModel.self) private var library
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
-    @AppStorage private var layout: ItemLayout
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var arrangedSections: [ItemSection] = []
 
     private struct ArrangeKey: Equatable {
@@ -22,7 +22,6 @@ struct ArrangedItems: View {
         self.album = album
         _sort = AppStorage(wrappedValue: .newest, "itemSort.\(scope)")
         _grouping = AppStorage(wrappedValue: .none, "itemGrouping.\(scope)")
-        _layout = AppStorage(wrappedValue: .grid, "itemLayout.\(scope)")
     }
 
     private var arrangeKey: ArrangeKey {
@@ -64,9 +63,6 @@ struct ArrangedItems: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("View Options", systemImage: "eye") {
-                    Section("Layout") {
-                        LayoutPicker(selection: $layout)
-                    }
                     Section("Sort By") {
                         Picker("Sort By", selection: $sort) {
                             ForEach(ItemSort.allCases, id: \.self) { sortOption in

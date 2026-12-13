@@ -5,6 +5,7 @@ struct ShelfScreen: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
 
     var body: some View {
@@ -54,7 +55,11 @@ struct ShelfScreen: View {
                     }
                     if !archivedItems.isEmpty {
                         ShelfSection("Archive", route: .archive) {
-                            ItemGrid(items: Array(archivedItems.prefix(4)), dimmed: true)
+                            if layout == .grid {
+                                ItemGrid(items: Array(archivedItems.prefix(4)), dimmed: true)
+                            } else {
+                                ItemList(items: Array(archivedItems.prefix(4)), dimmed: true)
+                            }
                         }
                     }
                 }
@@ -69,6 +74,14 @@ struct ShelfScreen: View {
                 Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
             } description: {
                 Text("\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
+            } actions: {
+                Button("Retry") {
+                    Task {
+                        await library.retryWaitingDownloads()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Tokens.accent)
             }
         case .empty:
             ContentUnavailableView(
@@ -157,7 +170,7 @@ private struct ShelfSection<Content: View>: View {
             Button {
                 navigation.open(route)
             } label: {
-                Text("\(title) \(Text(Image(systemName: "chevron.forward")).font(.title3.weight(.semibold)).foregroundStyle(.secondary).baselineOffset(Self.chevronRise))")
+                Text("\(title) \(Text(Image(systemName: "chevron.forward")).font(.title3.weight(.semibold)).foregroundStyle(Tokens.metaText).baselineOffset(Self.chevronRise))")
                     .font(Tokens.sectionTitle)
                     .foregroundStyle(.primary)
             }
@@ -220,7 +233,7 @@ private struct AnnotationGroupSection: View {
                     Spacer(minLength: 4)
                     Text(group.annotations.count, format: .number)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.metaText)
                 }
             }
             .buttonStyle(.plain)
@@ -244,7 +257,7 @@ struct ArchiveScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
     @State private var debouncedQuery = ""
-    @AppStorage("itemLayout.archive") private var layout = ItemLayout.grid
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
         let filteredArchivedItems = library.queries.search(
@@ -268,18 +281,6 @@ struct ArchiveScreen: View {
         .debouncedSearch(query, into: $debouncedQuery)
         .navigationTitle("Archive")
         .itemSelection()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Section("Layout") {
-                        LayoutPicker(selection: $layout)
-                    }
-                } label: {
-                    Label("View Options", systemImage: "eye")
-                        .foregroundStyle(.primary)
-                }
-            }
-        }
     }
 }
 
@@ -320,7 +321,7 @@ private struct AnnotationCard: View {
                 if showsTitle {
                     Text(entry.item.title)
                         .font(.headline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.metaText)
                         .lineLimit(1)
                 }
                 composition

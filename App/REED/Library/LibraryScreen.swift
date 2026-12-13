@@ -18,7 +18,10 @@ struct LibraryScreen: View {
             }
             .background(Tokens.canvas)
             .searchResults(query: $query) { searchQuery in
-                SearchResults(query: searchQuery)
+                SearchResults(
+                    query: searchQuery,
+                    groups: self.librarySearchGroups
+                )
             }
             .screenSearch($query)
             .itemSelection()
@@ -62,6 +65,8 @@ struct LibraryScreen: View {
         )
 
         return VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+            InProgressSection()
+
             if !continueItems.isEmpty {
                 LibrarySection("Continue") {
                     if layout == .grid {
@@ -85,7 +90,7 @@ struct LibraryScreen: View {
             }
 
             LibrarySection("Collections") {
-                CollectionOptions(grouping: $grouping, sort: $sort, layout: $layout)
+                CollectionOptions(grouping: $grouping, sort: $sort)
             } content: {
                 if layout == .grid {
                     CardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
@@ -99,38 +104,89 @@ struct LibraryScreen: View {
         .padding(.horizontal, Tokens.gutter)
         .padding(.bottom, Tokens.sectionGap)
     }
+
+    private func librarySearchGroups(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
+        let activeGroups = library.queries.groups(
+            by: grouping,
+            sortedBy: sort,
+            progress: library.progress
+        )
+        return SearchResultGrouping.groupByCollections(
+            hits: hits,
+            groups: activeGroups.map { group in
+                (key: group.key, name: group.name)
+            },
+            grouping: grouping,
+            item: { itemID in
+                library.queries.item(itemID)
+            },
+            albumsOf: { itemID in
+                library.snapshot.albums(of: itemID)
+            }
+        )
+    }
 }
 
-private struct UnsortedSection: View {
+enum InProgressFilter {
+    static func visibleJobs(from jobs: [ImportJob]) -> [ImportJob] {
+        jobs.filter { job in
+            !(job.readsLibraryFolder && job.isPreparing)
+        }
+    }
+
+    static func unsortedExcludingActive(
+        unsorted: [LibraryItem],
+        jobs: [ImportJob]
+    ) -> [LibraryItem] {
+        let activeItemIDs = Set(visibleJobs(from: jobs).compactMap(\.itemID))
+        guard !activeItemIDs.isEmpty else {
+            return unsorted
+        }
+        return unsorted.filter { item in
+            !activeItemIDs.contains(item.id)
+        }
+    }
+}
+
+private struct InProgressSection: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
-        let pendingImports = imports.jobs.filter { job in
-            job.itemID == nil && !(job.readsLibraryFolder && job.isPreparing)
-        }
-        let unsortedItems = library.queries.unsortedItems
-        let unsortedEntries = UnsortedEntry.all(preparing: pendingImports, unsorted: unsortedItems)
+        let activeJobs = InProgressFilter.visibleJobs(from: imports.jobs)
+        let activeWarnings = imports.recentWarnings
 
-        if !unsortedEntries.isEmpty {
-            LibrarySection("Unsorted") {
-                if layout == .grid {
-                    CardColumns(items: unsortedEntries, idealWidth: 170) { entry in
-                        switch entry {
-                        case let .job(importJob):
-                            PreparingTile(job: importJob)
-                        case let .item(materialItem):
-                            ItemTile(item: materialItem)
+        if !activeJobs.isEmpty || !activeWarnings.isEmpty {
+            LibrarySection("In Progress") {
+                VStack(alignment: .leading, spacing: Tokens.gap) {
+                    if !activeWarnings.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(activeWarnings) { warning in
+                                WarningBanner(warning: warning)
+                            }
                         }
                     }
-                } else {
-                    CardList(items: unsortedEntries) { entry in
-                        switch entry {
-                        case let .job(importJob):
-                            PreparingRow(job: importJob)
-                        case let .item(materialItem):
-                            ItemRow(item: materialItem)
+
+                    if !activeJobs.isEmpty {
+                        if layout == .grid {
+                            CardColumns(items: activeJobs, idealWidth: 170) { importJob in
+                                PreparingTile(
+                                    job: importJob,
+                                    item: importJob.itemID.flatMap { itemID in
+                                        library.queries.item(itemID)
+                                    }
+                                )
+                            }
+                        } else {
+                            CardList(items: activeJobs) { importJob in
+                                PreparingRow(
+                                    job: importJob,
+                                    item: importJob.itemID.flatMap { itemID in
+                                        library.queries.item(itemID)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -139,21 +195,26 @@ private struct UnsortedSection: View {
     }
 }
 
-private enum UnsortedEntry: Identifiable {
-    case job(ImportJob)
-    case item(LibraryItem)
+private struct UnsortedSection: View {
+    @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
-    var id: String {
-        switch self {
-        case let .job(importJob):
-            "job-\(importJob.id)"
-        case let .item(materialItem):
-            "item-\(materialItem.id)"
+    var body: some View {
+        let visibleUnsortedItems = InProgressFilter.unsortedExcludingActive(
+            unsorted: library.queries.unsortedItems,
+            jobs: imports.jobs
+        )
+
+        if !visibleUnsortedItems.isEmpty {
+            LibrarySection("Unsorted") {
+                if layout == .grid {
+                    ItemGrid(items: visibleUnsortedItems)
+                } else {
+                    ItemList(items: visibleUnsortedItems)
+                }
+            }
         }
-    }
-
-    static func all(preparing: [ImportJob], unsorted: [LibraryItem]) -> [UnsortedEntry] {
-        preparing.map(UnsortedEntry.job) + unsorted.map(UnsortedEntry.item)
     }
 }
 
@@ -196,13 +257,9 @@ extension LibrarySection where Accessory == EmptyView {
 private struct CollectionOptions: View {
     @Binding var grouping: LibraryGrouping
     @Binding var sort: GroupSort
-    @Binding var layout: ItemLayout
 
     var body: some View {
         Menu {
-            Section("Layout") {
-                LayoutPicker(selection: $layout)
-            }
             Section("Group By") {
                 Picker("Group By", selection: $grouping) {
                     ForEach(LibraryGrouping.allCases, id: \.self) { groupingOption in
