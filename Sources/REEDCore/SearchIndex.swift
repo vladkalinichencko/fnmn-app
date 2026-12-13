@@ -4,8 +4,8 @@ import os
 public struct SearchIndex: Sendable {
     private struct Entry: Sendable {
         let body: SearchBody
-        let foldedParagraphs: [Int: String]
-        let foldedCues: [Int: String]
+        let foldedParagraphs: [String]
+        let foldedCues: [String]
     }
 
     private let bodies: [String: SearchBody]
@@ -29,12 +29,8 @@ public struct SearchIndex: Sendable {
         )
         return Entry(
             body: plainBody,
-            foldedParagraphs: Dictionary(
-                uniqueKeysWithValues: plainBody.paragraphs.map { ($0.piece, TextFold.folded($0.markdown)) }
-            ),
-            foldedCues: Dictionary(
-                uniqueKeysWithValues: plainBody.cues.enumerated().map { ($0.offset, TextFold.folded($0.element.text)) }
-            )
+            foldedParagraphs: plainBody.paragraphs.map { TextFold.folded($0.markdown) },
+            foldedCues: plainBody.cues.map { TextFold.folded($0.text) }
         )
     }
 
@@ -85,37 +81,21 @@ public struct SearchIndex: Sendable {
 
         await flush()
 
-        var wasCancelled = false
-        await withTaskGroup(of: Entry?.self, returning: Void.self) { group in
+        await withTaskGroup(of: [SearchHit].self) { group in
             for materialID in bodies.keys {
-                group.addTask { self.entry(for: materialID) }
-            }
-            for await entry in group {
-                if Task.isCancelled {
-                    wasCancelled = true
+                guard !Task.isCancelled else {
                     break
                 }
-                guard let entry else {
-                    continue
+                group.addTask {
+                    guard !Task.isCancelled, let entry = self.entry(for: materialID) else {
+                        return []
+                    }
+                    return Self.bodyHits(in: entry, query: query, foldedQuery: foldedQuery)
                 }
-                var entryHits: [SearchHit] = []
-                for paragraph in entry.body.paragraphs where entry.foldedParagraphs[paragraph.piece]?.contains(foldedQuery) == true {
-                    entryHits += Self.matches(
-                        in: paragraph.markdown,
-                        of: query,
-                        itemID: entry.body.materialID,
-                        source: .text,
-                        piece: paragraph.piece
-                    )
-                }
-                for (cueIndex, cue) in entry.body.cues.enumerated() where entry.foldedCues[cueIndex]?.contains(foldedQuery) == true {
-                    entryHits += Self.matches(
-                        in: cue.text,
-                        of: query,
-                        itemID: entry.body.materialID,
-                        source: .transcript,
-                        seconds: cue.seconds
-                    )
+            }
+            for await entryHits in group {
+                if Task.isCancelled {
+                    break
                 }
                 if !entryHits.isEmpty {
                     collectedHits += entryHits
@@ -126,7 +106,7 @@ public struct SearchIndex: Sendable {
                 }
             }
         }
-        if wasCancelled {
+        if Task.isCancelled {
             return []
         }
 
@@ -181,6 +161,29 @@ public struct SearchIndex: Sendable {
             }
             return (left.seconds ?? 0) < (right.seconds ?? 0)
         }
+    }
+
+    private static func bodyHits(in entry: Entry, query: String, foldedQuery: String) -> [SearchHit] {
+        var entryHits: [SearchHit] = []
+        for (index, paragraph) in entry.body.paragraphs.enumerated() where entry.foldedParagraphs[index].contains(foldedQuery) {
+            entryHits += Self.matches(
+                in: paragraph.markdown,
+                of: query,
+                itemID: entry.body.materialID,
+                source: .text,
+                piece: paragraph.piece
+            )
+        }
+        for (cueIndex, cue) in entry.body.cues.enumerated() where entry.foldedCues[cueIndex].contains(foldedQuery) {
+            entryHits += Self.matches(
+                in: cue.text,
+                of: query,
+                itemID: entry.body.materialID,
+                source: .transcript,
+                seconds: cue.seconds
+            )
+        }
+        return entryHits
     }
 
     private static func matches(
