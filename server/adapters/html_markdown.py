@@ -31,6 +31,31 @@ from package import asset_path
 _ASSET_EXTENSIONS = {".gif", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp4", ".webm", ".mov"}
 
 
+def body_markdown(source: str, page_url: str) -> tuple[str, dict[str, str]]:
+    cleaned = re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1)
+    if not cleaned.strip():
+        return "", {}
+    document = html.fromstring(cleaned)
+    for svg in list(document.xpath(".//*[local-name()='svg']")):
+        images = svg.xpath(".//*[local-name()='image']")
+        if len(images) == 1:
+            href = (
+                images[0].get("{http://www.w3.org/1999/xlink}href")
+                or images[0].get("xlink:href")
+                or images[0].get("href")
+            )
+            if href:
+                img = html.Element("img", src=href)
+                parent = svg.getparent()
+                if parent is not None:
+                    parent.replace(svg, img)
+    document.make_links_absolute(page_url, resolve_base_href=True, handle_failures="ignore")
+    body = document.find(".//body")
+    target = body if body is not None else document
+    downloads: dict[str, str] = {}
+    return _flow(target, page_url, downloads), downloads
+
+
 def article_markdown(source: str, page_url: str) -> tuple[str, dict[str, str]]:
     document = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
     document.make_links_absolute(page_url, resolve_base_href=True, handle_failures="ignore")

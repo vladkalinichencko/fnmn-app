@@ -164,8 +164,8 @@ class ServiceTests(unittest.TestCase):
                 </manifest>
                 <spine><itemref idref="one"/><itemref idref="two"/></spine>
                 </package>""")
-            book.writestr("2.xhtml", "<html><body><p>Last chapter.</p></body></html>")
-            book.writestr("1.xhtml", '<html><body><p>First chapter.</p><img src="picture.png"/></body></html>')
+            book.writestr("2.xhtml", "<html><body><h2>Part Two</h2><p>Last chapter.</p></body></html>")
+            book.writestr("1.xhtml", '<html><body><h1>Part One</h1><p>First chapter.</p><img src="picture.png"/></body></html>')
             book.writestr("picture.png", PICTURE)
 
         status, result = self._package_of_file("notes.EPUB", data.getvalue())
@@ -173,6 +173,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result["material"]["title"], "Two parts")
         self.assertEqual(result["material"]["byline"], "Reader")
         self.assertEqual(result["material"]["id"], "file:" + hashlib.sha256(data.getvalue()).hexdigest())
+        self.assertIn("# Part One", result["body"])
+        self.assertIn("## Part Two", result["body"])
         self.assertLess(result["body"].index("First chapter."), result["body"].index("Last chapter."))
         with tarfile.open(fileobj=io.BytesIO(self.client.get(f"/jobs/{status['id']}/package").content)) as archive:
             _, image = archive.getnames()
