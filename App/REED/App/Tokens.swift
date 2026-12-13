@@ -1,24 +1,25 @@
+import REEDCore
 import SwiftUI
 
 enum Tokens {
-    static let accent = Color.red
-    static let gutter: CGFloat = 16
-    static let gap: CGFloat = 14
-    static let sectionGap: CGFloat = 28
-    static let tileRadius: CGFloat = 38
-    static let tilePadding: CGFloat = 16
-    static let tileAspect: CGFloat = 0.74
-    static let plateRadius: CGFloat = 28
+    static let accent = REEDDesign.accent
+    static let gutter: CGFloat = REEDDesign.Spacing.gutter
+    static let gap: CGFloat = REEDDesign.Spacing.gap
+    static let sectionGap: CGFloat = REEDDesign.Spacing.section
+    static let tileRadius: CGFloat = REEDDesign.Radius.tile
+    static let tilePadding: CGFloat = REEDDesign.Card.padding
+    static let tileAspect: CGFloat = REEDDesign.Card.aspect
+    static let plateRadius: CGFloat = REEDDesign.Radius.plate
     static let embedHeight: CGFloat = 180
     static let readOpacity = 0.6
     static let canvas = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0.05, alpha: 1) : UIColor(white: 0.985, alpha: 1)
     })
     static let plateTint = Color(uiColor: .secondarySystemGroupedBackground)
-    static let metaText = Color.primary.opacity(0.72)
-    static let cardShadowOpacity: Double = 0.04
-    static let cardShadowRadius: CGFloat = 1.5
-    static let listRowSpacing: CGFloat = 6
+    static let metaText = REEDDesign.metaText
+    static let cardShadowOpacity: Double = REEDDesign.Card.shadowOpacity
+    static let cardShadowRadius: CGFloat = REEDDesign.Card.shadowRadius
+    static let listRowSpacing: CGFloat = REEDDesign.Card.listRowSpacing
     static let sectionTitle = Font.title.bold()
 
     static let readingFraction: CGFloat = 0.6
@@ -28,13 +29,13 @@ enum Tokens {
     }
 
     static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat {
-        max(outer - inset, 0)
+        REEDDesign.Radius.concentric(outer, inset: inset)
     }
 
-    static let captionInset: CGFloat = 8
+    static let captionInset: CGFloat = REEDDesign.Card.captionInset
 
     static var captionRadius: CGFloat {
-        concentric(tileRadius, inset: captionInset)
+        REEDDesign.Card.captionRadius
     }
 
     static var codeRadius: CGFloat {

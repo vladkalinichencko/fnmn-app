@@ -119,6 +119,7 @@ struct REEDApp: App {
 
 private struct WindowRoot: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(ServerLink.self) private var server
     @Environment(AppLifecycleCoordinator.self) private var lifecycle
     @Environment(\.scenePhase) private var scenePhase
     @State private var navigation = WindowNavigation()
@@ -181,24 +182,7 @@ private struct WindowRoot: View {
         .onChange(of: library.progress) {
             lifecycle.scheduleWidgetRefresh()
         }
-        .onOpenURL { incomingURL in
-            if incomingURL.scheme == "reed", incomingURL.host == "inbox" {
-                lifecycle.takeSharedItems()
-            } else if incomingURL.scheme == "reed", incomingURL.host == "continue" {
-                navigation.enqueueContinue(phase: library.phase) {
-                    continuedRoute()
-                }
-            } else if incomingURL.scheme == "reed", incomingURL.host == "item",
-                      let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
-                      let itemID = components.queryItems?.first(where: { $0.name == "id" })?.value,
-                      !itemID.isEmpty {
-                let startPiece = components.queryItems?.first { $0.name == "piece" }?.value.flatMap(Int.init)
-                let startSeconds = components.queryItems?.first { $0.name == "seconds" }?.value.flatMap(Double.init)
-                navigation.enqueue(.item(itemID, piece: startPiece, seconds: startSeconds), phase: library.phase)
-            } else if let sharedURL = CaptureHandoff.sharedURL(from: incomingURL) {
-                dialogs.send(.addLink(sharedURL.absoluteString))
-            }
-        }
+        .onOpenURL(perform: handleIncomingURL)
         .alert(
             library.failure?.title ?? "Something went wrong",
             isPresented: Binding(
@@ -225,6 +209,31 @@ private struct WindowRoot: View {
             }
         } message: {
             Text(library.failure?.message ?? "")
+        }
+    }
+
+    private func handleIncomingURL(_ incomingURL: URL) {
+        if incomingURL.scheme == "reed", incomingURL.host == "inbox" {
+            lifecycle.takeSharedItems()
+        } else if incomingURL.scheme == "reed", incomingURL.host == "continue" {
+            navigation.enqueueContinue(phase: library.phase) {
+                continuedRoute()
+            }
+        } else if incomingURL.scheme == "reed", incomingURL.host == "item",
+                  let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+                  let itemID = components.queryItems?.first(where: { $0.name == "id" })?.value,
+                  !itemID.isEmpty {
+            let startPiece = components.queryItems?.first { $0.name == "piece" }?.value.flatMap(Int.init)
+            let startSeconds = components.queryItems?.first { $0.name == "seconds" }?.value.flatMap(Double.init)
+            navigation.enqueue(.item(itemID, piece: startPiece, seconds: startSeconds), phase: library.phase)
+        } else if incomingURL.scheme == "reed", incomingURL.host == "pair",
+                  let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+                  let serverAddress = components.queryItems?.first(where: { $0.name == "server" })?.value,
+                  let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
+                  let connection = try? ServerConnection(address: serverAddress, token: token) {
+            try? server.save(connection)
+        } else if let sharedURL = CaptureHandoff.sharedURL(from: incomingURL) {
+            dialogs.send(.addLink(sharedURL.absoluteString))
         }
     }
 

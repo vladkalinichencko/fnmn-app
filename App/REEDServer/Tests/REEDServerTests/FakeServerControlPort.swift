@@ -160,6 +160,12 @@ actor FakeServerControlPort: ServerControlPort {
         await diskJobsHandler()
     }
 
+    func cancelJob(id: String) async throws {
+    }
+
+    func installNarration() async throws {
+    }
+
     func copyToPasteboard(_ text: String) async {
         copiedStrings.append(text)
     }

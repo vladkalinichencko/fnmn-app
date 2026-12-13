@@ -1,12 +1,13 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
 import REEDServerCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ServerMenuView: View {
     let coordinator: ServerCoordinator
 
-    @State private var isDropTargeted = false
+    @State private var expandedJobID: String?
+    @State private var showsPairing = false
 
     private var state: ServerState {
         coordinator.state
@@ -15,10 +16,10 @@ struct ServerMenuView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
             headerSection
-            noticeBanner
-            statusReadoutSection
-            importSection
+            noticeSection
+            Divider()
             jobsSection
+            Divider()
             utilitiesSection
         }
         .padding(ServerTheme.Spacing.lg)
@@ -30,442 +31,133 @@ struct ServerMenuView: View {
     }
 
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(
-                        width: ServerTheme.Metrics.statusDotSize,
-                        height: ServerTheme.Metrics.statusDotSize
-                    )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("REED Server")
-                        .font(.headline.weight(.bold))
-                    Text(ServerSelectors.statusTitle(for: state))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                serverControlButtons
+        HStack(alignment: .center, spacing: ServerTheme.Spacing.sm) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("REED Server")
+                    .font(.headline)
+                Text(ServerSelectors.statusTitle(for: state))
+                    .font(.subheadline)
+                    .foregroundStyle(statusColor)
             }
 
-            if case let .changing(action, _, _) = state.serverPhase {
-                HStack(spacing: ServerTheme.Spacing.sm) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text(action.progressLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 2)
-            }
+            Spacer()
 
-            if case let .failed(error, retryAction, _) = state.serverPhase {
-                DiagnosticBanner(
-                    severity: .error,
-                    summary: error.summary,
-                    retryTitle: retryAction.buttonTitle,
-                    onRetry: {
-                        coordinator.retryServerAction(retryAction)
-                    },
-                    onCopy: {
-                        coordinator.copyDiagnostic(error.developerReport)
+            HStack(spacing: 6) {
+                if ServerSelectors.canStopServer(in: state) {
+                    Button {
+                        coordinator.stopServer()
+                    } label: {
+                        Image(systemName: "stop.fill")
                     }
-                )
-                .padding(.top, 4)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Stop Server")
+                } else {
+                    Button {
+                        coordinator.startServer()
+                    } label: {
+                        Image(systemName: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!ServerSelectors.canStartServer(in: state))
+                    .help("Start Server")
+                }
+
+                Button {
+                    coordinator.restartServer()
+                } label: {
+                    Image(systemName: "arrow.trianglehead.2.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!ServerSelectors.canRestartServer(in: state))
+                .help("Restart Server")
+
+                if case .refreshing = state.serverPhase {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button {
+                        coordinator.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Refresh Status")
+                }
             }
         }
     }
 
     @ViewBuilder
-    private var serverControlButtons: some View {
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: 6) {
-                serverControlButtonsRow
-            }
-        } else {
-            serverControlButtonsRow
-        }
-    }
-
-    private var serverControlButtonsRow: some View {
-        HStack(spacing: 6) {
-            if ServerSelectors.canStopServer(in: state) {
-                Button {
-                    coordinator.stopServer()
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(
-                            width: ServerTheme.Metrics.iconButtonSize,
-                            height: ServerTheme.Metrics.iconButtonSize
-                        )
-                        .serverGlassCircle()
-                }
-                .buttonStyle(.plain)
-                .help("Stop Server")
-            } else {
-                Button {
-                    coordinator.startServer()
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(
-                            width: ServerTheme.Metrics.iconButtonSize,
-                            height: ServerTheme.Metrics.iconButtonSize
-                        )
-                        .serverGlassCircle(prominent: true)
-                }
-                .buttonStyle(.plain)
-                .disabled(!ServerSelectors.canStartServer(in: state))
-                .opacity(ServerSelectors.canStartServer(in: state) ? 1 : 0.4)
-                .help("Start Server")
-            }
-
-            Button {
-                coordinator.restartServer()
-            } label: {
-                Image(systemName: "arrow.trianglehead.2.clockwise")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(
-                        width: ServerTheme.Metrics.iconButtonSize,
-                        height: ServerTheme.Metrics.iconButtonSize
-                    )
-                    .serverGlassCircle()
-            }
-            .buttonStyle(.plain)
-            .disabled(!ServerSelectors.canRestartServer(in: state))
-            .opacity(ServerSelectors.canRestartServer(in: state) ? 1 : 0.4)
-            .help("Restart Server")
-
-            if case .refreshing = state.serverPhase {
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(
-                        width: ServerTheme.Metrics.iconButtonSize,
-                        height: ServerTheme.Metrics.iconButtonSize
-                    )
-                    .serverGlassCircle()
-            } else {
-                Button {
-                    coordinator.refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(
-                            width: ServerTheme.Metrics.iconButtonSize,
-                            height: ServerTheme.Metrics.iconButtonSize
-                        )
-                        .serverGlassCircle()
-                }
-                .buttonStyle(.plain)
-                .help("Refresh Status")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var noticeBanner: some View {
+    private var noticeSection: some View {
         switch state.noticePhase {
         case .none:
             EmptyView()
         case let .info(_, message):
             HStack(spacing: ServerTheme.Spacing.sm) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(ServerTheme.accent)
                 Text(message)
-                    .font(.caption)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     coordinator.dismissNotice()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption2)
+                        .font(.caption)
                 }
                 .buttonStyle(.borderless)
+                .help("Dismiss")
             }
-            .padding(.horizontal, ServerTheme.Spacing.md)
-            .padding(.vertical, ServerTheme.Spacing.sm)
-            .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
         case let .failed(error, retryAction):
-            DiagnosticBanner(
-                severity: .error,
-                summary: error.summary,
-                retryTitle: retryAction.buttonTitle,
-                onRetry: {
+            HStack(spacing: ServerTheme.Spacing.sm) {
+                Text(error.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(ServerTheme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(retryAction.buttonTitle) {
                     coordinator.retryUtilityAction(retryAction)
-                },
-                onCopy: {
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .contextMenu {
+                Button("Copy Error Details", systemImage: "doc.on.doc") {
                     coordinator.copyDiagnostic(error.developerReport)
                 }
-            )
-        }
-    }
-
-    private var statusReadoutSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-            StatusRow(
-                label: "Local",
-                value: localStatusText,
-                isHealthy: state.serverPhase.snapshot?.isLocalHealthy == true
-            )
-
-            StatusRow(
-                label: "Tailscale",
-                value: tailscaleStatusText,
-                isHealthy: isTailscaleConnected
-            )
-
-            narrationStatusRow
-
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Button {
-                    coordinator.copyServerAddress()
-                } label: {
-                    Label("Copy Address", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .serverGlassCapsule()
-                }
-                .buttonStyle(.plain)
-                .disabled(ServerSelectors.preferredAddress(for: state) == nil)
-                .opacity(ServerSelectors.preferredAddress(for: state) == nil ? 0.45 : 1)
-
-                Button {
-                    coordinator.copyToken()
-                } label: {
-                    Label("Copy Token", systemImage: "key")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .serverGlassCapsule()
-                }
-                .buttonStyle(.plain)
             }
-            .padding(.top, 2)
-        }
-        .padding(ServerTheme.Spacing.md)
-        .serverGlassCard(cornerRadius: ServerTheme.Radius.card)
-    }
-
-    @ViewBuilder
-    private var narrationStatusRow: some View {
-        if let snapshot = state.serverPhase.snapshot {
-            switch snapshot.narration {
-            case let .ready(model, backend):
-                let shortModel = model.split(separator: "/").last.map(String.init) ?? model
-                StatusRow(
-                    label: "Narration",
-                    value: "\(backend) · \(shortModel)",
-                    isHealthy: true
-                )
-            case let .unavailable(_, backend, reason):
-                VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-                    StatusRow(
-                        label: "Narration",
-                        value: "\(backend) unavailable",
-                        isHealthy: false
-                    )
-                    Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            case let .unknown(error):
-                VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-                    StatusRow(
-                        label: "Narration",
-                        value: error.summary,
-                        isHealthy: false
-                    )
-                    Button("Copy Error") {
-                        coordinator.copyDiagnostic(error.developerReport)
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption2)
-                }
-            }
-        } else {
-            StatusRow(
-                label: "Narration",
-                value: "Not checked",
-                isHealthy: false
-            )
-        }
-    }
-
-    private var importSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-            Text("Add Website or File")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-
-            HStack(spacing: ServerTheme.Spacing.xs) {
-                TextField(
-                    "https://example.com/article",
-                    text: websiteBinding
-                )
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    coordinator.submitWebsite()
-                }
-
-                Button {
-                    coordinator.submitWebsite()
-                } label: {
-                    Group {
-                        if case .submitting = state.websiteSubmitPhase {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Text("Add")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .serverGlassCapsule(prominent: true)
-                }
-                .buttonStyle(.plain)
-                .disabled(!ServerSelectors.canSubmitWebsite(in: state))
-                .opacity(ServerSelectors.canSubmitWebsite(in: state) ? 1 : 0.45)
-            }
-
-            TextField(
-                "Collection folder (optional)",
-                text: collectionBinding
-            )
-            .textFieldStyle(.roundedBorder)
-            .controlSize(.small)
-
-            if case let .failed(error, _, _) = state.websiteSubmitPhase {
-                DiagnosticBanner(
-                    severity: .error,
-                    summary: error.summary,
-                    retryTitle: "Retry Add",
-                    onRetry: {
-                        coordinator.retryWebsiteSubmit()
-                    },
-                    onCopy: {
-                        coordinator.copyDiagnostic(error.developerReport)
-                    }
-                )
-            }
-
-            fileDropZone
-
-            if case let .failed(error, _) = state.fileImportPhase {
-                DiagnosticBanner(
-                    severity: .error,
-                    summary: error.summary,
-                    retryTitle: "Retry Import",
-                    onRetry: {
-                        coordinator.retryFileImport()
-                    },
-                    onCopy: {
-                        coordinator.copyDiagnostic(error.developerReport)
-                    }
-                )
-            }
-        }
-        .padding(ServerTheme.Spacing.md)
-        .serverGlassCard(cornerRadius: ServerTheme.Radius.card)
-    }
-
-    private var fileDropZone: some View {
-        HStack(spacing: ServerTheme.Spacing.sm) {
-            if case let .importing(_, fileName) = state.fileImportPhase {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Uploading \(fileName)...")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                Image(systemName: "doc.badge.plus")
-                    .foregroundStyle(isDropTargeted ? ServerTheme.accent : .secondary)
-                Text("Drop PDF, EPUB, Markdown, HTML, or TXT")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    presentFilePicker()
-                } label: {
-                    Text("Import File…")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .serverGlassCapsule()
-                }
-                .buttonStyle(.plain)
-                .disabled(!ServerSelectors.canImportFile(in: state))
-                .opacity(ServerSelectors.canImportFile(in: state) ? 1 : 0.45)
-            }
-        }
-        .padding(ServerTheme.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
-                .fill(
-                    isDropTargeted
-                        ? ServerTheme.accent.opacity(0.08)
-                        : ServerTheme.surfaceBackground
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
-                .strokeBorder(
-                    isDropTargeted ? ServerTheme.accent : ServerTheme.border,
-                    style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [4, 3])
-                )
-        )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
         }
     }
 
     private var jobsSection: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-            HStack {
-                Text("Active & Recent Jobs")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                Spacer()
-                let activeCount = ServerSelectors.activeJobs(in: state).count
-                if activeCount > 0 {
-                    Text("\(activeCount) active")
-                        .font(.caption)
-                        .foregroundStyle(ServerTheme.accent)
-                }
-            }
-
             if state.jobs.isEmpty {
-                Text("No recent imports yet.")
-                    .font(.caption)
+                Text("No active or recent jobs")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(ServerTheme.Spacing.md)
-                    .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
+                    .padding(.vertical, ServerTheme.Spacing.xs)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+                    LazyVStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
                         ForEach(state.jobs) { job in
                             JobRowView(
                                 job: job,
+                                isExpanded: expandedJobID == job.id,
+                                onToggleExpand: {
+                                    expandedJobID = expandedJobID == job.id ? nil : job.id
+                                },
                                 onRetry: {
                                     coordinator.retryJob(id: job.id)
+                                },
+                                onCancel: {
+                                    coordinator.cancelJob(id: job.id)
+                                },
+                                onOpenLogs: {
+                                    coordinator.openServerLogs()
                                 },
                                 onCopyError: { report in
                                     coordinator.copyDiagnostic(report)
@@ -481,216 +173,204 @@ struct ServerMenuView: View {
 
     private var utilitiesSection: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Button {
-                    coordinator.openCloudFolder()
-                } label: {
-                    Label("Open REED iCloud Folder", systemImage: "folder")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            if showsNarrationInstall {
+                HStack(spacing: ServerTheme.Spacing.sm) {
+                    menuRowLabel("Audio Narration", systemImage: "waveform")
+                    Spacer()
+                    if coordinator.isInstallingNarration {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Button("Install") {
+                            coordinator.installNarration()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                 }
-                .buttonStyle(.borderless)
+                .padding(.vertical, 2)
             }
 
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Button {
-                    coordinator.openServerLogs()
-                } label: {
-                    Label("Open Server Logs", systemImage: "doc.text.magnifyingglass")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            DisclosureGroup(isExpanded: $showsPairing) {
+                pairingContent
+                    .padding(.top, ServerTheme.Spacing.sm)
+            } label: {
+                menuRowLabel("Pair Device", systemImage: "qrcode")
+            }
+            .onChange(of: showsPairing) { _, isOpen in
+                if isOpen {
+                    coordinator.loadPairingLink()
                 }
-                .buttonStyle(.borderless)
+            }
+
+            menuActionRow("Open Library Folder", systemImage: "folder") {
+                coordinator.openCloudFolder()
+            }
+
+            menuActionRow("Open Logs", systemImage: "doc.text") {
+                coordinator.openServerLogs()
             }
 
             Divider()
                 .padding(.vertical, ServerTheme.Spacing.xs)
 
-            Button {
+            menuActionRow("Quit REED Server", systemImage: "power") {
                 coordinator.stopAllTasks()
                 NSApplication.shared.terminate(nil)
-            } label: {
-                Label("Quit REED Server Menu", systemImage: "power")
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.borderless)
-        }
-        .font(.callout)
-    }
-
-    private var websiteBinding: Binding<String> {
-        Binding(
-            get: {
-                coordinator.state.websiteDraft
-            },
-            set: { newValue in
-                coordinator.updateWebsiteDraft(newValue)
-            }
-        )
-    }
-
-    private var collectionBinding: Binding<String> {
-        Binding(
-            get: {
-                coordinator.state.collectionDraft
-            },
-            set: { newValue in
-                coordinator.updateCollectionDraft(newValue)
-            }
-        )
-    }
-
-    private var statusDotColor: Color {
-        switch state.serverPhase {
-        case .running:
-            return .green
-        case .refreshing:
-            return .orange
-        case .changing:
-            return .orange
-        case .offline:
-            return .secondary
-        case .failed:
-            return ServerTheme.accent
-        case .idle:
-            return .secondary
         }
     }
 
-    private var localStatusText: String {
-        guard let snapshot = state.serverPhase.snapshot else {
-            return "127.0.0.1:8765 · Not checked"
-        }
-        let stateWord = snapshot.isLocalHealthy ? "Healthy" : "Offline"
-        return "127.0.0.1:8765 · \(stateWord)"
-    }
-
-    private var isTailscaleConnected: Bool {
+    private var showsNarrationInstall: Bool {
         guard let snapshot = state.serverPhase.snapshot else {
             return false
         }
-        if case .connected = snapshot.tailscale {
+        if case .unavailable = snapshot.narration {
             return true
         }
         return false
     }
 
-    private var tailscaleStatusText: String {
-        guard let snapshot = state.serverPhase.snapshot else {
-            return "Not checked"
-        }
-        switch snapshot.tailscale {
-        case let .connected(address):
-            return address
-        case let .offline(reason):
-            return reason
-        }
-    }
+    @ViewBuilder
+    private var pairingContent: some View {
+        if let link = coordinator.pairingLink {
+            HStack(alignment: .center, spacing: ServerTheme.Spacing.md) {
+                if let qrImage = Self.makeQRCode(from: link) {
+                    Image(nsImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: ServerTheme.Metrics.qrSize, height: ServerTheme.Metrics.qrSize)
+                        .clipShape(.rect(cornerRadius: 8))
+                }
 
-    private func presentFilePicker() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = supportedContentTypes()
-        panel.prompt = "Import"
+                VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+                    Button("Open in REED") {
+                        if let url = URL(string: link) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK {
-            if let fileURL = panel.url {
-                coordinator.importFile(at: fileURL)
+                    Button("Copy Setup Link") {
+                        coordinator.copyPairingLink()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button("Copy Token") {
+                        coordinator.copyToken()
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                }
             }
-        }
-    }
-
-    private func supportedContentTypes() -> [UTType] {
-        var types: [UTType] = [
-            .pdf,
-            .html,
-            .plainText,
-        ]
-        if let epub = UTType(filenameExtension: "epub") {
-            types.append(epub)
-        }
-        if let markdown = UTType(filenameExtension: "md") {
-            types.append(markdown)
-        }
-        return types
-    }
-
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            return false
-        }
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            let resolvedURL: URL?
-            if let data = item as? Data {
-                resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
-            } else if let url = item as? URL {
-                resolvedURL = url
-            } else {
-                resolvedURL = nil
-            }
-            guard let fileURL = resolvedURL else {
-                return
-            }
-            Task { @MainActor in
-                coordinator.importFile(at: fileURL)
-            }
-        }
-        return true
-    }
-}
-
-private struct StatusRow: View {
-    let label: String
-    let value: String
-    let isHealthy: Bool
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ServerTheme.Spacing.sm) {
-            Text(label)
-                .font(.caption)
+        } else {
+            Text("Start the server to pair a device")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(width: 64, alignment: .leading)
-
-            Image(systemName: isHealthy ? "checkmark.circle.fill" : "minus.circle")
-                .font(.caption2)
-                .foregroundStyle(isHealthy ? .green : .secondary)
-
-            Text(value)
-                .font(.caption)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-
-            Spacer(minLength: 0)
         }
+    }
+
+    private func menuRowLabel(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: ServerTheme.Spacing.sm) {
+            Image(systemName: systemImage)
+                .frame(width: ServerTheme.Metrics.iconColumnWidth, alignment: .center)
+                .foregroundStyle(.secondary)
+            Text(title)
+                .foregroundStyle(.primary)
+        }
+    }
+
+    private func menuActionRow(
+        _ title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            menuRowLabel(title, systemImage: systemImage)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var statusColor: Color {
+        switch state.serverPhase {
+        case .failed:
+            return ServerTheme.accent
+        case .running, .refreshing, .changing, .offline, .idle:
+            return .secondary
+        }
+    }
+
+    private static func makeQRCode(from text: String) -> NSImage? {
+        let context = CIContext()
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let outputImage = filter.outputImage else {
+            return nil
+        }
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: 96, height: 96))
     }
 }
 
 private struct JobRowView: View {
     let job: ServerJob
+    let isExpanded: Bool
+    let onToggleExpand: () -> Void
     let onRetry: () -> Void
+    let onCancel: () -> Void
+    let onOpenLogs: () -> Void
     let onCopyError: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                phaseIcon
-                Text(job.title)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                phaseBadge
+            Button(action: onToggleExpand) {
+                HStack(alignment: .firstTextBaseline, spacing: ServerTheme.Spacing.sm) {
+                    Text(job.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(isFailed ? ServerTheme.accent : .secondary)
+                        .monospacedDigit()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if case let .running(_, done, total) = job.phase,
+               let done,
+               let total,
+               total > 0 {
+                ProgressView(value: Double(min(done, total)), total: Double(total))
+                    .progressViewStyle(.linear)
             }
 
-            phaseDetailView
+            if isExpanded {
+                expandedControls
+            }
         }
-        .padding(ServerTheme.Spacing.md)
-        .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
+        .padding(.vertical, 2)
         .contextMenu {
-            if case .failed = job.phase, job.source.canRetry {
+            if isActive {
+                Button("Cancel", systemImage: "xmark.circle", role: .destructive) {
+                    onCancel()
+                }
+            }
+            if isFailed, job.source.canRetry {
                 Button("Retry", systemImage: "arrow.clockwise") {
                     onRetry()
                 }
@@ -700,6 +380,90 @@ private struct JobRowView: View {
                     onCopyError(report)
                 }
             }
+            Button("Open Logs", systemImage: "doc.text") {
+                onOpenLogs()
+            }
+        }
+    }
+
+    private var expandedControls: some View {
+        HStack(spacing: ServerTheme.Spacing.sm) {
+            Text(detailLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            if isActive {
+                Button("Cancel", role: .destructive) {
+                    onCancel()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else if isFailed, job.source.canRetry {
+                Button("Retry") {
+                    onRetry()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+            Button("Logs") {
+                onOpenLogs()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.top, 2)
+    }
+
+    private var isActive: Bool {
+        switch job.phase {
+        case .queued, .running, .retrying:
+            return true
+        case .succeeded, .failed:
+            return false
+        }
+    }
+
+    private var isFailed: Bool {
+        if case .failed = job.phase {
+            return true
+        }
+        return false
+    }
+
+    private var statusText: String {
+        switch job.phase {
+        case .queued:
+            return "Queued"
+        case let .running(stage, done, total):
+            if let done, let total, total > 0 {
+                return "\(done)/\(total)"
+            }
+            return formattedStage(stage)
+        case .retrying:
+            return "Retrying"
+        case .succeeded:
+            return "Done"
+        case .failed:
+            return "Failed"
+        }
+    }
+
+    private var detailLine: String {
+        switch job.phase {
+        case .queued:
+            return "Waiting in queue"
+        case let .running(stage, done, total):
+            if let done, let total, total > 0 {
+                return "\(formattedStage(stage)) \(done) of \(total)"
+            }
+            return formattedStage(stage)
+        case .retrying:
+            return "Resubmitting"
+        case let .succeeded(warnings):
+            return warnings.first?.summary ?? "Delivered to library"
+        case let .failed(error, _):
+            return error.summary
         }
     }
 
@@ -714,186 +478,11 @@ private struct JobRowView: View {
         }
     }
 
-    @ViewBuilder
-    private var phaseIcon: some View {
-        switch job.phase {
-        case .queued:
-            Image(systemName: "clock")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .running:
-            ProgressView()
-                .controlSize(.mini)
-        case .retrying:
-            ProgressView()
-                .controlSize(.mini)
-        case let .succeeded(warnings):
-            Image(systemName: warnings.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(warnings.isEmpty ? .green : .orange)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(ServerTheme.accent)
-        }
-    }
-
-    private var phaseBadge: some View {
-        Text(phaseBadgeTitle)
-            .font(.caption2)
-            .foregroundStyle(phaseBadgeColor)
-    }
-
-    private var phaseBadgeTitle: String {
-        switch job.phase {
-        case .queued:
-            return "Queued"
-        case let .running(stage, done, total):
-            if let done, let total, total > 0 {
-                return "\(done)/\(total)"
-            }
-            return formattedStage(stage)
-        case .retrying:
-            return "Retrying..."
-        case let .succeeded(warnings):
-            return warnings.isEmpty ? "Done" : "Warning"
-        case .failed:
-            return "Failed"
-        }
-    }
-
-    private var phaseBadgeColor: Color {
-        switch job.phase {
-        case .queued:
-            return .secondary
-        case .running:
-            return .secondary
-        case .retrying:
-            return .secondary
-        case let .succeeded(warnings):
-            return warnings.isEmpty ? .green : .orange
-        case .failed:
-            return ServerTheme.accent
-        }
-    }
-
-    @ViewBuilder
-    private var phaseDetailView: some View {
-        switch job.phase {
-        case .queued:
-            Text("Waiting for worker")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        case let .running(stage, done, total):
-            VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-                Text(formattedStage(stage))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                if let done, let total, total > 0 {
-                    ProgressView(value: Double(min(done, total)), total: Double(total))
-                        .controlSize(.small)
-                }
-            }
-        case .retrying:
-            Text("Resubmitting import...")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        case let .succeeded(warnings):
-            if let firstWarning = warnings.first {
-                Text(firstWarning.summary)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case let .failed(error, _):
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Text(error.summary)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if job.source.canRetry {
-                    Button {
-                        onRetry()
-                    } label: {
-                        Text("Retry")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .serverGlassCapsule(prominent: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
     private func formattedStage(_ stage: String?) -> String {
         guard let stage else {
             return "Running"
         }
         let trimmed = stage.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return "Running"
-        }
-        return trimmed
-    }
-}
-
-private struct DiagnosticBanner: View {
-    enum Severity {
-        case warning
-        case error
-    }
-
-    let severity: Severity
-    let summary: String
-    let retryTitle: String?
-    let onRetry: (() -> Void)?
-    let onCopy: () -> Void
-
-    private var tintColor: Color {
-        switch severity {
-        case .warning:
-            return .orange
-        case .error:
-            return ServerTheme.accent
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-            Text(summary)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                if let retryTitle, let onRetry {
-                    Button(retryTitle) {
-                        onRetry()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                }
-
-                Button("Copy Error") {
-                    onCopy()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-        }
-        .padding(ServerTheme.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
-                .fill(tintColor.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
-                .stroke(tintColor.opacity(0.3), lineWidth: 0.75)
-        )
+        return trimmed.isEmpty ? "Running" : trimmed
     }
 }

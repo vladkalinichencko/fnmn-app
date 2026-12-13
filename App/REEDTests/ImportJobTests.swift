@@ -500,6 +500,48 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 
+    func testReattachActiveJobsCreatesPendingStubInUnsortedForServerSubmittedFile() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-stub-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let fakePort = FakeServerPort()
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        fakePort.activeJobReplies = [
+            ServerJob(
+                id: "srv-remote-pdf",
+                phase: .running,
+                stage: "ocr",
+                done: 12,
+                total: 200,
+                error: nil,
+                kind: "file",
+                url: "Basic Topology.pdf",
+                digest: digest
+            )
+        ]
+
+        let imports = ImportJobs(library: library, server: server)
+        await imports.reattachActiveJobs()
+
+        let expectedID = "file:\(digest)"
+        XCTAssertTrue(library.queries.unsortedItems.contains(where: { $0.id == expectedID }))
+        XCTAssertEqual(imports.jobs.first?.itemID, expectedID)
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         condition: @MainActor () -> Bool

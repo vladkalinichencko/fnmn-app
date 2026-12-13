@@ -334,6 +334,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func listDiskJobs() async -> [ServerJob] {
+        if let liveJobs = await fetchLiveJobs(), !liveJobs.isEmpty {
+            return liveJobs
+        }
         let directory = config.jobsStateDirectory
         let fileManager = FileManager.default
         guard let entries = try? fileManager.contentsOfDirectory(
@@ -356,6 +359,57 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             }
         }
         return loaded
+    }
+
+    private func fetchLiveJobs() async -> [ServerJob]? {
+        guard let token = try? await readToken() else {
+            return nil
+        }
+        let endpoint = config.localBaseURL.appendingPathComponent("jobs")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let data = try? await performAuthorizedRequest(
+            request,
+            failureSummary: "Could not list server jobs."
+        ) else {
+            return nil
+        }
+        return try? ServerWireDecoder.decodeJobs(from: data, updatedAt: Date())
+    }
+
+    public func cancelJob(id: String) async throws {
+        let token = try await readToken()
+        let endpoint = config.localBaseURL
+            .appendingPathComponent("jobs")
+            .appendingPathComponent(id)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        _ = try await performAuthorizedRequest(
+            request,
+            failureSummary: "Could not cancel job on REED server."
+        )
+    }
+
+    public func installNarration() async throws {
+        let script = try requireServerScript()
+        let repoRoot = script.deletingLastPathComponent().deletingLastPathComponent()
+        let pipPath = repoRoot
+            .appendingPathComponent(".venv/bin/pip", isDirectory: false)
+            .path
+        let result = try await runProcess(
+            executable: pipPath,
+            arguments: ["install", "mlx-audio"]
+        )
+        if result.exitCode != 0 {
+            let detail = result.stderr.isEmpty ? result.stdout : result.stderr
+            throw ServerControlError(
+                summary: "Could not install audio narration backend.",
+                code: "narration_install_failed",
+                technicalDetail: detail
+            )
+        }
     }
 
     public func copyToPasteboard(_ text: String) async {

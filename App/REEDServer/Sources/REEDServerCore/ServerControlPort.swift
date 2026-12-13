@@ -38,6 +38,8 @@ public protocol ServerControlPort: Sendable {
     func importFile(at fileURL: URL) async throws -> ServerJob
     func pollJob(id: String) async throws -> ServerJob
     func listDiskJobs() async -> [ServerJob]
+    func cancelJob(id: String) async throws
+    func installNarration() async throws
     func copyToPasteboard(_ text: String) async
     func openCloudFolder() async throws
     func openServerLogs() async throws
@@ -70,6 +72,24 @@ public enum ServerWireDecoder {
         updatedAt: Date = Date()
     ) throws -> ServerJob {
         let raw = try JSONDecoder().decode(REEDCore.ServerJob.self, from: data)
+        return mapJob(raw, overrideSource: overrideSource, updatedAt: updatedAt)
+    }
+
+    public static func decodeJobs(
+        from data: Data,
+        updatedAt: Date = Date()
+    ) throws -> [ServerJob] {
+        let rawJobs = try JSONDecoder().decode([REEDCore.ServerJob].self, from: data)
+        return rawJobs.map { raw in
+            mapJob(raw, overrideSource: nil, updatedAt: updatedAt)
+        }
+    }
+
+    private static func mapJob(
+        _ raw: REEDCore.ServerJob,
+        overrideSource: JobSource?,
+        updatedAt: Date
+    ) -> ServerJob {
         let source = overrideSource ?? resolveSource(from: raw)
         let phase = resolvePhase(from: raw)
         return ServerJob(

@@ -321,7 +321,7 @@ final class ImportJobs {
             if jobs.contains(where: { $0.serverJobID == remoteJob.id }) {
                 continue
             }
-            let matchedItemID = resolvedItemID(for: remoteJob)
+            let matchedItemID = await ensureItemID(for: remoteJob)
             if let matchedItemID,
                jobs.contains(where: { $0.itemID == matchedItemID && $0.isPreparing }) {
                 continue
@@ -333,6 +333,29 @@ final class ImportJobs {
             }
             send(.attach(remoteJob, itemID: matchedItemID, id: UUID()))
         }
+    }
+
+    private func ensureItemID(for remoteJob: ServerJob) async -> String? {
+        if let existingID = resolvedItemID(for: remoteJob) {
+            return existingID
+        }
+        if remoteJob.kind == "file", let digest = remoteJob.digest, !digest.isEmpty {
+            let pendingPackage = ImportPackage.pendingFile(
+                digest: digest,
+                title: remoteJob.url ?? "File"
+            )
+            try? await library.storePending(pendingPackage)
+            return pendingPackage.material.id
+        }
+        if let rawURL = remoteJob.url,
+           let parsedURL = URL(string: rawURL),
+           CaptureRoute.source(for: parsedURL) != nil {
+            let normalizedURL = parsedURL.withoutFragment
+            try? await library.storeLink(normalizedURL)
+            return library.snapshot.materialID(forPage: normalizedURL)
+                ?? ImportPackage.link(normalizedURL).material.id
+        }
+        return nil
     }
 
     private func resolvedItemID(for remoteJob: ServerJob) -> String? {

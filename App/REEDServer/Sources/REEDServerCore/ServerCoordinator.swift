@@ -6,6 +6,8 @@ import Observation
 @Observable
 public final class ServerCoordinator {
     public private(set) var state = ServerState()
+    public private(set) var isInstallingNarration = false
+    public private(set) var pairingLink: String?
 
     @ObservationIgnored private let port: any ServerControlPort
     @ObservationIgnored private let pollInterval: Duration
@@ -308,6 +310,13 @@ public final class ServerCoordinator {
     }
 
     public func pollActiveJobsOnce() async {
+        let liveJobs = await port.listDiskJobs()
+        if Task.isCancelled {
+            return
+        }
+        if !liveJobs.isEmpty {
+            apply(.diskJobsLoaded(liveJobs))
+        }
         let activeIDs = ServerSelectors.pollingJobIDs(in: state)
         for jobID in activeIDs {
             if Task.isCancelled {
@@ -324,6 +333,83 @@ public final class ServerCoordinator {
                     fallbackSummary: "Lost contact while checking job status."
                 )
                 apply(.jobPollFailed(jobID: jobID, error: diagnostic))
+            }
+        }
+    }
+
+    public func cancelJob(id: String) {
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                try await self.port.cancelJob(id: id)
+                self.refresh()
+            } catch {
+                let diagnostic = ServerControlError.from(
+                    error,
+                    fallbackSummary: "Could not cancel job."
+                )
+                self.apply(.noticeFailed(error: diagnostic, retryAction: .openServerLogs))
+            }
+        }
+    }
+
+    public func installNarration() {
+        guard !isInstallingNarration else {
+            return
+        }
+        isInstallingNarration = true
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            defer {
+                self.isInstallingNarration = false
+            }
+            do {
+                try await self.port.installNarration()
+                self.showInfoNotice("Audio narration installed")
+                self.refresh()
+            } catch {
+                let diagnostic = ServerControlError.from(
+                    error,
+                    fallbackSummary: "Could not install audio narration."
+                )
+                self.apply(.noticeFailed(error: diagnostic, retryAction: .openServerLogs))
+            }
+        }
+    }
+
+    public func loadPairingLink() {
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            guard let address = ServerSelectors.preferredAddress(for: self.state),
+                  let token = try? await self.port.readToken() else {
+                self.pairingLink = nil
+                return
+            }
+            var components = URLComponents()
+            components.scheme = "reed"
+            components.host = "pair"
+            components.queryItems = [
+                URLQueryItem(name: "server", value: address),
+                URLQueryItem(name: "token", value: token)
+            ]
+            self.pairingLink = components.url?.absoluteString
+        }
+    }
+
+    public func copyPairingLink() {
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            if let link = self.pairingLink {
+                await self.port.copyToPasteboard(link)
+                self.showInfoNotice("Setup link copied")
             }
         }
     }

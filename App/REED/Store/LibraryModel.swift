@@ -416,6 +416,10 @@ final class LibraryModel {
         try await importer.storeLink(url, write: self.write)
     }
 
+    func storePending(_ pendingPackage: ImportPackage) async throws {
+        try await importer.storePending(pendingPackage, write: self.write)
+    }
+
     func storeFile(_ picked: URL) async throws -> String {
         let materialID = try await importer.storeFile(picked, write: self.write)
         try await storeOriginal(picked, of: materialID)
