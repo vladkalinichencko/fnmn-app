@@ -9,8 +9,6 @@ final class AppLifecycleCoordinator {
     @ObservationIgnored private var hasStartedLoad = false
     @ObservationIgnored private var lastHandledScenePhase: ScenePhase?
     @ObservationIgnored private var widgetRefreshTask: Task<Void, Never>?
-    @ObservationIgnored private var activeSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingSyncFolderURL: URL?
 
     init(library: LibraryModel, imports: ImportJobs) {
         self.library = library
@@ -52,25 +50,8 @@ final class AppLifecycleCoordinator {
     }
 
     func requestSync(for folderURL: URL?) {
-        if activeSyncTask != nil {
-            pendingSyncFolderURL = folderURL
-            return
-        }
-        activeSyncTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-            var targetFolder = folderURL
-            while true {
-                self.pendingSyncFolderURL = nil
-                await self.library.syncWithOtherDevices(for: targetFolder)
-                if let nextFolder = self.pendingSyncFolderURL {
-                    targetFolder = nextFolder
-                    continue
-                }
-                break
-            }
-            self.activeSyncTask = nil
+        Task {
+            await library.syncWithOtherDevices(for: folderURL)
         }
     }
 
@@ -197,7 +178,9 @@ private struct WindowRoot: View {
             lifecycle.scheduleWidgetRefresh()
         }
         .onOpenURL { incomingURL in
-            if incomingURL.scheme == "reed", incomingURL.host == "continue" {
+            if incomingURL.scheme == "reed", incomingURL.host == "inbox" {
+                lifecycle.takeSharedItems()
+            } else if incomingURL.scheme == "reed", incomingURL.host == "continue" {
                 navigation.enqueueContinue(phase: library.phase) {
                     continuedRoute()
                 }
@@ -223,7 +206,17 @@ private struct WindowRoot: View {
                 }
             )
         ) {
-            Button("OK") {
+            if let issue = library.lastIssue {
+                if issue.retryAction == .sync {
+                    Button("Retry Sync") {
+                        lifecycle.requestSync(for: library.cloudFolder)
+                    }
+                }
+                Button("Copy Error Details") {
+                    UIPasteboard.general.string = issue.developerReport
+                }
+            }
+            Button("OK", role: .cancel) {
                 library.dismissFailure()
             }
         } message: {

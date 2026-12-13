@@ -152,7 +152,9 @@ final class ConnectionCheckTests: XCTestCase {
         let addressA = "https://first.example.ts.net"
         let addressB = "https://second.example.ts.net"
 
-        let taskA = checker.saveAndCheck(address: addressA, token: "token-a", server: server) {
+        checker.address = addressA
+        checker.token = "token-a"
+        let taskA = checker.saveAndCheck(server: server) {
             dismissCount += 1
         }
         await waitUntil {
@@ -163,7 +165,9 @@ final class ConnectionCheckTests: XCTestCase {
         checker.cancel()
         XCTAssertEqual(checker.status, .editing)
 
-        let taskB = checker.saveAndCheck(address: addressB, token: "token-b", server: server) {
+        checker.address = addressB
+        checker.token = "token-b"
+        let taskB = checker.saveAndCheck(server: server) {
             dismissCount += 1
         }
         await waitUntil {
@@ -198,7 +202,9 @@ final class ConnectionCheckTests: XCTestCase {
         let addressA = "https://first.example.ts.net"
         let addressB = "https://second.example.ts.net"
 
-        let taskA = checker.saveAndCheck(address: addressA, token: "token-a", server: server) {
+        checker.address = addressA
+        checker.token = "token-a"
+        let taskA = checker.saveAndCheck(server: server) {
             dismissCount += 1
         }
         await waitUntil {
@@ -207,7 +213,9 @@ final class ConnectionCheckTests: XCTestCase {
 
         checker.cancel()
 
-        let taskB = checker.saveAndCheck(address: addressB, token: "token-b", server: server) {
+        checker.address = addressB
+        checker.token = "token-b"
+        let taskB = checker.saveAndCheck(server: server) {
             dismissCount += 1
         }
         await waitUntil {

@@ -106,23 +106,11 @@ struct LibraryScreen: View {
     }
 
     private func librarySearchGroups(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
-        let activeGroups = library.queries.groups(
+        library.queries.searchSections(
+            for: hits,
             by: grouping,
             sortedBy: sort,
             progress: library.progress
-        )
-        return SearchResultGrouping.groupByCollections(
-            hits: hits,
-            groups: activeGroups.map { group in
-                (key: group.key, name: group.name)
-            },
-            grouping: grouping,
-            item: { itemID in
-                library.queries.item(itemID)
-            },
-            albumsOf: { itemID in
-                library.snapshot.albums(of: itemID)
-            }
         )
     }
 }

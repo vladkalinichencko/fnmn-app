@@ -180,6 +180,26 @@ final class VideoCoordinator {
     let cues: [VideoCue]
     let start: Double
     private(set) var state: VideoState
+    private(set) var downloading: URL?
+    private(set) var downloadIssue: UserFacingIssue?
+    var downloadRetryToken = 0
+
+    func download(_ file: URL) async {
+        downloadIssue = nil
+        downloading = file
+        defer {
+            if downloading == file {
+                downloading = nil
+            }
+        }
+        do {
+            try await CloudFolder.download(file, timeout: .seconds(1800))
+        } catch {
+            if !Task.isCancelled {
+                downloadIssue = UserFacingIssue.from(error: error, retryAction: .videoLoad)
+            }
+        }
+    }
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var currentSeconds: Double
     @ObservationIgnored private var savedSeconds: Double

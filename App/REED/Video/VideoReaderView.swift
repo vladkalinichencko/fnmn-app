@@ -14,9 +14,6 @@ struct VideoReaderView: View {
     @Environment(ImportJobs.self) private var imports
     @Environment(\.scenePhase) private var scenePhase
     let video: VideoCoordinator
-    @State private var downloading: URL?
-    @State private var downloadIssue: UserFacingIssue?
-    @State private var downloadRetryToken = 0
     @State private var stageHeight: CGFloat = 0
     @State private var containerSize: CGSize = .zero
 
@@ -129,6 +126,11 @@ struct VideoReaderView: View {
         .onDisappear {
             video.send(.left)
         }
+        .onChange(of: video.state.seekError) { _, issue in
+            if let issue {
+                library.reportFailure(title: "Couldn’t seek", message: issue.summary, issue: issue)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 video.send(.left)
@@ -218,7 +220,7 @@ struct VideoReaderView: View {
         switch source {
         case let .coming(file):
             VideoPlaceholder {
-                if let downloadIssue {
+                if let downloadIssue = video.downloadIssue {
                     VStack(spacing: Tokens.gap) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.title2)
@@ -228,7 +230,7 @@ struct VideoReaderView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         Button("Retry", systemImage: "arrow.clockwise") {
-                            downloadRetryToken += 1
+                            video.downloadRetryToken += 1
                         }
                         .buttonStyle(.bordered)
                     }
@@ -237,20 +239,8 @@ struct VideoReaderView: View {
                     Loading()
                 }
             }
-            .task(id: DownloadTaskID(file: file, retryToken: downloadRetryToken)) {
-                downloadIssue = nil
-                downloading = file
-                defer {
-                    downloading = nil
-                }
-                do {
-                    try await CloudFolder.download(file, timeout: .seconds(1800))
-                } catch is CancellationError {
-                } catch {
-                    let issue = UserFacingIssue.from(error: error, retryAction: .videoLoad)
-                    downloadIssue = issue
-                    library.reportFailure(title: "Couldn’t download", message: issue.summary, issue: issue)
-                }
+            .task(id: DownloadTaskID(file: file, retryToken: video.downloadRetryToken)) {
+                await video.download(file)
             }
         case let .local(file):
             SystemPlayer(
@@ -363,7 +353,7 @@ struct VideoReaderView: View {
     }
 
     private var source: VideoSource {
-        VideoSource.of(original: library.originalFile(materialID), downloading: downloading, onDevice: CloudFolder.isLocal)
+        VideoSource.of(original: library.originalFile(materialID), downloading: video.downloading, onDevice: CloudFolder.isLocal)
     }
 
     private var playerPhase: EmbedPhase {

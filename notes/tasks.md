@@ -1,5 +1,10 @@
 # REED: очередь работ
 
+### December 13 · Follow-up to the 20-point REED audit
+
+- [x] Refactor folder sync, delivery, media, import, reader and settings. Add regression coverage for both clients and the Python service.
+- [ ] Verify the signed apps on Apple hardware and run the full Xcode 27 suite.
+
 Файл идёт сверху вниз: milestone (`##`), тема (`###`), задача, подзадачи вложены отступом. Milestone задаёт крупную возможность приложения и порядок, в котором они наращиваются: каждый следующий опирается на данные и интерфейс предыдущего. Закрытые задачи остаются на месте.
 
 | Milestone | Что появляется | Статус |

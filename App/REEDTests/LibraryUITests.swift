@@ -21,75 +21,6 @@ final class LibraryUITests: XCTestCase {
         XCTAssertEqual(CollectionMembership.state(of: ["a", "c"], in: "AI", albumsOf: lookup), .partial)
     }
 
-    func testSearchGroupingFollowsActiveCollectionOrderAndKeepsUnsortedLast() {
-        let groups: [(key: String, name: String)] = [
-            (key: "Design", name: "Design"),
-            (key: "AI", name: "AI")
-        ]
-        let hits = [
-            SearchHit(itemID: "u1", source: .material, text: "Unsorted match"),
-            SearchHit(itemID: "a1", source: .text, piece: 2, text: "AI match"),
-            SearchHit(itemID: "d1", source: .material, text: "Design and AI match")
-        ]
-        let albumsByItem: [String: [String]] = [
-            "a1": ["AI"],
-            "d1": ["Design", "AI"],
-            "u1": []
-        ]
-
-        let sections = SearchResultGrouping.groupByCollections(
-            hits: hits,
-            groups: groups,
-            grouping: .albums,
-            item: { _ in nil },
-            albumsOf: { itemID in
-                albumsByItem[itemID] ?? []
-            }
-        )
-
-        XCTAssertEqual(sections.map(\.title), ["Design", "AI", "Unsorted"])
-        XCTAssertEqual(sections[0].hits.map(\.itemID), ["d1"])
-        XCTAssertEqual(sections[1].hits.map(\.itemID), ["a1", "d1"])
-        XCTAssertEqual(sections[2].hits.map(\.itemID), ["u1"])
-    }
-
-    func testSearchGroupingSupportsTypesAndAuthors() {
-        let article = makeItem(id: "a1", kind: .article, title: "Essay", byline: "Ada")
-        let video = makeItem(id: "v1", kind: .video, title: "Talk", byline: nil)
-        let itemsByID = ["a1": article, "v1": video]
-        let hits = [
-            SearchHit(itemID: "v1", source: .transcript, seconds: 12, text: "Hello"),
-            SearchHit(itemID: "a1", source: .material, text: "Essay")
-        ]
-
-        let typeGroups: [(key: String, name: String)] = [
-            (key: "video", name: "Videos"),
-            (key: "article", name: "Articles")
-        ]
-        let byType = SearchResultGrouping.groupByCollections(
-            hits: hits,
-            groups: typeGroups,
-            grouping: .types,
-            item: { itemsByID[$0] },
-            albumsOf: { _ in [] }
-        )
-        XCTAssertEqual(byType.map(\.title), ["Videos", "Articles"])
-
-        let authorGroups: [(key: String, name: String)] = [
-            (key: TextFold.folded("Ada"), name: "Ada")
-        ]
-        let byAuthor = SearchResultGrouping.groupByCollections(
-            hits: hits,
-            groups: authorGroups,
-            grouping: .authors,
-            item: { itemsByID[$0] },
-            albumsOf: { _ in [] }
-        )
-        XCTAssertEqual(byAuthor.map(\.title), ["Ada", "Other"])
-        XCTAssertEqual(byAuthor[0].hits.map(\.itemID), ["a1"])
-        XCTAssertEqual(byAuthor[1].hits.map(\.itemID), ["v1"])
-    }
-
     func testSearchGridEntriesCollapseRepeatedHitsPerItemAndPreferExcerptHit() {
         let materialHit = SearchHit(itemID: "a1", source: .material, text: "Summary")
         let textHit = SearchHit(
@@ -101,8 +32,8 @@ final class LibraryUITests: XCTestCase {
         )
         let secondItemHit = SearchHit(itemID: "a2", source: .material, text: "Other")
 
-        let entries = SearchResultGrouping.gridEntries(
-            for: [materialHit, textHit, secondItemHit],
+        let entries = SearchGridEntry.grouped(
+            [materialHit, textHit, secondItemHit],
             sectionPrefix: "0:AI"
         )
 

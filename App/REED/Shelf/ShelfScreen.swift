@@ -12,7 +12,6 @@ struct ShelfScreen: View {
         @Bindable var navigation = navigation
         RouteStack(path: $navigation.shelf) {
             shelfContent
-                .itemSelection()
                 .searchResults(query: $query) { searchQuery in
                     SearchResults(
                         query: searchQuery,
@@ -21,6 +20,7 @@ struct ShelfScreen: View {
                     )
                 }
                 .screenSearch($query)
+                .itemSelection()
                 .navigationTitle("Shelf")
                 .appRefresh(title: "Shelf")
         } destination: { route in

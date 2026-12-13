@@ -93,6 +93,7 @@ struct MediaViewer: View {
                 VideoViewer(url: url)
             } else {
                 ImageViewer(url: url)
+                    .id(url)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -101,39 +102,51 @@ struct MediaViewer: View {
 
 private struct ImageViewer: View {
     let url: URL
-    @State private var loadedImage: UIImage?
+    @State private var phase = Phase.loading
+    @State private var attempt = 0
+
+    private enum Phase {
+        case loading
+        case ready(UIImage)
+        case failed
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let loadedImage {
-                ZoomingImage(image: loadedImage)
-                    .ignoresSafeArea()
-            } else {
+            switch phase {
+            case .loading:
                 Loading()
-            }
-        }
-        .toolbar {
-            MediaToolbar(url: url) {
-                if let loadedImage {
-                    UIImageWriteToSavedPhotosAlbum(loadedImage, nil, nil, nil)
+            case let .ready(image):
+                ZoomingImage(image: image)
+                    .ignoresSafeArea()
+            case .failed:
+                ContentUnavailableView {
+                    Label("Image unavailable", systemImage: "photo")
+                } actions: {
+                    Button("Retry") {
+                        attempt += 1
+                    }
                 }
             }
         }
-        .task {
-            loadedImage = await Self.load(url)
+        .toolbar {
+            if case let .ready(image) = phase {
+                MediaToolbar(url: url) {
+                    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                }
+            } else {
+                MediaToolbar(url: url, save: nil)
+            }
         }
-    }
-
-    @concurrent
-    private static func load(_ url: URL) async -> UIImage? {
-        if url.isFileURL {
-            return UIImage(contentsOfFile: url.path)
+        .task(id: attempt) {
+            phase = .loading
+            let image = await ImageFiles.picture(at: url)
+            guard !Task.isCancelled else {
+                return
+            }
+            phase = image.map(Phase.ready) ?? .failed
         }
-        guard let (imageData, _) = try? await URLSession.shared.data(from: url) else {
-            return nil
-        }
-        return UIImage(data: imageData)
     }
 }
 
@@ -163,7 +176,7 @@ private struct VideoViewer: View {
 
 private struct MediaToolbar: ToolbarContent {
     let url: URL
-    let save: () -> Void
+    let save: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some ToolbarContent {
@@ -173,7 +186,9 @@ private struct MediaToolbar: ToolbarContent {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button("Save to Photos", systemImage: "square.and.arrow.down", action: save)
+            if let save {
+                Button("Save to Photos", systemImage: "square.and.arrow.down", action: save)
+            }
             ShareLink(item: url)
         }
     }

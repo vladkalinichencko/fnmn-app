@@ -122,32 +122,7 @@ struct ReadingSession: View {
                 }
                 .scrollTargetLayout()
                 .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
-                .overlay(alignment: .bottomTrailing) {
-                if let returnTarget {
-                    Button {
-                        withAnimation(.smooth(duration: 0.3)) {
-                            proxy.scrollTo(returnTarget.piece, anchor: .top)
-                        }
-                    } label: {
-                        Image(
-                            systemName: returnTarget.direction == .up
-                                ? "chevron.up"
-                                : "chevron.down"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Return to Reading Place")
-                    .padding(.trailing, Tokens.gutter)
-                    .padding(.bottom, Tokens.gutter)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.22), value: returnTarget)
-            .onGeometryChange(for: CGFloat.self) {
+                .onGeometryChange(for: CGFloat.self) {
                     $0.size.width
                 } action: {
                     columnWidth = $0

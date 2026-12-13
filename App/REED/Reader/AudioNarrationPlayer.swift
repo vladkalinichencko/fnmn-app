@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import Observation
 import REEDCore
@@ -79,13 +80,6 @@ final class AVAudioPlayerEngine: NarrationAudioEngine {
 
 @MainActor @Observable
 final class AudioNarrationPlayer {
-    struct StartParameters: Equatable {
-        let itemID: String
-        let title: String
-        let blocks: [NarrationBlock]
-        let startPiece: Int?
-    }
-
     private(set) var state = NarrationState()
     private(set) var timeline: NarrationTimeline?
     @ObservationIgnored var onActivePieceChanged: ((Int) -> Void)?
@@ -102,7 +96,7 @@ final class AudioNarrationPlayer {
     @ObservationIgnored private var activeTask: Task<Void, Never>?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var lastReportedPiece: Int?
-    @ObservationIgnored private var lastRequest: StartParameters?
+    @ObservationIgnored private var lastRequest: (narration: NarrationRequest, startPiece: Int?)?
 
     init(
         server: ServerLink,
@@ -150,28 +144,24 @@ final class AudioNarrationPlayer {
         return blocks
     }
 
-    func cacheDirectory(for itemID: String) -> URL {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        let sanitized = itemID.unicodeScalars.map { scalar in
-            allowed.contains(scalar) ? String(scalar) : "-"
-        }.joined()
-        let folderName = sanitized.isEmpty ? "item" : sanitized
-        return cacheRoot.appending(path: folderName)
-    }
-
     func start(
         itemID: String,
         title: String,
         blocks: [NarrationBlock],
         startPiece: Int? = nil
     ) {
-        lastRequest = StartParameters(
-            itemID: itemID,
-            title: title,
-            blocks: blocks,
-            startPiece: startPiece
-        )
+        start(NarrationRequest(itemID: itemID, title: title, blocks: blocks), at: startPiece)
+    }
 
+    func retry() {
+        guard let lastRequest else {
+            return
+        }
+        start(lastRequest.narration, at: lastRequest.startPiece)
+    }
+
+    private func start(_ request: NarrationRequest, at startPiece: Int?) {
+        lastRequest = (request, startPiece)
         activeTask?.cancel()
         activeTask = nil
         stopTicking()
@@ -186,26 +176,8 @@ final class AudioNarrationPlayer {
             guard let self else {
                 return
             }
-            await self.loadAndPlay(
-                requestID: requestID,
-                itemID: itemID,
-                title: title,
-                blocks: blocks,
-                startPiece: startPiece
-            )
+            await self.loadAndPlay(request, requestID: requestID, startPiece: startPiece)
         }
-    }
-
-    func retry() {
-        guard let lastRequest else {
-            return
-        }
-        start(
-            itemID: lastRequest.itemID,
-            title: lastRequest.title,
-            blocks: lastRequest.blocks,
-            startPiece: lastRequest.startPiece
-        )
     }
 
     func togglePlayPause() {
@@ -284,33 +256,33 @@ final class AudioNarrationPlayer {
     }
 
     private func loadAndPlay(
+        _ request: NarrationRequest,
         requestID: Int,
-        itemID: String,
-        title: String,
-        blocks: [NarrationBlock],
         startPiece: Int?
     ) async {
-        if let cached = loadCachedNarration(for: itemID) {
-            guard !Task.isCancelled, state.requestID == requestID else {
-                return
-            }
+        guard !request.blocks.isEmpty else {
+            let issue = UserFacingIssue.from(
+                code: "empty_document",
+                message: "No readable text was found to narrate.",
+                detail: "Narration blocks were empty for \(request.itemID).",
+                retryAction: nil
+            )
+            apply(.failed(requestID: requestID, issue))
+            return
+        }
+
+        let directory = await Self.cacheDirectory(for: request, in: cacheRoot)
+        let cached = await Self.loadCachedNarration(in: directory, itemID: request.itemID)
+        guard !Task.isCancelled, state.requestID == requestID else {
+            return
+        }
+        if let cached {
             beginPlayback(
                 requestID: requestID,
                 audioData: cached.audioData,
                 narrationTimeline: cached.timeline,
                 startPiece: startPiece
             )
-            return
-        }
-
-        guard !blocks.isEmpty else {
-            let issue = UserFacingIssue.from(
-                code: "empty_document",
-                message: "No readable text was found to narrate.",
-                detail: "Narration blocks were empty for \(itemID).",
-                retryAction: nil
-            )
-            apply(.failed(requestID: requestID, issue))
             return
         }
 
@@ -330,10 +302,10 @@ final class AudioNarrationPlayer {
 
         do {
             let jobID = try await server.port.startNarration(
-                itemID: itemID,
-                title: title,
-                blocks: blocks,
-                voice: nil,
+                itemID: request.itemID,
+                title: request.title,
+                blocks: request.blocks,
+                voice: request.voice,
                 connection: connection
             )
             guard !Task.isCancelled, state.requestID == requestID else {
@@ -390,19 +362,21 @@ final class AudioNarrationPlayer {
 
             apply(.downloading(requestID: requestID))
             let fetchedTimeline = try await server.port.narrationTimeline(jobID: jobID, connection: connection)
+            try Task.checkCancellation()
             let audioData = try await server.port.narrationAudio(jobID: jobID, connection: connection)
 
+            await Self.saveCachedNarration(audioData: audioData, narrationTimeline: fetchedTimeline, in: directory)
             guard !Task.isCancelled, state.requestID == requestID else {
                 return
             }
 
-            saveCachedNarration(audioData: audioData, narrationTimeline: fetchedTimeline, for: itemID)
             beginPlayback(
                 requestID: requestID,
                 audioData: audioData,
                 narrationTimeline: fetchedTimeline,
                 startPiece: startPiece
             )
+            try? await server.port.forget(jobID, connection: connection)
         } catch is CancellationError {
             return
         } catch let serverError as ServerError {
@@ -510,26 +484,47 @@ final class AudioNarrationPlayer {
         return serverError.userFacingIssue(retryAction: .narration)
     }
 
-    private func loadCachedNarration(for itemID: String) -> (audioData: Data, timeline: NarrationTimeline)? {
-        let directory = cacheDirectory(for: itemID)
+    @concurrent
+    private static func cacheDirectory(for request: NarrationRequest, in root: URL) async -> URL? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard !Task.isCancelled, let payload = try? encoder.encode(request) else {
+            return nil
+        }
+        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        return root.appending(path: digest, directoryHint: .isDirectory)
+    }
+
+    @concurrent
+    private static func loadCachedNarration(
+        in directory: URL?,
+        itemID: String
+    ) async -> (audioData: Data, timeline: NarrationTimeline)? {
+        guard !Task.isCancelled, let directory else {
+            return nil
+        }
         let audioURL = directory.appending(path: "audio.wav")
         let timelineURL = directory.appending(path: "timeline.json")
-        guard let audioData = try? Data(contentsOf: audioURL),
-              !audioData.isEmpty,
-              let timelineData = try? Data(contentsOf: timelineURL),
+        guard let timelineData = try? Data(contentsOf: timelineURL),
               let decodedTimeline = try? JSONDecoder().decode(NarrationTimeline.self, from: timelineData),
-              decodedTimeline.itemID == itemID else {
+              decodedTimeline.itemID == itemID,
+              !Task.isCancelled,
+              let audioData = try? Data(contentsOf: audioURL),
+              !audioData.isEmpty else {
             return nil
         }
         return (audioData, decodedTimeline)
     }
 
-    private func saveCachedNarration(
+    @concurrent
+    private static func saveCachedNarration(
         audioData: Data,
         narrationTimeline: NarrationTimeline,
-        for itemID: String
-    ) {
-        let directory = cacheDirectory(for: itemID)
+        in directory: URL?
+    ) async {
+        guard !Task.isCancelled, let directory else {
+            return
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let timelineData = try JSONEncoder().encode(narrationTimeline)

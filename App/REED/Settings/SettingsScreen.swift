@@ -33,51 +33,46 @@ enum ConnectionCheck: Equatable {
 
 @MainActor @Observable
 final class ServerConnectionChecker {
+    var address = "" {
+        didSet {
+            cancel()
+        }
+    }
+    var token = "" {
+        didSet {
+            cancel()
+        }
+    }
     private(set) var status = ConnectionCheck.editing
-    private(set) var activeRequestID = 0
+    @ObservationIgnored private var activeRequestID = 0
     @ObservationIgnored private var checkTask: Task<Void, Never>?
 
-    func fieldEdited() {
+    func cancel() {
         checkTask?.cancel()
         checkTask = nil
         activeRequestID += 1
         status = status.send(.edited)
     }
 
-    func cancel() {
-        checkTask?.cancel()
-        checkTask = nil
-        activeRequestID += 1
-        if status == .checking {
-            status = .editing
-        }
-    }
-
     @discardableResult
     func saveAndCheck(
-        address: String,
-        token: String,
         server: ServerLink,
         onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
+        cancel()
         let candidateConnection: ServerConnection
         do {
             candidateConnection = try ServerConnection(address: address, token: token)
         } catch {
-            checkTask?.cancel()
-            checkTask = nil
-            activeRequestID += 1
             status = status.send(.saveFailed(error.localizedDescription))
             return nil
         }
 
-        checkTask?.cancel()
-        activeRequestID += 1
         let requestID = activeRequestID
         status = .checking
 
         let task = Task { @MainActor [weak self] in
-            guard let self else {
+            guard let self, !Task.isCancelled else {
                 return
             }
             do {
@@ -92,14 +87,12 @@ final class ServerConnectionChecker {
                 self.checkTask = nil
                 self.status = self.status.send(.checkPassed)
                 onSuccess()
-            } catch is CancellationError {
-                return
             } catch {
                 guard !Task.isCancelled, self.activeRequestID == requestID else {
                     return
                 }
                 self.checkTask = nil
-                self.status = self.status.send(.checkFailed(error.localizedDescription))
+                self.status = self.status.send(error is CancellationError ? .edited : .checkFailed(error.localizedDescription))
             }
         }
         checkTask = task
@@ -125,59 +118,16 @@ enum APIKeyStoreError: LocalizedError, Equatable {
 }
 
 struct KeychainAPIKeyStore: APIKeyStoragePort {
-    static let service = "local.reed.ai-keys"
-
     func load(for provider: AIProvider) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: provider.rawValue,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let keyData = result as? Data else {
-            return nil
-        }
-        return String(data: keyData, encoding: .utf8)
+        KeychainCredential.apiKey(provider).read()
     }
 
     func save(_ key: String, for provider: AIProvider) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: provider.rawValue,
-        ]
-        let keyData = Data(key.utf8)
-        let updateStatus = SecItemUpdate(
-            query as CFDictionary,
-            [kSecValueData as String: keyData] as CFDictionary
-        )
-
-        if updateStatus == errSecItemNotFound {
-            var newItem = query
-            newItem[kSecValueData as String] = keyData
-            newItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let addStatus = SecItemAdd(newItem as CFDictionary, nil)
-            guard addStatus == errSecSuccess else {
-                throw APIKeyStoreError.keychain(addStatus)
-            }
-        } else if updateStatus != errSecSuccess {
-            throw APIKeyStoreError.keychain(updateStatus)
-        }
+        try KeychainCredential.apiKey(provider).save(key)
     }
 
     func delete(for provider: AIProvider) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: provider.rawValue,
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw APIKeyStoreError.keychain(status)
-        }
+        try KeychainCredential.apiKey(provider).delete()
     }
 }
 
@@ -225,9 +175,6 @@ struct SettingsScreen: View {
     @Environment(ServerLink.self) private var server
     @Environment(LibraryDialogs.self) private var dialogs
 
-    @State private var serverAddress = ""
-    @State private var serverToken = ""
-    @State private var hasLoadedConnection = false
     @State private var checker = ServerConnectionChecker()
     @State private var apiKeyStore = APIKeyStore()
     @State private var apiKeyDrafts: [AIProvider: String] = [:]
@@ -263,26 +210,20 @@ struct SettingsScreen: View {
             }
         }
         .onAppear {
-            loadConnectionState()
+            if let saved = server.savedConnection() {
+                checker.address = saved.endpoint.absoluteString
+                checker.token = saved.token
+            }
             apiKeyStore.refresh()
         }
         .onDisappear {
             checker.cancel()
         }
-        .onChange(of: serverAddress) {
-            if hasLoadedConnection {
-                checker.fieldEdited()
-            }
-        }
-        .onChange(of: serverToken) {
-            if hasLoadedConnection {
-                checker.fieldEdited()
-            }
-        }
     }
 
     @ViewBuilder
     private var librarySections: some View {
+        @Bindable var checker = checker
         Section {
             Picker("Reading Line Handle", selection: $readingLineSide) {
                 ForEach(ReadingLineSide.allCases) { side in
@@ -334,13 +275,15 @@ struct SettingsScreen: View {
             if let apiKeyStatusMessage {
                 Text(apiKeyStatusMessage)
             } else {
-                Text("Optional API keys for editing and rewriting actions. Keys are stored only in Keychain on this device.")
+                Text("Keys are stored in Keychain on this device. Opening a passage in your AI assistant doesn’t use these keys.")
             }
         }
 
         Section {
             LabeledContent("Folder", value: library.cloudFolder?.lastPathComponent ?? "Not chosen")
-            ChooseLibraryFolderButton(title: "Choose Another Folder")
+            if library.requiresUserFolderSelection {
+                ChooseLibraryFolderButton(title: "Choose Another Folder")
+            }
         } header: {
             Text("Library")
         } footer: {
@@ -348,12 +291,12 @@ struct SettingsScreen: View {
         }
 
         Section {
-            TextField("https://", text: $serverAddress)
+            TextField("https://", text: $checker.address)
                 .textContentType(.URL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecureField("Token", text: $serverToken)
+            SecureField("Token", text: $checker.token)
         } header: {
             Text("Server")
         } footer: {
@@ -447,19 +390,8 @@ struct SettingsScreen: View {
         }
     }
 
-    private func loadConnectionState() {
-        let savedConnection = server.savedConnection()
-        serverAddress = savedConnection?.endpoint.absoluteString ?? ""
-        serverToken = savedConnection?.token ?? ""
-        hasLoadedConnection = true
-    }
-
     private func saveAndCheck() {
-        checker.saveAndCheck(
-            address: serverAddress,
-            token: serverToken,
-            server: server
-        ) {
+        checker.saveAndCheck(server: server) {
             dialogs.send(.dismiss)
         }
     }

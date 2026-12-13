@@ -29,7 +29,7 @@ enum ChatGPTHandoff {
     static func remember(title: String, passage: String) -> String {
         let promptText = prompt(title: title, passage: passage)
         UIPasteboard.general.string = promptText
-        UserDefaults.standard.set(promptText, forKey: passageKey)
+        UserDefaults.standard.set(["title": title, "passage": passage], forKey: passageKey)
         return promptText
     }
 

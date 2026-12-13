@@ -160,6 +160,89 @@ final class ImageFilesTests: XCTestCase {
         XCTAssertFalse(pipeline.hasDiskCache(for: smallPhoto, covering: CGSize(width: 128, height: 128)))
     }
 
+    func testOldCompletionCannotRemoveReplacementForSameImage() async {
+        let diskRoot = makeTempFolder()
+        let firstStarted = expectation(description: "Original decode started")
+        let firstCancelled = expectation(description: "Original decode cancelled")
+        let nextStarted = expectation(description: "Replacement decode started")
+        let nextCancelled = expectation(description: "Replacement decode cancelled")
+        let release = AsyncStream<Void>.makeStream()
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot) { _, _ in
+            let attempt = attempts.withLock { count in
+                count += 1
+                return count
+            }
+            if attempt == 1 {
+                await withTaskCancellationHandler {
+                    firstStarted.fulfill()
+                    let gate = Task {
+                        for await _ in release.stream {
+                        }
+                    }
+                    await gate.value
+                } onCancel: {
+                    firstCancelled.fulfill()
+                }
+            } else {
+                await withTaskCancellationHandler {
+                    nextStarted.fulfill()
+                    try? await Task.sleep(for: .seconds(3))
+                } onCancel: {
+                    nextCancelled.fulfill()
+                }
+            }
+            return nil
+        }
+
+        let url = diskRoot.appending(path: "same.png")
+        let pixels = CGSize(width: 128, height: 128)
+        let first = Task {
+            await pipeline.picture(at: url, covering: pixels)
+        }
+        await fulfillment(of: [firstStarted], timeout: 1)
+        first.cancel()
+        await fulfillment(of: [firstCancelled], timeout: 1)
+
+        let next = Task {
+            await pipeline.picture(at: url, covering: pixels)
+        }
+        await fulfillment(of: [nextStarted], timeout: 1)
+        release.continuation.finish()
+        _ = await first.value
+        next.cancel()
+        await fulfillment(of: [nextCancelled], timeout: 1)
+        _ = await next.value
+    }
+
+    @MainActor
+    func testMemoryWarningEvictsDecodedImages() async throws {
+        let diskRoot = makeTempFolder()
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let image = try makeTestImage(width: 20, height: 20)
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot) { _, _ in
+            attempts.withLock { $0 += 1 }
+            return (image, false)
+        }
+        let url = diskRoot.appending(path: "cover.png")
+        let pixels = CGSize(width: 128, height: 128)
+        _ = await pipeline.picture(at: url, covering: pixels)
+        _ = await pipeline.picture(at: url, covering: pixels)
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        _ = await pipeline.picture(at: url, covering: pixels)
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+    }
+
+    func testViewerReceivesOriginalEvenWhenThumbnailIsCached() async throws {
+        let pipeline = ImageFiles.Pipeline(diskFolder: makeTempFolder())
+        let url = try writePhoto(width: 180, height: 360, orientation: 1)
+        let thumbnail = await pipeline.picture(at: url, covering: CGSize(width: 80, height: 0))
+        let original = await pipeline.picture(at: url)
+        XCTAssertEqual(thumbnail?.size, CGSize(width: 80, height: 160))
+        XCTAssertEqual(original?.size, CGSize(width: 180, height: 360))
+    }
+
     func testRemoteCoverUsesBoundedPipelineAndCachesOnDisk() async throws {
         let diskRoot = makeTempFolder()
         let sampleImage = try makeTestImage(width: 120, height: 90)

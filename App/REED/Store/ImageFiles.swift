@@ -11,6 +11,7 @@ enum ImageFiles {
         private let diskFolder: URL
         private let coordinator: LoadCoordinator
         private let decodeHandler: DecodeHandler?
+        private var memoryWarning: NSObjectProtocol?
 
         init(
             diskFolder: URL = ImageFiles.defaultDiskFolder,
@@ -21,38 +22,51 @@ enum ImageFiles {
             self.diskFolder = diskFolder
             self.coordinator = LoadCoordinator(maxConcurrent: maxConcurrentLoads)
             self.decodeHandler = decodeHandler
+            cache.totalCostLimit = 64 * 1024 * 1024
+            memoryWarning = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.cache.removeAllObjects()
+            }
+        }
+
+        deinit {
+            if let memoryWarning {
+                NotificationCenter.default.removeObserver(memoryWarning)
+            }
         }
 
         func picture(
             at url: URL,
-            covering pixels: CGSize,
+            covering pixels: CGSize? = nil,
             session: URLSession = .shared
         ) async -> UIImage? {
             guard !Task.isCancelled else {
                 return nil
             }
-            let keyString = "\(url.absoluteString)#\(Int(pixels.width))x\(Int(pixels.height))"
-            let cacheKey = keyString as NSString
-            if let cachedImage = cache.object(forKey: cacheKey) {
+            let keyString = key(for: url, covering: pixels)
+            if let cachedImage = cache.object(forKey: keyString as NSString) {
                 return cachedImage
-            }
-
-            let isThumbnailSize = max(pixels.width, pixels.height) <= 1024
-            if isThumbnailSize, let diskCachedImage = diskImage(key: cacheKey) {
-                cache.setObject(diskCachedImage, forKey: cacheKey, cost: pixelCost(diskCachedImage))
-                return diskCachedImage
             }
 
             return await coordinator.load(key: keyString) {
                 guard !Task.isCancelled else {
                     return nil
                 }
-                let innerKey = keyString as NSString
-                if let cachedAgain = self.cache.object(forKey: innerKey) {
+                let cacheKey = keyString as NSString
+                if let cachedAgain = self.cache.object(forKey: cacheKey) {
                     return cachedAgain
                 }
+                let isThumbnailSize = pixels.map { max($0.width, $0.height) <= 1024 } ?? false
+                if isThumbnailSize, let diskCachedImage = self.diskImage(key: cacheKey) {
+                    self.cache.setObject(diskCachedImage, forKey: cacheKey, cost: self.pixelCost(diskCachedImage))
+                    return diskCachedImage
+                }
+
                 let decoded: (image: UIImage, shouldCacheToDisk: Bool)?
-                if let decodeHandler = self.decodeHandler {
+                if let pixels, let decodeHandler = self.decodeHandler {
                     decoded = await decodeHandler(url, pixels)
                 } else {
                     decoded = await self.defaultDecode(at: url, covering: pixels, session: session)
@@ -60,52 +74,57 @@ enum ImageFiles {
                 guard !Task.isCancelled, let decoded else {
                     return nil
                 }
-                self.cache.setObject(decoded.image, forKey: innerKey, cost: self.pixelCost(decoded.image))
+                if pixels != nil {
+                    self.cache.setObject(decoded.image, forKey: cacheKey, cost: self.pixelCost(decoded.image))
+                }
                 if isThumbnailSize && decoded.shouldCacheToDisk && !Task.isCancelled {
-                    self.writeDisk(decoded.image, key: innerKey)
+                    self.writeDisk(decoded.image, key: cacheKey)
                 }
                 return decoded.image
             }
         }
 
         func hasDiskCache(for url: URL, covering pixels: CGSize) -> Bool {
-            let keyString = "\(url.absoluteString)#\(Int(pixels.width))x\(Int(pixels.height))"
+            let keyString = key(for: url, covering: pixels)
             return FileManager.default.fileExists(atPath: diskURL(keyString as NSString).path)
+        }
+
+        private func key(for url: URL, covering pixels: CGSize?) -> String {
+            guard let pixels else {
+                return "\(url.absoluteString)#original"
+            }
+            return "\(url.absoluteString)#\(Int(pixels.width))x\(Int(pixels.height))"
         }
 
         private func defaultDecode(
             at url: URL,
-            covering pixels: CGSize,
+            covering pixels: CGSize?,
             session: URLSession
         ) async -> (image: UIImage, shouldCacheToDisk: Bool)? {
             guard !Task.isCancelled else {
                 return nil
             }
+            let source: CGImageSource?
             if url.isFileURL {
-                return decodeLocalFile(at: url, covering: pixels)
+                source = CGImageSourceCreateWithURL(url as CFURL, nil)
+            } else {
+                guard let (data, response) = try? await session.data(from: url), !Task.isCancelled else {
+                    return nil
+                }
+                if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+                    return nil
+                }
+                source = CGImageSourceCreateWithData(data as CFData, nil)
             }
-            return await decodeRemoteURL(url, covering: pixels, session: session)
-        }
-
-        private func decodeLocalFile(
-            at url: URL,
-            covering pixels: CGSize
-        ) -> (image: UIImage, shouldCacheToDisk: Bool)? {
             guard !Task.isCancelled,
-                  let naturalPixelSize = ImageFiles.headerSize(of: url) else {
+                  let source,
+                  let natural = ImageFiles.headerSize(of: source) else {
                 return nil
             }
 
-            let downscaleFactor = min(
-                max(pixels.width / naturalPixelSize.width, pixels.height / naturalPixelSize.height),
-                1
-            )
-            let maxPixelDimension = Int((max(naturalPixelSize.width, naturalPixelSize.height) * downscaleFactor).rounded(.up))
-            guard !Task.isCancelled,
-                  let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-                return nil
-            }
-
+            let target = pixels ?? natural
+            let scale = min(max(target.width / natural.width, target.height / natural.height), 1)
+            let maxPixelDimension = Int((max(natural.width, natural.height) * scale).rounded(.up))
             let thumbnailOptions: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -113,48 +132,11 @@ enum ImageFiles {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
             ]
             guard !Task.isCancelled,
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, thumbnailOptions as CFDictionary) else {
+                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
                 return nil
             }
 
-            let wasDownscaled = downscaleFactor < 0.99
-            return (UIImage(cgImage: cgImage), wasDownscaled)
-        }
-
-        private func decodeRemoteURL(
-            _ url: URL,
-            covering pixels: CGSize,
-            session: URLSession
-        ) async -> (image: UIImage, shouldCacheToDisk: Bool)? {
-            guard !Task.isCancelled else {
-                return nil
-            }
-            do {
-                let (data, response) = try await session.data(from: url)
-                guard !Task.isCancelled else {
-                    return nil
-                }
-                if let httpResponse = response as? HTTPURLResponse, !(200 ..< 300).contains(httpResponse.statusCode) {
-                    return nil
-                }
-                guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
-                    return nil
-                }
-                let maxPixelDimension = max(Int(max(pixels.width, pixels.height).rounded(.up)), 64)
-                let thumbnailOptions: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
-                ]
-                guard !Task.isCancelled,
-                      let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, thumbnailOptions as CFDictionary) else {
-                    return nil
-                }
-                return (UIImage(cgImage: cgImage), true)
-            } catch {
-                return nil
-            }
+            return (UIImage(cgImage: cgImage), !url.isFileURL || scale < 0.99)
         }
 
         private func pixelCost(_ image: UIImage) -> Int {
@@ -202,7 +184,7 @@ enum ImageFiles {
     private actor LoadCoordinator {
         private struct Entry {
             let task: Task<UIImage?, Never>
-            var waiters: Int
+            var waiters: Set<UUID>
         }
 
         private let maxConcurrent: Int
@@ -219,36 +201,36 @@ enum ImageFiles {
                 return nil
             }
 
+            let waiter = UUID()
             let sharedTask: Task<UIImage?, Never>
             if var existing = inFlight[key] {
-                existing.waiters += 1
+                existing.waiters.insert(waiter)
                 inFlight[key] = existing
                 sharedTask = existing.task
             } else {
                 let task = Task<UIImage?, Never> {
                     await self.runBounded(work)
                 }
-                inFlight[key] = Entry(task: task, waiters: 1)
+                inFlight[key] = Entry(task: task, waiters: [waiter])
                 sharedTask = task
             }
 
             return await withTaskCancellationHandler {
                 let result = await sharedTask.value
-                releaseWaiter(for: key, cancelIfLast: false)
+                release(waiter, for: key, cancelIfLast: false)
                 return Task.isCancelled ? nil : result
             } onCancel: {
                 Task {
-                    await self.releaseWaiter(for: key, cancelIfLast: true)
+                    await self.release(waiter, for: key, cancelIfLast: true)
                 }
             }
         }
 
-        private func releaseWaiter(for key: String, cancelIfLast: Bool) {
-            guard var entry = inFlight[key] else {
+        private func release(_ waiter: UUID, for key: String, cancelIfLast: Bool) {
+            guard var entry = inFlight[key], entry.waiters.remove(waiter) != nil else {
                 return
             }
-            entry.waiters -= 1
-            if entry.waiters <= 0 {
+            if entry.waiters.isEmpty {
                 inFlight[key] = nil
                 if cancelIfLast {
                     entry.task.cancel()
@@ -298,14 +280,15 @@ enum ImageFiles {
 
     static let shared = Pipeline()
 
-    @concurrent
-    static func pixelSize(of url: URL) async -> CGSize? {
-        headerSize(of: url)
+    nonisolated static func headerSize(of url: URL) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        return headerSize(of: source)
     }
 
-    nonisolated static func headerSize(of url: URL) -> CGSize? {
-        guard let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let imageProperties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+    private nonisolated static func headerSize(of source: CGImageSource) -> CGSize? {
+        guard let imageProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let pixelWidth = imageProperties[kCGImagePropertyPixelWidth] as? CGFloat,
               let pixelHeight = imageProperties[kCGImagePropertyPixelHeight] as? CGFloat,
               pixelWidth > 0,
@@ -320,42 +303,67 @@ enum ImageFiles {
     }
 
     @concurrent
-    static func picture(at url: URL, covering pixels: CGSize) async -> UIImage? {
+    static func picture(at url: URL, covering pixels: CGSize? = nil) async -> UIImage? {
         await shared.picture(at: url, covering: pixels)
     }
 }
 
-struct FileImage: View {
+struct FileImage<Fallback: View>: View {
     let url: URL
     let contentMode: ContentMode
+    private let fallback: (_ isLoading: Bool) -> Fallback
     @Environment(\.displayScale) private var displayScale
     @State private var viewSize = CGSize.zero
-    @State private var renderedImage: UIImage?
+    @State private var result: (url: URL, image: UIImage?)?
+
+    init(
+        url: URL,
+        contentMode: ContentMode,
+        @ViewBuilder fallback: @escaping (_ isLoading: Bool) -> Fallback = { _ in Color.clear }
+    ) {
+        self.url = url
+        self.contentMode = contentMode
+        self.fallback = fallback
+    }
 
     var body: some View {
-        Color.clear
-            .overlay {
-                if let renderedImage {
-                    Image(uiImage: renderedImage)
-                        .resizable()
-                        .aspectRatio(contentMode: contentMode)
+        Group {
+            if contentMode == .fill {
+                Color.clear.overlay {
+                    picture
                 }
+            } else {
+                picture.frame(maxWidth: .infinity)
             }
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { measuredSize in
-                viewSize = measuredSize
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { measuredSize in
+            viewSize = measuredSize
+        }
+        .task(id: thumbnailRequest) {
+            let request = thumbnailRequest
+            guard request.pixels.width > 0, contentMode == .fit || request.pixels.height > 0 else {
+                return
             }
-            .task(id: thumbnailRequest) {
-                guard thumbnailRequest.pixels.width > 0, thumbnailRequest.pixels.height > 0 else {
-                    return
-                }
-                let loadedImage = await ImageFiles.picture(at: url, covering: thumbnailRequest.pixels)
-                guard !Task.isCancelled else {
-                    return
-                }
-                renderedImage = loadedImage
+            let loadedImage = await ImageFiles.picture(at: request.url, covering: request.pixels)
+            guard !Task.isCancelled else {
+                return
             }
+            result = (request.url, loadedImage)
+        }
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let result, result.url == url, let image = result.image {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: contentMode)
+                .frame(maxWidth: contentMode == .fit && url.isFileURL ? image.size.width : nil)
+        } else {
+            fallback(result?.url != url)
+        }
     }
 
     private var thumbnailRequest: Request {
@@ -367,7 +375,7 @@ struct FileImage: View {
             url: url,
             pixels: CGSize(
                 width: alignedPixels(viewSize.width),
-                height: alignedPixels(viewSize.height)
+                height: contentMode == .fit ? 0 : alignedPixels(viewSize.height)
             )
         )
     }

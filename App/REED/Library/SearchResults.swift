@@ -6,53 +6,8 @@ struct SearchGridEntry: Identifiable, Equatable {
     let itemID: String
     let primaryHit: SearchHit
     let matchCount: Int
-}
 
-enum SearchResultGrouping {
-    static func groupByCollections(
-        hits: [SearchHit],
-        groups: [(key: String, name: String)],
-        grouping: LibraryGrouping,
-        item: (String) -> LibraryItem?,
-        albumsOf: (String) -> [String]
-    ) -> [(title: String, hits: [SearchHit])] {
-        var hitsByGroupKey: [String: [SearchHit]] = [:]
-        var unmatchedHits: [SearchHit] = []
-        let validGroupKeys = Set(groups.map(\.key))
-
-        for hit in hits {
-            let candidateKeys = groupKeys(
-                for: hit.itemID,
-                grouping: grouping,
-                item: item,
-                albumsOf: albumsOf
-            )
-            let matchedKeys = candidateKeys.filter { key in
-                validGroupKeys.contains(key)
-            }
-            if matchedKeys.isEmpty {
-                unmatchedHits.append(hit)
-            } else {
-                for key in matchedKeys {
-                    hitsByGroupKey[key, default: []].append(hit)
-                }
-            }
-        }
-
-        var sections: [(title: String, hits: [SearchHit])] = []
-        for group in groups {
-            if let groupHits = hitsByGroupKey[group.key], !groupHits.isEmpty {
-                sections.append((title: group.name, hits: groupHits))
-            }
-        }
-        if !unmatchedHits.isEmpty {
-            let fallbackTitle = grouping == .albums ? "Unsorted" : "Other"
-            sections.append((title: fallbackTitle, hits: unmatchedHits))
-        }
-        return sections
-    }
-
-    static func gridEntries(for hits: [SearchHit], sectionPrefix: String) -> [SearchGridEntry] {
+    static func grouped(_ hits: [SearchHit], sectionPrefix: String) -> [SearchGridEntry] {
         var orderedItemIDs: [String] = []
         var bestHitByItemID: [String: SearchHit] = [:]
         var countByItemID: [String: Int] = [:]
@@ -79,50 +34,6 @@ enum SearchResultGrouping {
                 primaryHit: primaryHit,
                 matchCount: countByItemID[itemID] ?? 1
             )
-        }
-    }
-
-    private static func groupKeys(
-        for itemID: String,
-        grouping: LibraryGrouping,
-        item: (String) -> LibraryItem?,
-        albumsOf: (String) -> [String]
-    ) -> [String] {
-        switch grouping {
-        case .albums:
-            return albumsOf(itemID)
-        case .authors:
-            guard let resolvedItem = item(itemID),
-                  let authorName = resolvedItem.byline ?? resolvedItem.source?.name else {
-                return []
-            }
-            return [TextFold.folded(authorName)]
-        case .types:
-            guard let resolvedItem = item(itemID) else {
-                return []
-            }
-            switch resolvedItem.kind {
-            case .article:
-                return ["article"]
-            case .video:
-                return ["video"]
-            case .book:
-                return ["book"]
-            case .link:
-                return ["link"]
-            case .hub:
-                return ["hub"]
-            }
-        case .months:
-            guard let resolvedItem = item(itemID) else {
-                return []
-            }
-            guard let addedDate = resolvedItem.addedAt else {
-                return ["0000"]
-            }
-            let components = Calendar.current.dateComponents([.year, .month], from: addedDate)
-            let yearMonthKey = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
-            return [yearMonthKey]
         }
     }
 }
@@ -154,8 +65,8 @@ struct SearchResults: View {
                         .foregroundStyle(.primary)
 
                     if layout == .grid {
-                        let gridEntries = SearchResultGrouping.gridEntries(
-                            for: resultSection.hits,
+                        let gridEntries = SearchGridEntry.grouped(
+                            resultSection.hits,
                             sectionPrefix: "\(sectionIndex):\(resultSection.title)"
                         )
                         CardColumns(items: gridEntries, idealWidth: 170) { entry in
@@ -183,7 +94,6 @@ struct SearchResults: View {
                 }
             }
         }
-        .itemSelection()
         .task(id: query) {
             await search()
         }

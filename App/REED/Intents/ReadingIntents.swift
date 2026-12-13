@@ -4,7 +4,7 @@ import UIKit
 
 struct ContinueReadingIntent: AppIntent {
     static let title: LocalizedStringResource = "Continue Reading"
-    static let description = IntentDescription("Open what you were last reading in Feynman.")
+    static let description = IntentDescription("Open what you were last reading in REED.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @MainActor
@@ -18,8 +18,8 @@ struct ContinueReadingIntent: AppIntent {
 }
 
 struct AddLinkIntent: AppIntent {
-    static let title: LocalizedStringResource = "Add Link to Feynman"
-    static let description = IntentDescription("Open Feynman’s add sheet with a link ready to import.")
+    static let title: LocalizedStringResource = "Add Link to REED"
+    static let description = IntentDescription("Open REED’s add sheet with a link ready to import.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "Link")
@@ -44,53 +44,31 @@ struct AddLinkIntent: AppIntent {
 
 struct AskAboutSelectionIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask About This Passage"
-    static let description = IntentDescription("Send the passage last selected in Feynman to ChatGPT.")
+    static let description = IntentDescription("Send the passage last selected in REED to your selected AI provider.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let storedPrompt = UserDefaults.standard.string(forKey: ChatGPTHandoff.passageKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !storedPrompt.isEmpty else {
+        let defaults = UserDefaults.standard
+        if let selection = defaults.dictionary(forKey: ChatGPTHandoff.passageKey),
+           let title = selection["title"] as? String,
+           let passage = selection["passage"] as? String, !passage.isEmpty {
+            ChatGPTHandoff.copyAndOpen(title: title, passage: passage)
+        } else if let legacy = defaults.string(forKey: ChatGPTHandoff.passageKey), !legacy.isEmpty {
+            UIPasteboard.general.string = legacy
+            if let destination = ChatGPTHandoff.destination(for: legacy) {
+                await UIApplication.shared.open(destination)
+            }
+        } else {
             throw NoPassageError()
         }
-
-        if let promptParts = Self.splitPrompt(storedPrompt) {
-            ChatGPTHandoff.copyAndOpen(title: promptParts.title, passage: promptParts.passage)
-        } else {
-            UIPasteboard.general.string = storedPrompt
-            if let destinationURL = ChatGPTHandoff.destination(for: storedPrompt) {
-                await UIApplication.shared.open(destinationURL)
-            }
-        }
-
-        return .result(dialog: "Opening ChatGPT with your passage.")
-    }
-
-    private static func splitPrompt(_ storedPrompt: String) -> (title: String, passage: String)? {
-        let instructionPrefix = ChatGPTHandoff.instruction + "\n\n"
-        guard storedPrompt.hasPrefix(instructionPrefix) else {
-            return nil
-        }
-
-        let remainingText = String(storedPrompt.dropFirst(instructionPrefix.count))
-        guard let separatorRange = remainingText.range(of: "\n\n") else {
-            return nil
-        }
-
-        let materialTitle = String(remainingText[..<separatorRange.lowerBound])
-        let selectedPassage = String(remainingText[separatorRange.upperBound...])
-        guard !materialTitle.isEmpty, !selectedPassage.isEmpty else {
-            return nil
-        }
-
-        return (materialTitle, selectedPassage)
+        return .result(dialog: "Opening \(ChatGPTHandoff.currentProvider.displayName) with your passage.")
     }
 }
 
 private struct NoPassageError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource {
-        "Select a passage in Feynman first, then try again."
+        "Select a passage in REED first, then try again."
     }
 }
 

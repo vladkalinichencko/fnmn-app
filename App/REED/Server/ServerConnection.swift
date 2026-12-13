@@ -55,11 +55,10 @@ protocol ServerConnectionStorage {
 
 struct KeychainServerConnectionStore: ServerConnectionStorage {
     private let addressKey = "macServiceAddress"
-    private let account = "macServiceToken"
 
     func load() -> ServerConnection? {
         if let savedAddress = UserDefaults.standard.string(forKey: addressKey),
-           let savedToken = readToken() {
+           let savedToken = KeychainCredential.serverToken.read() {
             return try? ServerConnection(address: savedAddress, token: savedToken)
         }
         return bundledConnection()
@@ -77,45 +76,76 @@ struct KeychainServerConnectionStore: ServerConnectionStorage {
     }
 
     func save(_ connection: ServerConnection) throws {
-        let keychainQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "local.reed.reader",
-            kSecAttrAccount as String: account
-        ]
-        let tokenData = Data(connection.token.utf8)
-        let updateStatus = SecItemUpdate(
-            keychainQuery as CFDictionary,
-            [kSecValueData as String: tokenData] as CFDictionary
-        )
-
-        if updateStatus == errSecItemNotFound {
-            var newKeychainItem = keychainQuery
-            newKeychainItem[kSecValueData as String] = tokenData
-            newKeychainItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let addStatus = SecItemAdd(newKeychainItem as CFDictionary, nil)
-            guard addStatus == errSecSuccess else {
-                throw ServerConnectionError.keychain(addStatus)
-            }
-        } else if updateStatus != errSecSuccess {
-            throw ServerConnectionError.keychain(updateStatus)
-        }
-
+        try KeychainCredential.serverToken.save(connection.token)
         UserDefaults.standard.set(connection.endpoint.absoluteString, forKey: addressKey)
     }
+}
 
-    private func readToken() -> String? {
-        let keychainQuery: [String: Any] = [
+enum KeychainCredential {
+    case serverToken
+    case apiKey(AIProvider)
+
+    private var query: [String: Any] {
+        let service: String
+        let account: String
+        switch self {
+        case .serverToken:
+            service = Bundle.main.bundleIdentifier ?? "local.reed.reader"
+            account = "macServiceToken"
+        case let .apiKey(provider):
+            service = "local.reed.ai-keys"
+            account = provider.rawValue
+        }
+        return [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "local.reed.reader",
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
         ]
+    }
+
+    func read() -> String? {
+        var keychainQuery = query
+        keychainQuery[kSecReturnData as String] = true
+        keychainQuery[kSecMatchLimit as String] = kSecMatchLimitOne
         var keychainResult: CFTypeRef?
         guard SecItemCopyMatching(keychainQuery as CFDictionary, &keychainResult) == errSecSuccess,
               let tokenData = keychainResult as? Data else {
             return nil
         }
         return String(data: tokenData, encoding: .utf8)
+    }
+
+    func save(_ value: String) throws {
+        var item = query
+        let data = Data(value.utf8)
+        var status = SecItemUpdate(
+            item as CFDictionary,
+            [kSecValueData as String: data] as CFDictionary
+        )
+        if status == errSecItemNotFound {
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        try check(status)
+    }
+
+    func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        if status != errSecItemNotFound {
+            try check(status)
+        }
+    }
+
+    private func check(_ status: OSStatus) throws {
+        guard status != errSecSuccess else {
+            return
+        }
+        switch self {
+        case .serverToken:
+            throw ServerConnectionError.keychain(status)
+        case .apiKey:
+            throw APIKeyStoreError.keychain(status)
+        }
     }
 }

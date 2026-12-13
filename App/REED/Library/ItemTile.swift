@@ -652,17 +652,17 @@ struct JobActions: View {
 }
 
 struct WarningBanner: View {
-    let warning: UserFacingIssue
+    let warning: ImportJobs.Warning
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @State private var copiedError = false
 
     private var captionRetryVideo: LibraryItem? {
-        guard warning.retryAction == .captions else {
+        guard warning.issue.retryAction == .captions else {
             return nil
         }
         return library.queries.items.first { item in
-            item.kind == .video && item.originalURL != nil
+            item.id == warning.itemID && item.kind == .video && item.originalURL != nil
         }
     }
 
@@ -673,7 +673,7 @@ struct WarningBanner: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.orange)
                     .padding(.top, 2)
-                Text(warning.summary)
+                Text(warning.issue.summary)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -699,7 +699,7 @@ struct WarningBanner: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Tokens.accent)
                     .controlSize(.small)
-                } else if warning.retryAction == .sync {
+                } else if warning.issue.retryAction == .sync {
                     Button {
                         imports.dismissWarning(warning)
                         Task {
@@ -714,7 +714,7 @@ struct WarningBanner: View {
                 }
 
                 Button {
-                    UIPasteboard.general.string = warning.developerReport
+                    UIPasteboard.general.string = warning.issue.developerReport
                     copiedError = true
                 } label: {
                     Label(
@@ -759,10 +759,6 @@ struct CoverImage<Fallback: View>: View {
     var side: CGFloat?
     let fallback: Fallback
     @Environment(LibraryModel.self) private var library
-    @Environment(\.displayScale) private var displayScale
-    @State private var viewSize = CGSize.zero
-    @State private var renderedImage: UIImage?
-    @State private var loadedURL: URL?
 
     init(
         cover: Cover,
@@ -794,59 +790,11 @@ struct CoverImage<Fallback: View>: View {
     }
 
     private var picture: some View {
-        Color.clear
-            .background(Fallback.self == EmptyView.self ? Color.secondary.opacity(0.1) : Color.clear)
-            .overlay {
-                if let renderedImage {
-                    Image(uiImage: renderedImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    fallback
-                }
-            }
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { measuredSize in
-                viewSize = measuredSize
-            }
-            .task(id: thumbnailRequest) {
-                guard thumbnailRequest.pixels.width > 0, thumbnailRequest.pixels.height > 0 else {
-                    return
-                }
-                if loadedURL != thumbnailRequest.url {
-                    renderedImage = nil
-                }
-                let decodedImage = await ImageFiles.picture(
-                    at: thumbnailRequest.url,
-                    covering: thumbnailRequest.pixels
-                )
-                guard !Task.isCancelled else {
-                    return
-                }
-                loadedURL = thumbnailRequest.url
-                renderedImage = decodedImage
-            }
-            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-    }
-
-    private var thumbnailRequest: Request {
-        func alignedPixels(_ points: CGFloat) -> CGFloat {
-            ((points * displayScale) / 128).rounded(.up) * 128
+        FileImage(url: coverURL, contentMode: .fill) { _ in
+            fallback
         }
-
-        return Request(
-            url: coverURL,
-            pixels: CGSize(
-                width: alignedPixels(viewSize.width),
-                height: alignedPixels(viewSize.height)
-            )
-        )
-    }
-
-    private struct Request: Equatable {
-        let url: URL
-        let pixels: CGSize
+        .background(Fallback.self == EmptyView.self ? Color.secondary.opacity(0.1) : Color.clear)
+        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 

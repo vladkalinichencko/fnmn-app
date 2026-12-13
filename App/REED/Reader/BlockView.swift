@@ -560,37 +560,20 @@ private struct MarginNote: View {
 private struct StandaloneImage: View {
     let url: URL
     let alt: String
-    @State private var natural: CGSize?
-
-    init(url: URL, alt: String) {
-        self.url = url
-        self.alt = alt
-        _natural = State(initialValue: url.isFileURL ? ImageFiles.headerSize(of: url) : nil)
-    }
 
     var body: some View {
-        Group {
-            if url.isFileURL {
-                if let natural {
-                    FileImage(url: url, contentMode: .fit)
-                        .aspectRatio(natural, contentMode: .fit)
-                        .frame(maxWidth: natural.width)
-                } else {
-                    Text(alt).foregroundStyle(.secondary)
-                }
+        FileImage(url: url, contentMode: .fit) { isLoading in
+            if isLoading {
+                Loading()
+                    .frame(height: Tokens.embedHeight)
+                    .plate(cornerRadius: Tokens.plateRadius)
             } else {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: {
-                    Loading()
-                        .frame(height: Tokens.embedHeight)
-                        .plate(cornerRadius: Tokens.plateRadius)
-                }
+                Text(alt.isEmpty ? "Image unavailable" : alt)
+                    .foregroundStyle(.secondary)
             }
         }
         .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
         .opensMedia(url)
-        .frame(maxWidth: .infinity)
     }
 }
 

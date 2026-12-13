@@ -46,6 +46,7 @@ private final class FakeNarrationServerPort: ServerPort {
     var audioData = Data("RIFF-fake-wav".utf8)
     var timeline: NarrationTimeline?
     private(set) var startCalls = 0
+    private(set) var forgottenJobs: [String] = []
 
     func startNarration(
         itemID: String,
@@ -129,7 +130,7 @@ private final class FakeNarrationServerPort: ServerPort {
     }
 
     func forget(_ id: String, connection: ServerConnection) async throws {
-        fatalError("unused")
+        forgottenJobs.append(id)
     }
 
     func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -257,6 +258,7 @@ final class AudioNarrationTests: XCTestCase {
         }
 
         XCTAssertEqual(port.startCalls, 1)
+        XCTAssertEqual(port.forgottenJobs, ["narration-job-1"])
         XCTAssertEqual(player.phase.activePiece, 2)
         XCTAssertEqual(reportedPieces, [2])
         XCTAssertEqual(engine.currentTime, 10)
@@ -289,8 +291,67 @@ final class AudioNarrationTests: XCTestCase {
         }
 
         XCTAssertEqual(port.startCalls, 1)
+        XCTAssertEqual(port.forgottenJobs.count, 1)
         XCTAssertEqual(cachedPlayer.phase.activePiece, 1)
         cachedPlayer.stop()
+
+        port.audioData = Data("changed".utf8)
+        cachedPlayer.start(
+            itemID: "article:test",
+            title: "Test",
+            blocks: [NarrationBlock(index: 1, text: "Changed")]
+        )
+        await waitUntil {
+            cachedPlayer.phase.isPlaying
+        }
+        XCTAssertEqual(port.startCalls, 2)
+        XCTAssertEqual(secondEngine.lastPreparedData, port.audioData)
+        cachedPlayer.stop()
+
+        cachedPlayer.start(
+            itemID: "article:test",
+            title: "Test",
+            blocks: [NarrationBlock(index: 4, text: "Changed")]
+        )
+        await waitUntil {
+            cachedPlayer.phase.isPlaying
+        }
+        XCTAssertEqual(port.startCalls, 3)
+        XCTAssertEqual(port.forgottenJobs.count, 3)
+        cachedPlayer.stop()
+    }
+
+    @MainActor
+    func testNarrationCacheCannotEscapeItsRoot() async throws {
+        let sandbox = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        let cacheRoot = sandbox.appending(path: "cache")
+        let connection = try ServerConnection(address: "https://reed.example.ts.net", token: "secret")
+        let port = FakeNarrationServerPort()
+        port.timeline = NarrationTimeline(
+            itemID: "..",
+            model: "kokoro",
+            duration: 30,
+            format: "wav",
+            segments: [NarrationSegment(piece: 1, start: 0, end: 30, text: "First")]
+        )
+        let player = AudioNarrationPlayer(
+            server: ServerLink(port: port, storage: StaticConnectionStorage(connection)),
+            cacheRoot: cacheRoot,
+            engine: FakeNarrationAudioEngine()
+        )
+        player.start(itemID: "..", title: "Test", blocks: [NarrationBlock(index: 1, text: "First")])
+        await waitUntil {
+            player.phase.isPlaying
+        }
+        player.stop()
+
+        let folders = try FileManager.default.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: nil)
+        let folder = try XCTUnwrap(folders.first)
+        XCTAssertEqual(try Data(contentsOf: folder.appending(path: "audio.wav")), port.audioData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.appending(path: "audio.wav").path))
     }
 
     @MainActor
