@@ -229,4 +229,125 @@ final class LibraryImporterTests: XCTestCase {
         func finish(_ archives: [URL]) async throws {
         }
     }
+
+    func testLibraryDeliveriesParsesEachArchiveOnlyOnce() async throws {
+        let fixture = try await makeFixture()
+        defer {
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        let archives = try makeDeliveries(in: fixture.cloud, count: 1)
+        let published = Published()
+        let target = LibraryDeliveries(file: fixture.file, write: published.write, onStep: { _ in }, checkpointEvery: 10)
+
+        let changed = try await target.changed(archives)
+        XCTAssertEqual(changed.count, 1)
+        try await target.add(changed[0], index: 0, total: 1)
+
+        try FileManager.default.removeItem(at: changed[0])
+
+        try await target.finish(changed)
+        XCTAssertEqual(published.snapshot.articles.count, 1)
+    }
+
+    func testDeliverySyncCancellationDoesNotReportFailure() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cancel-\(UUID().uuidString)")
+        let deliveries = root.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let archive = deliveries.appending(path: "article.tar")
+        try Data("delivery".utf8).write(to: archive)
+        let target = PendingTarget()
+
+        let task = Task { @MainActor in
+            await DeliverySync.run(target, in: root) { _ in
+                throw CancellationError()
+            }
+        }
+        let result = await task.value
+
+        XCTAssertTrue(result.failures.isEmpty)
+        XCTAssertTrue(target.added.isEmpty)
+    }
+
+    private final class ScopeSpy: SecurityScopeControlling, @unchecked Sendable {
+        private(set) var started: [URL] = []
+        private(set) var stopped: [URL] = []
+
+        func startAccessing(_ url: URL) -> Bool {
+            started.append(url)
+            return true
+        }
+
+        func stopAccessing(_ url: URL) {
+            stopped.append(url)
+        }
+    }
+
+    private final class FailingAdoptStorage: LibraryStoragePort, @unchecked Sendable {
+        var requiresUserFolderSelection: Bool {
+            true
+        }
+
+        func resolveRootURL() -> URL? {
+            nil
+        }
+
+        func adoptFolder(_ url: URL) throws -> URL {
+            throw CocoaError(.fileReadNoPermission)
+        }
+
+        func enumerateEntries(in subfolder: String?) async throws -> [StorageEntry] {
+            []
+        }
+
+        func requestDownload(of url: URL) async throws {
+        }
+
+        func startObservingChanges(onChange: @escaping @Sendable () -> Void) -> StorageObservation {
+            StorageObservation(onCancel: {})
+        }
+
+        func stopAccessingActiveRoot() {
+        }
+    }
+
+    func testLibraryImporterReleasesSecurityScopeOnReplaceAndOnError() async throws {
+        let fixture = try await makeFixture()
+        defer {
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        let first = fixture.root.appending(path: "First", directoryHint: .isDirectory)
+        let second = fixture.root.appending(path: "Second", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+
+        let spy = ScopeSpy()
+        let importer = LibraryImporter(
+            file: fixture.file,
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: first),
+            scopeController: spy
+        )
+        try await importer.adopt(first)
+        try await importer.adopt(second)
+        XCTAssertEqual(spy.stopped, [first])
+
+        importer.releaseScopedAccess()
+        XCTAssertEqual(spy.stopped, [first, second])
+
+        let errorSpy = ScopeSpy()
+        let failingImporter = LibraryImporter(
+            file: fixture.file,
+            storagePort: FailingAdoptStorage(),
+            scopeController: errorSpy
+        )
+        do {
+            try await failingImporter.adopt(first)
+            XCTFail("expected adoptFolder failure")
+        } catch {
+            XCTAssertEqual(errorSpy.started, [first])
+            XCTAssertEqual(errorSpy.stopped, [first])
+        }
+    }
 }

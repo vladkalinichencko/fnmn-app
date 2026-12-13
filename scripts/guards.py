@@ -159,24 +159,6 @@ def browser_sandbox(root=ROOT):
     return problems
 
 
-def digest_script_checks(root=ROOT):
-    """The digest's calendar agents must name their minute, and the builder's hours must come from the
-    settings the app writes, the same source `due()` reads. launchd treats a missing key as a wildcard,
-    so an `Hour`-only entry fires every minute of that hour."""
-    path = root / "server" / "digest" / "reed-digest.sh"
-    if not path.exists():
-        return []
-    source = path.read_text(encoding="utf-8")
-    problems = []
-    for match in re.finditer(r"StartCalendarInterval:(\d+):Hour", source):
-        prefix = f"StartCalendarInterval:{match.group(1)}:Minute"
-        if prefix not in source:
-            problems.append(f"server/digest/reed-digest.sh sets {match.group(0)} without a Minute")
-    if "settings.hours(settings.load())" not in source:
-        problems.append("server/digest/reed-digest.sh writes fixed builder hours; read the app's digest settings")
-    return problems
-
-
 def tracked_runtime_files(root=ROOT):
     """Generated files that git tracks: the working store, a logged-in browser profile, build products, caches.
     A profile in the repository would carry someone's sessions with it."""
@@ -254,7 +236,6 @@ def source_checks():
     problems = (
         python_shadowing()
         + browser_sandbox()
-        + digest_script_checks()
         + [f"{path} is tracked but generated" for path in tracked_runtime_files()]
         + comments_in_sources()
         + swift_style_in_sources()
@@ -287,19 +268,6 @@ def source_self_test():
         (root / "server" / "net" / "chrome.py").write_text('FLAGS = ["--remote-debugging-port=9222"]\n')
         if not browser_sandbox(root):
             sys.exit("FAILED: the browser check missed a reader with a fixed debugging port")
-    with TemporaryDirectory() as folder:
-        root = Path(folder)
-        (root / "server" / "digest").mkdir(parents=True)
-        (root / "server" / "digest" / "reed-digest.sh").write_text("Add :StartCalendarInterval:0:Hour integer 8\n")
-        if not digest_script_checks(root):
-            sys.exit("FAILED: the schedule check missed an Hour without a Minute")
-    with TemporaryDirectory() as folder:
-        root = Path(folder)
-        (root / "server" / "digest").mkdir(parents=True)
-        script = "Add :StartCalendarInterval:0:Hour integer 8\nAdd :StartCalendarInterval:0:Minute integer 0\n"
-        (root / "server" / "digest" / "reed-digest.sh").write_text(script)
-        if not digest_script_checks(root):
-            sys.exit("FAILED: the schedule check missed builder hours that do not come from BUILD_HOURS")
     with TemporaryDirectory() as folder:
         root = Path(folder)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)

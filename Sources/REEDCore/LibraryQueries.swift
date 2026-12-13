@@ -8,6 +8,8 @@ public struct LibraryQueries: Sendable {
     public let hubItems: [LibraryItem]
     public let albumSummaries: [AlbumSummary]
     public let annotationGroups: [AnnotationGroup]
+    public let annotatedIDs: Set<String>
+    public let archivedIDs: Set<String>
     private let snapshot: LibrarySnapshot
     private let byID: [String: LibraryItem]
     private let annotationsByMaterial: [String: [Int: [Annotation]]]
@@ -32,6 +34,8 @@ public struct LibraryQueries: Sendable {
         unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
         annotationGroups = Self.annotationGroups(snapshot: snapshot, itemsByID: itemsByID)
+        annotatedIDs = Set(snapshot.annotations.map(\.materialID))
+        archivedIDs = Set(archivedItems.map(\.id))
         byID = itemsByID
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }
@@ -44,6 +48,8 @@ public struct LibraryQueries: Sendable {
         hubItems: [LibraryItem],
         albumSummaries: [AlbumSummary],
         annotationGroups: [AnnotationGroup],
+        annotatedIDs: Set<String>,
+        archivedIDs: Set<String>,
         snapshot: LibrarySnapshot,
         byID: [String: LibraryItem],
         annotationsByMaterial: [String: [Int: [Annotation]]]
@@ -55,6 +61,8 @@ public struct LibraryQueries: Sendable {
         self.hubItems = hubItems
         self.albumSummaries = albumSummaries
         self.annotationGroups = annotationGroups
+        self.annotatedIDs = annotatedIDs
+        self.archivedIDs = archivedIDs
         self.snapshot = snapshot
         self.byID = byID
         self.annotationsByMaterial = annotationsByMaterial
@@ -69,6 +77,8 @@ public struct LibraryQueries: Sendable {
             hubItems: hubItems,
             albumSummaries: albumSummaries,
             annotationGroups: Self.annotationGroups(snapshot: snapshot, itemsByID: byID),
+            annotatedIDs: Set(snapshot.annotations.map(\.materialID)),
+            archivedIDs: archivedIDs,
             snapshot: snapshot,
             byID: byID,
             annotationsByMaterial: Self.indexAnnotations(snapshot.annotations)

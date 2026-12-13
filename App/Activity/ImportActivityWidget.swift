@@ -82,6 +82,5 @@ struct ImportActivityBundle: WidgetBundle {
         ImportActivityWidget()
         #endif
         ContinueWidget()
-        DigestWidget()
     }
 }

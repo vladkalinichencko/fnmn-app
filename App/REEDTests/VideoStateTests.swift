@@ -26,23 +26,61 @@ final class VideoSourceTests: XCTestCase {
 
 final class VideoStateTests: XCTestCase {
     private let cues = [
-        VideoCue(id: "one", startSeconds: 0, text: "One."),
-        VideoCue(id: "two", startSeconds: 30, text: "Two.")
+        VideoCue(id: "one", index: 0, startSeconds: 0, text: "One."),
+        VideoCue(id: "two", index: 1, startSeconds: 30, text: "Two."),
+        VideoCue(id: "three", index: 2, startSeconds: 60, text: "Three.")
     ]
 
     private var state: VideoState {
         VideoState(activeIndex: 0, pinnedCue: "one")
     }
 
-    func testTappingALineAsksForThatSecond() {
-        let next = videoReduce(state, .jumped(toCue: 1), cues: cues)
-        XCTAssertEqual(next.seekTo, 30)
-        XCTAssertEqual(next.activeIndex, 1)
+    func testTappingALineAsksForThatSecondWithMonotonicSeekID() {
+        let first = videoReduce(state, .jumped(toCue: 1), cues: cues)
+        XCTAssertEqual(first.seekTo, 30)
+        XCTAssertEqual(first.pendingSeek?.id, 1)
+        XCTAssertEqual(first.activeIndex, 1)
+
+        let second = videoReduce(first, .jumped(toCue: 2), cues: cues)
+        XCTAssertEqual(second.seekTo, 60)
+        XCTAssertEqual(second.pendingSeek?.id, 2)
     }
 
-    func testAPlayerThatTookTheSeekLeavesNonePending() {
+    func testAPlayerThatTookTheSeekLeavesNonePending() throws {
         let asked = videoReduce(state, .jumped(toCue: 1), cues: cues)
-        XCTAssertNil(videoReduce(asked, .seekDone, cues: cues).seekTo)
+        let seekID = try XCTUnwrap(asked.pendingSeek?.id)
+        XCTAssertNil(videoReduce(asked, .seekCompleted(id: seekID), cues: cues).seekTo)
+    }
+
+    func testLateAckFromSeekACannotClearSeekB() throws {
+        let seekA = videoReduce(state, .jumped(toCue: 1), cues: cues)
+        let seekAID = try XCTUnwrap(seekA.pendingSeek?.id)
+
+        let seekB = videoReduce(seekA, .jumped(toCue: 2), cues: cues)
+        let seekBID = try XCTUnwrap(seekB.pendingSeek?.id)
+        XCTAssertNotEqual(seekAID, seekBID)
+
+        let afterStaleAck = videoReduce(seekB, .seekCompleted(id: seekAID), cues: cues)
+        XCTAssertEqual(afterStaleAck.pendingSeek, VideoSeek(id: seekBID, seconds: 60))
+
+        let afterCurrentAck = videoReduce(afterStaleAck, .seekCompleted(id: seekBID), cues: cues)
+        XCTAssertNil(afterCurrentAck.pendingSeek)
+    }
+
+    func testSeekFailureRecordsErrorInsteadOfSucceeding() throws {
+        let asked = videoReduce(state, .jumped(toCue: 1), cues: cues)
+        let seekID = try XCTUnwrap(asked.pendingSeek?.id)
+        let failed = videoReduce(asked, .seekFailed(id: seekID, message: "Player not ready"), cues: cues)
+        XCTAssertNil(failed.pendingSeek)
+        XCTAssertEqual(failed.seekError?.code, "video_seek_failed")
+        XCTAssertEqual(failed.seekError?.detail, "Player not ready")
+    }
+
+    func testRetryEmbedResetsFailedPhaseAndIncrementsRetryToken() {
+        let failed = videoReduce(state, .embed(.failed("refused")), cues: cues)
+        let retried = videoReduce(failed, .retryEmbed, cues: cues)
+        XCTAssertEqual(retried.embed, .loading)
+        XCTAssertEqual(retried.embedRetryToken, failed.embedRetryToken + 1)
     }
 
     func testAFailedPlayerDropsTheSeekInsteadOfApplyingItLater() {

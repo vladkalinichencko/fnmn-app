@@ -5,11 +5,11 @@ import XCTest
 
 @MainActor
 final class LibrarySyncTests: XCTestCase {
-    func testTheMachineWalksFlushJournalsCatalogDeliveries() {
+    func testTheMachineWalksFlushArticleStatesCatalogDeliveries() {
         var state = librarySyncReduce(.idle, .begin)
         XCTAssertEqual(state, .syncing(step: .flush, pending: 0))
         state = librarySyncReduce(state, .stageSucceeded(pending: 0))
-        XCTAssertEqual(state, .syncing(step: .journals, pending: 0))
+        XCTAssertEqual(state, .syncing(step: .articleStates, pending: 0))
         state = librarySyncReduce(state, .stageSucceeded(pending: 2))
         XCTAssertEqual(state, .syncing(step: .catalog, pending: 2))
         state = librarySyncReduce(state, .stageSucceeded(pending: 0))
@@ -19,7 +19,7 @@ final class LibrarySyncTests: XCTestCase {
     }
 
     func testAStageFailureStopsTheRunAndBeginStartsItAgain() {
-        let failed = librarySyncReduce(.syncing(step: .journals, pending: 1), .failed("boom"))
+        let failed = librarySyncReduce(.syncing(step: .articleStates, pending: 1), .failed("boom"))
         XCTAssertEqual(failed, .failed("boom"))
         XCTAssertEqual(librarySyncReduce(failed, .begin), .syncing(step: .flush, pending: 0))
         XCTAssertEqual(librarySyncReduce(.finished(pending: 4), .begin), .syncing(step: .flush, pending: 0))
@@ -97,11 +97,13 @@ final class LibrarySyncTests: XCTestCase {
         }
 
         let ghostID = "article:ghost"
-        let writer = LibraryFile(url: pair.root.appending(path: "writer-app"), cache: pair.root.appending(path: "writer-cache"))
-        await writer.useCloudFolder(pair.cloud)
-        try await writer.appendJournal(
-            [JournalEvent(time: .now, change: .library(.addToCollection("Rendering", itemIDs: [ghostID])))],
-            device: "server"
+        let store = PerArticleStateStore(cloudRoot: pair.cloud)
+        try store.writeState(
+            PerArticleState(
+                itemID: ghostID,
+                collections: ["Rendering"],
+                collectionsUpdatedAt: .now
+            )
         )
 
         await pair.pad.syncWithOtherDevices()
@@ -123,7 +125,47 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertFalse(pair.pad.snapshot.albums(of: ghostID).contains("Suggested"))
     }
 
-    func testAnnotationsAreRestoredAfterLocalCatalogLossEvenWhenTheirJournalsWereRead() async throws {
+    func testJournalOnlyEventLogsContradictionWithoutMutatingPrimaryState() async throws {
+        let pair = try await makePair()
+        defer {
+            try? FileManager.default.removeItem(at: pair.root)
+            UserDefaults.standard.removeObject(forKey: "deviceID")
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+
+        let url = try XCTUnwrap(URL(string: "https://example.com/contradiction"))
+        try await pair.phone.storeLink(url)
+        let itemID = try XCTUnwrap(pair.phone.snapshot.articles.first?.material.id)
+        let earlier = Date(timeIntervalSince1970: 1000)
+        let later = Date(timeIntervalSince1970: 2000)
+
+        let store = PerArticleStateStore(cloudRoot: pair.cloud)
+        try store.writeState(
+            PerArticleState(
+                itemID: itemID,
+                archivedAt: nil,
+                archivedAtUpdatedAt: earlier
+            )
+        )
+
+        let writer = LibraryFile(url: pair.root.appending(path: "writer-app"), cache: pair.root.appending(path: "writer-cache"))
+        await writer.useCloudFolder(pair.cloud)
+        try await writer.appendJournal(
+            [JournalEvent(time: later, change: .library(.setArchived(true, itemID: itemID)))],
+            device: "other-device"
+        )
+
+        await pair.pad.syncWithOtherDevices()
+
+        XCTAssertFalse(pair.pad.snapshot.isArchived(itemID))
+        let logURL = pair.pad.storageURL.appending(path: "contradictions.log")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
+        let logContent = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertTrue(logContent.contains(itemID))
+        XCTAssertTrue(logContent.contains("field=archivedAt"))
+    }
+
+    func testAnnotationsAreRestoredAfterLocalCatalogLossFromPerArticleState() async throws {
         let pair = try await makePair()
         defer {
             try? FileManager.default.removeItem(at: pair.root)
@@ -170,7 +212,9 @@ final class LibrarySyncTests: XCTestCase {
 
     func testAnAnnotationNotFlushedYetSurvivesAReplay() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
         let journal = JournalSync(file: LibraryFile(url: root))
         let target = AnnotationTarget(materialID: "article:pending", piece: 0, text: "Not flushed")
         journal.record(.library(.mark(.highlight, target)))

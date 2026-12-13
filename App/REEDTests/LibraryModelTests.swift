@@ -206,4 +206,142 @@ final class LibraryModelTests: XCTestCase {
         model.closePreview()
         XCTAssertNil(model.previewedOriginal)
     }
+
+    func testReindexSearchSkipsLinksAndDoesNotExtractArticleMedia() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "reindex-skip-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        let deliveries = cloud.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let imageURL = root.appending(path: "hero.png")
+        try Data("png-bytes".utf8).write(to: imageURL)
+
+        let articlePackage = ImportPackage(
+            material: Material(id: "article:nomedia", kind: .article, title: "No Unpack", sourceURL: URL(string: "https://example.com/nomedia")!),
+            sections: [],
+            blocks: [],
+            body: "![hero](images/hero.png)\n\nUnique xylophone paragraph."
+        )
+        try DeliveryArchive.write(
+            articlePackage,
+            files: [(path: "images/hero.png", source: imageURL)],
+            to: deliveries.appending(path: "nomedia.tar")
+        )
+
+        let model = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await model.load()
+        try await model.storeLink(try XCTUnwrap(URL(string: "https://example.com/just-a-link")))
+
+        let file = LibraryFile(url: model.storageURL, cache: root.appending(path: "cache"))
+        await file.removeSearchBody("article:nomedia")
+
+        await model.reindexSearch()
+
+        let hasArticleBody = await file.hasSearchBody("article:nomedia")
+        XCTAssertTrue(hasArticleBody)
+
+        let articleEntry = try XCTUnwrap(model.snapshot.articles.first { $0.material.id == "article:nomedia" })
+        let unpacked = await file.isUnpacked(articleEntry)
+        XCTAssertFalse(unpacked)
+
+        let linkEntry = try XCTUnwrap(model.snapshot.articles.first { $0.material.kind == .link })
+        let hasLinkBody = await file.hasSearchBody(linkEntry.material.id)
+        XCTAssertFalse(hasLinkBody)
+    }
+
+    func testMacDevStorageSkipsFolderPickerAndLoadsReadyDirectly() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "mac-dev-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let model = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        XCTAssertFalse(model.requiresUserFolderSelection)
+        await model.load()
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(model.cloudFolder?.standardizedFileURL, cloud.standardizedFileURL)
+    }
+
+    func testConcurrentLocalProgressUpdateSurvivesSyncWithoutStaleOverwrite() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "progress-race-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let model = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await model.load()
+
+        let store = PerArticleStateStore(cloudRoot: cloud)
+        try store.writeState(
+            PerArticleState(
+                itemID: "article:other",
+                isRead: true,
+                isReadUpdatedAt: .now
+            )
+        )
+
+        model.apply(.savePosition(.piece(12), itemID: "article:live", progress: 0.75))
+        await model.syncWithOtherDevices()
+
+        XCTAssertEqual(model.progress.positions["article:live"], .piece(12))
+        XCTAssertEqual(model.progress.readings["article:other"]?.isRead, true)
+    }
+
+    func testObservedFolderChangeAutomaticallyCatchesUpWaitingDownloads() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "catchup-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        let deliveries = cloud.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let placeholder = deliveries.appending(path: ".pending.tar.icloud")
+        try Data("stub".utf8).write(to: placeholder)
+
+        let model = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await model.load()
+        XCTAssertEqual(model.syncState, .waiting(1))
+
+        try FileManager.default.removeItem(at: placeholder)
+        let arrivedPackage = ImportPackage(
+            material: Material(id: "article:arrived", kind: .article, title: "Arrived", sourceURL: URL(string: "https://example.com/arrived")!),
+            sections: [],
+            blocks: [],
+            body: "Downloaded from iCloud."
+        )
+        try DeliveryArchive.write(arrivedPackage, files: [], to: deliveries.appending(path: "pending.tar"))
+
+        model.handleObservedFolderChange()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.syncState != .idle && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        XCTAssertEqual(model.syncState, .idle)
+        XCTAssertTrue(model.snapshot.articles.contains { $0.material.id == "article:arrived" })
+    }
 }

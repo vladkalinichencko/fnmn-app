@@ -3,7 +3,7 @@ import Foundation
 
 enum SyncStep: Equatable {
     case flush
-    case journals
+    case articleStates
     case catalog
     case deliveries
 
@@ -11,8 +11,8 @@ enum SyncStep: Equatable {
         switch self {
         case .flush:
             "saving changes"
-        case .journals:
-            "reading journals"
+        case .articleStates:
+            "reading article state"
         case .catalog:
             "reading the catalog"
         case .deliveries:
@@ -41,8 +41,8 @@ func librarySyncReduce(_ state: SyncState, _ event: SyncEvent) -> SyncState {
     case let (.syncing(step, pending), .stageSucceeded(foundPendingCount)):
         switch step {
         case .flush:
-            .syncing(step: .journals, pending: pending + foundPendingCount)
-        case .journals:
+            .syncing(step: .articleStates, pending: pending + foundPendingCount)
+        case .articleStates:
             .syncing(step: .catalog, pending: pending + foundPendingCount)
         case .catalog:
             .syncing(step: .deliveries, pending: pending + foundPendingCount)
@@ -61,9 +61,9 @@ final class LibrarySync {
     struct Host {
         let cloudFolder: URL?
         let write: LibraryImporter.Write
-        let progress: () -> ReadingProgress
-        let setProgress: (ReadingProgress) -> Void
+        let mergeProgress: (@MainActor (ReadingProgress) -> ReadingProgress) -> Void
         let saveProgress: () async -> Void
+        let currentSnapshotAndProgress: () -> (LibrarySnapshot, ReadingProgress)
     }
 
     private let journal: JournalSync
@@ -95,10 +95,11 @@ final class LibrarySync {
     private func perform(_ step: SyncStep, host: Host) async throws -> Int {
         switch step {
         case .flush:
+            await host.saveProgress()
             try await journal.flush()
             return 0
-        case .journals:
-            return try await readJournals(host: host)
+        case .articleStates:
+            return try await readArticleStates(host: host)
         case .catalog:
             return try await readCatalog(host: host)
         case .deliveries:
@@ -106,43 +107,42 @@ final class LibrarySync {
         }
     }
 
-    private func readJournals(host: Host) async throws -> Int {
-        guard let journalFolderURL = await journal.folderToRead() else {
+    private func readArticleStates(host: Host) async throws -> Int {
+        guard host.cloudFolder != nil else {
             return 0
         }
 
-        do {
-            try await CloudFolder.download(journalFolderURL, timeout: .seconds(60))
-        } catch CloudFolderError.notDownloaded {
-            return 1
-        }
-
-        await host.saveProgress()
-        let pendingBatch = try await journal.pendingRead()
-        var mergedResult: (catalog: LibrarySnapshot, progress: ReadingProgress, sync: JournalKnowledge)?
-
-        if !pendingBatch.events.isEmpty {
+        let loaded = try await file.readPerArticleStatesAndCollections()
+        if !loaded.states.isEmpty || !loaded.collections.entries.isEmpty {
             try await host.write(true) { snapshot in
-                let mergeOutcome = self.journal.merging(pendingBatch.events, into: snapshot, host.progress())
-                mergedResult = mergeOutcome
-                return mergeOutcome.catalog
+                var updatedProgressSnapshot: ReadingProgress?
+                host.mergeProgress { liveProgress in
+                    let applied = PerArticleStateMigration.apply(
+                        states: loaded.states,
+                        collections: loaded.collections,
+                        to: snapshot,
+                        progress: liveProgress
+                    )
+                    updatedProgressSnapshot = applied.progress
+                    return applied.progress
+                }
+                let (_, currentProgress) = host.currentSnapshotAndProgress()
+                let applied = PerArticleStateMigration.apply(
+                    states: loaded.states,
+                    collections: loaded.collections,
+                    to: snapshot,
+                    progress: updatedProgressSnapshot ?? currentProgress
+                )
+                return applied.snapshot
             }
-            if let mergedResult {
-                host.setProgress(mergedResult.progress)
-                try await file.saveProgress(mergedResult.progress)
-                journal.commit(mergedResult.sync, applied: pendingBatch.applied)
-                try await journal.save()
-            }
-        } else {
-            journal.commit(applied: pendingBatch.applied)
+            let (_, latestProgress) = host.currentSnapshotAndProgress()
+            try await file.saveProgress(latestProgress)
         }
 
-        let allUnreadBatch = try await file.unreadJournalEvents(except: "", sync: JournalKnowledge())
-        try await host.write(true) { snapshot in
-            self.journal.replayingAnnotations(allUnreadBatch.events, into: snapshot)
-        }
-
-        return Set(pendingBatch.waiting + allUnreadBatch.waiting).count
+        let (snapshotAfterStates, progressAfterStates) = host.currentSnapshotAndProgress()
+        _ = try? await file.refreshLocalCatalogCache(snapshot: snapshotAfterStates, progress: progressAfterStates)
+        _ = await file.runPassiveJournalAudit(states: loaded.states)
+        return loaded.waiting
     }
 
     private func readCatalog(host: Host) async throws -> Int {
@@ -159,6 +159,8 @@ final class LibrarySync {
 
     private func readDeliveries(host: Host) async throws -> Int {
         let pendingArchiveURLs = try await importer.readChangedDeliveries(in: host.cloudFolder, write: host.write)
+        let (latestSnapshot, latestProgress) = host.currentSnapshotAndProgress()
+        _ = try? await file.refreshLocalCatalogCache(snapshot: latestSnapshot, progress: latestProgress)
         return pendingArchiveURLs.count
     }
 }

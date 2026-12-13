@@ -27,7 +27,7 @@ struct LibraryScreen: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     SettingsToolbarButton {
-                        dialogs.send(.openSettings(.library))
+                        dialogs.send(.openSettings)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {

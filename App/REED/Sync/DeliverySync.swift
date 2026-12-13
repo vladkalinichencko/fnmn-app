@@ -25,16 +25,28 @@ enum DeliverySync {
             try await CloudFolder.requestDownload(archiveURL)
         }
     ) async -> (failures: [String], pending: [URL]) {
+        guard !Task.isCancelled else {
+            return ([], [])
+        }
+
         let archiveURLs: [URL]
         do {
             archiveURLs = try await CloudFolder.archives(in: folder, subfolder: target.subfolder)
+        } catch is CancellationError {
+            return ([], [])
         } catch {
             return (["the \(target.subfolder) folder could not be read: \(error.localizedDescription)"], [])
+        }
+
+        guard !Task.isCancelled else {
+            return ([], [])
         }
 
         let changedArchiveURLs: [URL]
         do {
             changedArchiveURLs = try await target.changed(archiveURLs)
+        } catch is CancellationError {
+            return ([], [])
         } catch {
             return (["the \(target.subfolder) index could not be read: \(error.localizedDescription)"], [])
         }
@@ -45,10 +57,18 @@ enum DeliverySync {
         var pendingArchiveURLs: [URL] = []
 
         for (archiveIndex, archiveURL) in changedArchiveURLs.enumerated() {
+            if Task.isCancelled {
+                return (failureMessages, pendingArchiveURLs)
+            }
             do {
                 try await download(archiveURL)
+                if Task.isCancelled {
+                    return (failureMessages, pendingArchiveURLs)
+                }
                 try await target.add(archiveURL, index: archiveIndex, total: changedArchiveURLs.count)
                 SyncLog.library.log("Imported \(archiveURL.lastPathComponent, privacy: .public)")
+            } catch is CancellationError {
+                return (failureMessages, pendingArchiveURLs)
             } catch CloudFolderError.notDownloaded(_, _) {
                 pendingArchiveURLs.append(archiveURL)
                 SyncLog.library.log("Pending \(archiveURL.lastPathComponent, privacy: .public): waiting for iCloud")
@@ -58,8 +78,14 @@ enum DeliverySync {
             }
         }
 
+        guard !Task.isCancelled else {
+            return (failureMessages, pendingArchiveURLs)
+        }
+
         do {
             try await target.finish(archiveURLs)
+        } catch is CancellationError {
+            return (failureMessages, pendingArchiveURLs)
         } catch {
             failureMessages.append("the \(target.subfolder) folder could not be finished: \(error.localizedDescription)")
         }

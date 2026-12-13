@@ -1,3 +1,4 @@
+import REEDCore
 import XCTest
 @testable import REED
 
@@ -132,6 +133,96 @@ final class ServerClientTests: XCTestCase {
             XCTAssertEqual(error, .timedOut)
             XCTAssertEqual(error.errorDescription, "The server took too long to finish this job.")
         }
+    }
+
+    func testJobDecodesStructuredErrorCodeDetailAndWarnings() async throws {
+        let payload = """
+        {
+          "id": "job-9",
+          "phase": "failed",
+          "stage": "fetchingPage",
+          "error": "Forbidden",
+          "error_code": "http_403",
+          "error_detail": "HTTP 403 from target host",
+          "warnings": [
+            {"code": "captions_unavailable", "message": "No captions", "detail": "timedtext 429"},
+            "Plain warning string"
+          ]
+        }
+        """
+        StubURLProtocol.respond(with: [.response(status: 200, body: payload)])
+        let client = try makeClient()
+        let job = try await client.job("job-9", connection: connection())
+
+        XCTAssertEqual(job.errorCode, "http_403")
+        XCTAssertEqual(job.errorDetail, "HTTP 403 from target host")
+        XCTAssertEqual(job.failureIssue().code, "http_403")
+        XCTAssertEqual(job.failureIssue().summary, "This page blocked automated access.")
+        XCTAssertEqual(job.warningIssues.count, 2)
+        XCTAssertEqual(job.warningIssues[0].retryAction, .captions)
+        XCTAssertEqual(job.warningIssues[0].severity, .warning)
+        XCTAssertEqual(job.warningIssues[1].summary, "Plain warning string")
+    }
+
+    func testRetryCaptionsPostsToCaptionsEndpoint() async throws {
+        StubURLProtocol.respond(with: [.response(status: 200, body: #"{"job_id":"cap-7"}"#)])
+        let client = try makeClient()
+        let videoURL = try XCTUnwrap(URL(string: "https://youtube.com/watch?v=abc"))
+
+        let job = try await client.retryCaptions(for: videoURL, connection: connection())
+        XCTAssertEqual(job.id, "cap-7")
+        XCTAssertEqual(job.phase, .queued)
+    }
+
+    func testNarrationEndpointsRoundTripContract() async throws {
+        let timelineJSON = """
+        {
+          "item_id": "article:1",
+          "model": "kokoro",
+          "duration": 12.5,
+          "format": "m4a",
+          "segments": [
+            {"piece": 0, "start": 0.0, "end": 4.2, "text": "Hello world."}
+          ]
+        }
+        """
+        let statusJSON = """
+        {
+          "available": true,
+          "model": "kokoro",
+          "backend": "mlx",
+          "reason": null
+        }
+        """
+        StubURLProtocol.respond(with: [
+            .response(status: 200, body: #"{"job_id":"nar-1"}"#),
+            .response(status: 200, body: "audio-bytes"),
+            .response(status: 200, body: timelineJSON),
+            .response(status: 200, body: statusJSON)
+        ])
+        let client = try makeClient()
+        let conn = try connection()
+
+        let jobID = try await client.startNarration(
+            itemID: "article:1",
+            title: "Essay",
+            blocks: [NarrationBlock(index: 0, text: "Hello world.")],
+            voice: "af_heart",
+            connection: conn
+        )
+        XCTAssertEqual(jobID, "nar-1")
+
+        let audio = try await client.narrationAudio(jobID: "nar-1", connection: conn)
+        XCTAssertEqual(audio, Data("audio-bytes".utf8))
+
+        let timeline = try await client.narrationTimeline(jobID: "nar-1", connection: conn)
+        XCTAssertEqual(timeline.itemID, "article:1")
+        XCTAssertEqual(timeline.segments.count, 1)
+        XCTAssertEqual(timeline.segments[0].piece, 0)
+
+        let status = try await client.narrationStatus(connection: conn)
+        XCTAssertTrue(status.available)
+        XCTAssertEqual(status.backend, "mlx")
     }
 
     private func makeClient() throws -> ServerClient {

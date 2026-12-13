@@ -10,6 +10,18 @@ private struct Note: Codable, Equatable, Identifiable, Sendable {
     var text: String
 }
 
+public struct PreparedDelivery: Sendable {
+    public let package: ImportPackage
+    public let deliveryName: String
+    public let deliveredAt: Date?
+
+    public init(package: ImportPackage, deliveryName: String, deliveredAt: Date?) {
+        self.package = package
+        self.deliveryName = deliveryName
+        self.deliveredAt = deliveredAt
+    }
+}
+
 public actor LibraryFile {
     private struct UserState: Codable {
         var legacyProgress: ReadingProgress?
@@ -339,7 +351,7 @@ public actor LibraryFile {
         _ = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _: String) in nil }
     }
 
-    public func addCloudDelivery(_ archive: URL, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
+    public func prepareCloudDelivery(_ archive: URL) throws -> PreparedDelivery {
         let temporaryCoverURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporaryCoverURL) }
 
@@ -357,20 +369,33 @@ public actor LibraryFile {
         }
         try writeSearchBody(package)
 
+        return PreparedDelivery(
+            package: package,
+            deliveryName: archive.lastPathComponent,
+            deliveredAt: Self.changeDate(of: archive)
+        )
+    }
+
+    public func applyPreparedDelivery(_ prepared: PreparedDelivery, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
         var updatedSnapshot = snapshot
         try updatedSnapshot.importPackage(
-            package,
+            prepared.package,
             at: .now,
-            delivery: archive.lastPathComponent,
-            deliveredAt: Self.changeDate(of: archive)
+            delivery: prepared.deliveryName,
+            deliveredAt: prepared.deliveredAt
         )
 
         let remainingMaterialIDs = Set(updatedSnapshot.articles.map(\.material.id))
         for entry in snapshot.articles where entry.material.kind == .link && !remainingMaterialIDs.contains(entry.material.id) {
             try? removeDelivery(of: entry)
         }
-        updatedSnapshot.articleRevisions[package.material.id] = nil
+        updatedSnapshot.articleRevisions[prepared.package.material.id] = nil
         return updatedSnapshot
+    }
+
+    public func addCloudDelivery(_ archive: URL, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
+        let prepared = try prepareCloudDelivery(archive)
+        return try applyPreparedDelivery(prepared, into: snapshot)
     }
 
     public func changedDeliveries(
@@ -699,8 +724,30 @@ public actor LibraryFile {
         FileManager.default.fileExists(atPath: searchURL(materialID).path)
     }
 
+    public func indexSearchBody(of entry: ArticleEntry) throws {
+        guard entry.material.kind.hasSearchableBody else {
+            return
+        }
+        guard !hasSearchBody(entry.material.id) else {
+            return
+        }
+        let cachedTextFile = cachedFolder(of: entry).appending(path: Self.textName)
+        if FileManager.default.fileExists(atPath: cachedTextFile.path) {
+            let package = try decoder.decode(ImportPackage.self, from: Data(contentsOf: cachedTextFile))
+            try writeSearchBody(package)
+            return
+        }
+        guard let deliveryArchiveURL = deliveryURL(of: entry) else {
+            throw LibraryError.cloudFolderMissing
+        }
+        let package = try DeliveryArchive(url: deliveryArchiveURL).unpack { (_: ImportPackage, _: String) in
+            nil
+        }
+        try writeSearchBody(package)
+    }
+
     private func writeSearchBody(_ package: ImportPackage) throws {
-        guard package.material.kind == .article || package.material.kind == .book else {
+        guard package.material.kind.hasSearchableBody else {
             return
         }
         try FileManager.default.createDirectory(at: searchFolder, withIntermediateDirectories: true)
@@ -711,6 +758,140 @@ public actor LibraryFile {
         searchFolder.appending(
             path: SHA256.hash(data: Data(materialID.utf8)).map { String(format: "%02x", $0) }.joined() + ".json"
         )
+    }
+
+    public func stateStore() -> PerArticleStateStore? {
+        cloudFolder.map(PerArticleStateStore.init(cloudRoot:))
+    }
+
+    public func writePerArticleState(_ state: PerArticleState) throws {
+        guard let store = stateStore() else {
+            return
+        }
+        try store.writeState(state)
+    }
+
+    public func removePerArticleState(for itemID: String) {
+        stateStore()?.removeState(for: itemID)
+    }
+
+    public func writeCollectionsIndex(_ index: CollectionsIndex) throws {
+        guard let store = stateStore() else {
+            return
+        }
+        try store.writeCollections(index)
+    }
+
+    public func readPerArticleStatesAndCollections() async throws -> (
+        states: [String: PerArticleState],
+        collections: CollectionsIndex,
+        waiting: Int
+    ) {
+        guard let store = stateStore() else {
+            return ([:], CollectionsIndex(), 0)
+        }
+        var waitingCount = 0
+        var statesByID: [String: PerArticleState] = [:]
+
+        let stateFiles = (try? store.allStateFiles()) ?? []
+        for stateURL in stateFiles {
+            if !CloudFolder.isLocal(stateURL) {
+                try? await CloudFolder.requestDownload(stateURL)
+                waitingCount += 1
+                continue
+            }
+            if let state = try store.readState(at: stateURL) {
+                if let existing = statesByID[state.itemID] {
+                    statesByID[state.itemID] = PerArticleState.merged(existing, with: state)
+                } else {
+                    statesByID[state.itemID] = state
+                }
+            }
+        }
+
+        var collections = CollectionsIndex()
+        let collectionsURL = store.collectionsFileURL
+        if CloudFolder.contains(collectionsURL) {
+            if CloudFolder.isLocal(collectionsURL) {
+                collections = (try? store.readCollections()) ?? CollectionsIndex()
+            } else {
+                try? await CloudFolder.requestDownload(collectionsURL)
+                waitingCount += 1
+            }
+        }
+
+        return (statesByID, collections, waitingCount)
+    }
+
+    public func refreshLocalCatalogCache(
+        snapshot: LibrarySnapshot,
+        progress: ReadingProgress
+    ) throws -> CatalogRefreshStats {
+        guard let cloudFolder else {
+            return CatalogRefreshStats()
+        }
+        let databaseURL = cache.appending(path: "catalog.sqlite")
+        let catalogCache = try LocalCatalogCache(databaseURL: databaseURL)
+        let entries = try LocalCatalogCache.scanDiskEntries(in: cloudFolder)
+        let articlesByStem = Dictionary(
+            snapshot.articles.compactMap { article -> (String, ArticleEntry)? in
+                guard let stem = article.originalStem else {
+                    return nil
+                }
+                return (stem, article)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let articlesByFolder = Dictionary(
+            snapshot.articles.map { article in
+                (PerArticleStateStore.folderName(for: article.material.id), article)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        return try catalogCache.refresh(from: entries) { entry in
+            let article = articlesByStem[entry.id] ?? articlesByFolder[entry.id]
+            let itemID = article?.material.id ?? entry.id
+            let reading = progress.readings[itemID]
+            let row = CachedCatalogRow(
+                id: itemID,
+                path: entry.path,
+                contentMtime: entry.contentMtime,
+                stateMtime: entry.stateMtime,
+                downloadState: .local,
+                title: article?.material.title ?? entry.fallbackTitle,
+                byline: article?.material.byline,
+                kind: article?.material.kind.rawValue ?? "article",
+                snippet: article?.excerpt,
+                archivedAt: snapshot.isArchived(itemID) ? (snapshot.addedAt[itemID] ?? .now) : nil,
+                lastOpened: reading?.openedAt,
+                readShare: reading?.progress ?? 0,
+                collections: snapshot.albums(of: itemID),
+                annotations: snapshot.annotations.filter { $0.materialID == itemID }
+            )
+            return ParsedCatalogItem(row: row, bodyText: article?.searchText ?? "")
+        }
+    }
+
+    public func runPassiveJournalAudit(
+        states: [String: PerArticleState]
+    ) async -> [JournalContradiction] {
+        guard let journalDirectory = journalFolder(),
+              let journalFiles = try? await CloudFolder.files(in: journalDirectory, withExtension: "jsonl") else {
+            return []
+        }
+        var recentEvents: [JournalEvent] = []
+        for journalFile in journalFiles where CloudFolder.isLocal(journalFile) {
+            if let events = try? readJournal(journalFile) {
+                recentEvents.append(contentsOf: events)
+            }
+        }
+        let contradictions = JournalAudit.detectContradictions(events: recentEvents, states: states)
+        if !contradictions.isEmpty {
+            let logURL = root.appending(path: "contradictions.log")
+            try? JournalAudit.appendLog(contradictions, to: logURL)
+        }
+        return contradictions
     }
 
     public func journalFolder() -> URL? {

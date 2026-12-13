@@ -11,6 +11,17 @@ protocol ServerPort {
     func startVideoDownload(url: URL, connection: ServerConnection) async throws -> ServerJob
     func videoFile(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL
     func forget(_ id: String, connection: ServerConnection) async throws
+    func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob
+    func startNarration(
+        itemID: String,
+        title: String,
+        blocks: [NarrationBlock],
+        voice: String?,
+        connection: ServerConnection
+    ) async throws -> String
+    func narrationAudio(jobID: String, connection: ServerConnection) async throws -> Data
+    func narrationTimeline(jobID: String, connection: ServerConnection) async throws -> NarrationTimeline
+    func narrationStatus(connection: ServerConnection) async throws -> NarrationStatus
 }
 
 extension ServerPort {
@@ -49,8 +60,55 @@ extension ServerPort {
     }
 }
 
-struct ServerJob: Decodable, Equatable {
-    enum Phase: String, Decodable {
+struct ServerWarning: Decodable, Equatable, Sendable {
+    let code: String?
+    let message: String
+    let detail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case message
+        case detail
+    }
+
+    init(code: String? = nil, message: String, detail: String? = nil) {
+        self.code = code
+        self.message = message
+        self.detail = detail
+    }
+
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let plainMessage = try? single.decode(String.self) {
+            code = nil
+            message = plainMessage
+            detail = nil
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+    }
+
+    var userFacingIssue: UserFacingIssue {
+        let retryKind: UserFacingIssue.RetryKind? = if let code, code.lowercased().contains("caption") {
+            .captions
+        } else {
+            nil
+        }
+        return UserFacingIssue.from(
+            code: code,
+            message: message,
+            detail: detail,
+            retryAction: retryKind,
+            severity: .warning
+        )
+    }
+}
+
+struct ServerJob: Decodable, Equatable, Sendable {
+    enum Phase: String, Decodable, Sendable {
         case queued
         case running
         case done
@@ -63,9 +121,78 @@ struct ServerJob: Decodable, Equatable {
     let done: Int?
     let total: Int?
     let error: String?
+    let errorCode: String?
+    let errorDetail: String?
+    let warnings: [ServerWarning]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case jobID = "job_id"
+        case phase
+        case stage
+        case done
+        case total
+        case error
+        case errorCode = "error_code"
+        case errorDetail = "error_detail"
+        case warnings
+    }
+
+    init(
+        id: String,
+        phase: Phase,
+        stage: String?,
+        done: Int?,
+        total: Int?,
+        error: String?,
+        errorCode: String? = nil,
+        errorDetail: String? = nil,
+        warnings: [ServerWarning] = []
+    ) {
+        self.id = id
+        self.phase = phase
+        self.stage = stage
+        self.done = done
+        self.total = total
+        self.error = error
+        self.errorCode = errorCode
+        self.errorDetail = errorDetail
+        self.warnings = warnings
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let decodedID = try container.decodeIfPresent(String.self, forKey: .id) {
+            id = decodedID
+        } else {
+            id = try container.decode(String.self, forKey: .jobID)
+        }
+        phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .queued
+        stage = try container.decodeIfPresent(String.self, forKey: .stage)
+        done = try container.decodeIfPresent(Int.self, forKey: .done)
+        total = try container.decodeIfPresent(Int.self, forKey: .total)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        errorCode = try container.decodeIfPresent(String.self, forKey: .errorCode)
+        errorDetail = try container.decodeIfPresent(String.self, forKey: .errorDetail)
+        warnings = try container.decodeIfPresent([ServerWarning].self, forKey: .warnings) ?? []
+    }
 
     var isWaiting: Bool {
         phase == .queued || phase == .running
+    }
+
+    var warningIssues: [UserFacingIssue] {
+        warnings.map(\.userFacingIssue)
+    }
+
+    func failureIssue(retryAction: UserFacingIssue.RetryKind = .importJob) -> UserFacingIssue {
+        UserFacingIssue.from(
+            code: errorCode,
+            message: error ?? "The server could not prepare this item.",
+            detail: errorDetail ?? error,
+            retryAction: retryAction,
+            severity: .error
+        )
     }
 
     var step: ImportStep {
@@ -107,13 +234,17 @@ struct ServerJob: Decodable, Equatable {
                 " \(done ?? 0) of \(totalMegabytes) MB"
             } ?? ""
             return ("Downloading the video" + megabyteSuffix, "arrow.down.circle")
+        case "captions":
+            return ("Fetching captions", "captions.bubble")
+        case "narration":
+            return ("Generating narration" + progressSuffix, "waveform")
         case let customStage:
             return (customStage, "gearshape")
         }
     }
 }
 
-struct ImportStep: Equatable {
+struct ImportStep: Equatable, Sendable {
     let text: String
     let fraction: Double?
     let symbol: String
@@ -246,6 +377,63 @@ struct ServerClient: ServerPort {
         return destinationVideoURL
     }
 
+    func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob {
+        var captionsRequest = authorizedRequest(path: "jobs/captions", connection: connection)
+        captionsRequest.httpMethod = "POST"
+        captionsRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        captionsRequest.httpBody = try JSONEncoder().encode(VideoRequest(url: url))
+
+        return try await repeatingDrops {
+            try await decoded(ServerJob.self, for: captionsRequest)
+        }
+    }
+
+    func startNarration(
+        itemID: String,
+        title: String,
+        blocks: [NarrationBlock],
+        voice: String?,
+        connection: ServerConnection
+    ) async throws -> String {
+        var narrationRequest = authorizedRequest(path: "narration", connection: connection)
+        narrationRequest.httpMethod = "POST"
+        narrationRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = NarrationRequest(itemID: itemID, title: title, blocks: blocks, voice: voice)
+        narrationRequest.httpBody = try JSONEncoder().encode(payload)
+
+        let reply = try await repeatingDrops {
+            try await decoded(JobIdentifierReply.self, for: narrationRequest)
+        }
+        return reply.resolvedID
+    }
+
+    func narrationAudio(jobID: String, connection: ServerConnection) async throws -> Data {
+        var audioRequest = authorizedRequest(path: "narration/\(jobID)/audio", connection: connection)
+        audioRequest.timeoutInterval = 600
+
+        return try await repeatingDrops {
+            let (responseData, response) = try await session.data(for: audioRequest)
+            try accept(response, data: responseData)
+            return responseData
+        }
+    }
+
+    func narrationTimeline(jobID: String, connection: ServerConnection) async throws -> NarrationTimeline {
+        let timelineRequest = authorizedRequest(path: "narration/\(jobID)/timeline", connection: connection)
+        return try await repeatingDrops {
+            try await decoded(NarrationTimeline.self, for: timelineRequest)
+        }
+    }
+
+    func narrationStatus(connection: ServerConnection) async throws -> NarrationStatus {
+        var statusRequest = authorizedRequest(path: "narration/status", connection: connection)
+        statusRequest.timeoutInterval = 15
+
+        return try await repeatingDrops {
+            try await decoded(NarrationStatus.self, for: statusRequest)
+        }
+    }
+
     private func downloadedFile(
         for request: URLRequest,
         onStep: @escaping @MainActor (ImportStep) -> Void
@@ -326,6 +514,20 @@ struct ServerClient: ServerPort {
         let url: URL
     }
 
+    private struct JobIdentifierReply: Decodable {
+        let jobID: String?
+        let id: String?
+
+        enum CodingKeys: String, CodingKey {
+            case jobID = "job_id"
+            case id
+        }
+
+        var resolvedID: String {
+            jobID ?? id ?? ""
+        }
+    }
+
     private struct FailureBody: Decodable {
         let detail: String
     }
@@ -393,6 +595,7 @@ enum ServerError: Error, LocalizedError, Equatable {
     case rejected(String)
     case unavailable(String)
     case timedOut
+    case failed(UserFacingIssue)
 
     var errorDescription: String? {
         switch self {
@@ -400,6 +603,45 @@ enum ServerError: Error, LocalizedError, Equatable {
             return message
         case .timedOut:
             return "The server took too long to finish this job."
+        case let .failed(issue):
+            return issue.summary
+        }
+    }
+
+    var isRecoverableByPolling: Bool {
+        switch self {
+        case .timedOut, .unavailable:
+            return true
+        case .rejected, .failed:
+            return false
+        }
+    }
+
+    func userFacingIssue(retryAction: UserFacingIssue.RetryKind = .importJob) -> UserFacingIssue {
+        switch self {
+        case let .failed(issue):
+            return issue
+        case .timedOut:
+            return UserFacingIssue.from(
+                code: "timeout",
+                message: errorDescription,
+                detail: "ServerError.timedOut",
+                retryAction: retryAction
+            )
+        case let .unavailable(message):
+            return UserFacingIssue.from(
+                code: "server_unreachable",
+                message: message,
+                detail: "ServerError.unavailable: \(message)",
+                retryAction: retryAction
+            )
+        case let .rejected(message):
+            return UserFacingIssue.from(
+                code: nil,
+                message: message,
+                detail: "ServerError.rejected: \(message)",
+                retryAction: retryAction
+            )
         }
     }
 }

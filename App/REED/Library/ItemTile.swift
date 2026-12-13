@@ -413,7 +413,7 @@ struct JobStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             switch phase {
-            case let .preparing(importStep, _):
+            case let .preparing(importStep, _, _):
                 if importStep.fraction == nil {
                     ProgressView()
                         .controlSize(.mini)
@@ -421,9 +421,15 @@ struct JobStatus: View {
                 }
                 Text(importStep.text)
                     .lineLimit(1)
-            case let .failed(errorMessage, _):
-                Text(errorMessage)
+            case let .failed(issue, _, _):
+                Text(issue.summary)
                     .lineLimit(3)
+            case .stopped:
+                Text("Stopped waiting")
+                    .lineLimit(1)
+            case let .duplicate(_, notice):
+                Text(notice)
+                    .lineLimit(2)
             }
         }
         .font(.footnote)
@@ -437,16 +443,31 @@ struct JobActions: View {
     @Environment(ImportJobs.self) private var imports
 
     var body: some View {
-        if case .failed = job.phase {
+        switch job.phase {
+        case .failed, .stopped:
             Button("Try Again", systemImage: "arrow.clockwise") {
                 imports.send(.retry(job.id))
+            }
+            if job.serverJobID != nil {
+                Button("Cancel on Server", systemImage: "xmark.circle", role: .destructive) {
+                    imports.send(.cancelOnServer(job.id))
+                }
             }
             Button("Dismiss", systemImage: "xmark") {
                 imports.send(.dismiss(job.id))
             }
-        } else {
-            Button("Stop", systemImage: "stop.circle") {
+        case .duplicate:
+            Button("Dismiss", systemImage: "xmark") {
                 imports.send(.dismiss(job.id))
+            }
+        case .preparing:
+            Button("Stop Waiting", systemImage: "stop.circle") {
+                imports.send(.stopWaiting(job.id))
+            }
+            if job.serverJobID != nil {
+                Button("Cancel on Server", systemImage: "xmark.circle", role: .destructive) {
+                    imports.send(.cancelOnServer(job.id))
+                }
             }
         }
     }
@@ -496,11 +517,7 @@ struct CoverImage: View {
                 case let .articleFile(materialID, _), let .stored(materialID):
                     FileImage(url: library.coverFile(materialID), contentMode: .fill)
                 case let .remote(remoteURL):
-                    AsyncImage(url: remoteURL) { loadedImage in
-                        loadedImage.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.clear
-                    }
+                    FileImage(url: remoteURL, contentMode: .fill)
                 }
             }
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
@@ -510,10 +527,14 @@ struct CoverImage: View {
 extension ImportJob {
     var symbol: String {
         switch phase {
-        case let .preparing(importStep, _):
+        case let .preparing(importStep, _, _):
             importStep.symbol
         case .failed:
             "exclamationmark.triangle"
+        case .stopped:
+            "pause.circle"
+        case .duplicate:
+            "checkmark.circle"
         }
     }
 }

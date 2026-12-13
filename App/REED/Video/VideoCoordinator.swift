@@ -3,14 +3,39 @@ import SwiftUI
 
 struct VideoCue: Identifiable, Equatable {
     let id: String
+    let index: Int
     let startSeconds: Double
     let text: String
+
+    init(id: String, index: Int = 0, startSeconds: Double, text: String) {
+        self.id = id
+        self.index = index
+        self.startSeconds = startSeconds
+        self.text = text
+    }
+}
+
+struct VideoSeek: Equatable {
+    let id: Int
+    let seconds: Double
 }
 
 enum EmbedPhase: Equatable {
     case loading
     case ready
     case failed(String)
+
+    var issue: UserFacingIssue? {
+        guard case let .failed(message) = self else {
+            return nil
+        }
+        return UserFacingIssue.from(
+            code: "video_embed_failed",
+            message: message,
+            detail: message,
+            retryAction: .videoLoad
+        )
+    }
 }
 
 enum VideoSource: Equatable {
@@ -33,20 +58,29 @@ struct VideoState: Equatable {
     var activeIndex: Int
     var pinnedCue: String?
     var followsCaptions = true
-    var seekTo: Double?
+    var pendingSeek: VideoSeek?
+    var nextSeekID = 1
     var embed = EmbedPhase.loading
+    var embedRetryToken = 0
+    var seekError: UserFacingIssue?
     var showsCaptions = true
+
+    var seekTo: Double? {
+        pendingSeek?.seconds
+    }
 }
 
 enum VideoAction {
     case played(Double)
     case paused
     case jumped(toCue: Int)
-    case seekDone
+    case seekCompleted(id: Int)
+    case seekFailed(id: Int, message: String)
     case scrolledByHand
     case resumeFollowing
     case pinned(String?)
     case embed(EmbedPhase)
+    case retryEmbed
     case showCaptions(Bool)
     case left
 }
@@ -78,11 +112,26 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
             return state
         }
         nextState.activeIndex = cueIndex
-        nextState.seekTo = cues[cueIndex].startSeconds
+        nextState.pendingSeek = VideoSeek(id: nextState.nextSeekID, seconds: cues[cueIndex].startSeconds)
+        nextState.nextSeekID += 1
+        nextState.seekError = nil
         nextState.followsCaptions = true
         nextState.pinnedCue = cues[cueIndex].id
-    case .seekDone:
-        nextState.seekTo = nil
+    case let .seekCompleted(seekID):
+        if nextState.pendingSeek?.id == seekID {
+            nextState.pendingSeek = nil
+            nextState.seekError = nil
+        }
+    case let .seekFailed(seekID, message):
+        if nextState.pendingSeek?.id == seekID {
+            nextState.pendingSeek = nil
+            nextState.seekError = UserFacingIssue.from(
+                code: "video_seek_failed",
+                message: "Could not jump to that timestamp.",
+                detail: message,
+                retryAction: .videoLoad
+            )
+        }
     case .scrolledByHand:
         nextState.followsCaptions = false
     case .resumeFollowing:
@@ -92,14 +141,18 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
     case let .embed(phase):
         nextState.embed = phase
         if case .failed = phase {
-            nextState.seekTo = nil
+            nextState.pendingSeek = nil
         }
+    case .retryEmbed:
+        nextState.embed = .loading
+        nextState.seekError = nil
+        nextState.embedRetryToken += 1
     case let .showCaptions(shows):
         nextState.showsCaptions = shows
     case .paused:
         break
     case .left:
-        nextState.seekTo = nil
+        nextState.pendingSeek = nil
     }
 
     return nextState
@@ -138,16 +191,25 @@ final class VideoCoordinator {
     init(package: ImportPackage, library: LibraryModel, startSeconds: Double? = nil) {
         self.package = package
         self.library = library
-        cues = package.blocks.compactMap { block in
+        var builtCues: [VideoCue] = []
+        for block in package.blocks {
             guard block.kind == .transcript, let cueStartSeconds = block.startSeconds else {
-                return nil
+                continue
             }
             let cueText = block.html.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cueText.isEmpty else {
-                return nil
+                continue
             }
-            return VideoCue(id: block.id, startSeconds: cueStartSeconds, text: cueText)
+            builtCues.append(
+                VideoCue(
+                    id: block.id,
+                    index: builtCues.count,
+                    startSeconds: cueStartSeconds,
+                    text: cueText
+                )
+            )
         }
+        cues = builtCues
 
         let initialSeconds = startSeconds ?? library.position(of: package.material.id)?.videoSeconds ?? 0
         start = initialSeconds
@@ -208,8 +270,10 @@ final class VideoCoordinator {
         case .left:
             resumeFollowingTask?.cancel()
             save(force: true)
-            Task { await library.saveProgress() }
-        case .seekDone, .resumeFollowing, .pinned, .embed, .showCaptions:
+            Task {
+                await library.saveProgress()
+            }
+        case .seekCompleted, .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
             break
         }
     }

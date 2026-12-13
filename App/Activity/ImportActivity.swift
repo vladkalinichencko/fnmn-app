@@ -22,6 +22,7 @@ enum ImportActivity {
             case adopt(task: any ImportActivityTask, id: String)
             case update(ImportStep)
             case end(success: Bool)
+            case submitFailed(id: String)
             case expire(task: any ImportActivityTask)
         }
 
@@ -33,6 +34,8 @@ enum ImportActivity {
                 return updated(step)
             case let .end(success):
                 return ended(success: success)
+            case let .submitFailed(id):
+                return submissionFailed(id: id)
             case let .expire(task):
                 return expired(task)
             }
@@ -77,6 +80,13 @@ enum ImportActivity {
             case .idle, .ended:
                 return .idle
             }
+        }
+
+        private func submissionFailed(id: String) -> State {
+            guard case let .requested(currentID, _, _) = self, currentID == id else {
+                return self
+            }
+            return .ended(id: id, success: false)
         }
 
         private func expired(_ task: any ImportActivityTask) -> State {
@@ -125,7 +135,13 @@ enum ImportActivity {
         }
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: step.text)
         request.strategy = .fail
-        Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }
+        Task {
+            do {
+                try await BGTaskScheduler.shared.submitTaskRequest(request)
+            } catch {
+                state = state.send(.submitFailed(id: id))
+            }
+        }
         return true
         #endif
     }

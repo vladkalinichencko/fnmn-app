@@ -122,7 +122,36 @@ final class ImportActivityTests: XCTestCase {
         let task = FakeTask()
         assertIdle(ImportActivity.State.idle.send(.update(step)))
         assertIdle(ImportActivity.State.idle.send(.end(success: true)))
+        assertIdle(ImportActivity.State.idle.send(.submitFailed(id: "one")))
         neverAdopted(task)
+    }
+
+    func testSubmitFailureTransitionsRequestedToEndedFailureInsteadOfStayingStuck() {
+        let rejected = requested().send(.submitFailed(id: "one"))
+        assertEnded(rejected, id: "one", success: false)
+
+        let task = FakeTask()
+        assertIdle(rejected.send(.adopt(task: task, id: "one")))
+        XCTAssertEqual(task.completed, [false])
+    }
+
+    func testSubmitFailureForAnotherRequestLeavesCurrentRequestWaiting() {
+        let state = requested().send(.submitFailed(id: "other"))
+        guard case let .requested(id, _, _) = state else {
+            XCTFail("the current request must remain waiting")
+            return
+        }
+        XCTAssertEqual(id, "one")
+    }
+
+    func testSubmitFailureAfterAdoptionLeavesRunningTaskIntact() {
+        let task = FakeTask()
+        let running = requested().send(.adopt(task: task, id: "one"))
+        guard case let .running(bound, _) = running.send(.submitFailed(id: "one")) else {
+            XCTFail("the running task must stay active")
+            return
+        }
+        XCTAssertTrue(bound === task)
     }
 
     private func neverAdopted(_ task: FakeTask) {

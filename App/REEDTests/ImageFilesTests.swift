@@ -1,8 +1,59 @@
 import ImageIO
+import os
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import REED
+
+private final class StubImageURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var imageData: Data?
+    nonisolated(unsafe) static var requestCount = 0
+    private static let lock = NSLock()
+
+    static func reset(data: Data?) {
+        lock.lock()
+        imageData = data
+        requestCount = 0
+        lock.unlock()
+    }
+
+    static var totalRequests: Int {
+        lock.lock()
+        let count = requestCount
+        lock.unlock()
+        return count
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        Self.lock.lock()
+        Self.requestCount += 1
+        let data = Self.imageData
+        Self.lock.unlock()
+
+        guard let client, let url = request.url else {
+            return
+        }
+        if let data {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(self, didLoad: data)
+            client.urlProtocolDidFinishLoading(self)
+        } else {
+            client.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+        }
+    }
+
+    override func stopLoading() {
+    }
+}
 
 final class ImageFilesTests: XCTestCase {
     func testAnUnrotatedPhotoKeepsItsShape() throws {
@@ -13,6 +64,149 @@ final class ImageFilesTests: XCTestCase {
     func testARotatedPhotoSwapsItsSides() throws {
         let size = try writePhoto(width: 40, height: 20, orientation: 6)
         XCTAssertEqual(ImageFiles.headerSize(of: size), CGSize(width: 20, height: 40))
+    }
+
+    func testSingleFlightDeduplicatesConcurrentDecodesForSameKey() async throws {
+        let diskRoot = makeTempFolder()
+        let decodeCounter = OSAllocatedUnfairLock(initialState: 0)
+        let sampleImage = try makeTestImage(width: 20, height: 20)
+
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4) { _, _ in
+            decodeCounter.withLock { $0 += 1 }
+            try? await Task.sleep(for: .milliseconds(50))
+            return (sampleImage, false)
+        }
+
+        let targetURL = diskRoot.appending(path: "same.png")
+        let results = await withTaskGroup(of: UIImage?.self) { group in
+            for _ in 0 ..< 8 {
+                group.addTask {
+                    await pipeline.picture(at: targetURL, covering: CGSize(width: 128, height: 128))
+                }
+            }
+            var images: [UIImage?] = []
+            for await image in group {
+                images.append(image)
+            }
+            return images
+        }
+
+        XCTAssertEqual(results.compactMap(\.self).count, 8)
+        XCTAssertEqual(decodeCounter.withLock { $0 }, 1)
+    }
+
+    func testBoundedConcurrencyCapsSimultaneousDecodes() async throws {
+        let diskRoot = makeTempFolder()
+        let tracker = OSAllocatedUnfairLock(initialState: (active: 0, peak: 0))
+        let sampleImage = try makeTestImage(width: 20, height: 20)
+
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4) { _, _ in
+            tracker.withLock { state in
+                state.active += 1
+                state.peak = max(state.peak, state.active)
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+            tracker.withLock { state in
+                state.active -= 1
+            }
+            return (sampleImage, false)
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 12 {
+                let url = diskRoot.appending(path: "item-\(index).png")
+                group.addTask {
+                    _ = await pipeline.picture(at: url, covering: CGSize(width: 128, height: 128))
+                }
+            }
+        }
+
+        let peakConcurrency = tracker.withLock { $0.peak }
+        XCTAssertGreaterThan(peakConcurrency, 0)
+        XCTAssertLessThanOrEqual(peakConcurrency, 4)
+    }
+
+    func testCancelledTaskSkipsDecodeAndDiskWrite() async throws {
+        let diskRoot = makeTempFolder()
+        let decodeCounter = OSAllocatedUnfairLock(initialState: 0)
+        let sampleImage = try makeTestImage(width: 20, height: 20)
+
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4) { _, _ in
+            decodeCounter.withLock { $0 += 1 }
+            return (sampleImage, true)
+        }
+
+        let url = diskRoot.appending(path: "cancelled.png")
+        let task = Task<UIImage?, Never> {
+            withUnsafeCurrentTask { current in
+                current?.cancel()
+            }
+            return await pipeline.picture(at: url, covering: CGSize(width: 128, height: 128))
+        }
+        let result = await task.value
+
+        XCTAssertNil(result)
+        XCTAssertEqual(decodeCounter.withLock { $0 }, 0)
+        XCTAssertFalse(pipeline.hasDiskCache(for: url, covering: CGSize(width: 128, height: 128)))
+    }
+
+    func testAlreadySizedLocalImageSkipsRedundantDiskReencode() async throws {
+        let diskRoot = makeTempFolder()
+        let smallPhoto = try writePhoto(width: 64, height: 64, orientation: 1)
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
+
+        let loaded = await pipeline.picture(at: smallPhoto, covering: CGSize(width: 128, height: 128))
+        XCTAssertNotNil(loaded)
+        XCTAssertFalse(pipeline.hasDiskCache(for: smallPhoto, covering: CGSize(width: 128, height: 128)))
+    }
+
+    func testRemoteCoverUsesBoundedPipelineAndCachesOnDisk() async throws {
+        let diskRoot = makeTempFolder()
+        let sampleImage = try makeTestImage(width: 120, height: 90)
+        let pngBytes = try XCTUnwrap(sampleImage.pngData())
+        StubImageURLProtocol.reset(data: pngBytes)
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubImageURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
+        let remoteURL = try XCTUnwrap(URL(string: "https://i.ytimg.com/vi/test123/hqdefault.jpg"))
+        let targetSize = CGSize(width: 256, height: 256)
+
+        let first = await pipeline.picture(at: remoteURL, covering: targetSize, session: session)
+        XCTAssertNotNil(first)
+        XCTAssertEqual(StubImageURLProtocol.totalRequests, 1)
+        XCTAssertTrue(pipeline.hasDiskCache(for: remoteURL, covering: targetSize))
+
+        let coldPipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
+        let second = await coldPipeline.picture(at: remoteURL, covering: targetSize, session: session)
+        XCTAssertNotNil(second)
+        XCTAssertEqual(StubImageURLProtocol.totalRequests, 1)
+    }
+
+    private func makeTempFolder() -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "img-test-\(UUID().uuidString)")
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return folder
+    }
+
+    private func makeTestImage(width: Int, height: Int) throws -> UIImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try XCTUnwrap(context.makeImage())
+        return UIImage(cgImage: cgImage)
     }
 
     private func writePhoto(width: Int, height: Int, orientation: UInt32) throws -> URL {
@@ -32,7 +226,9 @@ final class ImageFilesTests: XCTestCase {
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url)
+        }
         return url
     }
 }

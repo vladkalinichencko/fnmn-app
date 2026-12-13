@@ -4,7 +4,7 @@ import SwiftUI
 typealias LibraryItem = REEDCore.LibraryItem
 
 enum ShellTab: Hashable {
-    case library, digest, shelf
+    case library, shelf
 }
 
 enum Route: Hashable {
@@ -14,10 +14,6 @@ enum Route: Hashable {
     case group(LibraryGrouping, String)
     case annotations
     case archive
-}
-
-enum DigestRoute: Hashable {
-    case thread(String)
 }
 
 enum PendingRoute: Equatable {
@@ -36,27 +32,50 @@ enum PendingRoute: Equatable {
 final class WindowNavigation {
     var tab = ShellTab.library
     var library: [Route] = []
-    var digest: [DigestRoute] = []
     var shelf: [Route] = []
     var pending = PendingRoute.none
     var pendingItems: [Route] = []
-    var digestPost: String?
 
     func open(_ route: Route) {
         switch tab {
-        case .library: library.append(route)
-        case .digest: break
-        case .shelf: shelf.append(route)
+        case .library:
+            library.append(route)
+        case .shelf:
+            shelf.append(route)
         }
-    }
-
-    func open(_ route: DigestRoute) {
-        digest.append(route)
     }
 
     func show(_ route: Route) {
         tab = .library
         library = [route]
+    }
+
+    func enqueue(_ route: Route, phase: LibraryPhase) {
+        if phase == .ready {
+            show(route)
+        } else {
+            pendingItems.append(route)
+        }
+    }
+
+    func enqueueContinue(phase: LibraryPhase, continued: () -> Route?) {
+        pending = .continueReading
+        resolvePending(phase: phase, continued: continued)
+    }
+
+    func resolvePending(phase: LibraryPhase, continued: () -> Route?) {
+        guard phase == .ready else {
+            return
+        }
+        if !pendingItems.isEmpty {
+            let queuedRoutes = pendingItems
+            pendingItems = []
+            pending = .none
+            tab = .library
+            library = queuedRoutes
+            return
+        }
+        showPending(phase: phase, continued: continued)
     }
 
     func showPending(phase: LibraryPhase, continued: () -> Route?) {
@@ -141,9 +160,6 @@ struct AppShell: View {
         TabView(selection: $navigation.tab) {
             Tab("Library", systemImage: "books.vertical", value: ShellTab.library) {
                 LibraryScreen()
-            }
-            Tab("Digest", systemImage: "newspaper", value: ShellTab.digest) {
-                DigestScreen()
             }
             Tab("Shelf", systemImage: "bookmark", value: ShellTab.shelf) {
                 ShelfScreen()

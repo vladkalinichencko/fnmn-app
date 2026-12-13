@@ -1,17 +1,123 @@
+import REEDCore
 import XCTest
 @testable import REED
 
+@MainActor
 final class ImportJobTests: XCTestCase {
     private let id = UUID()
     private let url = URL(string: "https://example.com/a")!
 
+    private final class FakeConnectionStorage: ServerConnectionStorage {
+        var stored: ServerConnection?
+
+        func load() -> ServerConnection? {
+            stored
+        }
+
+        func save(_ connection: ServerConnection) throws {
+            stored = connection
+        }
+    }
+
+    @MainActor
+    private final class FakeServerPort: ServerPort {
+        var startJobCalls = 0
+        var retryCaptionsCalls = 0
+        var jobLookupIDs: [String] = []
+        var forgottenIDs: [String] = []
+        var startJobReply: ServerJob = ServerJob(id: "srv-1", phase: .running, stage: "fetchingPage", done: nil, total: nil, error: nil)
+        var jobReplies: [Result<ServerJob, Error>] = []
+        var deliveryURLToReturn: URL?
+
+        func check(connection: ServerConnection) async throws {
+        }
+
+        func startJob(url: URL, connection: ServerConnection) async throws -> ServerJob {
+            startJobCalls += 1
+            return startJobReply
+        }
+
+        func startFileJob(
+            file: URL,
+            connection: ServerConnection,
+            onStep: @escaping @MainActor (ImportStep) -> Void
+        ) async throws -> ServerJob {
+            startJobCalls += 1
+            return startJobReply
+        }
+
+        func job(_ id: String, connection: ServerConnection) async throws -> ServerJob {
+            jobLookupIDs.append(id)
+            if jobReplies.isEmpty {
+                return ServerJob(id: id, phase: .done, stage: nil, done: nil, total: nil, error: nil)
+            }
+            return try jobReplies.removeFirst().get()
+        }
+
+        func delivery(
+            of id: String,
+            connection: ServerConnection,
+            onStep: @escaping @MainActor (ImportStep) -> Void
+        ) async throws -> URL {
+            let tempCopy = FileManager.default.temporaryDirectory.appending(path: "delivery-\(UUID().uuidString).tar")
+            if let source = deliveryURLToReturn {
+                try FileManager.default.copyItem(at: source, to: tempCopy)
+            }
+            return tempCopy
+        }
+
+        func startVideoDownload(url: URL, connection: ServerConnection) async throws -> ServerJob {
+            startJobCalls += 1
+            return startJobReply
+        }
+
+        func videoFile(
+            of id: String,
+            connection: ServerConnection,
+            onStep: @escaping @MainActor (ImportStep) -> Void
+        ) async throws -> URL {
+            FileManager.default.temporaryDirectory.appending(path: "video-\(UUID().uuidString).mp4")
+        }
+
+        func forget(_ id: String, connection: ServerConnection) async throws {
+            forgottenIDs.append(id)
+        }
+
+        func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob {
+            retryCaptionsCalls += 1
+            return startJobReply
+        }
+
+        func startNarration(
+            itemID: String,
+            title: String,
+            blocks: [NarrationBlock],
+            voice: String?,
+            connection: ServerConnection
+        ) async throws -> String {
+            "nar-1"
+        }
+
+        func narrationAudio(jobID: String, connection: ServerConnection) async throws -> Data {
+            Data()
+        }
+
+        func narrationTimeline(jobID: String, connection: ServerConnection) async throws -> NarrationTimeline {
+            NarrationTimeline(itemID: "x", model: "m", duration: 1, format: "m4a", segments: [])
+        }
+
+        func narrationStatus(connection: ServerConnection) async throws -> NarrationStatus {
+            NarrationStatus(available: true)
+        }
+    }
+
     func testALinkStartsOnATileAndMovesToItsCard() {
         var jobs = importReduce([], .submit(.link(url), id: id))
-        XCTAssertEqual(jobs.first?.phase, .preparing(.sending, on: .tile))
+        XCTAssertEqual(jobs.first?.phase, .preparing(.sending, on: .tile, serverJobID: nil))
         XCTAssertNil(jobs.first?.itemID)
 
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
-        XCTAssertEqual(jobs.first?.phase, .preparing(.sending, on: .card("link:x")))
+        XCTAssertEqual(jobs.first?.phase, .preparing(.sending, on: .card("link:x"), serverJobID: nil))
         XCTAssertEqual(jobs.first?.itemID, "link:x")
     }
 
@@ -25,12 +131,28 @@ final class ImportJobTests: XCTestCase {
         XCTAssertNil(jobs.first?.itemID)
     }
 
-    func testRetryKeepsThePlaceAndStartsAtTheFirstStep() {
+    func testRetryKeepsThePlaceAndPreservesKnownServerJobID() {
         var jobs = importReduce([], .submit(.link(url), id: id))
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
-        jobs = importReduce(jobs, .failed(id, "no server"))
+        jobs = importReduce(jobs, .assignedServerJob(id, serverJobID: "srv-42"))
+        jobs = importReduce(jobs, .failed(id, "timed out"))
+        XCTAssertEqual(jobs.first?.serverJobID, "srv-42")
+
         jobs = importReduce(jobs, .retry(id))
-        XCTAssertEqual(jobs.first?.phase, .preparing(.sending, on: .card("link:x")))
+        XCTAssertEqual(jobs.first?.phase, .preparing(.resuming, on: .card("link:x"), serverJobID: "srv-42"))
+        XCTAssertEqual(jobs.first?.serverJobID, "srv-42")
+    }
+
+    func testStopWaitingPreservesServerJobIDAndCanResume() {
+        var jobs = importReduce([], .submit(.link(url), id: id))
+        jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
+        jobs = importReduce(jobs, .assignedServerJob(id, serverJobID: "srv-99"))
+        jobs = importReduce(jobs, .stopWaiting(id))
+        XCTAssertEqual(jobs.first?.phase, .stopped(on: .card("link:x"), serverJobID: "srv-99"))
+        XCTAssertEqual(jobs.first?.serverJobID, "srv-99")
+
+        jobs = importReduce(jobs, .retry(id))
+        XCTAssertEqual(jobs.first?.phase, .preparing(.resuming, on: .card("link:x"), serverJobID: "srv-99"))
     }
 
     func testFinishedRemovesOnlyAJobStillPreparing() {
@@ -42,27 +164,163 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(importReduce(preparing, .finished(id)).isEmpty)
     }
 
-    func testProgressKeepsThePlaceItHas() {
+    func testProgressKeepsThePlaceAndServerJobID() {
         var jobs = importReduce([], .submit(.link(url), id: id))
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
+        jobs = importReduce(jobs, .assignedServerJob(id, serverJobID: "srv-7"))
         jobs = importReduce(jobs, .progressed(id, .saving))
-        XCTAssertEqual(jobs.first?.phase, .preparing(.saving, on: .card("link:x")))
+        XCTAssertEqual(jobs.first?.phase, .preparing(.saving, on: .card("link:x"), serverJobID: "srv-7"))
     }
 
     func testAVideoIsOnItsCardFromTheStart() {
         let video = importReduce([], .submit(.videoFile(itemID: "video:1", url: url), id: id))
-        XCTAssertEqual(video.first?.phase, .preparing(.sending, on: .card("video:1")))
+        XCTAssertEqual(video.first?.phase, .preparing(.sending, on: .card("video:1"), serverJobID: nil))
     }
 
-    func testARefreshStartsOnItsCard() {
+    func testARefreshAndCaptionRetryStartOnTheirCard() {
         let refresh = importReduce([], .submit(.refresh(itemID: "youtube:1", url: url), id: id))
-        XCTAssertEqual(refresh.first?.phase, .preparing(.sending, on: .card("youtube:1")))
+        XCTAssertEqual(refresh.first?.phase, .preparing(.sending, on: .card("youtube:1"), serverJobID: nil))
         XCTAssertEqual(refresh.first?.itemID, "youtube:1")
+
+        let captions = importReduce([], .submit(.retryCaptions(itemID: "youtube:1", url: url), id: id))
+        XCTAssertEqual(captions.first?.phase, .preparing(.fetchingCaptions, on: .card("youtube:1"), serverJobID: nil))
+        XCTAssertEqual(captions.first?.itemID, "youtube:1")
     }
 
     func testDeletingTheCardStopsTheJob() {
         var jobs = importReduce([], .submit(.link(url), id: id))
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
         XCTAssertTrue(importReduce(jobs, .deleted(itemID: "link:x")).isEmpty)
+    }
+
+    func testRetryResumesKnownServerJobInsteadOfResubmittingAndCapturesWarnings() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-resume-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let articlePackage = ImportPackage(
+            material: Material(id: "article:resumed", kind: .article, title: "Resumed", sourceURL: url),
+            sections: [],
+            blocks: [],
+            body: "Full article content."
+        )
+        let archiveURL = root.appending(path: "resumed.tar")
+        try DeliveryArchive.write(articlePackage, files: [], to: archiveURL)
+
+        let fakePort = FakeServerPort()
+        fakePort.startJobReply = ServerJob(id: "srv-resume", phase: .running, stage: "ocr", done: nil, total: nil, error: nil)
+        fakePort.jobReplies = [
+            .failure(ServerError.timedOut),
+            .success(
+                ServerJob(
+                    id: "srv-resume",
+                    phase: .done,
+                    stage: nil,
+                    done: nil,
+                    total: nil,
+                    error: nil,
+                    warnings: [ServerWarning(code: "captions_unavailable", message: "No captions", detail: "yt-dlp 429")]
+                )
+            )
+        ]
+        fakePort.deliveryURLToReturn = archiveURL
+
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let imports = ImportJobs(library: library, server: server)
+        let jobID = UUID()
+        imports.send(.submit(.link(url), id: jobID))
+
+        try await waitUntil {
+            if case .failed = imports.jobs.first(where: { $0.id == jobID })?.phase {
+                return true
+            }
+            return false
+        }
+
+        let failedJob = try XCTUnwrap(imports.jobs.first(where: { $0.id == jobID }))
+        XCTAssertEqual(failedJob.serverJobID, "srv-resume")
+        XCTAssertEqual(failedJob.issue?.code, "timeout")
+        XCTAssertEqual(fakePort.startJobCalls, 1)
+        XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
+
+        imports.send(.retry(jobID))
+        try await waitUntil {
+            imports.jobs.isEmpty
+        }
+
+        XCTAssertEqual(fakePort.startJobCalls, 1)
+        XCTAssertEqual(fakePort.jobLookupIDs, ["srv-resume", "srv-resume"])
+        XCTAssertEqual(fakePort.forgottenIDs, ["srv-resume"])
+        XCTAssertEqual(imports.recentWarnings.count, 1)
+        XCTAssertEqual(imports.recentWarnings.first?.code, "captions_unavailable")
+        XCTAssertEqual(imports.recentWarnings.first?.retryAction, .captions)
+    }
+
+    func testDuplicateURLSurfacesDuplicateNoticeWithoutSubmittingToServer() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-dup-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let existingPackage = ImportPackage(
+            material: Material(id: "article:existing", kind: .article, title: "Existing", sourceURL: url),
+            sections: [],
+            blocks: [],
+            body: "Already saved article."
+        )
+        let archiveURL = root.appending(path: "existing.tar")
+        try DeliveryArchive.write(existingPackage, files: [], to: archiveURL)
+
+        let fakePort = FakeServerPort()
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+        try await library.store(archive: archiveURL)
+
+        let imports = ImportJobs(library: library, server: server)
+        let jobID = UUID()
+        imports.send(.submit(.link(url), id: jobID))
+
+        try await waitUntil {
+            imports.jobs.first(where: { $0.id == jobID })?.duplicateItemID != nil
+        }
+
+        let dupJob = try XCTUnwrap(imports.jobs.first(where: { $0.id == jobID }))
+        XCTAssertEqual(dupJob.duplicateItemID, "article:existing")
+        XCTAssertEqual(fakePort.startJobCalls, 0)
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(5),
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            if ContinuousClock.now >= deadline {
+                XCTFail("Timed out waiting for condition")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 }

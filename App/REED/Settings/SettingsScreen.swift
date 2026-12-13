@@ -29,8 +29,6 @@ enum ConnectionCheck: Equatable {
 }
 
 struct SettingsScreen: View {
-    let pane: SettingsPane
-
     @Environment(LibraryModel.self) private var library
     @Environment(ServerLink.self) private var server
     @Environment(LibraryDialogs.self) private var dialogs
@@ -38,22 +36,14 @@ struct SettingsScreen: View {
     @State private var serverAddress = ""
     @State private var serverToken = ""
     @State private var connectionCheck = ConnectionCheck.editing
-    @State private var digestSettings = DigestSettings()
-    @State private var lastSavedDigestSettings: DigestSettings?
-    @State private var digestSettingsSaveTask: Task<Void, Never>?
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
 
     var body: some View {
         NavigationStack {
             Form {
-                switch pane {
-                case .library:
-                    librarySections
-                case .digest:
-                    DigestSettingsSections(settings: $digestSettings)
-                }
+                librarySections
             }
-            .navigationTitle(pane == .library ? "Settings" : "Digest")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -64,41 +54,14 @@ struct SettingsScreen: View {
                             .foregroundStyle(.primary)
                     }
                 }
-                if pane == .library {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", systemImage: "checkmark", action: saveAndCheck)
-                            .disabled(connectionCheck == .checking)
-                    }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", systemImage: "checkmark", action: saveAndCheck)
+                        .disabled(connectionCheck == .checking)
                 }
             }
         }
         .onAppear {
             loadConnectionState()
-        }
-        .task(id: pane == .digest ? library.cloudFolder : nil) {
-            guard pane == .digest, let cloudFolderURL = library.cloudFolder else {
-                return
-            }
-            let loadedSettings = await Self.loadDigestSettings(from: cloudFolderURL)
-            guard !Task.isCancelled else {
-                return
-            }
-            lastSavedDigestSettings = loadedSettings
-            digestSettings = loadedSettings
-        }
-        .onChange(of: digestSettings) { _, updatedSettings in
-            guard pane == .digest,
-                  let lastSavedDigestSettings,
-                  updatedSettings != lastSavedDigestSettings,
-                  let cloudFolderURL = library.cloudFolder else {
-                return
-            }
-            self.lastSavedDigestSettings = updatedSettings
-            let previousSaveTask = digestSettingsSaveTask
-            digestSettingsSaveTask = Task {
-                _ = await previousSaveTask?.value
-                await Self.saveDigestSettings(updatedSettings, to: cloudFolderURL)
-            }
         }
         .onChange(of: serverAddress) {
             connectionCheck = connectionCheck.send(.edited)
@@ -162,22 +125,9 @@ struct SettingsScreen: View {
     }
 
     private func loadConnectionState() {
-        guard pane == .library else {
-            return
-        }
         let savedConnection = server.savedConnection()
         serverAddress = savedConnection?.endpoint.absoluteString ?? ""
         serverToken = savedConnection?.token ?? ""
-    }
-
-    @concurrent
-    private static func loadDigestSettings(from folder: URL) async -> DigestSettings {
-        DigestSettings.load(from: folder)
-    }
-
-    @concurrent
-    private static func saveDigestSettings(_ settings: DigestSettings, to folder: URL) async {
-        try? settings.save(to: folder)
     }
 
     private func saveAndCheck() {

@@ -61,45 +61,4 @@ import Testing
         #expect(sections.first?.title == nil)
         #expect(sections.first?.items.map(\.id) == ["a", "b"])
     }
-
-    @Test func sectionsListThePackagesFoldersThenAnyNewOne() {
-        let window = DigestPackage.Window(from: Date(timeIntervalSince1970: 1_000), to: Date(timeIntervalSince1970: 2_000))
-        func post(_ id: String, folder: String, at seconds: TimeInterval) -> DigestPackage.Post {
-            DigestPackage.Post(
-                id: id,
-                network: .x,
-                author: .init(handle: "ada", name: "Ada"),
-                permalink: URL(string: "https://x.com/ada/status/\(id)")!,
-                postedAt: Date(timeIntervalSince1970: seconds),
-                text: "A post",
-                folders: [folder]
-            )
-        }
-        let package = DigestPackage(
-            id: "digest-1",
-            window: window,
-            folders: ["ml", "design"],
-            posts: [
-                post("1", folder: "ml", at: 1_500),
-                post("2", folder: "tech", at: 1_600),
-                post("3", folder: "design", at: 1_700),
-            ]
-        )
-        let sections = package.sections()
-        #expect(sections.map(\.network) == [.x])
-        let topics = sections[0].topics
-        #expect(topics.map(\.folder) == ["ml", "design", "tech"])
-        #expect(topics.first(where: { $0.folder == "ml" })?.posts.map(\.id) == ["1"])
-    }
-
-    @Test func aDeclaredFolderWithoutPostsIsNotASection() {
-        let window = DigestPackage.Window(from: Date(timeIntervalSince1970: 1_000), to: Date(timeIntervalSince1970: 2_000))
-        let post = DigestPackage.Post(
-            id: "1", network: .x, author: .init(handle: "ada", name: "Ada"),
-            permalink: URL(string: "https://x.com/ada/status/1")!,
-            postedAt: Date(timeIntervalSince1970: 1_500), text: "A post", folders: ["ml"]
-        )
-        let package = DigestPackage(id: "digest-1", window: window, folders: ["ml", "design", "film"], posts: [post])
-        #expect(package.sections().first?.topics.map(\.folder) == ["ml"])
-    }
 }

@@ -30,39 +30,6 @@ enum WidgetLayout {
             return ContinuePlan(featured: false, rows: 1, columns: 1, itemCount: 1)
         }
     }
-
-    static func digestColumns(for family: WidgetFamily) -> Int {
-        switch family {
-        case .systemExtraLarge:
-            return 4
-        case .systemSmall:
-            return 1
-        default:
-            return 2
-        }
-    }
-
-    static func digestRows(for family: WidgetFamily, postCount: Int) -> Int {
-        let columns = digestColumns(for: family)
-        guard postCount > 0 else {
-            return 0
-        }
-        return min(Int(ceil(Double(postCount) / Double(columns))), maxDigestRows(for: family))
-    }
-
-    static func maxDigestRows(for family: WidgetFamily) -> Int {
-        switch family {
-        case .systemSmall, .systemMedium:
-            return 1
-        case .systemLarge, .systemExtraLarge:
-            return 2
-        case .systemExtraLargePortrait:
-            return 5
-        default:
-            return 1
-        }
-    }
-
 }
 
 struct ProgressLine: View {

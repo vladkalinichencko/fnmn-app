@@ -3,6 +3,11 @@ import REEDCore
 import SwiftUI
 import WebKit
 
+private struct DownloadTaskID: Equatable {
+    let file: URL
+    let retryToken: Int
+}
+
 struct VideoReaderView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ServerLink.self) private var server
@@ -10,7 +15,8 @@ struct VideoReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
     let video: VideoCoordinator
     @State private var downloading: URL?
-    @State private var downloadFailure: URL?
+    @State private var downloadIssue: UserFacingIssue?
+    @State private var downloadRetryToken = 0
     @State private var stageHeight: CGFloat = 0
     @State private var containerSize: CGSize = .zero
 
@@ -42,12 +48,14 @@ struct VideoReaderView: View {
         }
     }
 
-    private var refreshJob: ImportJob? {
+    private var captionsJob: ImportJob? {
         imports.jobs.first { job in
-            if case let .refresh(itemID, _) = job.input {
+            switch job.input {
+            case let .refresh(itemID, _), let .retryCaptions(itemID, _):
                 return itemID == materialID
+            default:
+                return false
             }
-            return false
         }
     }
 
@@ -137,19 +145,27 @@ struct VideoReaderView: View {
 
         if library.originalFile(materialID) != nil {
             Button("Remove Download", systemImage: "trash") {
-                Task { await library.removeOriginal(of: materialID) }
+                Task {
+                    await library.removeOriginal(of: materialID)
+                }
             }
         } else if !Features.videoDownload {
             EmptyView()
         } else if let downloadJob {
             switch downloadJob.phase {
-            case let .preparing(step, _):
+            case let .preparing(step, _, _):
                 Text(step.text)
-            case let .failed(message, _):
+            case let .failed(issue, _, _):
                 Button("Try Download Again", systemImage: "arrow.clockwise") {
                     imports.send(.retry(downloadJob.id))
                 }
-                Text(message)
+                Text(issue.summary)
+            case .stopped:
+                Button("Resume Download", systemImage: "arrow.clockwise") {
+                    imports.send(.retry(downloadJob.id))
+                }
+            case let .duplicate(_, notice):
+                Text(notice)
             }
         } else if let sourceURL = package.material.sourceURL {
             Button("Download", systemImage: "arrow.down.circle") {
@@ -166,19 +182,25 @@ struct VideoReaderView: View {
 
     @ViewBuilder
     private func refreshSubtitles(page: URL) -> some View {
-        if let refreshJob {
-            switch refreshJob.phase {
-            case let .preparing(step, _):
+        if let captionsJob {
+            switch captionsJob.phase {
+            case let .preparing(step, _, _):
                 Text(step.text)
-            case let .failed(message, _):
-                Button("Try Again", systemImage: "arrow.clockwise") {
-                    imports.send(.retry(refreshJob.id))
+            case let .failed(issue, _, _):
+                Button("Try Captions Again", systemImage: "arrow.clockwise") {
+                    imports.send(.retry(captionsJob.id))
                 }
-                Text(message)
+                Text(issue.summary)
+            case .stopped:
+                Button("Resume Captions", systemImage: "arrow.clockwise") {
+                    imports.send(.retry(captionsJob.id))
+                }
+            case let .duplicate(_, notice):
+                Text(notice)
             }
         } else {
             Button("Reload Subtitles", systemImage: "captions.bubble") {
-                imports.send(.submit(.refresh(itemID: materialID, url: page), id: UUID()))
+                imports.send(.submit(.retryCaptions(itemID: materialID, url: page), id: UUID()))
             }
         }
     }
@@ -196,34 +218,57 @@ struct VideoReaderView: View {
         switch source {
         case let .coming(file):
             VideoPlaceholder {
-                if downloadFailure == file {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(.orange)
+                if let downloadIssue {
+                    VStack(spacing: Tokens.gap) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.orange)
+                        Text(downloadIssue.summary)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Retry", systemImage: "arrow.clockwise") {
+                            downloadRetryToken += 1
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding()
                 } else {
                     Loading()
                 }
             }
-            .task(id: file) {
-                downloadFailure = nil
+            .task(id: DownloadTaskID(file: file, retryToken: downloadRetryToken)) {
+                downloadIssue = nil
                 downloading = file
-                defer { downloading = nil }
+                defer {
+                    downloading = nil
+                }
                 do {
                     try await CloudFolder.download(file, timeout: .seconds(1800))
                 } catch is CancellationError {
                 } catch {
-                    downloadFailure = file
-                    library.reportFailure(title: "Couldn’t download", message: error.localizedDescription)
+                    let issue = UserFacingIssue.from(error: error, retryAction: .videoLoad)
+                    downloadIssue = issue
+                    library.reportFailure(title: "Couldn’t download", message: issue.summary, issue: issue)
                 }
             }
         case let .local(file):
             SystemPlayer(
                 url: file,
                 start: video.start,
-                seekTo: video.state.seekTo,
-                onSeekDone: { video.send(.seekDone) },
-                onSeconds: { video.send(.played($0)) },
-                onPause: { video.send(.paused) }
+                pendingSeek: video.state.pendingSeek,
+                onSeekDone: { seekID in
+                    video.send(.seekCompleted(id: seekID))
+                },
+                onSeekFailed: { seekID, message in
+                    video.send(.seekFailed(id: seekID, message: message))
+                },
+                onSeconds: { seconds in
+                    video.send(.played(seconds))
+                },
+                onPause: {
+                    video.send(.paused)
+                }
             )
             .aspectRatio(16 / 9, contentMode: .fit)
         case .embed:
@@ -235,12 +280,24 @@ struct VideoReaderView: View {
                             videoID: id,
                             origin: origin,
                             start: video.start,
-                            seekTo: video.state.seekTo,
+                            retryToken: video.state.embedRetryToken,
+                            pendingSeek: video.state.pendingSeek,
                             phase: video.state.embed,
-                            onSeekDone: { video.send(.seekDone) },
-                            onPhase: { video.send(.embed($0)) },
-                            onSeconds: { video.send(.played($0)) },
-                            onPause: { video.send(.paused) }
+                            onSeekDone: { seekID in
+                                video.send(.seekCompleted(id: seekID))
+                            },
+                            onSeekFailed: { seekID, message in
+                                video.send(.seekFailed(id: seekID, message: message))
+                            },
+                            onPhase: { nextPhase in
+                                video.send(.embed(nextPhase))
+                            },
+                            onSeconds: { seconds in
+                                video.send(.played(seconds))
+                            },
+                            onPause: {
+                                video.send(.paused)
+                            }
                         )
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .opacity(video.state.embed == .ready ? 1 : 0)
@@ -249,10 +306,19 @@ struct VideoReaderView: View {
                     SystemPlayer(
                         url: url,
                         start: video.start,
-                        seekTo: video.state.seekTo,
-                        onSeekDone: { video.send(.seekDone) },
-                        onSeconds: { video.send(.played($0)) },
-                        onPause: { video.send(.paused) }
+                        pendingSeek: video.state.pendingSeek,
+                        onSeekDone: { seekID in
+                            video.send(.seekCompleted(id: seekID))
+                        },
+                        onSeekFailed: { seekID, message in
+                            video.send(.seekFailed(id: seekID, message: message))
+                        },
+                        onSeconds: { seconds in
+                            video.send(.played(seconds))
+                        },
+                        onPause: {
+                            video.send(.paused)
+                        }
                     )
                     .aspectRatio(16 / 9, contentMode: .fit)
                 case .unavailable:
@@ -260,22 +326,40 @@ struct VideoReaderView: View {
                 }
                 switch playerPhase {
                 case .loading:
-                    VideoPlaceholder { Loading() }
+                    VideoPlaceholder {
+                        Loading()
+                    }
                 case .ready:
                     EmptyView()
                 case let .failed(message):
                     VideoPlaceholder {
                         VStack(spacing: Tokens.gap) {
-                            Image(systemName: "play.fill").font(.largeTitle).foregroundStyle(.tertiary)
-                            Text(message)
+                            Image(systemName: "play.fill")
+                                .font(.largeTitle)
+                                .foregroundStyle(.tertiary)
+                            Text(playerPhase.issue?.summary ?? message)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                            if canRetryEmbed {
+                                Button("Retry", systemImage: "arrow.clockwise") {
+                                    video.send(.retryEmbed)
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
+                        .padding()
                     }
                 }
             }
         }
+    }
+
+    private var canRetryEmbed: Bool {
+        if case .youTube = playback, server.connection != nil {
+            return true
+        }
+        return false
     }
 
     private var source: VideoSource {
@@ -303,12 +387,12 @@ struct VideoReaderView: View {
         let activeCueIndex = video.state.activeIndex
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(video.cues.enumerated()), id: \.element.id) { index, cue in
-                    let cueState: CueRow.State = index < activeCueIndex
+                ForEach(video.cues) { cue in
+                    let cueState: CueRow.State = cue.index < activeCueIndex
                         ? .past
-                        : index == activeCueIndex ? .current : .ahead
+                        : cue.index == activeCueIndex ? .current : .ahead
                     Button {
-                        video.send(.jumped(toCue: index))
+                        video.send(.jumped(toCue: cue.index))
                     } label: {
                         CueRow(cue: cue, state: cueState)
                     }
@@ -347,7 +431,12 @@ struct VideoReaderView: View {
 }
 
 private struct CueRow: View {
-    enum State { case past, current, ahead }
+    enum State {
+        case past
+        case current
+        case ahead
+    }
+
     let cue: VideoCue
     let state: State
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
@@ -392,8 +481,9 @@ private struct VideoPlaceholder<Content: View>: View {
 private struct SystemPlayer: UIViewControllerRepresentable {
     let url: URL
     let start: Double
-    let seekTo: Double?
-    let onSeekDone: @MainActor () -> Void
+    let pendingSeek: VideoSeek?
+    let onSeekDone: @MainActor (Int) -> Void
+    let onSeekFailed: @MainActor (Int, String) -> Void
     let onSeconds: @MainActor (Double) -> Void
     let onPause: @MainActor () -> Void
 
@@ -419,19 +509,27 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        guard let targetSeconds = seekTo, let player = controller.player else {
+        guard let seek = pendingSeek,
+              context.coordinator.lastDispatchedSeekID != seek.id,
+              let player = controller.player else {
             return
         }
+        context.coordinator.lastDispatchedSeekID = seek.id
         let completionHandler = onSeekDone
+        let failureHandler = onSeekFailed
+        let seekID = seek.id
         player.seek(
-            to: CMTime(seconds: targetSeconds, preferredTimescale: 600),
+            to: CMTime(seconds: seek.seconds, preferredTimescale: 600),
             toleranceBefore: .zero,
             toleranceAfter: .zero
         ) { finished in
-            guard finished else {
-                return
+            Task { @MainActor in
+                if finished {
+                    completionHandler(seekID)
+                } else {
+                    failureHandler(seekID, "Player interrupted the seek.")
+                }
             }
-            Task { @MainActor in completionHandler() }
         }
     }
 
@@ -440,6 +538,7 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     }
 
     final class Coordinator {
+        var lastDispatchedSeekID: Int?
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
 
@@ -452,13 +551,17 @@ private struct SystemPlayer: UIViewControllerRepresentable {
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
                 queue: .main
             ) { time in
-                MainActor.assumeIsolated { seconds(time.seconds) }
+                MainActor.assumeIsolated {
+                    seconds(time.seconds)
+                }
             }
             statusObserver = player.observe(\.timeControlStatus) { observedPlayer, _ in
                 guard observedPlayer.timeControlStatus == .paused else {
                     return
                 }
-                Task { @MainActor in paused() }
+                Task { @MainActor in
+                    paused()
+                }
             }
         }
 
@@ -476,9 +579,11 @@ struct YouTubeEmbedView: UIViewRepresentable {
     let videoID: String
     let origin: URL
     let start: Double
-    let seekTo: Double?
+    let retryToken: Int
+    let pendingSeek: VideoSeek?
     let phase: EmbedPhase
-    let onSeekDone: @MainActor () -> Void
+    let onSeekDone: @MainActor (Int) -> Void
+    let onSeekFailed: @MainActor (Int, String) -> Void
     let onPhase: @MainActor (EmbedPhase) -> Void
     let onSeconds: @MainActor (Double) -> Void
     let onPause: @MainActor () -> Void
@@ -506,15 +611,24 @@ struct YouTubeEmbedView: UIViewRepresentable {
         context.coordinator.onPhase = onPhase
         context.coordinator.onPause = onPause
 
-        if context.coordinator.loadedVideoID != videoID {
-            context.coordinator.start(videoID, origin: origin, start: start, in: webView)
+        if context.coordinator.loadedVideoID != videoID || context.coordinator.loadedRetryToken != retryToken {
+            context.coordinator.start(videoID, retryToken: retryToken, origin: origin, start: start, in: webView)
         }
 
         if phase == .ready {
-            if let targetSeconds = seekTo {
+            if let seek = pendingSeek, context.coordinator.lastDispatchedSeekID != seek.id {
+                context.coordinator.lastDispatchedSeekID = seek.id
                 let completionHandler = onSeekDone
-                webView.evaluateJavaScript("window.reedSeek(\(targetSeconds));") { _, _ in
-                    Task { @MainActor in completionHandler() }
+                let failureHandler = onSeekFailed
+                let seekID = seek.id
+                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds));") { _, error in
+                    Task { @MainActor in
+                        if let error {
+                            failureHandler(seekID, error.localizedDescription)
+                        } else {
+                            completionHandler(seekID)
+                        }
+                    }
                 }
             } else if let resumeSeconds = context.coordinator.takeResume() {
                 webView.evaluateJavaScript("window.reedCue(\(resumeSeconds));")
@@ -529,6 +643,8 @@ struct YouTubeEmbedView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var loadedVideoID: String?
+        var loadedRetryToken = -1
+        var lastDispatchedSeekID: Int?
         var resumeAt: Double?
         var onSeconds: (@MainActor (Double) -> Void)?
         var onPhase: (@MainActor (EmbedPhase) -> Void)?
@@ -536,8 +652,10 @@ struct YouTubeEmbedView: UIViewRepresentable {
         private var generation = WebGeneration()
         private var activeNavigation: WKNavigation?
 
-        func start(_ videoID: String, origin: URL, start: Double, in webView: WKWebView) {
+        func start(_ videoID: String, retryToken: Int, origin: URL, start: Double, in webView: WKWebView) {
             loadedVideoID = videoID
+            loadedRetryToken = retryToken
+            lastDispatchedSeekID = nil
             resumeAt = start
             let nextGeneration = generation.next()
             activeNavigation = webView.loadHTMLString(
@@ -547,7 +665,9 @@ struct YouTubeEmbedView: UIViewRepresentable {
         }
 
         func takeResume() -> Double? {
-            defer { resumeAt = nil }
+            defer {
+                resumeAt = nil
+            }
             return resumeAt
         }
 
@@ -609,7 +729,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
           src="https://www.youtube.com/embed/\(videoID)?enablejsapi=1&playsinline=1&rel=0&start=\(startAt)&origin=\(host)"></iframe>
         <script>
         function post(payload){ payload.generation = \(generation); window.webkit.messageHandlers.reed.postMessage(payload); }
-        window.reedSeek = function(){};
+        window.reedSeek = function(){ throw new Error("Player not ready"); };
         window.reedCue = function(){};
         var tag = document.createElement('script');
         tag.src = "https://www.youtube.com/iframe_api";

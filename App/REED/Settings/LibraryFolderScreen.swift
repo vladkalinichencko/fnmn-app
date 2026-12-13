@@ -2,20 +2,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryFolderScreen: View {
+    @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Choose the REED folder", systemImage: "folder")
-        } description: {
-            Text("Feynman keeps its library in the REED folder in iCloud Drive. iOS lets the app in there once you point to it.")
-        } actions: {
-            if let folderJob = imports.jobs.first(where: \.readsLibraryFolder) {
-                JobStatus(phase: folderJob.phase)
-                    .frame(maxWidth: 280)
+        if library.requiresUserFolderSelection {
+            ContentUnavailableView {
+                Label("Choose the REED folder", systemImage: "folder")
+            } description: {
+                Text("REED keeps its library in the REED folder in iCloud Drive. iOS lets the app in there once you point to it.")
+            } actions: {
+                if let folderJob = imports.jobs.first(where: \.readsLibraryFolder) {
+                    JobStatus(phase: folderJob.phase)
+                        .frame(maxWidth: 280)
+                }
+                ChooseLibraryFolderButton(title: "Choose Folder")
+                    .buttonStyle(.glassProminent)
             }
-            ChooseLibraryFolderButton(title: "Choose Folder")
-                .buttonStyle(.glassProminent)
+        } else {
+            Loading()
         }
     }
 }

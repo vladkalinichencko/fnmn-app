@@ -51,18 +51,6 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertTrue(saved.contains("storage.load()"), "savedConnection() no longer reads the saved connection")
     }
 
-    func testPostCardsShareTheirParts() throws {
-        for file in ["PostCard.swift", "ThreadScreen.swift"] {
-            let source = try contents(of: file)
-            XCTAssertTrue(source.contains("PostText("), "\(file) builds its own post text")
-            XCTAssertTrue(source.contains("PostOpenButton("), "\(file) builds its own open button")
-        }
-        for file in try AppSources.files() {
-            let source = try String(contentsOf: file, encoding: .utf8)
-            XCTAssertFalse(source.contains("PostAuthorLine"), "\(file.lastPathComponent) still draws its own author line")
-        }
-    }
-
     func testMediaCoverIsOfferedTheZoomNamespace() throws {
         for file in try AppSources.files() {
             let source = try String(contentsOf: file, encoding: .utf8)
@@ -82,10 +70,10 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testTabSearchSharesOneOverlay() throws {
-        for file in ["LibraryScreen.swift", "DigestScreen.swift", "ShelfScreen.swift"] {
+        for file in ["LibraryScreen.swift", "ShelfScreen.swift"] {
             XCTAssertTrue(try contents(of: file).contains(".searchResults(query:"), "\(file) builds its own search overlay")
         }
-        for file in ["SearchResults.swift", "DigestSearchResults.swift"] {
+        for file in ["SearchResults.swift"] {
             XCTAssertTrue(try contents(of: file).contains("SearchResultsList("), "\(file) draws its own results chrome")
         }
         for file in try AppSources.files() where file.lastPathComponent != "ScreenSearch.swift" {
@@ -93,13 +81,6 @@ final class ArchitectureGuardTests: XCTestCase {
             XCTAssertFalse(source.contains("ContentUnavailableView.search"), "\(file.lastPathComponent) draws its own empty-search view")
             XCTAssertFalse(source.contains("scrollContentBackground(.hidden)"), "\(file.lastPathComponent) hides a list background outside the shared results chrome")
         }
-    }
-
-    func testAContextTapStaysInsideTheApp() throws {
-        let source = try contents(of: "PostCard.swift")
-        let tap = try XCTUnwrap(body(of: "private struct ContextTap", in: source))
-        XCTAssertTrue(tap.contains("navigation.open(.thread("), "a context tap no longer opens the thread inside the app")
-        XCTAssertFalse(tap.contains("openURL("), "a context tap leaves the app; the external link stays in the card's menu")
     }
 
     func testLibraryContainersOfferTheListLayout() throws {
@@ -197,13 +178,13 @@ final class ArchitectureGuardTests: XCTestCase {
         )
         XCTAssertTrue(
             readerMenu.contains("Menu {"),
-            "ReaderMenu must stay a native Menu matching Digest, SpeedReader, and VideoReaderView"
+            "ReaderMenu must stay a native Menu matching SpeedReader and VideoReaderView"
         )
         XCTAssertFalse(
             readerSettings.contains("ReaderOptionsPopover"),
             "ReaderSettings must not reintroduce a divergent custom popover alongside ReaderAppearanceControls"
         )
-        for fileName in ["DigestScreen.swift", "SpeedReader.swift", "VideoReaderView.swift"] {
+        for fileName in ["SpeedReader.swift", "VideoReaderView.swift"] {
             let source = try contents(of: fileName)
             XCTAssertTrue(
                 source.contains("ReaderAppearanceControls("),
@@ -217,7 +198,7 @@ final class ArchitectureGuardTests: XCTestCase {
         let settingsButton = try XCTUnwrap(body(of: "struct SettingsToolbarButton", in: appRefresh))
         XCTAssertTrue(settingsButton.contains(".tint(nil)"))
         XCTAssertFalse(settingsButton.contains(".buttonStyle(.glass)"))
-        for fileName in ["LibraryScreen.swift", "DigestScreen.swift"] {
+        for fileName in ["LibraryScreen.swift"] {
             let source = try contents(of: fileName)
             XCTAssertTrue(
                 source.contains("SettingsToolbarButton {"),
@@ -228,5 +209,78 @@ final class ArchitectureGuardTests: XCTestCase {
                 "\(fileName) must keep the standard Liquid Glass toolbar circle on SettingsToolbarButton"
             )
         }
+    }
+
+    func testFolderFirstPrimaryStateNeverReadsJournalsOrWritesSyncedIndex() throws {
+        let modelSource = try contents(of: "LibraryModel.swift")
+        let syncSource = try contents(of: "LibrarySync.swift")
+        for forbidden in ["unreadJournalEvents(", "replayingAnnotations(", "pendingRead(", "journal.merging("] {
+            XCTAssertFalse(
+                modelSource.contains(forbidden),
+                "LibraryModel.swift reads journal state via \(forbidden)"
+            )
+            XCTAssertFalse(
+                syncSource.contains(forbidden),
+                "LibrarySync.swift reads journal state via \(forbidden) instead of per-article state.json"
+            )
+        }
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(
+                source.contains("\"index.json\""),
+                "\(file.lastPathComponent) references synced index.json"
+            )
+        }
+    }
+
+    func testLibraryDeliveriesParsesEachArchiveOnce() throws {
+        let source = try contents(of: "LibraryImporter.swift")
+        XCTAssertFalse(
+            source.contains("validateDelivery("),
+            "LibraryImporter.swift still performs a separate dry-validation TAR parse before importing"
+        )
+        XCTAssertTrue(
+            source.contains("prepareCloudDelivery("),
+            "LibraryImporter.swift must use single-parse prepareCloudDelivery"
+        )
+    }
+
+    func testRemoteCoversUseBoundedImagePipeline() throws {
+        let source = try contents(of: "ItemTile.swift")
+        XCTAssertFalse(
+            source.contains("AsyncImage("),
+            "ItemTile.swift bypasses the bounded ImageFiles thumbnail cache with raw AsyncImage"
+        )
+    }
+
+    func testImportActivityDoesNotSwallowTaskSubmissionFailure() throws {
+        let activityURL = try AppSources.file(named: "LibraryModel.swift")
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Activity/ImportActivity.swift")
+        let source = try String(contentsOf: activityURL, encoding: .utf8)
+        XCTAssertFalse(
+            source.contains("try? await BGTaskScheduler.shared.submitTaskRequest"),
+            "ImportActivity.swift swallows submitTaskRequest errors and leaves state stuck in .requested"
+        )
+    }
+
+    func testVideoTranscriptDoesNotRebuildEnumeratedArrayOnRender() throws {
+        let source = try contents(of: "VideoReaderView.swift")
+        XCTAssertFalse(
+            source.contains("video.cues.enumerated()"),
+            "VideoReaderView.swift allocates a new enumerated array on every cue update"
+        )
+    }
+
+    func testWindowRootHasSingleStartupRouteResolver() throws {
+        let source = try contents(of: "REEDApp.swift")
+        let occurrences = source.components(separatedBy: ".onChange(of: library.phase)").count - 1
+        XCTAssertEqual(
+            occurrences,
+            1,
+            "REEDApp.swift must resolve startup routes in one deterministic .onChange(of: library.phase) handler"
+        )
     }
 }

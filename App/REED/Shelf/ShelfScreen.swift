@@ -92,20 +92,12 @@ struct ShelfScreen: View {
         return 0
     }
 
-    private var annotatedIDs: Set<String> {
-        Set(library.snapshot.annotations.map(\.materialID))
-    }
-
-    private var archivedIDs: Set<String> {
-        Set(library.queries.archivedItems.map(\.id))
-    }
-
     private func shelfHit(_ hit: SearchHit) -> Bool {
         switch hit.source {
         case .annotation:
-            annotatedIDs.contains(hit.itemID)
+            library.queries.annotatedIDs.contains(hit.itemID)
         case .material:
-            archivedIDs.contains(hit.itemID)
+            library.queries.archivedIDs.contains(hit.itemID)
         case .text, .transcript:
             false
         }

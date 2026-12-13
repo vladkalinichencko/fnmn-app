@@ -34,20 +34,4 @@ final class WidgetLayoutTests: XCTestCase {
         XCTAssertEqual(portrait.columns, 1)
         XCTAssertEqual(portrait.itemCount, 6)
     }
-
-    func testDigestGridFillsEachFamily() {
-        XCTAssertEqual(WidgetLayout.digestColumns(for: .systemSmall), 1)
-        XCTAssertEqual(WidgetLayout.digestColumns(for: .systemMedium), 2)
-        XCTAssertEqual(WidgetLayout.digestColumns(for: .systemLarge), 2)
-        XCTAssertEqual(WidgetLayout.digestColumns(for: .systemExtraLarge), 4)
-        XCTAssertEqual(WidgetLayout.digestColumns(for: .systemExtraLargePortrait), 2)
-
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemSmall, postCount: 20), 1)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemMedium, postCount: 20), 1)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemLarge, postCount: 20), 2)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemExtraLarge, postCount: 20), 2)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemExtraLargePortrait, postCount: 20), 5)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemLarge, postCount: 3), 2)
-        XCTAssertEqual(WidgetLayout.digestRows(for: .systemExtraLarge, postCount: 3), 1)
-    }
 }

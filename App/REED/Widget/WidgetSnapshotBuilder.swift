@@ -3,9 +3,44 @@ import REEDCore
 import Foundation
 import WidgetKit
 
+protocol WidgetSnapshotIO: Sendable {
+    func readSnapshot() -> WidgetSnapshot?
+    func writeSnapshot(_ snapshot: WidgetSnapshot)
+    func hasCover(named name: String) -> Bool
+    func storeCover(from source: URL, as name: String)
+    func pruneCovers(keeping names: Set<String>)
+    func reloadTimelines()
+}
+
+struct SystemWidgetSnapshotIO: WidgetSnapshotIO {
+    func readSnapshot() -> WidgetSnapshot? {
+        WidgetStore.read()
+    }
+
+    func writeSnapshot(_ snapshot: WidgetSnapshot) {
+        WidgetStore.write(snapshot)
+    }
+
+    func hasCover(named name: String) -> Bool {
+        WidgetStore.cover(named: name) != nil
+    }
+
+    func storeCover(from source: URL, as name: String) {
+        WidgetStore.storeCover(from: source, as: name)
+    }
+
+    func pruneCovers(keeping names: Set<String>) {
+        WidgetStore.pruneCovers(keeping: names)
+    }
+
+    func reloadTimelines() {
+        WidgetCenter.shared.reloadTimelines(ofKind: "REEDContinue")
+    }
+}
+
 @MainActor
 enum WidgetSnapshotBuilder {
-    private struct ItemInput: Sendable {
+    struct ItemInput: Sendable {
         let id: String
         let title: String
         let source: String?
@@ -15,8 +50,18 @@ enum WidgetSnapshotBuilder {
         let kind: String
     }
 
-    static func refresh(library: LibraryModel, digests: DigestModel) async {
-        let existingSnapshot = await readSnapshot()
+    private struct PlannedItem: Sendable {
+        let item: WidgetItem
+        let sourceCoverURL: URL?
+    }
+
+    @discardableResult
+    static func refresh(
+        library: LibraryModel,
+        io: any WidgetSnapshotIO = SystemWidgetSnapshotIO(),
+        now: Date = .now
+    ) async -> Bool {
+        let existingSnapshot = await readSnapshot(io: io)
         let widgetSnapshot = existingSnapshot ?? WidgetSnapshot()
 
         let continueInputs = library.queries
@@ -26,7 +71,7 @@ enum WidgetSnapshotBuilder {
                 itemInput(for: continueMaterial, library: library)
             }
 
-        let sparesNeedRefresh = Date.now.timeIntervalSince(widgetSnapshot.sparesChosenAt) > 43_200
+        let sparesNeedRefresh = now.timeIntervalSince(widgetSnapshot.sparesChosenAt) > 43_200
         let spareInputs: [ItemInput]? = if widgetSnapshot.spares.isEmpty || sparesNeedRefresh {
             library.queries.items
                 .filter { materialItem in
@@ -41,66 +86,77 @@ enum WidgetSnapshotBuilder {
             nil
         }
 
-        let digestSnapshot = digests.current.map { latestDigest in
-            WidgetDigest(
-                id: latestDigest.id,
-                deliveredAt: latestDigest.package.window.to,
-                posts: latestDigest.package.posts.compactMap { digestPost in
-                    guard let postBody = digestPost.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !postBody.isEmpty else {
-                        return nil
-                    }
-                    return WidgetPost(
-                        id: digestPost.id,
-                        text: postBody,
-                        author: digestPost.author.name,
-                        network: digestPost.network.name
-                    )
-                }
-            )
-        }
-
-        await writeSnapshot(
+        let didChange = await writeSnapshotIfChanged(
+            existing: existingSnapshot,
             base: widgetSnapshot,
             continueInputs: continueInputs,
             spareInputs: spareInputs,
-            digest: digestSnapshot,
-            storageURL: library.storageURL
+            storageURL: library.storageURL,
+            io: io,
+            now: now
         )
 
-        WidgetCenter.shared.reloadTimelines(ofKind: "REEDContinue")
-        WidgetCenter.shared.reloadTimelines(ofKind: "REEDDigest")
+        if didChange {
+            io.reloadTimelines()
+        }
+        return didChange
     }
 
     @concurrent
-    private static func readSnapshot() async -> WidgetSnapshot? {
-        WidgetStore.read()
+    private static func readSnapshot(io: any WidgetSnapshotIO) async -> WidgetSnapshot? {
+        io.readSnapshot()
     }
 
     @concurrent
-    private static func writeSnapshot(
+    static func writeSnapshotIfChanged(
+        existing: WidgetSnapshot?,
         base: WidgetSnapshot,
         continueInputs: [ItemInput],
         spareInputs: [ItemInput]?,
-        digest: WidgetDigest?,
-        storageURL: URL
-    ) async {
-        var widgetSnapshot = base
-        widgetSnapshot.items = continueInputs.map {
-            widgetItem(from: $0, storageURL: storageURL)
-        }
-        if let spareInputs {
-            widgetSnapshot.spares = spareInputs.map {
-                widgetItem(from: $0, storageURL: storageURL)
-            }
-            widgetSnapshot.sparesChosenAt = .now
-        }
-        widgetSnapshot.digest = digest
-        widgetSnapshot.generatedAt = .now
-        WidgetStore.write(widgetSnapshot)
+        storageURL: URL,
+        io: any WidgetSnapshotIO,
+        now: Date = .now
+    ) async -> Bool {
+        let plannedContinue = continueInputs.map { planItem(from: $0, storageURL: storageURL) }
+        let plannedSpares = spareInputs?.map { planItem(from: $0, storageURL: storageURL) }
 
-        let referencedCoverFileNames = Set((widgetSnapshot.items + widgetSnapshot.spares).compactMap(\.cover))
-        WidgetStore.pruneCovers(keeping: referencedCoverFileNames)
+        let nextItems = plannedContinue.map(\.item)
+        let nextSpares = plannedSpares?.map(\.item) ?? base.spares
+
+        let itemsMatch = existing?.items == nextItems
+        let sparesMatch = existing?.spares == nextSpares
+        let allPlanned = plannedContinue + (plannedSpares ?? [])
+        let missingCovers = allPlanned.filter { planned in
+            guard let coverName = planned.item.cover, planned.sourceCoverURL != nil else {
+                return false
+            }
+            return !io.hasCover(named: coverName)
+        }
+
+        if existing != nil && itemsMatch && sparesMatch && missingCovers.isEmpty {
+            return false
+        }
+
+        for planned in allPlanned {
+            if let coverName = planned.item.cover,
+               let sourceCoverURL = planned.sourceCoverURL,
+               (!itemsMatch || !sparesMatch || !io.hasCover(named: coverName)) {
+                io.storeCover(from: sourceCoverURL, as: coverName)
+            }
+        }
+
+        var updatedSnapshot = base
+        updatedSnapshot.items = nextItems
+        if plannedSpares != nil {
+            updatedSnapshot.spares = nextSpares
+            updatedSnapshot.sparesChosenAt = now
+        }
+        updatedSnapshot.generatedAt = now
+        io.writeSnapshot(updatedSnapshot)
+
+        let referencedCoverFileNames = Set((updatedSnapshot.items + updatedSnapshot.spares).compactMap(\.cover))
+        io.pruneCovers(keeping: referencedCoverFileNames)
+        return true
     }
 
     private static func itemInput(for material: LibraryItem, library: LibraryModel) -> ItemInput {
@@ -129,27 +185,29 @@ enum WidgetSnapshotBuilder {
         )
     }
 
-    private nonisolated static func widgetItem(from input: ItemInput, storageURL: URL) -> WidgetItem {
-        WidgetItem(
+    private nonisolated static func planItem(from input: ItemInput, storageURL: URL) -> PlannedItem {
+        let coverPlan = plannedCover(
+            itemID: input.id,
+            coverMaterialID: input.coverMaterialID,
+            storageURL: storageURL
+        )
+        let item = WidgetItem(
             id: input.id,
             title: input.title,
             source: input.source,
             progress: input.progress,
             piece: input.piece,
-            cover: coverFileName(
-                itemID: input.id,
-                coverMaterialID: input.coverMaterialID,
-                storageURL: storageURL
-            ),
+            cover: coverPlan?.name,
             kind: input.kind
         )
+        return PlannedItem(item: item, sourceCoverURL: coverPlan?.sourceURL)
     }
 
-    private nonisolated static func coverFileName(
+    private nonisolated static func plannedCover(
         itemID: String,
         coverMaterialID: String?,
         storageURL: URL
-    ) -> String? {
+    ) -> (name: String, sourceURL: URL)? {
         guard let coverMaterialID else {
             return nil
         }
@@ -164,7 +222,6 @@ enum WidgetSnapshotBuilder {
                 String(format: "%02x", byte)
             }
             .joined() + ".jpg"
-        WidgetStore.storeCover(from: sourceCoverURL, as: hashedCoverFileName)
-        return hashedCoverFileName
+        return (hashedCoverFileName, sourceCoverURL)
     }
 }

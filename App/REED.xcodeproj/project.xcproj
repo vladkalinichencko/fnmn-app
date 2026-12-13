@@ -82,7 +82,6 @@
           ],
         },
         { "path": "Activity/ContinueWidget.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
-        { "path": "Activity/DigestWidget.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         {
           "path": "Activity/WidgetLayout.swift",
           "index": true,

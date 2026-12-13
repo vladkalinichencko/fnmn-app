@@ -8,9 +8,30 @@ final class LibraryImporter {
     ) async throws -> Void
 
     private let file: LibraryFile
+    private let storagePort: any LibraryStoragePort
+    private let scopeController: any SecurityScopeControlling
+    private var scopedFolderURL: URL?
 
-    init(file: LibraryFile) {
+    init(
+        file: LibraryFile,
+        storagePort: any LibraryStoragePort = LibraryStorageFactory.defaultPort(),
+        scopeController: any SecurityScopeControlling = SystemSecurityScopeController()
+    ) {
         self.file = file
+        self.storagePort = storagePort
+        self.scopeController = scopeController
+    }
+
+    var requiresUserFolderSelection: Bool {
+        storagePort.requiresUserFolderSelection
+    }
+
+    func releaseScopedAccess() {
+        if let activeScopedURL = scopedFolderURL {
+            scopeController.stopAccessing(activeScopedURL)
+            scopedFolderURL = nil
+        }
+        storagePort.stopAccessingActiveRoot()
     }
 
     func store(archive: URL, write: Write) async throws {
@@ -34,30 +55,31 @@ final class LibraryImporter {
     }
 
     func adopt(_ folder: URL) async throws {
-        _ = folder.startAccessingSecurityScopedResource()
-        UserDefaults.standard.set(try folder.bookmarkData(), forKey: Self.cloudFolderKey)
-        await file.useCloudFolder(folder)
+        let didStart = scopeController.startAccessing(folder)
+        do {
+            let adoptedURL = try storagePort.adoptFolder(folder)
+            replaceScopedFolder(with: didStart ? adoptedURL : nil, alreadyStarted: true)
+            await file.useCloudFolder(adoptedURL)
+        } catch {
+            if didStart {
+                scopeController.stopAccessing(folder)
+            }
+            throw error
+        }
     }
 
     func relinkedFolder() async -> URL? {
-        guard let bookmarkData = UserDefaults.standard.data(forKey: Self.cloudFolderKey) else {
+        guard let resolvedURL = storagePort.resolveRootURL() else {
             return nil
         }
+        let didStart = scopeController.startAccessing(resolvedURL)
+        replaceScopedFolder(with: didStart ? resolvedURL : nil, alreadyStarted: true)
+        await file.useCloudFolder(resolvedURL)
+        return resolvedURL
+    }
 
-        var bookmarkIsStale = false
-        guard let cloudFolderURL = try? URL(
-            resolvingBookmarkData: bookmarkData,
-            bookmarkDataIsStale: &bookmarkIsStale
-        ) else {
-            return nil
-        }
-
-        _ = cloudFolderURL.startAccessingSecurityScopedResource()
-        if bookmarkIsStale, let refreshedBookmark = try? cloudFolderURL.bookmarkData() {
-            UserDefaults.standard.set(refreshedBookmark, forKey: Self.cloudFolderKey)
-        }
-        await file.useCloudFolder(cloudFolderURL)
-        return cloudFolderURL
+    func observeFolderChanges(onChange: @escaping @Sendable () -> Void) -> StorageObservation {
+        storagePort.startObservingChanges(onChange: onChange)
     }
 
     func moveIntoCloudIfNeeded(_ snapshot: LibrarySnapshot, write: Write) async throws {
@@ -116,7 +138,21 @@ final class LibraryImporter {
         return Dictionary(keyedFileURLs, uniquingKeysWith: { first, _ in first })
     }
 
-    private static let cloudFolderKey = "cloudFolderBookmark"
+    private func replaceScopedFolder(with nextURL: URL?, alreadyStarted: Bool) {
+        if !alreadyStarted, let nextURL {
+            guard scopeController.startAccessing(nextURL) else {
+                if let previous = scopedFolderURL {
+                    scopeController.stopAccessing(previous)
+                    scopedFolderURL = nil
+                }
+                return
+            }
+        }
+        if let previous = scopedFolderURL, previous != nextURL {
+            scopeController.stopAccessing(previous)
+        }
+        scopedFolderURL = nextURL
+    }
 }
 
 @MainActor
@@ -126,7 +162,7 @@ final class LibraryDeliveries: DeliveryTarget {
     private let write: LibraryImporter.Write
     private let onStep: @MainActor (ImportStep) -> Void
     private let checkpointEvery: Int
-    private var pending: [(archive: URL, index: Int, total: Int)] = []
+    private var pending: [PreparedDelivery] = []
 
     init(
         file: LibraryFile,
@@ -152,8 +188,8 @@ final class LibraryDeliveries: DeliveryTarget {
 
     func add(_ archive: URL, index: Int, total: Int) async throws {
         onStep(.reading(index, of: total))
-        try await file.validateDelivery(archive)
-        pending.append((archive, index, total))
+        let prepared = try await file.prepareCloudDelivery(archive)
+        pending.append(prepared)
         if pending.count >= checkpointEvery {
             try await publish()
         }
@@ -171,8 +207,8 @@ final class LibraryDeliveries: DeliveryTarget {
         let queuedDeliveries = pending
         try await write(true) { snapshot in
             var updatedSnapshot = snapshot
-            for queuedDelivery in queuedDeliveries {
-                updatedSnapshot = try await self.file.addCloudDelivery(queuedDelivery.archive, into: updatedSnapshot)
+            for preparedDelivery in queuedDeliveries {
+                updatedSnapshot = try await self.file.applyPreparedDelivery(preparedDelivery, into: updatedSnapshot)
             }
             return updatedSnapshot
         }

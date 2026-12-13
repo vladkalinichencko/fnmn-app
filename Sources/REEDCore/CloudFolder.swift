@@ -82,12 +82,34 @@ public enum CloudFolder {
         }
     }
 
+    public static func isPlaceholder(_ url: URL) -> Bool {
+        let fileName = url.lastPathComponent
+        return fileName.hasPrefix(".") && fileName.hasSuffix(".icloud") && fileName.count > ".icloud".count + 1
+    }
+
+    public static func decodedName(of fileName: String) -> String {
+        guard fileName.hasPrefix("."),
+              fileName.hasSuffix(".icloud"),
+              fileName.count > ".icloud".count + 1 else {
+            return fileName
+        }
+        return String(fileName.dropFirst().dropLast(".icloud".count))
+    }
+
+    public static func decodedURL(of url: URL) -> URL {
+        downloadedName(url)
+    }
+
+    public static func placeholderURL(for file: URL) -> URL {
+        placeholder(of: file)
+    }
+
     private static func downloadedName(_ url: URL) -> URL {
         let fileName = url.lastPathComponent
-        guard fileName.hasPrefix("."), fileName.hasSuffix(".icloud") else {
+        let trimmedName = decodedName(of: fileName)
+        guard trimmedName != fileName else {
             return url
         }
-        let trimmedName = String(fileName.dropFirst().dropLast(".icloud".count))
         return url.deletingLastPathComponent().appending(path: trimmedName)
     }
 

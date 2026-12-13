@@ -8,14 +8,12 @@ extension View {
 
 private struct AppRefresh: ViewModifier {
     @Environment(LibraryModel.self) private var library
-    @Environment(DigestModel.self) private var digests
     let title: String
 
     func body(content: Content) -> some View {
         content
             .refreshable {
                 await library.syncWithOtherDevices()
-                await digests.sync(folder: library.cloudFolder)
             }
             .toolbarTitleDisplayMode(.automatic)
             .toolbar {
@@ -40,7 +38,7 @@ private struct AppRefresh: ViewModifier {
 
     @ViewBuilder
     private var syncIndicator: some View {
-        if library.syncState == .syncing || digests.syncState == .syncing {
+        if library.syncState == .syncing {
             ProgressView()
                 #if targetEnvironment(macCatalyst)
                 .controlSize(.small)
@@ -50,10 +48,6 @@ private struct AppRefresh: ViewModifier {
                 .progressViewStyle(GraySpinner())
         } else if case let .waiting(pending) = library.syncState {
             CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
-        } else if !digests.pendingDownloads.isEmpty {
-            CloudStatusIcon(label: "Waiting for \(digests.pendingDownloads.count) digest files in iCloud")
-        } else if digests.deliveryFailed {
-            CloudStatusIcon(label: "Digest delivery failed", failed: true)
         }
     }
 }

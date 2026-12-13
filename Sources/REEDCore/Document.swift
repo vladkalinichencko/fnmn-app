@@ -133,6 +133,10 @@ public struct Material: Codable, Equatable, Identifiable, Sendable {
         case book
         case link
         case hub
+
+        public var hasSearchableBody: Bool {
+            self == .article || self == .book
+        }
     }
 
     public let id: String

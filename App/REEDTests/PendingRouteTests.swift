@@ -37,4 +37,37 @@ final class PendingRouteTests: XCTestCase {
         XCTAssertEqual(rest, .none)
         XCTAssertNil(route)
     }
+
+    @MainActor
+    func testExplicitDeepLinkTakesPriorityOverPendingContinueOnReady() {
+        let navigation = WindowNavigation()
+        navigation.enqueueContinue(phase: .loading) {
+            .item("continued")
+        }
+        navigation.enqueue(.item("explicit", piece: 4, seconds: nil), phase: .loading)
+
+        navigation.resolvePending(phase: .ready) {
+            .item("continued")
+        }
+
+        XCTAssertEqual(navigation.tab, .library)
+        XCTAssertEqual(navigation.library, [.item("explicit", piece: 4, seconds: nil)])
+        XCTAssertEqual(navigation.pending, .none)
+        XCTAssertTrue(navigation.pendingItems.isEmpty)
+    }
+
+    @MainActor
+    func testPendingContinueOpensWhenNoDeepLinkQueued() {
+        let navigation = WindowNavigation()
+        navigation.enqueueContinue(phase: .loading) {
+            .item("continued")
+        }
+
+        navigation.resolvePending(phase: .ready) {
+            .item("continued")
+        }
+
+        XCTAssertEqual(navigation.library, [.item("continued")])
+        XCTAssertEqual(navigation.pending, .none)
+    }
 }

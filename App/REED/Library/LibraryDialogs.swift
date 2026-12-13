@@ -2,11 +2,6 @@ import REEDCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SettingsPane: Equatable {
-    case library
-    case digest
-}
-
 enum LibraryDialog: Equatable {
     case none
     case addingLink(String)
@@ -17,7 +12,7 @@ enum LibraryDialog: Equatable {
     case pickingAlbum(itemIDs: [String])
     case confirmingDelete(itemIDs: [String])
     case confirmingAlbumDelete(String)
-    case settings(SettingsPane)
+    case settings
 }
 
 enum DialogAction {
@@ -31,7 +26,7 @@ enum DialogAction {
     case pickAlbum(itemIDs: [String])
     case confirmDelete(itemIDs: [String])
     case confirmAlbumDelete(String)
-    case openSettings(SettingsPane)
+    case openSettings
     case dismiss
 }
 
@@ -69,8 +64,8 @@ func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDia
         .confirmingDelete(itemIDs: itemIDs)
     case let .confirmAlbumDelete(name):
         .confirmingAlbumDelete(name)
-    case let .openSettings(pane):
-        .settings(pane)
+    case .openSettings:
+        .settings
     case .dismiss:
         .none
     }
@@ -124,7 +119,6 @@ private struct LibraryDialogsModifier: ViewModifier {
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(ServerLink.self) private var server
-    @Environment(DigestModel.self) private var digests
     @Environment(WindowNavigation.self) private var navigation
 
     func body(content: Content) -> some View {
@@ -155,12 +149,10 @@ private struct LibraryDialogsModifier: ViewModifier {
                 }
             }
             .sheet(isPresented: dialogs.isShowing(\.isSettings)) {
-                if case let .settings(settingsPane) = dialogs.dialog {
-                    sheetContent {
-                        SettingsScreen(pane: settingsPane)
-                    }
-                    .presentationDetents([.medium, .large])
+                sheetContent {
+                    SettingsScreen()
                 }
+                .presentationDetents([.medium, .large])
             }
             .alert(
                 "New Collection",
@@ -243,7 +235,6 @@ private struct LibraryDialogsModifier: ViewModifier {
             .environment(library)
             .environment(server)
             .environment(imports)
-            .environment(digests)
             .environment(navigation)
             .environment(dialogs)
     }
