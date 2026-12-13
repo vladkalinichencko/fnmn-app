@@ -321,10 +321,10 @@ public enum LibraryStorageFactory {
             FileManager.default.url(forUbiquityContainerIdentifier: identifier)
         }
     ) -> any LibraryStoragePort {
-        if isDebugBuild {
-            return DevFolderStorage(platform: platform)
+        if !isDebugBuild, ubiquityURLProvider(nil) != nil {
+            return UbiquityContainerStorage(urlProvider: ubiquityURLProvider)
         }
-        return UbiquityContainerStorage(urlProvider: ubiquityURLProvider)
+        return DevFolderStorage(platform: platform)
     }
 
     public static var currentIsDebugBuild: Bool {

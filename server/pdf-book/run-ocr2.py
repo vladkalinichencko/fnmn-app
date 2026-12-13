@@ -7,7 +7,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pymupdf
-from tqdm import tqdm
 
 
 def page_cached(directory: Path, page: int) -> bool:
@@ -82,6 +81,7 @@ def run_pages(
 
         from mlx_vlm import generate, load
         from mlx_vlm.prompt_utils import apply_chat_template
+        from tqdm import tqdm
 
         started = time.monotonic()
         model, processor = load(model_name, trust_remote_code=False)

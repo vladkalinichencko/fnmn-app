@@ -21,7 +21,6 @@ def _load(name: str, filename: str):
 
 run_formula_ocr = _load("run_formula_ocr", "run-formula-ocr.py")
 run_footnote_ocr = _load("run_footnote_ocr", "run-footnote-ocr.py")
-run_ocr2 = _load("run_ocr2", "run-ocr2.py")
 assemble_book = _load("assemble_book", "assemble-book.py")
 export_app_book = _load("export_app_book", "export-app-book.py")
 
@@ -222,7 +221,9 @@ class EmptyRunTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-            processed = run_ocr2.run_pages(pdf_path, output, model_name="a-model-that-is-not-installed")
+            with mock.patch.dict(sys.modules, {"tqdm": None, "mlx_vlm": None}):
+                reloaded = _load("run_ocr2_no_ocr_deps", "run-ocr2.py")
+                processed = reloaded.run_pages(pdf_path, output, model_name="a-model-that-is-not-installed")
             self.assertEqual(processed, 0)
 
     def test_export_reconciles_footnotes_and_allow_warnings_preserves_book(self):

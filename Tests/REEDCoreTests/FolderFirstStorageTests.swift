@@ -99,6 +99,18 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertFalse(releasePort.requiresUserFolderSelection)
         XCTAssertTrue(releasePort is UbiquityContainerStorage)
 
+        let selfHostedReleaseMacPort = LibraryStorageFactory.defaultPort(isDebugBuild: false, platform: .mac) { _ in
+            nil
+        }
+        XCTAssertFalse(selfHostedReleaseMacPort.requiresUserFolderSelection)
+        XCTAssertTrue(selfHostedReleaseMacPort is DevFolderStorage)
+
+        let selfHostedReleaseIOSPort = LibraryStorageFactory.defaultPort(isDebugBuild: false, platform: .ios) { _ in
+            nil
+        }
+        XCTAssertTrue(selfHostedReleaseIOSPort.requiresUserFolderSelection)
+        XCTAssertTrue(selfHostedReleaseIOSPort is DevFolderStorage)
+
         let debugIOSPort = LibraryStorageFactory.defaultPort(isDebugBuild: true, platform: .ios)
         XCTAssertTrue(debugIOSPort.requiresUserFolderSelection)
         XCTAssertTrue(debugIOSPort is DevFolderStorage)
