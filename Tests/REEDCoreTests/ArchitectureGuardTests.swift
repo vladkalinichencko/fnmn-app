@@ -380,4 +380,24 @@ final class ArchitectureGuardTests: XCTestCase {
             "REEDApp.swift must resolve startup routes in one deterministic .onChange(of: library.phase) handler"
         )
     }
+
+    func testErrorSurfacesStayQuietAndAvoidInlineDeveloperChrome() throws {
+        let itemTile = try contents(of: "ItemTile.swift")
+        let itemList = try contents(of: "ItemList.swift")
+        let libraryScreen = try contents(of: "LibraryScreen.swift")
+        let audioBar = try contents(of: "AudioNarrationView.swift")
+
+        XCTAssertFalse(itemTile.contains("JobInlineActions"), "ItemTile.swift must keep secondary job actions in contextMenu")
+        XCTAssertFalse(itemList.contains("JobInlineActions"), "ItemList.swift must keep secondary job actions in contextMenu")
+        XCTAssertFalse(itemTile.contains("WarningBanner"), "ItemTile.swift must not define full-width WarningBanner chrome")
+        XCTAssertFalse(libraryScreen.contains("WarningBanner"), "LibraryScreen.swift must not render WarningBanner above the grid")
+        XCTAssertFalse(
+            itemTile.contains("exclamationmark.triangle.fill"),
+            "JobStatus must not duplicate the tile corner warning icon"
+        )
+        XCTAssertFalse(
+            audioBar.contains(".buttonStyle(.bordered)"),
+            "AudioNarrationView.swift must keep Copy Error Details in contextMenu rather than inline bordered buttons"
+        )
+    }
 }

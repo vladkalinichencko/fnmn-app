@@ -805,6 +805,5 @@ deforestation in the Amazon rainforest.
                 fail_assembly = False
                 document = pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
                 self.assertIn("Foundations.", document.markdown)
-                self.assertEqual(len(document.warnings), 1)
-                self.assertEqual(document.warnings[0].code, "pdf_warnings")
+                self.assertEqual(document.warnings, ())
                 self.assertFalse((cache_root / digest).exists())

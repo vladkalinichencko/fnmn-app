@@ -176,9 +176,6 @@ struct SettingsScreen: View {
     @Environment(LibraryDialogs.self) private var dialogs
 
     @State private var checker = ServerConnectionChecker()
-    @State private var apiKeyStore = APIKeyStore()
-    @State private var apiKeyDrafts: [AIProvider: String] = [:]
-    @State private var apiKeyStatusMessage: String?
 
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
@@ -214,7 +211,6 @@ struct SettingsScreen: View {
                 checker.address = saved.endpoint.absoluteString
                 checker.token = saved.token
             }
-            apiKeyStore.refresh()
         }
         .onDisappear {
             checker.cancel()
@@ -266,20 +262,6 @@ struct SettingsScreen: View {
         }
 
         Section {
-            ForEach(AIProvider.allCases) { provider in
-                apiKeyRow(for: provider)
-            }
-        } header: {
-            Text("Model API Keys")
-        } footer: {
-            if let apiKeyStatusMessage {
-                Text(apiKeyStatusMessage)
-            } else {
-                Text("Keys are stored in Keychain on this device. Opening a passage in your AI assistant doesn’t use these keys.")
-            }
-        }
-
-        Section {
             LabeledContent("Folder", value: library.cloudFolder?.lastPathComponent ?? "Not chosen")
             if library.requiresUserFolderSelection {
                 ChooseLibraryFolderButton(title: "Choose Another Folder")
@@ -303,77 +285,6 @@ struct SettingsScreen: View {
             connectionStatusView
         }
         .disabled(checker.status == .checking)
-    }
-
-    private func apiKeyRow(for provider: AIProvider) -> some View {
-        let isSaved = apiKeyStore.savedProviders.contains(provider)
-        let draft = apiKeyDrafts[provider] ?? ""
-        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(provider.apiKeyDisplayName)
-                        .font(.subheadline.weight(.medium))
-                    if isSaved {
-                        Label("Saved", systemImage: "checkmark.seal.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                SecureField(
-                    isSaved ? "Replace API Key" : "Paste API Key",
-                    text: apiKeyDraftBinding(for: provider)
-                )
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            }
-
-            if !trimmedDraft.isEmpty {
-                Button("Save") {
-                    saveAPIKey(trimmedDraft, for: provider)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else if isSaved {
-                Button("Clear", role: .destructive) {
-                    clearAPIKey(for: provider)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-        }
-    }
-
-    private func apiKeyDraftBinding(for provider: AIProvider) -> Binding<String> {
-        Binding(
-            get: {
-                apiKeyDrafts[provider] ?? ""
-            },
-            set: { updatedValue in
-                apiKeyDrafts[provider] = updatedValue
-            }
-        )
-    }
-
-    private func saveAPIKey(_ key: String, for provider: AIProvider) {
-        do {
-            try apiKeyStore.save(key, for: provider)
-            apiKeyDrafts[provider] = ""
-            apiKeyStatusMessage = "Saved \(provider.apiKeyDisplayName) key in Keychain."
-        } catch {
-            apiKeyStatusMessage = error.localizedDescription
-        }
-    }
-
-    private func clearAPIKey(for provider: AIProvider) {
-        do {
-            try apiKeyStore.clear(for: provider)
-            apiKeyDrafts[provider] = ""
-            apiKeyStatusMessage = "Removed \(provider.apiKeyDisplayName) key from Keychain."
-        } catch {
-            apiKeyStatusMessage = error.localizedDescription
-        }
     }
 
     @ViewBuilder

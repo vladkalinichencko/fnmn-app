@@ -143,39 +143,26 @@ private struct InProgressSection: View {
 
     var body: some View {
         let activeJobs = InProgressFilter.visibleJobs(from: imports.jobs)
-        let activeWarnings = imports.recentWarnings
 
-        if !activeJobs.isEmpty || !activeWarnings.isEmpty {
+        if !activeJobs.isEmpty {
             LibrarySection("In Progress") {
-                VStack(alignment: .leading, spacing: Tokens.gap) {
-                    if !activeWarnings.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(activeWarnings) { warning in
-                                WarningBanner(warning: warning)
+                if layout == .grid {
+                    CardColumns(items: activeJobs, idealWidth: 170) { importJob in
+                        PreparingTile(
+                            job: importJob,
+                            item: importJob.itemID.flatMap { itemID in
+                                library.queries.item(itemID)
                             }
-                        }
+                        )
                     }
-
-                    if !activeJobs.isEmpty {
-                        if layout == .grid {
-                            CardColumns(items: activeJobs, idealWidth: 170) { importJob in
-                                PreparingTile(
-                                    job: importJob,
-                                    item: importJob.itemID.flatMap { itemID in
-                                        library.queries.item(itemID)
-                                    }
-                                )
+                } else {
+                    CardList(items: activeJobs) { importJob in
+                        PreparingRow(
+                            job: importJob,
+                            item: importJob.itemID.flatMap { itemID in
+                                library.queries.item(itemID)
                             }
-                        } else {
-                            CardList(items: activeJobs) { importJob in
-                                PreparingRow(
-                                    job: importJob,
-                                    item: importJob.itemID.flatMap { itemID in
-                                        library.queries.item(itemID)
-                                    }
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }

@@ -58,13 +58,6 @@ struct AlbumTile: View {
         VStack(alignment: .leading, spacing: 4) {
             AlbumFan(front: album.front)
                 .aspectRatio(Tokens.tileAspect, contentMode: .fit)
-                .overlay {
-                    if membership == .all {
-                        RoundedRectangle(cornerRadius: Tokens.tileRadius, style: .continuous)
-                            .stroke(Tokens.accent, lineWidth: 2.5)
-                            .padding(4)
-                    }
-                }
                 .overlay(alignment: .topTrailing) {
                     if let membership {
                         CollectionMembershipBadge(state: membership)
@@ -579,7 +572,9 @@ struct SourceScreen: View {
             if let sourceHomepage = sourceItems.lazy.compactMap(\.source?.homepage).first {
                 Link(destination: sourceHomepage) {
                     Label("Open Site", systemImage: "arrow.up.right")
+                        .foregroundStyle(.primary)
                 }
+                .tint(nil)
             }
         }
     }

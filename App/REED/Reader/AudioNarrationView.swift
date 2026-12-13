@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AudioNarrationBar: View {
     let player: AudioNarrationPlayer
-    @State private var copiedErrorDetails = false
 
     var body: some View {
         Group {
@@ -27,9 +26,6 @@ struct AudioNarrationBar: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
         .padding(.horizontal, Tokens.gutter)
         .padding(.vertical, 8)
-        .onChange(of: player.phase) {
-            copiedErrorDetails = false
-        }
     }
 
     private func preparingContent(stage: String, done: Int?, total: Int?) -> some View {
@@ -118,13 +114,13 @@ struct AudioNarrationBar: View {
                     player.previousBlock()
                 }
                 .labelStyle(.iconOnly)
-                .frame(width: 32, height: 36)
+                .frame(width: 36, height: 36)
 
                 Button("Back 15 Seconds", systemImage: "gobackward.15") {
                     player.skip(by: -15)
                 }
                 .labelStyle(.iconOnly)
-                .frame(width: 34, height: 36)
+                .frame(width: 36, height: 36)
 
                 Button(
                     isPlaying ? "Pause" : "Play",
@@ -142,13 +138,13 @@ struct AudioNarrationBar: View {
                     player.skip(by: 15)
                 }
                 .labelStyle(.iconOnly)
-                .frame(width: 34, height: 36)
+                .frame(width: 36, height: 36)
 
                 Button("Next Block", systemImage: "forward.end.fill") {
                     player.nextBlock()
                 }
                 .labelStyle(.iconOnly)
-                .frame(width: 32, height: 36)
+                .frame(width: 36, height: 36)
 
                 Spacer(minLength: 4)
 
@@ -159,34 +155,34 @@ struct AudioNarrationBar: View {
     }
 
     private func failedContent(issue: UserFacingIssue) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Text(issue.summary)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                closeButton
+        HStack(spacing: 10) {
+            Text(issue.summary)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Tokens.metaText)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("Retry", systemImage: "arrow.clockwise") {
+                player.retry()
             }
+            .labelStyle(.iconOnly)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(Tokens.accent, in: .circle)
+            .buttonStyle(.plain)
 
-            HStack(spacing: 10) {
-                Button("Retry", systemImage: "arrow.clockwise") {
-                    player.retry()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Tokens.accent)
-                .controlSize(.small)
-
-                Button(
-                    copiedErrorDetails ? "Copied" : "Copy Error Details",
-                    systemImage: copiedErrorDetails ? "checkmark" : "doc.on.doc"
-                ) {
-                    UIPasteboard.general.string = issue.developerReport
-                    copiedErrorDetails = true
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            closeButton
+        }
+        .contextMenu {
+            Button("Retry", systemImage: "arrow.clockwise") {
+                player.retry()
+            }
+            Button("Copy Error Details", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = issue.developerReport
+            }
+            Button("Close", systemImage: "xmark") {
+                player.stop()
             }
         }
     }

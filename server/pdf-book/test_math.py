@@ -12,6 +12,13 @@ math_issues_module = importlib.util.module_from_spec(math_spec)
 math_spec.loader.exec_module(math_issues_module)
 select_formula = math_issues_module.select_formula
 formula_jobs = math_issues_module.formula_jobs
+repair_math = math_issues_module.repair_math
+repair_math_in_text = math_issues_module.repair_math_in_text
+
+ocr_jobs_spec = importlib.util.spec_from_file_location("ocr_jobs", Path(__file__).with_name("ocr_jobs.py"))
+ocr_jobs_module = importlib.util.module_from_spec(ocr_jobs_spec)
+ocr_jobs_spec.loader.exec_module(ocr_jobs_module)
+repetitive = ocr_jobs_module.repetitive
 
 assemble_spec = importlib.util.spec_from_file_location("assemble_book", Path(__file__).with_name("assemble-book.py"))
 assemble_book = importlib.util.module_from_spec(assemble_spec)
@@ -90,6 +97,24 @@ class MathDelimiterTests(unittest.TestCase):
         self.assertIn(r"$x \in D$", cleaned)
         self.assertIn("$$\nA \\cup B = C\n$$", cleaned)
         self.assertIn(r"$S \subseteq T$", cleaned)
+
+    def test_repair_math_fixes_unbalanced_braces_and_delimiters(self):
+        broken_group = r"$$\begin{aligned}\underbrace{x + y\end{aligned}$$"
+        repaired_group = repair_math(broken_group)
+        self.assertEqual(math_delimiter_errors(repaired_group), [])
+        self.assertIn(r"x + y}\end{aligned}", repaired_group)
+
+        broken_right = r"$$\left(a + b\right]\right\}.\right.$$"
+        repaired_right = repair_math(broken_right)
+        self.assertEqual(math_delimiter_errors(repaired_right), [])
+
+        inline_with_paragraph = "First $a + b$ and\n\n$$\n\\left(c\\right)\n$$\n\nNext $d$."
+        self.assertEqual(math_delimiter_errors(repair_math_in_text(inline_with_paragraph)), [])
+
+    def test_repetitive_detects_no_space_latex_hallucination_loops(self):
+        loop = r"\widehat{\Delta H}_{jk;\alpha_{3}\alpha_{4}}^{(l)}" * 8
+        self.assertTrue(repetitive(loop))
+        self.assertFalse(repetitive(r"\sum_{i=1}^n x_i + \sum_{j=1}^m y_j"))
 
 
 if __name__ == "__main__":

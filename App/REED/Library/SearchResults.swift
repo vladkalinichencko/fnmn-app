@@ -223,18 +223,10 @@ struct ResultRow: View {
                 }
             }
             if !collections.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(collections, id: \.self) { collectionName in
-                            Label(collectionName, systemImage: "rectangle.stack")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Tokens.metaText)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.06), in: .capsule)
-                        }
-                    }
-                }
+                Label(collections.joined(separator: " · "), systemImage: "rectangle.stack")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Tokens.metaText)
+                    .lineLimit(1)
             }
             if let excerpt, !excerpt.isEmpty {
                 Text(AttributedString.highlighted(excerpt, spans: spans))

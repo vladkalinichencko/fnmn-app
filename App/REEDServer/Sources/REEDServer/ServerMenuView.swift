@@ -108,17 +108,18 @@ struct ServerMenuView: View {
     private var serverControlSection: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
             HStack(spacing: ServerTheme.Spacing.sm) {
-                Button("Start Server") {
-                    coordinator.startServer()
+                if ServerSelectors.canStopServer(in: state) {
+                    Button("Stop") {
+                        coordinator.stopServer()
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Start Server") {
+                        coordinator.startServer()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!ServerSelectors.canStartServer(in: state))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!ServerSelectors.canStartServer(in: state))
-
-                Button("Stop") {
-                    coordinator.stopServer()
-                }
-                .buttonStyle(.bordered)
-                .disabled(!ServerSelectors.canStopServer(in: state))
 
                 Button("Restart") {
                     coordinator.restartServer()
@@ -625,6 +626,29 @@ private struct JobRowView: View {
             RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
                 .stroke(ServerTheme.border, lineWidth: 0.5)
         )
+        .contextMenu {
+            if case .failed = job.phase, job.source.canRetry {
+                Button("Retry", systemImage: "arrow.clockwise") {
+                    onRetry()
+                }
+            }
+            if let report = diagnosticReport {
+                Button("Copy Error Details", systemImage: "doc.on.doc") {
+                    onCopyError(report)
+                }
+            }
+        }
+    }
+
+    private var diagnosticReport: String? {
+        switch job.phase {
+        case let .succeeded(warnings):
+            return warnings.first?.developerReport
+        case let .failed(error, _):
+            return error.developerReport
+        case .queued, .running, .retrying:
+            return nil
+        }
     }
 
     @ViewBuilder
@@ -713,26 +737,26 @@ private struct JobRowView: View {
                 .foregroundStyle(.secondary)
         case let .succeeded(warnings):
             if let firstWarning = warnings.first {
-                DiagnosticBanner(
-                    severity: .warning,
-                    summary: firstWarning.summary,
-                    retryTitle: nil,
-                    onRetry: nil,
-                    onCopy: {
-                        onCopyError(firstWarning.developerReport)
-                    }
-                )
+                Text(firstWarning.summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case let .failed(error, _):
-            DiagnosticBanner(
-                severity: .error,
-                summary: error.summary,
-                retryTitle: job.source.canRetry ? "Retry" : nil,
-                onRetry: job.source.canRetry ? onRetry : nil,
-                onCopy: {
-                    onCopyError(error.developerReport)
+            HStack(spacing: ServerTheme.Spacing.sm) {
+                Text(error.summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if job.source.canRetry {
+                    Button("Retry") {
+                        onRetry()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2.weight(.semibold))
                 }
-            )
+            }
         }
     }
 

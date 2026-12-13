@@ -318,6 +318,19 @@ struct ItemActions: View {
             Divider()
         }
 
+        if let singleEntry = menuPlan.single,
+           singleEntry.kind == .video,
+           let videoURL = singleEntry.originalURL,
+           let captionWarning = imports.recentWarnings.first(where: { warning in
+               warning.itemID == singleEntry.id && warning.issue.retryAction == .captions
+           }) {
+            Button("Retry Captions", systemImage: "captions.bubble") {
+                imports.dismissWarning(captionWarning)
+                imports.send(.submit(.retryCaptions(itemID: singleEntry.id, url: videoURL), id: UUID()))
+            }
+            Divider()
+        }
+
         if !menuPlan.formattable.isEmpty {
             Button("Format Again", systemImage: "arrow.clockwise") {
                 for formattableEntry in menuPlan.formattable {
@@ -477,25 +490,66 @@ struct JobActionPlan: Equatable {
 struct PreparingTile: View {
     let job: ImportJob
     var item: LibraryItem?
+    @Environment(ImportJobs.self) private var imports
+    @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        TileCard(progress: job.fraction, color: .secondary) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: job.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Tokens.metaText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                Text(item?.title ?? job.title)
-                    .font(.title3.weight(.black))
-                    .lineLimit(3)
-                Spacer(minLength: 0)
-                JobStatus(phase: job.phase)
-                JobInlineActions(job: job, compact: true)
+        let plan = JobActionPlan(job: job)
+        let isFailed = isFailedPhase(job.phase)
+
+        Button(action: performPrimaryAction) {
+            TileCard(progress: job.fraction, color: .secondary) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Image(systemName: job.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isFailed ? Tokens.accent : Tokens.metaText)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(item?.title ?? job.title)
+                        .font(.title3.weight(.black))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    JobStatus(phase: job.phase)
+                    if let hint = primaryHint(for: plan) {
+                        Text(hint)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Tokens.accent)
+                            .lineLimit(1)
+                    }
+                }
             }
         }
+        .buttonStyle(.plain)
         .contextMenu {
             JobActions(job: job)
         }
+    }
+
+    private func performPrimaryAction() {
+        let plan = JobActionPlan(job: job)
+        if plan.retryTitle != nil {
+            imports.send(.retry(job.id))
+        } else if let duplicateItemID = plan.duplicateItemID {
+            navigation.open(.item(duplicateItemID))
+            imports.send(.dismiss(job.id))
+        }
+    }
+
+    private func primaryHint(for plan: JobActionPlan) -> String? {
+        if let retryTitle = plan.retryTitle {
+            return "Tap to \(retryTitle.lowercased())"
+        }
+        if plan.duplicateItemID != nil {
+            return "Tap to open existing"
+        }
+        return nil
+    }
+
+    private func isFailedPhase(_ phase: ImportJob.Phase) -> Bool {
+        if case .failed = phase {
+            return true
+        }
+        return false
     }
 }
 
@@ -515,11 +569,10 @@ struct JobStatus: View {
                     .foregroundStyle(Tokens.metaText)
                     .lineLimit(1)
             case let .failed(issue, _, _):
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Tokens.accent)
                 Text(issue.summary)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Tokens.metaText)
                     .lineLimit(3)
+                    .multilineTextAlignment(.leading)
             case .stopped:
                 Text("Stopped waiting")
                     .foregroundStyle(Tokens.metaText)
@@ -528,84 +581,11 @@ struct JobStatus: View {
                 Text(notice)
                     .foregroundStyle(Tokens.metaText)
                     .lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
         }
         .font(.subheadline.weight(.medium))
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct JobInlineActions: View {
-    let job: ImportJob
-    var compact = false
-    @Environment(ImportJobs.self) private var imports
-    @Environment(WindowNavigation.self) private var navigation
-    @State private var copiedError = false
-
-    var body: some View {
-        let plan = JobActionPlan(job: job)
-        let hasPrimaryAction = plan.retryTitle != nil || plan.duplicateItemID != nil || plan.developerReport != nil
-
-        if hasPrimaryAction {
-            HStack(spacing: 8) {
-                if let retryTitle = plan.retryTitle, let retrySymbol = plan.retrySymbol {
-                    Button {
-                        imports.send(.retry(job.id))
-                    } label: {
-                        Label(retryTitle, systemImage: retrySymbol)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Tokens.accent)
-                    .controlSize(.small)
-                }
-
-                if let duplicateItemID = plan.duplicateItemID {
-                    Button {
-                        navigation.open(.item(duplicateItemID))
-                        imports.send(.dismiss(job.id))
-                    } label: {
-                        Label("Open Existing", systemImage: "arrow.up.right")
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Tokens.accent)
-                    .controlSize(.small)
-                }
-
-                if let report = plan.developerReport {
-                    Button {
-                        UIPasteboard.general.string = report
-                        copiedError = true
-                    } label: {
-                        if compact {
-                            Image(systemName: copiedError ? "checkmark" : "doc.on.doc")
-                                .accessibilityLabel("Copy Error Details")
-                        } else {
-                            Label(
-                                copiedError ? "Copied" : "Copy Error Details",
-                                systemImage: copiedError ? "checkmark" : "doc.on.doc"
-                            )
-                            .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                if plan.canDismiss {
-                    Button {
-                        imports.send(.dismiss(job.id))
-                    } label: {
-                        Image(systemName: "xmark")
-                            .accessibilityLabel("Dismiss")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            }
-            .padding(.top, 2)
-        }
     }
 }
 
@@ -648,86 +628,6 @@ struct JobActions: View {
                 imports.send(.dismiss(job.id))
             }
         }
-    }
-}
-
-struct WarningBanner: View {
-    let warning: ImportJobs.Warning
-    @Environment(LibraryModel.self) private var library
-    @Environment(ImportJobs.self) private var imports
-    @State private var copiedError = false
-
-    private var captionRetryVideo: LibraryItem? {
-        guard warning.issue.retryAction == .captions else {
-            return nil
-        }
-        return library.queries.items.first { item in
-            item.id == warning.itemID && item.kind == .video && item.originalURL != nil
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.top, 2)
-                Text(warning.issue.summary)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    imports.dismissWarning(warning)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Tokens.metaText)
-                        .accessibilityLabel("Dismiss Warning")
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 8) {
-                if let video = captionRetryVideo, let videoURL = video.originalURL {
-                    Button {
-                        imports.dismissWarning(warning)
-                        imports.send(.submit(.retryCaptions(itemID: video.id, url: videoURL), id: UUID()))
-                    } label: {
-                        Label("Retry Captions", systemImage: "captions.bubble")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Tokens.accent)
-                    .controlSize(.small)
-                } else if warning.issue.retryAction == .sync {
-                    Button {
-                        imports.dismissWarning(warning)
-                        Task {
-                            await library.syncWithOtherDevices()
-                        }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Tokens.accent)
-                    .controlSize(.small)
-                }
-
-                Button {
-                    UIPasteboard.general.string = warning.issue.developerReport
-                    copiedError = true
-                } label: {
-                    Label(
-                        copiedError ? "Copied" : "Copy Error Details",
-                        systemImage: copiedError ? "checkmark" : "doc.on.doc"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-        }
-        .padding(12)
-        .plate(cornerRadius: Tokens.plateRadius)
     }
 }
 

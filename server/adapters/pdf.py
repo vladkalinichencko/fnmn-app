@@ -23,7 +23,7 @@ from pathlib import Path
 import pymupdf
 
 from net.web import Web
-from package import Document, ImportFailure, Report, UserIssue
+from package import Document, ImportFailure, Report
 
 _PIPELINE = Path(__file__).resolve().parents[1] / "pdf-book"
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv-ocr" / "bin" / "python"
@@ -85,29 +85,10 @@ def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Repor
         config.write_text(json.dumps({"title": title or heading, "authors": authors or "", "content_start": heading}))
         exported = root / "app"
         _step(report, "export", None, None, "export-app-book.py", book, config, exported, "--allow-warnings")
-        warnings = _export_warnings(exported / "validation.json")
         files = {f"assets/{path.name}": path.read_bytes() for path in (exported / "assets").iterdir() if path.is_file()}
-        result = Document((exported / "content.md").read_text(), title or heading, authors, files, warnings=warnings)
+        result = Document((exported / "content.md").read_text(), title or heading, authors, files)
         shutil.rmtree(root, ignore_errors=True)
         return result
-
-
-def _export_warnings(validation_path: Path) -> tuple[UserIssue, ...]:
-    if not validation_path.exists():
-        return ()
-    validation = json.loads(validation_path.read_text(encoding="utf-8"))
-    found = list(validation.get("warnings") or [])
-    if not found:
-        return ()
-    preview = ", ".join(str(item) for item in found[:6])
-    suffix = f" (+{len(found) - 6} more)" if len(found) > 6 else ""
-    return (
-        UserIssue(
-            code="pdf_warnings",
-            summary="Imported with minor PDF formatting issues",
-            detail=f"PDF export warnings ({len(found)}): {preview}{suffix}",
-        ),
-    )
 
 
 def _first_assembly(report: Report, source: Path, ocr: Path, book: Path) -> None:

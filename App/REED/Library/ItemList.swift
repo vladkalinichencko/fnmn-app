@@ -182,34 +182,75 @@ struct ItemRow: View {
 struct PreparingRow: View {
     let job: ImportJob
     var item: LibraryItem?
+    @Environment(ImportJobs.self) private var imports
+    @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: job.symbol)
-                .font(.title3)
-                .foregroundStyle(Tokens.metaText)
-                .frame(width: 48, height: 48)
-                .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item?.title ?? job.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                JobStatus(phase: job.phase)
-                if let importFraction = job.fraction, importFraction > 0 {
-                    ProgressLine(progress: importFraction, color: .secondary)
-                        .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
-                        .padding(.top, 2)
+        let plan = JobActionPlan(job: job)
+        let isFailed = isFailedPhase(job.phase)
+
+        Button(action: performPrimaryAction) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: job.symbol)
+                    .font(.title3)
+                    .foregroundStyle(isFailed ? Tokens.accent : Tokens.metaText)
+                    .frame(width: 48, height: 48)
+                    .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item?.title ?? job.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    JobStatus(phase: job.phase)
+                    if let importFraction = job.fraction, importFraction > 0 {
+                        ProgressLine(progress: importFraction, color: .secondary)
+                            .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
+                            .padding(.top, 2)
+                    }
+                    if let hint = primaryHint(for: plan) {
+                        Text(hint)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Tokens.accent)
+                            .lineLimit(1)
+                    }
                 }
-                JobInlineActions(job: job)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .contentShape(.rect)
+        .buttonStyle(.plain)
         .contextMenu {
             JobActions(job: job)
         }
+    }
+
+    private func performPrimaryAction() {
+        let plan = JobActionPlan(job: job)
+        if plan.retryTitle != nil {
+            imports.send(.retry(job.id))
+        } else if let duplicateItemID = plan.duplicateItemID {
+            navigation.open(.item(duplicateItemID))
+            imports.send(.dismiss(job.id))
+        }
+    }
+
+    private func primaryHint(for plan: JobActionPlan) -> String? {
+        if let retryTitle = plan.retryTitle {
+            return "Tap to \(retryTitle.lowercased())"
+        }
+        if plan.duplicateItemID != nil {
+            return "Tap to open existing"
+        }
+        return nil
+    }
+
+    private func isFailedPhase(_ phase: ImportJob.Phase) -> Bool {
+        if case .failed = phase {
+            return true
+        }
+        return false
     }
 }
 

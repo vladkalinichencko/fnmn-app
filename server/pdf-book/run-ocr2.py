@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 import pymupdf
 
+from ocr_jobs import ngram_blocker, repetitive
+
 
 def page_cached(directory: Path, page: int) -> bool:
     md_path = directory / f'page-{page}.md'
@@ -19,30 +21,6 @@ def page_cached(directory: Path, page: int) -> bool:
     except (OSError, ValueError):
         return False
     return True
-
-
-def ngram_blocker(size):
-    def block(tokens, logits):
-        history = tokens.tolist()
-        if len(history) >= size:
-            prefix = history[-(size - 1):]
-            banned = {history[i + size - 1] for i in range(len(history) - size + 1)
-                      if history[i:i + size - 1] == prefix}
-            if banned:
-                logits[..., list(banned)] = -float('inf')
-        return logits
-    return block
-
-
-def repetitive(text):
-    tokens = text.split()
-    for size in range(1, min(12, len(tokens) // 8) + 1):
-        for start in range(len(tokens) - size * 8 + 1):
-            phrase = tokens[start:start + size]
-            if all(tokens[start + repeat * size:start + (repeat + 1) * size] == phrase
-                   for repeat in range(1, 8)):
-                return True
-    return False
 
 
 def metrics(result, page, seconds, ngram):

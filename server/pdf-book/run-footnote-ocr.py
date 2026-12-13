@@ -27,6 +27,9 @@ def select_footnote(text, number):
 def record_footnote(overrides: dict, page: int, number: object, text: str) -> str | None:
     key = f"{page}:{number}"
     value = select_footnote(markdown(text), number)
+    if value and ocr_jobs.repetitive(value):
+        overrides[key] = {"status": "rejected", "reason": "repetitive"}
+        return None
     if value:
         overrides[key] = value
     else:

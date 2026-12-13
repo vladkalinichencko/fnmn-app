@@ -11,7 +11,7 @@ import unicodedata
 import pymupdf
 
 from grounding import blocks as grounding_blocks
-from math_issues import math_issues
+from math_issues import math_issues, repair_math_in_text
 
 
 LABEL = re.compile(r'\(([A-Za-zε∞]?\d+(?:\.\d+)+)\)[,.]?')
@@ -392,16 +392,21 @@ class PageBuild:
             for note_number in self.defined_notes:
                 text = re.sub(r'\\\(\s*\^\{' + re.escape(note_number) + r'\}\s*\\\)',
                               f'[^p{self.number}-{note_number}]', text)
-            rendered = latex(text)
+            rendered = repair_math_in_text(latex(text))
             if kind == 'equation':
                 defects = math_issues(rendered)
                 if defects:
                     image = extract_region(
                         self.page, bbox, f'page-{self.number}-formula-{equation_index}.png', self.assets, padding=3)
-                    for defect in defects:
-                        defect['image'] = f'assets/{image}'
-                        defect['equation'] = equation_index
-                    self.equation_issues.extend(defects)
+                    formula_key = f'{self.number}:{equation_index}'
+                    if formula_key in self.formula_overrides:
+                        rendered = f'![Figure](assets/{image})'
+                        self.changes.append({'type': 'formula_image_fallback', 'equation': equation_index})
+                    else:
+                        for defect in defects:
+                            defect['image'] = f'assets/{image}'
+                            defect['equation'] = equation_index
+                        self.equation_issues.extend(defects)
             self.content.append((bbox[1], rendered))
 
     def footnote_definitions(self):
@@ -416,7 +421,7 @@ class PageBuild:
             override = valid_override(self.footnote_overrides, f'{self.number}:{note["number"]}')
             if override or not note['needs_ocr']:
                 label = f'p{self.number}-{note["number"]}'
-                body = latex(override) if override else note['text']
+                body = repair_math_in_text(latex(override)) if override else repair_math_in_text(note['text'])
                 if label in referenced:
                     definitions.append(footnote_definition(label, body))
                     defined_labels.add(label)

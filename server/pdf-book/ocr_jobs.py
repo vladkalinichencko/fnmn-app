@@ -4,12 +4,45 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 PROMPT = "<|grounding|>Convert the document to markdown."
 MODEL = "mlx-community/DeepSeek-OCR-2-bf16"
+_CHAR_LOOP = re.compile(r"(.{8,80}?)\1{4,}", re.S)
+
+
+def ngram_blocker(size: int):
+    def block(tokens, logits):
+        history = tokens.tolist()
+        if len(history) >= size:
+            prefix = history[-(size - 1):]
+            banned = {
+                history[index + size - 1]
+                for index in range(len(history) - size + 1)
+                if history[index:index + size - 1] == prefix
+            }
+            if banned:
+                logits[..., list(banned)] = -float("inf")
+        return logits
+    return block
+
+
+def repetitive(text: str) -> bool:
+    if _CHAR_LOOP.search(text):
+        return True
+    tokens = text.split()
+    for size in range(1, min(12, len(tokens) // 8) + 1):
+        for start in range(len(tokens) - size * 8 + 1):
+            phrase = tokens[start:start + size]
+            if all(
+                tokens[start + repeat * size:start + (repeat + 1) * size] == phrase
+                for repeat in range(1, 8)
+            ):
+                return True
+    return False
 
 
 def parse(description: str) -> argparse.Namespace:
@@ -56,6 +89,16 @@ def run(
         started = time.monotonic()
         image = candidates.parent / issue["image"]
         result = generate(model, processor, prompt=prompt, image=str(image), max_tokens=3072, temperature=0.0)
+        if result.finish_reason == "length" or repetitive(result.text):
+            result = generate(
+                model,
+                processor,
+                prompt=prompt,
+                image=str(image),
+                max_tokens=3072,
+                temperature=0.0,
+                logits_processors=[ngram_blocker(20)],
+            )
         value = select(page, issue, result.text)
         (raw / f"{page}-{name}.md").write_text(result.text)
         (raw / f"{page}-{name}.json").write_text(json.dumps({
