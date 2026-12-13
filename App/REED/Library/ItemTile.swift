@@ -491,36 +491,53 @@ struct PreparingTile: View {
     let job: ImportJob
     var item: LibraryItem?
     @Environment(ImportJobs.self) private var imports
+    @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
+
+    private var actionButtonRadius: CGFloat {
+        Tokens.concentric(Tokens.tileRadius, inset: Tokens.tilePadding)
+    }
 
     var body: some View {
         let plan = JobActionPlan(job: job)
-        let isFailed = isFailedPhase(job.phase)
 
-        Button(action: performPrimaryAction) {
-            TileCard(progress: job.fraction, color: .secondary) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Image(systemName: job.symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isFailed ? Tokens.accent : Tokens.metaText)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(item?.title ?? job.title)
-                        .font(.title3.weight(.black))
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    JobStatus(phase: job.phase)
-                    if let hint = primaryHint(for: plan) {
-                        Text(hint)
+        TileCard(progress: job.fraction, color: .secondary) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: job.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Tokens.metaText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Text(item?.title ?? job.title)
+                    .font(.title3.weight(.black))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                JobStatus(phase: job.phase)
+                if let actionTitle = primaryActionTitle(for: plan) {
+                    Button(action: performPrimaryAction) {
+                        Text(actionTitle)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Tokens.accent)
+                            .foregroundStyle(.white)
                             .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .glassEffect(
+                                .regular.tint(Tokens.accent).interactive(),
+                                in: .rect(cornerRadius: actionButtonRadius, style: .continuous)
+                            )
                     }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
                 }
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
+            if let item {
+                Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
+                    dialogs.send(.pickAlbum(itemIDs: [item.id]))
+                }
+                Divider()
+            }
             JobActions(job: job)
         }
     }
@@ -535,21 +552,14 @@ struct PreparingTile: View {
         }
     }
 
-    private func primaryHint(for plan: JobActionPlan) -> String? {
+    private func primaryActionTitle(for plan: JobActionPlan) -> String? {
         if let retryTitle = plan.retryTitle {
-            return "Tap to \(retryTitle.lowercased())"
+            return retryTitle
         }
         if plan.duplicateItemID != nil {
-            return "Tap to open existing"
+            return "Open Existing"
         }
         return nil
-    }
-
-    private func isFailedPhase(_ phase: ImportJob.Phase) -> Bool {
-        if case .failed = phase {
-            return true
-        }
-        return false
     }
 }
 

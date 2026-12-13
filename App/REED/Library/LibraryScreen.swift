@@ -121,19 +121,6 @@ enum InProgressFilter {
             !(job.readsLibraryFolder && job.isPreparing)
         }
     }
-
-    static func unsortedExcludingActive(
-        unsorted: [LibraryItem],
-        jobs: [ImportJob]
-    ) -> [LibraryItem] {
-        let activeItemIDs = Set(visibleJobs(from: jobs).compactMap(\.itemID))
-        guard !activeItemIDs.isEmpty else {
-            return unsorted
-        }
-        return unsorted.filter { item in
-            !activeItemIDs.contains(item.id)
-        }
-    }
 }
 
 private struct InProgressSection: View {
@@ -172,14 +159,10 @@ private struct InProgressSection: View {
 
 private struct UnsortedSection: View {
     @Environment(LibraryModel.self) private var library
-    @Environment(ImportJobs.self) private var imports
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
-        let visibleUnsortedItems = InProgressFilter.unsortedExcludingActive(
-            unsorted: library.queries.unsortedItems,
-            jobs: imports.jobs
-        )
+        let visibleUnsortedItems = library.queries.unsortedItems
 
         if !visibleUnsortedItems.isEmpty {
             LibrarySection("Unsorted") {

@@ -82,25 +82,18 @@ private struct CollectionMembershipBadge: View {
     let state: CollectionMembership
 
     var body: some View {
-        let symbolName: String
-        let tintColor: Color
         switch state {
         case .all:
-            symbolName = "checkmark.circle.fill"
-            tintColor = Tokens.accent
+            Image(systemName: "checkmark.circle.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Tokens.accent)
         case .partial:
-            symbolName = "minus.circle.fill"
-            tintColor = Tokens.accent
+            Image(systemName: "minus.circle.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Tokens.accent)
         case .none:
-            symbolName = "circle"
-            tintColor = Tokens.metaText
+            EmptyView()
         }
-
-        return Image(systemName: symbolName)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(tintColor)
-            .padding(6)
-            .background(.ultraThinMaterial, in: .circle)
     }
 }
 
@@ -533,6 +526,7 @@ struct AlbumPicker: View {
 
     private func toggle(_ album: AlbumSummary) {
         let currentState = membership(of: album)
+        dialogs.send(.dismiss)
         Task {
             if currentState == .all {
                 for itemID in itemIDs {

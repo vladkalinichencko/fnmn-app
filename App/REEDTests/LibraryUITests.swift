@@ -71,14 +71,6 @@ final class LibraryUITests: XCTestCase {
             from: [folderPreparing, folderFailed, sortedVideoJob, unsortedStubJob]
         )
         XCTAssertEqual(visible.map(\.id), [folderFailed.id, sortedVideoJob.id, unsortedStubJob.id])
-
-        let stubItem = makeItem(id: "stub-1", kind: .link, title: "Pending")
-        let settledItem = makeItem(id: "art-2", kind: .article, title: "Settled")
-        let remainingUnsorted = InProgressFilter.unsortedExcludingActive(
-            unsorted: [stubItem, settledItem],
-            jobs: [unsortedStubJob]
-        )
-        XCTAssertEqual(remainingUnsorted.map(\.id), ["art-2"])
     }
 
     func testJobActionPlanProducesTargetedRetryAndDeveloperReport() {

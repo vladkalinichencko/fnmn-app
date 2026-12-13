@@ -16,14 +16,12 @@ struct ServerMenuView: View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
             headerSection
             noticeBanner
-            serverControlSection
             statusReadoutSection
             importSection
             jobsSection
-            Divider()
             utilitiesSection
         }
-        .padding(ServerTheme.Spacing.md)
+        .padding(ServerTheme.Spacing.lg)
         .frame(width: ServerTheme.Metrics.popoverWidth)
         .tint(ServerTheme.accent)
         .onAppear {
@@ -32,35 +30,143 @@ struct ServerMenuView: View {
     }
 
     private var headerSection: some View {
-        HStack(spacing: ServerTheme.Spacing.sm) {
-            Circle()
-                .fill(statusDotColor)
-                .frame(
-                    width: ServerTheme.Metrics.statusDotSize,
-                    height: ServerTheme.Metrics.statusDotSize
-                )
+        VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+            HStack(spacing: ServerTheme.Spacing.sm) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(
+                        width: ServerTheme.Metrics.statusDotSize,
+                        height: ServerTheme.Metrics.statusDotSize
+                    )
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("REED Server")
-                    .font(.headline)
-                Text(ServerSelectors.statusTitle(for: state))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("REED Server")
+                        .font(.headline.weight(.bold))
+                    Text(ServerSelectors.statusTitle(for: state))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                serverControlButtons
             }
 
-            Spacer()
+            if case let .changing(action, _, _) = state.serverPhase {
+                HStack(spacing: ServerTheme.Spacing.sm) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(action.progressLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 2)
+            }
+
+            if case let .failed(error, retryAction, _) = state.serverPhase {
+                DiagnosticBanner(
+                    severity: .error,
+                    summary: error.summary,
+                    retryTitle: retryAction.buttonTitle,
+                    onRetry: {
+                        coordinator.retryServerAction(retryAction)
+                    },
+                    onCopy: {
+                        coordinator.copyDiagnostic(error.developerReport)
+                    }
+                )
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var serverControlButtons: some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 6) {
+                serverControlButtonsRow
+            }
+        } else {
+            serverControlButtonsRow
+        }
+    }
+
+    private var serverControlButtonsRow: some View {
+        HStack(spacing: 6) {
+            if ServerSelectors.canStopServer(in: state) {
+                Button {
+                    coordinator.stopServer()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(
+                            width: ServerTheme.Metrics.iconButtonSize,
+                            height: ServerTheme.Metrics.iconButtonSize
+                        )
+                        .serverGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .help("Stop Server")
+            } else {
+                Button {
+                    coordinator.startServer()
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(
+                            width: ServerTheme.Metrics.iconButtonSize,
+                            height: ServerTheme.Metrics.iconButtonSize
+                        )
+                        .serverGlassCircle(prominent: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(!ServerSelectors.canStartServer(in: state))
+                .opacity(ServerSelectors.canStartServer(in: state) ? 1 : 0.4)
+                .help("Start Server")
+            }
+
+            Button {
+                coordinator.restartServer()
+            } label: {
+                Image(systemName: "arrow.trianglehead.2.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(
+                        width: ServerTheme.Metrics.iconButtonSize,
+                        height: ServerTheme.Metrics.iconButtonSize
+                    )
+                    .serverGlassCircle()
+            }
+            .buttonStyle(.plain)
+            .disabled(!ServerSelectors.canRestartServer(in: state))
+            .opacity(ServerSelectors.canRestartServer(in: state) ? 1 : 0.4)
+            .help("Restart Server")
 
             if case .refreshing = state.serverPhase {
                 ProgressView()
-                    .controlSize(.small)
+                    .controlSize(.mini)
+                    .frame(
+                        width: ServerTheme.Metrics.iconButtonSize,
+                        height: ServerTheme.Metrics.iconButtonSize
+                    )
+                    .serverGlassCircle()
             } else {
                 Button {
                     coordinator.refresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(
+                            width: ServerTheme.Metrics.iconButtonSize,
+                            height: ServerTheme.Metrics.iconButtonSize
+                        )
+                        .serverGlassCircle()
                 }
-                .buttonStyle(.borderless)
-                .help("Refresh Server Status")
+                .buttonStyle(.plain)
+                .help("Refresh Status")
             }
         }
     }
@@ -85,11 +191,9 @@ struct ServerMenuView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            .padding(ServerTheme.Spacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
-                    .fill(ServerTheme.surfaceBackground)
-            )
+            .padding(.horizontal, ServerTheme.Spacing.md)
+            .padding(.vertical, ServerTheme.Spacing.sm)
+            .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
         case let .failed(error, retryAction):
             DiagnosticBanner(
                 severity: .error,
@@ -102,56 +206,6 @@ struct ServerMenuView: View {
                     coordinator.copyDiagnostic(error.developerReport)
                 }
             )
-        }
-    }
-
-    private var serverControlSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                if ServerSelectors.canStopServer(in: state) {
-                    Button("Stop") {
-                        coordinator.stopServer()
-                    }
-                    .buttonStyle(.borderedProminent)
-                } else {
-                    Button("Start Server") {
-                        coordinator.startServer()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!ServerSelectors.canStartServer(in: state))
-                }
-
-                Button("Restart") {
-                    coordinator.restartServer()
-                }
-                .buttonStyle(.bordered)
-                .disabled(!ServerSelectors.canRestartServer(in: state))
-            }
-            .controlSize(.small)
-
-            if case let .changing(action, _, _) = state.serverPhase {
-                HStack(spacing: ServerTheme.Spacing.sm) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(action.progressLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if case let .failed(error, retryAction, _) = state.serverPhase {
-                DiagnosticBanner(
-                    severity: .error,
-                    summary: error.summary,
-                    retryTitle: retryAction.buttonTitle,
-                    onRetry: {
-                        coordinator.retryServerAction(retryAction)
-                    },
-                    onCopy: {
-                        coordinator.copyDiagnostic(error.developerReport)
-                    }
-                )
-            }
         }
     }
 
@@ -175,31 +229,33 @@ struct ServerMenuView: View {
                 Button {
                     coordinator.copyServerAddress()
                 } label: {
-                    Label("Copy Server Address", systemImage: "doc.on.doc")
+                    Label("Copy Address", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .serverGlassCapsule()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .disabled(ServerSelectors.preferredAddress(for: state) == nil)
+                .opacity(ServerSelectors.preferredAddress(for: state) == nil ? 0.45 : 1)
 
                 Button {
                     coordinator.copyToken()
                 } label: {
                     Label("Copy Token", systemImage: "key")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .serverGlassCapsule()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
             }
-            .controlSize(.small)
+            .padding(.top, 2)
         }
-        .padding(ServerTheme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.md)
-                .fill(ServerTheme.surfaceBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.md)
-                .stroke(ServerTheme.border, lineWidth: 0.5)
-        )
+        .padding(ServerTheme.Spacing.md)
+        .serverGlassCard(cornerRadius: ServerTheme.Radius.card)
     }
 
     @ViewBuilder
@@ -267,15 +323,23 @@ struct ServerMenuView: View {
                 Button {
                     coordinator.submitWebsite()
                 } label: {
-                    if case .submitting = state.websiteSubmitPhase {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text("Add")
+                    Group {
+                        if case .submitting = state.websiteSubmitPhase {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Text("Add")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .serverGlassCapsule(prominent: true)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(!ServerSelectors.canSubmitWebsite(in: state))
+                .opacity(ServerSelectors.canSubmitWebsite(in: state) ? 1 : 0.45)
             }
 
             TextField(
@@ -315,6 +379,8 @@ struct ServerMenuView: View {
                 )
             }
         }
+        .padding(ServerTheme.Spacing.md)
+        .serverGlassCard(cornerRadius: ServerTheme.Radius.card)
     }
 
     private var fileDropZone: some View {
@@ -334,17 +400,24 @@ struct ServerMenuView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                Button("Import File / PDF...") {
+                Button {
                     presentFilePicker()
+                } label: {
+                    Text("Import File…")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .serverGlassCapsule()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .disabled(!ServerSelectors.canImportFile(in: state))
+                .opacity(ServerSelectors.canImportFile(in: state) ? 1 : 0.45)
             }
         }
-        .padding(ServerTheme.Spacing.sm)
+        .padding(ServerTheme.Spacing.md)
         .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.md)
+            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
                 .fill(
                     isDropTargeted
                         ? ServerTheme.accent.opacity(0.08)
@@ -352,7 +425,7 @@ struct ServerMenuView: View {
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.md)
+            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
                 .strokeBorder(
                     isDropTargeted ? ServerTheme.accent : ServerTheme.border,
                     style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [4, 3])
@@ -383,11 +456,8 @@ struct ServerMenuView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(ServerTheme.Spacing.sm)
-                    .background(
-                        RoundedRectangle(cornerRadius: ServerTheme.Radius.md)
-                            .fill(ServerTheme.surfaceBackground)
-                    )
+                    .padding(ServerTheme.Spacing.md)
+                    .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
@@ -617,15 +687,8 @@ private struct JobRowView: View {
 
             phaseDetailView
         }
-        .padding(ServerTheme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
-                .fill(ServerTheme.surfaceBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
-                .stroke(ServerTheme.border, lineWidth: 0.5)
-        )
+        .padding(ServerTheme.Spacing.md)
+        .serverGlassCard(cornerRadius: ServerTheme.Radius.row)
         .contextMenu {
             if case .failed = job.phase, job.source.canRetry {
                 Button("Retry", systemImage: "arrow.clockwise") {
@@ -750,11 +813,17 @@ private struct JobRowView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if job.source.canRetry {
-                    Button("Retry") {
+                    Button {
                         onRetry()
+                    } label: {
+                        Text("Retry")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .serverGlassCapsule(prominent: true)
                     }
-                    .buttonStyle(.link)
-                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -816,14 +885,14 @@ private struct DiagnosticBanner: View {
                 .controlSize(.mini)
             }
         }
-        .padding(ServerTheme.Spacing.sm)
+        .padding(ServerTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
+            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
                 .fill(tintColor.opacity(0.08))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: ServerTheme.Radius.sm)
+            RoundedRectangle(cornerRadius: ServerTheme.Radius.inner, style: .continuous)
                 .stroke(tintColor.opacity(0.3), lineWidth: 0.75)
         )
     }
