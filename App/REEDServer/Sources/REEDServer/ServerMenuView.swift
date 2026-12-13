@@ -637,14 +637,14 @@ private struct JobRowView: View {
         case .running:
             ProgressView()
                 .controlSize(.mini)
-        case .retrying, .delivering:
+        case .retrying:
             ProgressView()
                 .controlSize(.mini)
         case let .succeeded(warnings):
             Image(systemName: warnings.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(warnings.isEmpty ? .green : .orange)
-        case .failed, .deliveryFailed:
+        case .failed:
             Image(systemName: "xmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(ServerTheme.accent)
@@ -666,13 +666,11 @@ private struct JobRowView: View {
                 return "\(done)/\(total)"
             }
             return formattedStage(stage)
-        case .delivering:
-            return "Saving…"
         case .retrying:
             return "Retrying..."
         case let .succeeded(warnings):
             return warnings.isEmpty ? "Done" : "Warning"
-        case .failed, .deliveryFailed:
+        case .failed:
             return "Failed"
         }
     }
@@ -683,11 +681,11 @@ private struct JobRowView: View {
             return .secondary
         case .running:
             return .secondary
-        case .retrying, .delivering:
+        case .retrying:
             return .secondary
         case let .succeeded(warnings):
             return warnings.isEmpty ? .green : .orange
-        case .failed, .deliveryFailed:
+        case .failed:
             return ServerTheme.accent
         }
     }
@@ -709,8 +707,6 @@ private struct JobRowView: View {
                         .controlSize(.small)
                 }
             }
-        case .delivering:
-            Text("Saving to iCloud…")
         case .retrying:
             Text("Resubmitting import...")
                 .font(.caption2)
@@ -727,14 +723,6 @@ private struct JobRowView: View {
                     }
                 )
             }
-        case let .deliveryFailed(error, _):
-            DiagnosticBanner(
-                severity: .error,
-                summary: error.summary,
-                retryTitle: "Retry",
-                onRetry: onRetry,
-                onCopy: { onCopyError(error.developerReport) }
-            )
         case let .failed(error, _):
             DiagnosticBanner(
                 severity: .error,

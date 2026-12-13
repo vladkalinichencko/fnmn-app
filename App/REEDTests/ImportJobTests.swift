@@ -26,10 +26,15 @@ final class ImportJobTests: XCTestCase {
         var jobLookupIDs: [String] = []
         var forgottenIDs: [String] = []
         var startJobReply: ServerJob = ServerJob(id: "srv-1", phase: .running, stage: "fetchingPage", done: nil, total: nil, error: nil)
+        var activeJobReplies: [ServerJob] = []
         var jobReplies: [Result<ServerJob, Error>] = []
         var deliveryURLToReturn: URL?
 
         func check(connection: ServerConnection) async throws {
+        }
+
+        func activeJobs(connection: ServerConnection) async throws -> [ServerJob] {
+            activeJobReplies
         }
 
         func startJob(url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -374,6 +379,125 @@ final class ImportJobTests: XCTestCase {
         }
 
         XCTAssertEqual(fakePort.startJobCalls, 2)
+    }
+
+    func testReattachActiveJobsLinksRunningFileJobToCardAndCompletesWithoutReupload() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-reattach-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let pdfURL = root.appending(path: "DeepLearning.pdf")
+        try Data("%PDF-sample".utf8).write(to: pdfURL)
+
+        let fakePort = FakeServerPort()
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+        let storedID = try await library.storeFile(pdfURL)
+        let digest = String(storedID.dropFirst("file:".count))
+
+        let fullBook = ImportPackage(
+            material: Material(id: storedID, kind: .article, title: "Deep Learning", sourceURL: nil),
+            sections: [],
+            blocks: [],
+            body: "# Deep Learning\n\nComplete transcribed book."
+        )
+        let archiveURL = root.appending(path: "book.tar")
+        try DeliveryArchive.write(fullBook, files: [], to: archiveURL)
+        fakePort.deliveryURLToReturn = archiveURL
+        fakePort.activeJobReplies = [
+            ServerJob(
+                id: "srv-book",
+                phase: .running,
+                stage: "ocr",
+                done: 10,
+                total: 800,
+                error: nil,
+                kind: "file",
+                url: "DeepLearning.pdf",
+                digest: digest
+            )
+        ]
+        fakePort.jobReplies = [
+            .success(
+                ServerJob(
+                    id: "srv-book",
+                    phase: .done,
+                    stage: nil,
+                    done: 800,
+                    total: 800,
+                    error: nil,
+                    kind: "file",
+                    url: "DeepLearning.pdf",
+                    digest: digest
+                )
+            )
+        ]
+
+        let imports = ImportJobs(library: library, server: server)
+        await imports.reattachActiveJobs()
+
+        try await waitUntil {
+            imports.jobs.isEmpty && library.queries.item(storedID)?.kind == .article
+        }
+
+        XCTAssertEqual(fakePort.startJobCalls, 0)
+        XCTAssertEqual(fakePort.forgottenIDs, ["srv-book"])
+    }
+
+    func testReattachClearsStaleFailedJobOnceICloudDeliveredArticle() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-stale-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let delivered = ImportPackage(
+            material: Material(id: "link:https://example.com/a", kind: .article, title: "Done", sourceURL: url),
+            sections: [],
+            blocks: [],
+            body: "Delivered overnight via iCloud."
+        )
+        let archiveURL = root.appending(path: "done.tar")
+        try DeliveryArchive.write(delivered, files: [], to: archiveURL)
+
+        let fakePort = FakeServerPort()
+        fakePort.startJobReply = ServerJob(id: "srv-1", phase: .running, stage: "fetchingPage", done: nil, total: nil, error: nil)
+        fakePort.jobReplies = [.failure(ServerError.timedOut)]
+
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let imports = ImportJobs(library: library, server: server)
+        let jobID = UUID()
+        imports.send(.submit(.link(url), id: jobID))
+        try await waitUntil {
+            if case .failed = imports.jobs.first(where: { $0.id == jobID })?.phase {
+                return true
+            }
+            return false
+        }
+
+        try await library.store(archive: archiveURL)
+        await imports.reattachActiveJobs()
+        XCTAssertTrue(imports.jobs.isEmpty)
     }
 
     private func waitUntil(

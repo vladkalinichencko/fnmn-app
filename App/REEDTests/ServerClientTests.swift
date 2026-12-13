@@ -188,6 +188,51 @@ final class ServerClientTests: XCTestCase {
         XCTAssertEqual(result.phase, .done)
     }
 
+    func testFinishedRidesOutTransientNetworkDropsAndRecovers() async throws {
+        StubURLProtocol.respond(with: [
+            .failure(.networkConnectionLost),
+            .failure(.notConnectedToInternet),
+            .response(status: 503, body: #"{"detail":"restarting"}"#),
+            .response(status: 503, body: #"{"detail":"restarting"}"#),
+            .response(status: 200, body: #"{"id":"book3","phase":"running","stage":"ocr","done":2,"total":4}"#),
+            .response(status: 200, body: #"{"id":"book3","phase":"done"}"#),
+        ])
+        let client = try makeClient()
+        let job = ServerJob(id: "book3", phase: .running, stage: "ocr", done: 1, total: 4, error: nil)
+        var seenSteps: [ImportStep] = []
+
+        let result = try await client.finished(
+            job,
+            connection: connection(),
+            maxWait: .milliseconds(500),
+            pollStep: .milliseconds(5)
+        ) { step in
+            seenSteps.append(step)
+        }
+
+        XCTAssertEqual(result.phase, .done)
+        let reconnectStep = seenSteps.first { $0.text == "Reconnecting to server" }
+        XCTAssertNotNil(reconnectStep)
+        XCTAssertEqual(reconnectStep?.fraction, 0.25)
+    }
+
+    func testActiveJobsDecodesDigestFromJobsEndpoint() async throws {
+        let payload = """
+        [
+          {"id":"pdf-1","kind":"file","url":"book.pdf","digest":"abc123","phase":"running","stage":"ocr","done":10,"total":800}
+        ]
+        """
+        StubURLProtocol.respond(with: [.response(status: 200, body: payload)])
+        let client = try makeClient()
+
+        let active = try await client.activeJobs(connection: connection())
+        XCTAssertEqual(active.count, 1)
+        XCTAssertEqual(active[0].id, "pdf-1")
+        XCTAssertEqual(active[0].digest, "abc123")
+        XCTAssertEqual(active[0].done, 10)
+        XCTAssertEqual(active[0].total, 800)
+    }
+
     func testJobReadsServerMetadataWarningsAndNarrationProgress() throws {
         let payload = """
         {

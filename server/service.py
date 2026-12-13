@@ -81,6 +81,11 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/jobs")
+def list_all_jobs(active: bool = False) -> list[dict[str, Any]]:
+    return [job.status() for job in jobs.list_jobs(active_only=active)]
+
+
 @app.post("/jobs", status_code=202)
 def start_job(request: ImportRequest, companion: bool = False) -> dict[str, Any]:
     return jobs.submit(request.url, request.folders, companion=companion).status()

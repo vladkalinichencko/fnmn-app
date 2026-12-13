@@ -333,38 +333,6 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
     }
 
-    public func deliver(_ job: ServerJob) async throws {
-        let endpoint = config.localBaseURL.appending(component: "jobs").appending(component: job.id).appending(component: "package")
-        var request = URLRequest(url: endpoint)
-        let token = try await readToken()
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (archive, response) = try await session.download(for: request)
-        defer {
-            try? FileManager.default.removeItem(at: archive)
-        }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-        try Task.checkCancellation()
-        let original: (file: URL, pathExtension: String)?
-        switch job.source {
-        case .localFile, .remoteFile:
-            let upload = config.jobsStateDirectory.appending(component: job.id + ".upload")
-            original = (upload, (job.title as NSString).pathExtension)
-        case .website, .other:
-            original = nil
-        }
-        _ = try LibraryFile.publishDelivery(archive, in: config.cloudFolderURL, original: original)
-    }
-
-    public func forget(id: String) async throws {
-        var request = URLRequest(url: config.localBaseURL.appending(component: "jobs").appending(component: id))
-        request.httpMethod = "DELETE"
-        let token = try await readToken()
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try await performAuthorizedRequest(request, failureSummary: "Saved, but could not remove the server copy.")
-    }
-
     public func listDiskJobs() async -> [ServerJob] {
         let directory = config.jobsStateDirectory
         let fileManager = FileManager.default

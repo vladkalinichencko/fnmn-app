@@ -10,8 +10,6 @@ actor FakeServerControlPort: ServerControlPort {
     var submitWebsiteHandler: @Sendable (URL, [String]) async throws -> ServerJob
     var importFileHandler: @Sendable (URL) async throws -> ServerJob
     var pollJobHandler: @Sendable (String) async throws -> ServerJob
-    var deliveryHandler: @Sendable () async throws -> Void = {
-    }
     var diskJobsHandler: @Sendable () async -> [ServerJob]
     var openCloudFolderHandler: @Sendable () async throws -> Void
     var openServerLogsHandler: @Sendable () async throws -> Void
@@ -23,8 +21,6 @@ actor FakeServerControlPort: ServerControlPort {
     private(set) var submittedWebsites: [(url: URL, folders: [String])] = []
     private(set) var importedFiles: [URL] = []
     private(set) var polledJobIDs: [String] = []
-    private(set) var deliveries: [ServerJob] = []
-    private(set) var forgottenIDs: [String] = []
     private(set) var openCloudFolderCalls = 0
     private(set) var openServerLogsCalls = 0
 
@@ -111,10 +107,6 @@ actor FakeServerControlPort: ServerControlPort {
         diskJobsHandler = handler
     }
 
-    func setDeliveryHandler(_ handler: @escaping @Sendable () async throws -> Void) {
-        deliveryHandler = handler
-    }
-
     func setOpenCloudFolderHandler(_ handler: @escaping @Sendable () async throws -> Void) {
         openCloudFolderHandler = handler
     }
@@ -166,15 +158,6 @@ actor FakeServerControlPort: ServerControlPort {
 
     func listDiskJobs() async -> [ServerJob] {
         await diskJobsHandler()
-    }
-
-    func deliver(_ job: ServerJob) async throws {
-        deliveries.append(job)
-        try await deliveryHandler()
-    }
-
-    func forget(id: String) async throws {
-        forgottenIDs.append(id)
     }
 
     func copyToPasteboard(_ text: String) async {

@@ -11,6 +11,7 @@ struct ImportJob: Identifiable, Equatable {
         case videoFile(itemID: String, url: URL)
         case refresh(itemID: String, url: URL)
         case retryCaptions(itemID: String, url: URL)
+        case serverJob(serverJobID: String, itemID: String?, title: String)
     }
 
     enum Place: Equatable {
@@ -88,6 +89,8 @@ struct ImportJob: Identifiable, Equatable {
              let .refresh(_, sourceURL),
              let .retryCaptions(_, sourceURL):
             sourceURL.absoluteString
+        case let .serverJob(_, _, title):
+            title
         }
     }
 
@@ -108,6 +111,7 @@ struct ImportJob: Identifiable, Equatable {
 
 enum ImportAction {
     case submit(ImportJob.Input, id: UUID)
+    case attach(ServerJob, itemID: String?, id: UUID)
     case placed(UUID, itemID: String)
     case assignedServerJob(UUID, serverJobID: String)
     case progressed(UUID, ImportStep)
@@ -143,6 +147,15 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
             phase: .preparing(input.firstStep, on: input.place, serverJobID: nil)
         )
         updatedJobs.insert(initialJob, at: 0)
+    case let .attach(serverJob, itemID, jobID):
+        let title = serverJob.url ?? serverJob.id
+        let place: ImportJob.Place = itemID.map(ImportJob.Place.card) ?? .tile
+        let attachedJob = ImportJob(
+            id: jobID,
+            input: .serverJob(serverJobID: serverJob.id, itemID: itemID, title: title),
+            phase: .preparing(serverJob.step, on: place, serverJobID: serverJob.id)
+        )
+        updatedJobs.insert(attachedJob, at: 0)
     case let .placed(jobID, itemID):
         update(jobID) { job in
             guard case let .preparing(currentStep, _, serverJobID) = job.phase else {
@@ -288,6 +301,54 @@ final class ImportJobs {
         jobs.first { $0.itemID == itemID }
     }
 
+    func reattachActiveJobs() async {
+        for staleJob in jobs where !staleJob.isPreparing {
+            if let itemID = staleJob.itemID,
+               let item = library.queries.item(itemID),
+               item.kind != .link {
+                send(.dismiss(staleJob.id))
+            }
+        }
+
+        guard let connection = try? server.configured() else {
+            return
+        }
+        guard let remoteJobs = try? await server.port.activeJobs(connection: connection) else {
+            return
+        }
+
+        for remoteJob in remoteJobs where remoteJob.kind != "narration" && remoteJob.kind != "videoFile" {
+            if jobs.contains(where: { $0.serverJobID == remoteJob.id }) {
+                continue
+            }
+            let matchedItemID = resolvedItemID(for: remoteJob)
+            if let matchedItemID,
+               jobs.contains(where: { $0.itemID == matchedItemID && $0.isPreparing }) {
+                continue
+            }
+            if let matchedItemID {
+                for staleJob in jobs where staleJob.itemID == matchedItemID && !staleJob.isPreparing {
+                    send(.dismiss(staleJob.id))
+                }
+            }
+            send(.attach(remoteJob, itemID: matchedItemID, id: UUID()))
+        }
+    }
+
+    private func resolvedItemID(for remoteJob: ServerJob) -> String? {
+        if remoteJob.kind == "file", let digest = remoteJob.digest {
+            let candidateID = "file:\(digest)"
+            if library.queries.item(candidateID) != nil {
+                return candidateID
+            }
+            return nil
+        }
+        if let rawURL = remoteJob.url, let parsedURL = URL(string: rawURL) {
+            return library.snapshot.materialID(forPage: parsedURL.withoutFragment)
+        }
+        return nil
+    }
+
     private func run(_ job: ImportJob) async {
         do {
             switch job.input {
@@ -325,6 +386,14 @@ final class ImportJobs {
                 ) { connection in
                     try await self.server.port.retryCaptions(for: sourceURL, connection: connection)
                 }
+            case let .serverJob(serverJobID, _, _):
+                try await prepareOnServer(
+                    jobID: job.id,
+                    existingServerJobID: job.serverJobID ?? serverJobID,
+                    retryKind: .importJob
+                ) { connection in
+                    try await self.server.port.job(serverJobID, connection: connection)
+                }
             }
             send(.finished(job.id))
         } catch where !Task.isCancelled {
@@ -342,7 +411,7 @@ final class ImportJobs {
             .captions
         case .videoFile:
             .videoLoad
-        case .link, .file, .libraryFolder, .refresh:
+        case .link, .file, .libraryFolder, .refresh, .serverJob:
             .importJob
         }
         if let serverError = error as? ServerError {
@@ -576,6 +645,8 @@ extension ImportJob.Input {
             .downloadingFromCloud
         case .libraryFolder:
             .readingLibraryFolder
+        case .serverJob:
+            .resuming
         }
     }
 
@@ -584,6 +655,8 @@ extension ImportJob.Input {
         case let .videoFile(itemID, _),
              let .refresh(itemID, _),
              let .retryCaptions(itemID, _):
+            itemID
+        case let .serverJob(_, itemID, _):
             itemID
         default:
             nil
@@ -598,6 +671,10 @@ extension ImportStep {
     static let saving = ImportStep(text: "Saving", fraction: nil, symbol: "tray.and.arrow.down")
     static let downloadingFromCloud = ImportStep(text: "Downloading from iCloud", fraction: nil, symbol: "icloud.and.arrow.down")
     static let readingLibraryFolder = ImportStep(text: "Reading the REED folder", fraction: nil, symbol: "folder")
+
+    static func reconnecting(preserving step: ImportStep) -> ImportStep {
+        ImportStep(text: "Reconnecting to server", fraction: step.fraction, symbol: "wifi.exclamationmark")
+    }
 
     static func reading(_ done: Int, of count: Int) -> ImportStep {
         ImportStep(text: "\(done) of \(count) read", fraction: Double(done) / Double(max(count, 1)), symbol: "folder")

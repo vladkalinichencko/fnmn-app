@@ -37,8 +37,6 @@ public protocol ServerControlPort: Sendable {
     func submitWebsite(url: URL, folders: [String]) async throws -> ServerJob
     func importFile(at fileURL: URL) async throws -> ServerJob
     func pollJob(id: String) async throws -> ServerJob
-    func deliver(_ job: ServerJob) async throws
-    func forget(id: String) async throws
     func listDiskJobs() async -> [ServerJob]
     func copyToPasteboard(_ text: String) async
     func openCloudFolder() async throws
@@ -130,18 +128,6 @@ public enum ServerWireDecoder {
             return .running(stage: raw.stage, done: raw.done, total: raw.total)
         case .done:
             let error = raw.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if raw.companion, raw.kind == "import" || raw.kind == "file" {
-                var notices = warnings
-                if !error.isEmpty {
-                    notices.insert(UserFacingIssue(
-                        code: raw.errorCode ?? "saved_original",
-                        summary: error,
-                        detail: raw.errorDetail ?? error,
-                        severity: .warning
-                    ), at: 0)
-                }
-                return .delivering(warnings: notices)
-            }
             if error.isEmpty {
                 return .succeeded(warnings: warnings)
             }

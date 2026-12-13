@@ -25,10 +25,20 @@ from importer import download_video, import_captions, import_file, import_link, 
 from narration import NarrationBlock, narrate_blocks
 from net.retry import retrying
 from net.web import LIVE
-from package import Delivery, ImportFailure, describe_error, file_delivery, link_delivery, write_delivery
+from package import (
+    Delivery,
+    ImportFailure,
+    delivery_name,
+    describe_error,
+    file_delivery,
+    link_delivery,
+    write_delivery,
+    write_if_changed,
+)
 
 _LOG = logging.getLogger("uvicorn.error")
 _FILES = Path.home() / "Library" / "Application Support" / "REED" / "jobs"
+_LIBRARY = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "REED"
 
 _POOL = ThreadPoolExecutor(max_workers=4)
 _JOBS: dict[str, Job] = {}
@@ -59,7 +69,7 @@ class Job:
 
     @property
     def key(self) -> tuple:
-        return self.kind, self.url, tuple(self.folders), self.digest, self.companion
+        return self.kind, self.url, tuple(self.folders), self.digest
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -69,6 +79,7 @@ class Job:
                 "kind": self.kind,
                 "folders": list(self.folders),
                 "companion": self.companion,
+                "digest": self.digest,
                 "phase": self.phase,
                 "stage": self.stage,
                 "done": self.done,
@@ -168,6 +179,14 @@ def find(job_id: str) -> Job | None:
         return _JOBS.get(job_id)
 
 
+def list_jobs(*, active_only: bool = False) -> list[Job]:
+    with _LOCK:
+        items = list(_JOBS.values())
+    if active_only:
+        return [job for job in items if job.phase in {"queued", "running"}]
+    return items
+
+
 def forget(job_id: str) -> Job | None:
     with _LOCK:
         job = _JOBS.pop(job_id, None)
@@ -211,8 +230,28 @@ def _save(job: Job) -> None:
     incoming = state.with_suffix(".incoming")
     incoming.write_text(json.dumps(saved), encoding="utf-8")
     incoming.replace(state)
-    if not job.companion and job.phase in {"done", "failed"}:
+    if job.phase in {"done", "failed"}:
         upload_path.unlink(missing_ok=True)
+
+
+def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None) -> None:
+    if not _LIBRARY.exists():
+        return
+    material = delivery.package.get("material")
+    if not isinstance(material, dict):
+        return
+    material_id = material.get("id")
+    if not isinstance(material_id, str) or not material_id:
+        return
+    dest_name = delivery_name(material_id)
+    dest = _LIBRARY / "deliveries" / dest_name
+    if job.error is not None and (not job.companion or dest.exists()):
+        return
+    write_delivery(dest, delivery)
+    if job.kind == "file" and upload_bytes is not None:
+        suffix = Path(job.url).suffix.lower()
+        original_dest = _LIBRARY / "originals" / f"{Path(dest_name).stem}{suffix}"
+        write_if_changed(original_dest, upload_bytes)
 
 
 def _run(job: Job) -> None:
@@ -249,10 +288,15 @@ def _run(job: Job) -> None:
             )
             file = result.audio_path
         else:
+            upload_bytes = job.upload
+            if upload_bytes is None and job.kind == "file" and _upload_file(job).exists():
+                upload_bytes = _upload_file(job).read_bytes()
             delivery = import_captions(job.url, job.folders, report) if job.kind == "captions" else _delivery(job, report)
             warnings = list(delivery.package.get("warnings") or [])
             archive = _FILES / f"{job.id}.tar"
             write_delivery(archive, delivery)
+            if not job.gone:
+                _publish_to_library(job, delivery, upload_bytes)
             file = archive
         with job._lock:
             job.file = file

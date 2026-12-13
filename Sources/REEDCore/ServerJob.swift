@@ -75,6 +75,7 @@ public struct ServerJob: Decodable, Equatable, Sendable {
     public let url: String?
     public let folders: [String]
     public let companion: Bool
+    public let digest: String?
     public let phase: Phase
     public let stage: String?
     public let done: Int?
@@ -91,6 +92,7 @@ public struct ServerJob: Decodable, Equatable, Sendable {
         case url
         case folders
         case companion
+        case digest
         case phase
         case stage
         case done
@@ -114,13 +116,15 @@ public struct ServerJob: Decodable, Equatable, Sendable {
         kind: String? = nil,
         url: String? = nil,
         folders: [String] = [],
-        companion: Bool = false
+        companion: Bool = false,
+        digest: String? = nil
     ) {
         self.id = id
         self.kind = kind
         self.url = url
         self.folders = folders
         self.companion = companion
+        self.digest = digest
         self.phase = phase
         self.stage = stage
         self.done = done
@@ -142,6 +146,7 @@ public struct ServerJob: Decodable, Equatable, Sendable {
         url = try container.decodeIfPresent(String.self, forKey: .url)
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
         companion = try container.decodeIfPresent(Bool.self, forKey: .companion) ?? false
+        digest = try container.decodeIfPresent(String.self, forKey: .digest)
         phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .queued
         stage = try container.decodeIfPresent(String.self, forKey: .stage)
         done = try container.decodeIfPresent(Int.self, forKey: .done)

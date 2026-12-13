@@ -476,7 +476,7 @@ final class ServerStateTests: XCTestCase {
     }
 
     @MainActor
-    func testCompanionPublishesBeforeCleanupAndIgnoresOtherClients() async throws {
+    func testServerPublishedJobsDecodeUniformlyAcrossClients() async throws {
         let port = FakeServerControlPort(snapshot: healthySnapshot)
         let ready = try ServerWireDecoder.decodeJob(from: Data(
             #"{"id":"mine","kind":"import","url":"example.com","companion":true,"phase":"done"}"#.utf8
@@ -487,71 +487,29 @@ final class ServerStateTests: XCTestCase {
         let narration = try ServerWireDecoder.decodeJob(from: Data(
             #"{"id":"audio","kind":"narration","url":"item","phase":"done"}"#.utf8
         ))
-        XCTAssertEqual(narration.source, .other(kind: "narration", target: "item"))
-        let gate = AsyncGate()
-        await port.setSubmitWebsiteHandler { _, _ in ready }
-        await port.setDiskJobsHandler { [ready, phone, narration] }
-        await port.setDeliveryHandler {
-            await gate.wait()
-        }
-
-        let coordinator = ServerCoordinator(port: port)
-        defer {
-            coordinator.stopAllTasks()
-        }
-        coordinator.updateWebsiteDraft("https://example.com")
-        coordinator.submitWebsite()
-        await waitUntil {
-            await port.deliveries.count == 1
-        }
-        coordinator.refresh()
-        await waitUntil {
-            coordinator.state.jobs.count == 3
-        }
-        let beforeSave = await port.forgottenIDs
-        XCTAssertTrue(beforeSave.isEmpty)
-        XCTAssertTrue(ServerSelectors.activeJobs(in: coordinator.state).contains { $0.id == ready.id })
-        await gate.open()
-        await waitUntil {
-            await port.forgottenIDs == [ready.id]
-        }
-        let delivered = await port.deliveries.map(\.id)
-        let forgotten = await port.forgottenIDs
-        XCTAssertEqual(delivered, [ready.id])
-        XCTAssertEqual(forgotten, [ready.id])
-        XCTAssertEqual(coordinator.state.jobs.first { $0.id == ready.id }?.phase, .succeeded(warnings: []))
-    }
-
-    @MainActor
-    func testDiskFallbackDeliveryRetriesWithoutResubmittingOrForgettingOnFailure() async throws {
-        let port = FakeServerControlPort(snapshot: healthySnapshot)
-        let fallback = try ServerWireDecoder.decodeJob(from: Data(
-            #"{"id":"saved","kind":"file","url":"draft.pdf","companion":true,"phase":"done","error":"Saved original"}"#.utf8
+        let failed = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"saved","kind":"file","url":"draft.pdf","companion":true,"phase":"done","error":"Could not extract text from PDF"}"#.utf8
         ))
-        await port.setDiskJobsHandler { [fallback] }
-        await port.setDeliveryHandler {
-            throw CocoaError(.fileWriteOutOfSpace)
+        XCTAssertEqual(narration.source, .other(kind: "narration", target: "item"))
+        XCTAssertEqual(ready.phase, .succeeded(warnings: []))
+        XCTAssertEqual(phone.phase, .succeeded(warnings: []))
+        XCTAssertNotNil(failed.phase.diagnosticError)
+
+        await port.setDiskJobsHandler {
+            [ready, phone, narration, failed]
         }
+
         let coordinator = ServerCoordinator(port: port)
         defer {
             coordinator.stopAllTasks()
         }
         coordinator.refresh()
         await waitUntil {
-            coordinator.state.jobs.first?.phase.diagnosticError != nil
+            coordinator.state.jobs.count == 4
         }
-        let beforeRetry = await port.forgottenIDs
-        XCTAssertTrue(beforeRetry.isEmpty)
-        await port.setDeliveryHandler {}
-        coordinator.retryJob(id: fallback.id)
-        await waitUntil {
-            await port.forgottenIDs == [fallback.id]
-        }
-        let attempts = await port.deliveries.count
-        let uploads = await port.importedFiles
-        XCTAssertEqual(attempts, 2)
-        XCTAssertTrue(uploads.isEmpty)
-        XCTAssertEqual(coordinator.state.jobs.first?.phase.warnings.first?.summary, "Saved original")
+        XCTAssertTrue(ServerSelectors.activeJobs(in: coordinator.state).isEmpty)
+        XCTAssertEqual(coordinator.state.jobs.first { $0.id == ready.id }?.phase, .succeeded(warnings: []))
+        XCTAssertEqual(coordinator.state.jobs.first { $0.id == phone.id }?.phase, .succeeded(warnings: []))
     }
 
     func testWireDecodersParseServerAndTailscalePayloads() throws {

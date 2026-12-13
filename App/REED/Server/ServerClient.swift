@@ -6,6 +6,7 @@ protocol ServerPort {
     func check(connection: ServerConnection) async throws
     func startJob(url: URL, connection: ServerConnection) async throws -> ServerJob
     func startFileJob(file: URL, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> ServerJob
+    func activeJobs(connection: ServerConnection) async throws -> [ServerJob]
     func job(_ id: String, connection: ServerConnection) async throws -> ServerJob
     func delivery(of id: String, connection: ServerConnection, onStep: @escaping @MainActor (ImportStep) -> Void) async throws -> URL
     func startVideoDownload(url: URL, connection: ServerConnection) async throws -> ServerJob
@@ -25,6 +26,10 @@ protocol ServerPort {
 }
 
 extension ServerPort {
+    func activeJobs(connection: ServerConnection) async throws -> [ServerJob] {
+        []
+    }
+
     func finished(
         _ job: ServerJob,
         connection: ServerConnection,
@@ -35,6 +40,7 @@ extension ServerPort {
         var stallDeadline = ContinuousClock.now + maxWait
         var currentJob = job
         var backoffSteps = 1
+        var reconnectSteps = 1
 
         while currentJob.isWaiting {
             if !currentJob.isQueuedForWork, ContinuousClock.now >= stallDeadline {
@@ -52,24 +58,60 @@ extension ServerPort {
                 try await Task.sleep(for: stepDuration)
             }
 
-            let updatedJob = try await self.job(currentJob.id, connection: connection)
-            let madeProgress = updatedJob.advanced(from: currentJob)
-            if madeProgress {
-                stallDeadline = ContinuousClock.now + maxWait
-                backoffSteps = 1
-            } else if updatedJob.isQueuedForWork {
-                stallDeadline = ContinuousClock.now + maxWait
-                backoffSteps = min(backoffSteps + 1, 5)
-            } else {
-                backoffSteps = min(backoffSteps + 1, 5)
-                if updatedJob.isWaiting, ContinuousClock.now >= stallDeadline {
-                    throw ServerError.timedOut
+            do {
+                let updatedJob = try await self.job(currentJob.id, connection: connection)
+                reconnectSteps = 1
+                let madeProgress = updatedJob.advanced(from: currentJob)
+                if madeProgress {
+                    stallDeadline = ContinuousClock.now + maxWait
+                    backoffSteps = 1
+                } else if updatedJob.isQueuedForWork {
+                    stallDeadline = ContinuousClock.now + maxWait
+                    backoffSteps = min(backoffSteps + 1, 5)
+                } else {
+                    backoffSteps = min(backoffSteps + 1, 5)
+                    if updatedJob.isWaiting, ContinuousClock.now >= stallDeadline {
+                        throw ServerError.timedOut
+                    }
+                }
+                currentJob = updatedJob
+            } catch let error where isTransientPollError(error) {
+                if ContinuousClock.now >= stallDeadline {
+                    throw error
+                }
+                onStep(.reconnecting(preserving: currentJob.step))
+                let reconnectDelay = min(pollStep * reconnectSteps, .seconds(30))
+                let remaining = max(.zero, stallDeadline - ContinuousClock.now)
+                let sleepDuration = min(reconnectDelay, remaining)
+                reconnectSteps = min(reconnectSteps * 2, 30)
+                if sleepDuration > .zero {
+                    try await Task.sleep(for: sleepDuration)
                 }
             }
-            currentJob = updatedJob
         }
 
         return currentJob
+    }
+
+    private func isTransientPollError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError {
+            let transientCodes: Set<URLError.Code> = [
+                .networkConnectionLost,
+                .timedOut,
+                .cannotConnectToHost,
+                .notConnectedToInternet,
+                .dnsLookupFailed,
+                .cannotFindHost,
+                .dataNotAllowed,
+                .internationalRoamingOff,
+                .callIsActive,
+            ]
+            return transientCodes.contains(urlError.code)
+        }
+        if case ServerError.unavailable = error {
+            return true
+        }
+        return false
     }
 }
 
@@ -199,6 +241,15 @@ struct ServerClient: ServerPort {
             )
             try accept(response, data: responseData)
             return try JSONDecoder().decode(ServerJob.self, from: responseData)
+        }
+    }
+
+    func activeJobs(connection: ServerConnection) async throws -> [ServerJob] {
+        var listRequest = authorizedRequest(path: "jobs", connection: connection)
+        listRequest.url?.append(queryItems: [URLQueryItem(name: "active", value: "true")])
+        listRequest.timeoutInterval = 15
+        return try await repeatingDrops {
+            try await decoded([ServerJob].self, for: listRequest)
         }
     }
 

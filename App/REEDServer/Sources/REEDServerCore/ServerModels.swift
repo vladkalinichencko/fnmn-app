@@ -38,16 +38,14 @@ public enum JobPhase: Equatable, Sendable {
     case queued
     case running(stage: String?, done: Int?, total: Int?)
     case retrying(requestID: UUID)
-    case delivering(warnings: [UserFacingIssue])
-    case deliveryFailed(UserFacingIssue, warnings: [UserFacingIssue])
     case succeeded(warnings: [UserFacingIssue])
     case failed(UserFacingIssue, warnings: [UserFacingIssue])
 
     public var isActive: Bool {
         switch self {
-        case .queued, .running, .retrying, .delivering:
+        case .queued, .running, .retrying:
             return true
-        case .succeeded, .failed, .deliveryFailed:
+        case .succeeded, .failed:
             return false
         }
     }
@@ -56,24 +54,23 @@ public enum JobPhase: Equatable, Sendable {
         switch self {
         case .queued, .running:
             return true
-        case .retrying, .delivering, .deliveryFailed, .succeeded, .failed:
+        case .retrying, .succeeded, .failed:
             return false
         }
     }
 
     public var diagnosticError: UserFacingIssue? {
         switch self {
-        case let .failed(error, _), let .deliveryFailed(error, _):
+        case let .failed(error, _):
             return error
-        case .queued, .running, .retrying, .delivering, .succeeded:
+        case .queued, .running, .retrying, .succeeded:
             return nil
         }
     }
 
     public var warnings: [UserFacingIssue] {
         switch self {
-        case let .succeeded(warnings), let .delivering(warnings),
-             let .deliveryFailed(_, warnings), let .failed(_, warnings):
+        case let .succeeded(warnings), let .failed(_, warnings):
             return warnings
         case .queued, .running, .retrying:
             return []

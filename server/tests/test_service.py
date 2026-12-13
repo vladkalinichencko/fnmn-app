@@ -30,11 +30,18 @@ class ServiceTests(unittest.TestCase):
         patcher = patch.dict(os.environ, {"REED_TOKEN": "test-token"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        library_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(library_dir.cleanup)
+        self.library = Path(library_dir.name)
+        library_patcher = patch("jobs._LIBRARY", self.library)
+        library_patcher.start()
+        self.addCleanup(library_patcher.stop)
         self.client = TestClient(app, headers={"Authorization": "Bearer test-token"})
 
     def test_every_route_requires_the_token(self):
         anonymous = TestClient(app)
         self.assertEqual(anonymous.get("/health").status_code, 401)
+        self.assertEqual(anonymous.get("/jobs").status_code, 401)
         self.assertEqual(anonymous.post("/jobs", json={"url": "https://example.com"}).status_code, 401)
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
 
@@ -83,10 +90,8 @@ class ServiceTests(unittest.TestCase):
                 time.sleep(0.05)
             after_done = self.client.post("/jobs", json={"url": "https://example.com/b.pdf"}).json()
         self.assertEqual(first["id"], again["id"])
-        self.assertNotEqual(first["id"], companion["id"])
-        self.assertTrue(companion["companion"])
-        self.assertNotEqual(file["id"], companion_file["id"])
-        self.assertFalse(file["companion"])
+        self.assertEqual(first["id"], companion["id"])
+        self.assertEqual(file["id"], companion_file["id"])
         self.assertEqual(first["id"], after_done["id"])
         self.assertNotEqual(first["id"], other["id"])
         self.assertEqual(file["id"], file_again["id"])
@@ -280,24 +285,74 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(restored.phase, "done")
             imported.assert_called_once()
 
-    def test_companion_original_survives_restart_until_acknowledgement(self):
+    def test_finished_jobs_publish_to_library_and_cleanup_uploads_regardless_of_client(self):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch("jobs._FILES", Path(folder)),
             patch.dict(jobs._JOBS, {}, clear=True),
             patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
         ):
-            for name in ("notes.md", "damaged.epub"):
-                job = jobs.submit(name, [], kind="file", upload=b"saved", companion=True)
-                original = Path(folder) / "state" / f"{job.id}.upload"
-                jobs._JOBS.clear()
-                jobs.restore()
-                self.assertTrue(jobs.find(job.id).status()["companion"])
-                self.assertEqual(original.read_bytes(), b"saved")
-                if job.error is None:
-                    self.assertEqual(jobs.submit(name, [], kind="file", upload=b"saved", companion=True).id, job.id)
-                jobs.forget(job.id)
-                self.assertFalse(original.exists())
+            payload = b"# Notes\n\nSaved by server."
+            digest = hashlib.sha256(payload).hexdigest()
+            expected_tar = self.library / "deliveries" / (hashlib.sha256(f"file:{digest}".encode()).hexdigest() + ".tar")
+            expected_original = self.library / "originals" / (expected_tar.stem + ".md")
+
+            job = jobs.submit("notes.md", [], kind="file", upload=payload, companion=False)
+            self.assertEqual(job.phase, "done")
+            self.assertTrue(expected_tar.exists())
+            self.assertEqual(expected_original.read_bytes(), payload)
+            self.assertFalse((Path(folder) / "state" / f"{job.id}.upload").exists())
+
+            fallback = jobs.submit("damaged.epub", [], kind="file", upload=b"bad book", companion=True)
+            fallback_digest = hashlib.sha256(b"bad book").hexdigest()
+            fallback_tar = self.library / "deliveries" / (hashlib.sha256(f"file:{fallback_digest}".encode()).hexdigest() + ".tar")
+            self.assertEqual(fallback.phase, "done")
+            self.assertTrue(fallback_tar.exists())
+            self.assertFalse((Path(folder) / "state" / f"{fallback.id}.upload").exists())
+
+    def test_library_publish_failure_marks_job_failed_instead_of_done(self):
+        delivery = package("https://example.com/publish-fail", Document("# Title\n\nBody.", "Title"), [])
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch("jobs.import_link", return_value=delivery),
+            patch("jobs._publish_to_library", side_effect=OSError("disk full")),
+        ):
+            job = self.client.post("/jobs", json={"url": "https://example.com/publish-fail"}).json()
+            while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] in ("queued", "running"):
+                time.sleep(0.02)
+        self.assertEqual(status["phase"], "failed")
+        self.assertIn("disk full", status["error_detail"])
+
+    def test_list_jobs_returns_active_jobs_with_file_digest(self):
+        release = threading.Event()
+
+        def slow_file(name, data, web, report):
+            report("ocr", 3, 10)
+            release.wait(10)
+            return Delivery({"material": {"id": f"file:{hashlib.sha256(data).hexdigest()}"}}, {})
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch("jobs.import_file", slow_file),
+        ):
+            payload = b"%PDF-book"
+            started = self.client.post("/files", params={"name": "book.pdf"}, content=payload).json()
+            deadline = time.time() + 5
+            while self.client.get(f"/jobs/{started['id']}").json()["stage"] != "ocr" and time.time() < deadline:
+                time.sleep(0.01)
+            active = self.client.get("/jobs", params={"active": "true"}).json()
+            self.assertEqual(len(active), 1)
+            self.assertEqual(active[0]["id"], started["id"])
+            self.assertEqual(active[0]["digest"], hashlib.sha256(payload).hexdigest())
+            release.set()
+            while self.client.get(f"/jobs/{started['id']}").json()["phase"] in ("queued", "running"):
+                time.sleep(0.01)
+            self.assertEqual(self.client.get("/jobs", params={"active": "true"}).json(), [])
+            self.assertEqual(len(self.client.get("/jobs").json()), 1)
 
     def test_job_files_persist_under_application_support_not_tmp(self):
         self.assertEqual(jobs._FILES.parts[-3:], ("Application Support", "REED", "jobs"))

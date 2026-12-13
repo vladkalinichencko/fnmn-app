@@ -46,12 +46,16 @@ final class AppLifecycleCoordinator {
 
     func handleLibraryReady() {
         takeSharedItems()
+        Task {
+            await imports.reattachActiveJobs()
+        }
         scheduleWidgetRefresh()
     }
 
     func requestSync(for folderURL: URL?) {
         Task {
             await library.syncWithOtherDevices(for: folderURL)
+            await imports.reattachActiveJobs()
         }
     }
 

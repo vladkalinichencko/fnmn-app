@@ -178,7 +178,6 @@ public enum ServerAction: Equatable, Sendable {
     case importFileFailed(requestID: UUID, fileURL: URL, error: UserFacingIssue)
 
     case diskJobsLoaded([ServerJob])
-    case deliveryUpdated(ServerJob)
     case jobPolled(ServerJob)
     case jobPollFailed(jobID: String, error: UserFacingIssue)
 
