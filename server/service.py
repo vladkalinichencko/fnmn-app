@@ -1,26 +1,34 @@
 """HTTP boundary of the server. Every request needs the bearer token.
 
-    POST /jobs            {"url", "folders"} -> {"id", ...status}
-    POST /files?name=     the file's bytes as the body -> a job that makes a material of it by its type
-    GET  /jobs/{id}       phase queued | running | done | failed, stage, done, total, error
-    GET  /jobs/{id}/package   the delivery archive (tar) once the job is done
-    POST /videos          {"url"} -> a job that downloads the YouTube video as an mp4
-    GET  /jobs/{id}/file  the mp4 once that job is done
-    DELETE /jobs/{id}     the phone stored the result: the file and the job go
+    POST /jobs                   {"url", "folders"} -> {"id", ...status}
+    POST /jobs/captions          {"url"} -> {"job_id", ...status}
+    POST /files?name=            the file's bytes as the body -> a job that makes a material of it by its type
+    GET  /jobs/{id}              phase queued | running | done | failed, stage, done, total, error, warnings
+    GET  /jobs/{id}/package      the delivery archive (tar) once the job is done
+    POST /videos                 {"url"} -> a job that downloads the YouTube video as an mp4
+    GET  /jobs/{id}/file         the mp4 once that job is done
+    GET  /narration/status       availability and configured model of the local MLX Audio narrator
+    POST /narration              {"item_id", "title", "blocks", "voice"} -> {"job_id", ...status}
+    GET  /narration/{id}/audio   audio.wav once the narration job is done
+    GET  /narration/{id}/timeline timeline.json once the narration job is done
+    DELETE /jobs/{id}            the phone stored the result: the file and the job go
 """
 
 from __future__ import annotations
 
 import hmac
+import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import jobs
+import narration
 
 MAX_UPLOAD = 500 * 1024 * 1024
 
@@ -32,6 +40,23 @@ class ImportRequest(BaseModel):
 
 class VideoRequest(BaseModel):
     url: str
+
+
+class CaptionsRequest(BaseModel):
+    url: str
+    folders: list[str] = []
+
+
+class NarrationBlockRequest(BaseModel):
+    index: int
+    text: str
+
+
+class NarrationRequest(BaseModel):
+    item_id: str
+    title: str
+    blocks: list[NarrationBlockRequest]
+    voice: str | None = None
 
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
@@ -57,12 +82,18 @@ def health() -> dict[str, str]:
 
 
 @app.post("/jobs", status_code=202)
-def start_job(request: ImportRequest) -> dict:
+def start_job(request: ImportRequest) -> dict[str, Any]:
     return jobs.submit(request.url, request.folders).status()
 
 
+@app.post("/jobs/captions", status_code=202)
+def start_captions(request: CaptionsRequest) -> dict[str, Any]:
+    job = jobs.submit(request.url, request.folders, kind="captions")
+    return {**job.status(), "job_id": job.id}
+
+
 @app.post("/files", status_code=202)
-async def start_file(request: Request, name: str) -> dict:
+async def start_file(request: Request, name: str) -> dict[str, Any]:
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
@@ -74,14 +105,14 @@ async def start_file(request: Request, name: str) -> dict:
 
 
 @app.get("/jobs/{job_id}")
-def job_status(job_id: str) -> dict:
+def job_status(job_id: str) -> dict[str, Any]:
     return _job(job_id).status()
 
 
 @app.get("/jobs/{job_id}/package")
 def job_package(job_id: str) -> FileResponse:
     job = _job(job_id)
-    if job.phase != "done" or job.kind == "videoFile" or job.file is None:
+    if job.phase != "done" or job.kind in {"videoFile", "narration"} or job.file is None:
         raise HTTPException(409, f"job is {job.phase}")
     return FileResponse(job.file, media_type="application/x-tar", filename=job.file.name)
 
@@ -93,7 +124,7 @@ def forget_job(job_id: str) -> None:
 
 
 @app.post("/videos", status_code=202)
-def start_video(request: VideoRequest) -> dict:
+def start_video(request: VideoRequest) -> dict[str, Any]:
     return jobs.submit(request.url, [], kind="videoFile").status()
 
 
@@ -103,6 +134,41 @@ def job_file(job_id: str) -> FileResponse:
     if job.phase != "done" or job.kind != "videoFile" or job.file is None:
         raise HTTPException(409, f"job is {job.phase}")
     return FileResponse(job.file, media_type="video/mp4", filename=job.file.name)
+
+
+@app.get("/narration/status")
+def narration_status() -> dict[str, Any]:
+    return narration.narration_status()
+
+
+@app.post("/narration", status_code=202)
+def start_narration(request: NarrationRequest) -> dict[str, Any]:
+    job = jobs.submit_narration(
+        request.item_id,
+        request.title,
+        [block.model_dump() for block in request.blocks],
+        request.voice,
+    )
+    return {**job.status(), "job_id": job.id}
+
+
+@app.get("/narration/{job_id}/audio")
+def narration_audio(job_id: str) -> FileResponse:
+    job = _job(job_id)
+    if job.phase != "done" or job.kind != "narration" or job.file is None or not job.file.exists():
+        raise HTTPException(409, f"job is {job.phase}")
+    return FileResponse(job.file, media_type="audio/wav", filename=job.file.name)
+
+
+@app.get("/narration/{job_id}/timeline")
+def narration_timeline(job_id: str) -> dict[str, Any]:
+    job = _job(job_id)
+    if job.phase != "done" or job.kind != "narration" or job.file is None:
+        raise HTTPException(409, f"job is {job.phase}")
+    timeline_path = job.file.parent / "timeline.json"
+    if not timeline_path.exists():
+        raise HTTPException(409, "narration timeline is missing")
+    return json.loads(timeline_path.read_text(encoding="utf-8"))
 
 
 def _job(job_id: str) -> jobs.Job:

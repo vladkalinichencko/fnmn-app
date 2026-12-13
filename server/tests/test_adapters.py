@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pymupdf
 
+from adapters import youtube
 from adapters.arxiv import paper_id
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
-from package import Document, ImportFailure, Video, package
+from package import Document, ImportFailure, ImportWarning, Video, package
 from sources import source_kind
 from tests import fakes
 
@@ -616,6 +617,69 @@ deforestation in the Amazon rainforest.
         with patch.dict("importer.ADAPTERS", {"youtube": lambda url, web, report: video}):
             delivered = import_link("https://youtu.be/abcdefghijk", ["Videos"], fakes.web())
         self.assertEqual(delivered, package("https://youtu.be/abcdefghijk", video, ["Videos"]))
+        self.assertNotIn("warnings", delivered.package)
+
+    def test_youtube_caption_failure_returns_playable_video_with_retry_warning(self):
+        info = {
+            "title": "Lecture on Attention",
+            "uploader": "Course Channel",
+            "subtitles": {"en": [{"ext": "vtt"}]},
+        }
+        with (
+            patch("adapters.youtube._info", return_value=info),
+            patch("adapters.youtube._download_cues", side_effect=OSError("HTTP 429 Too Many Requests")),
+        ):
+            delivered = import_link("https://youtu.be/abcdefghijk", ["ML"], fakes.web())
+        pkg = delivered.package
+        self.assertEqual(pkg["material"]["kind"], "video")
+        self.assertEqual(pkg["material"]["id"], "youtube:abcdefghijk")
+        self.assertEqual(pkg["material"]["title"], "Lecture on Attention")
+        self.assertEqual(pkg["body"], "")
+        self.assertEqual(len(pkg["blocks"]), 1)
+        self.assertEqual(pkg["blocks"][0]["kind"], "video")
+        self.assertEqual(
+            pkg["warnings"],
+            [
+                {
+                    "code": "captions_unavailable",
+                    "summary": "Captions could not be loaded",
+                    "detail": "HTTP 429 Too Many Requests",
+                    "retry_action": "retry_captions",
+                }
+            ],
+        )
+
+    def test_youtube_fetch_captions_retries_and_reports_structured_failure(self):
+        info = {
+            "title": "Lecture on Attention",
+            "uploader": "Course Channel",
+            "subtitles": {"en": [{"ext": "vtt"}]},
+        }
+        with (
+            patch("adapters.youtube._info", return_value=info),
+            patch("adapters.youtube._download_cues", return_value=[(0.0, "Hello"), (2.0, "World")]),
+        ):
+            video = youtube.fetch_captions("https://youtu.be/abcdefghijk")
+        self.assertEqual(video, Video("abcdefghijk", "Lecture on Attention", "Course Channel", [(0.0, "Hello"), (2.0, "World")]))
+
+        with (
+            patch("adapters.youtube._info", return_value=info),
+            patch("adapters.youtube._download_cues", side_effect=OSError("429 Too Many Requests")),
+            self.assertRaises(ImportFailure) as caught,
+        ):
+            youtube.fetch_captions("https://youtu.be/abcdefghijk")
+        self.assertEqual(caught.exception.code, "captions_unavailable")
+        self.assertEqual(caught.exception.reason, "Captions could not be loaded")
+        self.assertEqual(caught.exception.retry_action, "retry_captions")
+        self.assertEqual(
+            ImportWarning(
+                code="captions_unavailable",
+                summary="Captions could not be loaded",
+                detail="429",
+                retry_action="retry_captions",
+            ).to_dict()["retry_action"],
+            "retry_captions",
+        )
 
     def test_youtube_solver_passes_yt_dlp_checks(self):
         import hashlib

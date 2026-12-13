@@ -7,7 +7,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "BLE001", "S110", "S112", "RUF", "PER
 ignore = ["E501", "RUF001", "RUF002"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["adapters", "collect", "digest", "importer", "jobs", "markdown", "net", "package", "publisher", "service", "sources", "tests"]
+known-first-party = ["adapters", "collect", "importer", "jobs", "markdown", "narration", "net", "package", "publisher", "service", "sources", "tests"]
 
 [tool.pyright]
 pythonVersion = "3.12"
@@ -20,8 +20,11 @@ include = [
     "server/service.py",
     "server/jobs.py",
     "server/importer.py",
+    "server/narration.py",
+    "server/package.py",
     "server/sources.py",
     "server/publisher.py",
+    "server/tests/test_narration.py",
     "server/adapters/registry.py",
     "server/adapters/article.py",
     "server/adapters/chatgpt.py",

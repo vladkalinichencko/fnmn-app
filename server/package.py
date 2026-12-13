@@ -15,21 +15,143 @@ import io
 import json
 import shutil
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from markdown import material_title, normalize
+from net.errors import BrowserError, DnsError, FetchError, HttpStatusError, NetworkError, SizeLimitError
 
 Report = Callable[[str, int | None, int | None], None]
 """stage, done, total: e.g. ("ocr", 40, 380) or ("fetchingPage", None, None)."""
 
 
+@dataclass(frozen=True)
+class ImportWarning:
+    code: str
+    summary: str
+    detail: str
+    retry_action: str | None = None
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "code": self.code,
+            "summary": self.summary,
+            "detail": self.detail,
+            "retry_action": self.retry_action,
+        }
+
+
+@dataclass(frozen=True)
+class UserError:
+    code: str
+    summary: str
+    detail: str
+    retry_action: str | None = None
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "code": self.code,
+            "summary": self.summary,
+            "detail": self.detail,
+            "retry_action": self.retry_action,
+        }
+
+
 class ImportFailure(Exception):
-    def __init__(self, phase: str, reason: str):
+    def __init__(
+        self,
+        phase: str,
+        reason: str,
+        *,
+        code: str | None = None,
+        detail: str | None = None,
+        retry_action: str | None = None,
+    ):
         self.phase = phase
+        self.reason = reason
+        self.code = code
+        self.detail = detail
+        self.retry_action = retry_action
         super().__init__(f"{phase}: {reason}")
+
+
+def describe_error(error: BaseException, url: str = "", *, default_retry: str | None = "retry_import") -> UserError:
+    if isinstance(error, ImportFailure) and error.code is not None:
+        detail = error.detail or _with_url(str(error), url)
+        return UserError(error.code, error.reason, detail, error.retry_action)
+    raw_detail = _with_url(str(error), url)
+    cause: BaseException = error
+    if isinstance(error, ImportFailure) and isinstance(error.__cause__, FetchError):
+        cause = error.__cause__
+    if isinstance(cause, DnsError):
+        return UserError("dns_error", "Site could not be reached", raw_detail, default_retry)
+    if isinstance(cause, HttpStatusError):
+        if cause.status in {401, 402, 403}:
+            return UserError("access_denied", "Page requires login or subscription", raw_detail, default_retry)
+        if cause.status in {404, 410}:
+            return UserError("not_found", "Page was not found", raw_detail, None)
+        if cause.status == 429:
+            return UserError("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
+        if cause.status >= 500:
+            return UserError("site_unavailable", "Site is temporarily unavailable", raw_detail, default_retry)
+        return UserError(f"http_{cause.status}", f"Site returned an error (HTTP {cause.status})", raw_detail, default_retry)
+    if isinstance(cause, SizeLimitError):
+        return UserError("size_limit", "File or page is too large to import", raw_detail, None)
+    if isinstance(cause, NetworkError):
+        return UserError("network_error", "Site could not be reached", raw_detail, default_retry)
+    if isinstance(cause, BrowserError):
+        return UserError("browser_error", "Could not load page in browser", raw_detail, default_retry)
+    if isinstance(error, ImportFailure):
+        return _describe_import_failure(error, raw_detail, default_retry)
+    if isinstance(error, ValueError):
+        if "article markdown is empty" in str(error).lower():
+            return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+        return UserError("import_failed", str(error) or "Could not extract article text", raw_detail, default_retry)
+    if isinstance(error, OSError):
+        return UserError("network_error", "Site could not be reached", raw_detail, default_retry)
+    return UserError("internal_error", "Server could not complete the request", raw_detail, default_retry)
+
+
+def _describe_import_failure(error: ImportFailure, raw_detail: str, default_retry: str | None) -> UserError:
+    lower = error.reason.lower()
+    if "error page" in lower:
+        if "404" in lower or "not found" in lower:
+            return UserError("not_found", "Page was not found", raw_detail, None)
+        return UserError("error_page", "Site returned an error page", raw_detail, default_retry)
+    if "article markdown is empty" in lower:
+        return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+    if "must be an absolute http" in lower:
+        return UserError("invalid_url", "Link is not a valid web address", raw_detail, None)
+    if "does not prepare it yet" in lower:
+        return UserError("unsupported_source", error.reason, raw_detail, None)
+    if "does not read" in lower and "files" in lower:
+        return UserError("unsupported_file", error.reason, raw_detail, None)
+    if "not utf-8 text" in lower:
+        return UserError("invalid_encoding", "File is not readable UTF-8 text", raw_detail, None)
+    if any(token in lower for token in ("401", "403", "forbidden", "unauthorized")):
+        return UserError("access_denied", "Page requires login or subscription", raw_detail, default_retry)
+    if "429" in lower or "too many requests" in lower:
+        return UserError("rate_limited", "Site temporarily rate-limited requests", raw_detail, default_retry)
+    if "404" in lower or "not found" in lower:
+        return UserError("not_found", "Page was not found", raw_detail, None)
+    if error.phase == "downloadingVideo":
+        return UserError("video_download_failed", "Video could not be downloaded", raw_detail, default_retry)
+    if error.phase in {"ocr", "assembly", "footnotes", "formulas", "export"}:
+        return UserError("pdf_failed", "Could not extract text from PDF", raw_detail, default_retry)
+    if error.phase == "narrating":
+        return UserError("narration_failed", error.reason, raw_detail, "retry_narration")
+    if error.phase == "fetchingPage":
+        return UserError("fetch_failed", "Site could not be reached", raw_detail, default_retry)
+    return UserError("extraction_failed", "Could not extract article text", raw_detail, default_retry)
+
+
+def _with_url(detail: str, url: str) -> str:
+    if url and url not in detail:
+        return f"{detail} ({url})"
+    return detail
 
 
 @dataclass
@@ -40,6 +162,7 @@ class Document:
     files: dict[str, bytes] = field(default_factory=dict)
     publisher: dict | None = None
     """The app's `PageSource`: the page that stands for the publisher, and its name when the site gives one."""
+    warnings: tuple[ImportWarning, ...] = ()
 
 
 @dataclass
@@ -47,10 +170,11 @@ class Video:
     video_id: str
     title: str
     author: str | None = None
-    cues: list[tuple[float, str]] = field(default_factory=list)
+    cues: Sequence[tuple[float, str]] = ()
     page: str | None = None
     """The address the video was read from. The file a download makes from it plays offline; the page also
     stands for Open Original. YouTube videos leave it out, because their id names both."""
+    warnings: tuple[ImportWarning, ...] = ()
 
 
 @dataclass
@@ -59,6 +183,7 @@ class Hub:
     url: str
     author: str | None = None
     publisher: dict | None = None
+    warnings: tuple[ImportWarning, ...] = ()
 
 
 @dataclass
@@ -192,7 +317,7 @@ def write_delivery_from(path: Path, package: dict, files: list[tuple[str, Path]]
     one file — a video's poster is often its first picture — are the same member, written once."""
     path.parent.mkdir(parents=True, exist_ok=True)
     incoming = path.with_suffix(".incoming")
-    seen = {PACKAGE_NAME: None}
+    seen: dict[str, Path | None] = {PACKAGE_NAME: None}
     try:
         with tarfile.open(incoming, "w", format=tarfile.USTAR_FORMAT) as archive:
             _add(archive, PACKAGE_NAME, json.dumps(package, ensure_ascii=False).encode())
@@ -231,8 +356,15 @@ def read_delivery(path: Path) -> Delivery:
         members = archive.getmembers()
         if not members or members[0].name != PACKAGE_NAME:
             raise ValueError(f"{path.name} does not start with {PACKAGE_NAME}")
-        package = json.loads(archive.extractfile(members[0]).read())
-        files = {member.name: archive.extractfile(member).read() for member in members[1:]}
+        package_file = archive.extractfile(members[0])
+        if package_file is None:
+            raise ValueError(f"{path.name} has unreadable {PACKAGE_NAME}")
+        package = json.loads(package_file.read())
+        files: dict[str, bytes] = {}
+        for member in members[1:]:
+            extracted = archive.extractfile(member)
+            if extracted is not None:
+                files[member.name] = extracted.read()
     return Delivery(package, files)
 
 
@@ -256,11 +388,11 @@ def stable_id(prefix: str, value: str) -> str:
     return f"{prefix}:{hashlib.sha256(value.encode()).hexdigest()[:24]}"
 
 
-def _document_package(material_id: str, url: str | None, document: Document, folders: list[str], fallback: str) -> dict:
+def _document_package(material_id: str, url: str | None, document: Document, folders: list[str], fallback: str) -> dict[str, Any]:
     if not document.markdown.strip():
         raise ValueError("article markdown is empty")
     body = normalize(document.markdown)
-    material = {
+    material: dict[str, Any] = {
         "id": material_id,
         "kind": "article",
         "title": material_title(document.title, body, fallback),
@@ -269,7 +401,7 @@ def _document_package(material_id: str, url: str | None, document: Document, fol
     }
     if document.publisher:
         material["source"] = document.publisher
-    return {
+    payload: dict[str, Any] = {
         "version": 1,
         "material": material,
         "sections": [],
@@ -277,9 +409,12 @@ def _document_package(material_id: str, url: str | None, document: Document, fol
         "folders": folders,
         "body": body,
     }
+    if document.warnings:
+        payload["warnings"] = [warning.to_dict() for warning in document.warnings]
+    return payload
 
 
-def _video_package(video: Video, folders: list[str]) -> dict:
+def _video_package(video: Video, folders: list[str]) -> dict[str, Any]:
     material_id = f"youtube:{video.video_id}"
     section_id = stable_id("section", f"{material_id}:video")
     player_id = stable_id("block", f"{material_id}:video")
@@ -289,7 +424,7 @@ def _video_package(video: Video, folders: list[str]) -> dict:
     for index, (start, text) in enumerate(video.cues):
         cue_id = stable_id("block", f"{material_id}:cue:{index}:{start}:{text}")
         blocks.append(_block(cue_id, section_id, "transcript", text, None, start))
-    return {
+    payload: dict[str, Any] = {
         "version": 1,
         "material": {
             "id": material_id,
@@ -303,12 +438,15 @@ def _video_package(video: Video, folders: list[str]) -> dict:
         "folders": folders,
         "body": "\n\n".join(text for _, text in video.cues),
     }
+    if video.warnings:
+        payload["warnings"] = [warning.to_dict() for warning in video.warnings]
+    return payload
 
 
-def _hub_package(hub: Hub, folders: list[str]) -> dict:
+def _hub_package(hub: Hub, folders: list[str]) -> dict[str, Any]:
     material_id = stable_id("hub", hub.url)
     publisher = hub.publisher or {"name": hub.title, "homepage": hub.url}
-    return {
+    payload: dict[str, Any] = {
         "version": 1,
         "material": {
             "id": material_id,
@@ -323,6 +461,9 @@ def _hub_package(hub: Hub, folders: list[str]) -> dict:
         "folders": folders,
         "body": None,
     }
+    if hub.warnings:
+        payload["warnings"] = [warning.to_dict() for warning in hub.warnings]
+    return payload
 
 
 def _block(block_id: str, section_id: str, kind: str, text: str, media_url: str | None, start: float) -> dict:

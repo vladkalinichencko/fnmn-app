@@ -13,7 +13,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import jobs
-from package import Delivery, Document
+from net.errors import BrowserError, DnsError, HttpStatusError, NetworkError, SizeLimitError
+from package import Delivery, Document, ImportFailure, ImportWarning, Video, package
 from service import app
 from tests import fakes
 
@@ -217,6 +218,111 @@ class ServiceTests(unittest.TestCase):
             with TestClient(app, headers={"Authorization": "Bearer test-token"}) as client:
                 self.assertEqual(client.get("/health").status_code, 200)
         restore.assert_called_once()
+
+    def test_captions_retry_route_fetches_captions_or_surfaces_structured_error(self):
+        anonymous = TestClient(app)
+        self.assertEqual(anonymous.post("/jobs/captions", json={"url": "https://youtu.be/abcdefghijk"}).status_code, 401)
+
+        video_delivery = package(
+            "https://youtu.be/abcdefghijk",
+            Video("abcdefghijk", "Lecture", "Channel", [(0.0, "Hello"), (1.5, "World")]),
+            [],
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch("jobs.import_captions", return_value=video_delivery),
+        ):
+            started = self.client.post("/jobs/captions", json={"url": "https://youtu.be/abcdefghijk"})
+            self.assertEqual(started.status_code, 202)
+            job_id = started.json()["job_id"]
+            while (status := self.client.get(f"/jobs/{job_id}").json())["phase"] in ("queued", "running"):
+                time.sleep(0.02)
+            self.assertEqual(status["phase"], "done")
+            self.assertIsNone(status["error"])
+            self.assertEqual(status["warnings"], [])
+            pkg_response = self.client.get(f"/jobs/{job_id}/package")
+            self.assertEqual(pkg_response.status_code, 200)
+            with tarfile.open(fileobj=io.BytesIO(pkg_response.content)) as archive:
+                decoded = json.loads(archive.extractfile("package.json").read())
+            self.assertEqual(decoded["body"], "Hello\n\nWorld")
+            self.assertNotIn("warnings", decoded)
+
+        failure = ImportFailure(
+            "fetchingAssets",
+            "Captions could not be loaded",
+            code="captions_unavailable",
+            detail="HTTP 429 Too Many Requests",
+            retry_action="retry_captions",
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch("jobs.import_captions", side_effect=failure),
+        ):
+            started = self.client.post("/jobs/captions", json={"url": "https://youtu.be/abcdefghijk"})
+            job_id = started.json()["job_id"]
+            while (status := self.client.get(f"/jobs/{job_id}").json())["phase"] in ("queued", "running"):
+                time.sleep(0.02)
+        self.assertEqual(status["phase"], "failed")
+        self.assertEqual(status["error"], "Captions could not be loaded")
+        self.assertEqual(status["error_code"], "captions_unavailable")
+        self.assertIn("429", status["error_detail"])
+
+    def test_known_fetch_errors_map_to_concise_plain_language_job_errors(self):
+        cases = [
+            (DnsError("dead.example", "nodename"), "dns_error", "Site could not be reached"),
+            (NetworkError("connection reset"), "network_error", "Site could not be reached"),
+            (HttpStatusError(403, "https://paywall.example/a"), "access_denied", "Page requires login or subscription"),
+            (HttpStatusError(404, "https://gone.example/a"), "not_found", "Page was not found"),
+            (HttpStatusError(429, "https://busy.example/a"), "rate_limited", "Site temporarily rate-limited requests"),
+            (HttpStatusError(503, "https://down.example/a"), "site_unavailable", "Site is temporarily unavailable"),
+            (SizeLimitError(1024), "size_limit", "File or page is too large to import"),
+            (BrowserError("tab crashed"), "browser_error", "Could not load page in browser"),
+        ]
+        for index, (error, expected_code, expected_summary) in enumerate(cases):
+            url = f"https://example.com/err-{index}"
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                patch("jobs._FILES", Path(folder)),
+                patch.dict(jobs._JOBS, {}, clear=True),
+                patch("jobs.import_link", side_effect=error),
+                patch("jobs.LIVE", fakes.web()),
+            ):
+                job = self.client.post("/jobs", json={"url": url}).json()
+                while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] in ("queued", "running"):
+                    time.sleep(0.02)
+            self.assertEqual(status["phase"], "done")
+            self.assertEqual(status["error"], expected_summary)
+            self.assertEqual(status["error_code"], expected_code)
+            self.assertIn(url, status["error_detail"])
+
+    def test_job_status_surfaces_package_warnings(self):
+        warning = ImportWarning(
+            code="captions_unavailable",
+            summary="Captions could not be loaded",
+            detail="429 Too Many Requests",
+            retry_action="retry_captions",
+        )
+        delivery = package(
+            "https://youtu.be/abcdefghijk",
+            Video("abcdefghijk", "Talk", "Channel", cues=(), warnings=(warning,)),
+            [],
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("jobs._FILES", Path(folder)),
+            patch.dict(jobs._JOBS, {}, clear=True),
+            patch("jobs.import_link", return_value=delivery),
+        ):
+            job = self.client.post("/jobs", json={"url": "https://youtu.be/abcdefghijk"}).json()
+            while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] in ("queued", "running"):
+                time.sleep(0.02)
+        self.assertEqual(status["phase"], "done")
+        self.assertIsNone(status["error"])
+        self.assertEqual(status["warnings"], [warning.to_dict()])
 
 
 if __name__ == "__main__":

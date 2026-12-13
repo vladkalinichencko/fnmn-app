@@ -189,17 +189,35 @@ def missing_footnote_targets(pdf, prose, textual, pairs, notes, note_blocks, bod
     return targets, missing
 
 
+OCR_JOINED_COMMAND = re.compile(
+    r'\\('
+    r'subseteq|supseteq|setminus|parallel|mapsto|approx|otimes|forall|exists|subset|supset'
+    r'|notin|equiv|oplus|wedge|times|cdot|circ|perp|cup|cap|leq|geq|neq|sim|vee|in|to|le|ge|ll|gg|pm|mp'
+    r')(?=[A-Z](?![a-z]))'
+)
+
+
+def repair_ocr_math(value):
+    return OCR_JOINED_COMMAND.sub(r'\\\1 ', value)
+
+
 def latex(text):
     """Rewrite only spellings that have one legal result. Brace repairs stay issues."""
 
     def inner(value):
+        value = repair_ocr_math(value)
         value = value.replace('∞', r'\infty').replace(
             r'\begin{align*}', r'\begin{aligned}').replace(r'\end{align*}', r'\end{aligned}')
         return value.replace(r'\begin{aligned}=&', r'\begin{aligned}&')
 
     text = re.sub(r'\\\[(.*?)\\\]', lambda match: f'\n$$\n{inner(match[1]).strip()}\n$$\n', text, flags=re.S)
     text = re.sub(r'\$\$(.*?)\$\$', lambda match: f'\n$$\n{inner(match[1]).strip()}\n$$\n', text, flags=re.S)
-    return re.sub(r'\\\((.*?)\\\)', lambda match: f'${inner(match[1]).strip()}$', text, flags=re.S)
+    text = re.sub(r'\\\((.*?)\\\)', lambda match: f'${inner(match[1]).strip()}$', text, flags=re.S)
+    return re.sub(
+        r'(?<!\\)(?<!\$)\$(?!\$)([^$\n]+?)(?<!\\)(?<!\$)\$(?!\$)',
+        lambda match: f'${repair_ocr_math(match[1])}$',
+        text,
+    )
 
 
 def equation_labels(page, equations):

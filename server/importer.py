@@ -50,3 +50,16 @@ def link_title(url: str, web: Web) -> str | None:
 
 def download_video(url: str, folder: Path, report: Report) -> Path:
     return youtube.download(url, folder, report)
+
+
+def import_captions(url: str, folders: list[str], report: Report = lambda *_: None) -> Delivery:
+    try:
+        video = youtube.fetch_captions(url, report)
+    except ImportFailure:
+        raise
+    except (OSError, ValueError) as error:
+        raise ImportFailure("fetchingAssets", str(error)) from error
+    try:
+        return package(url, video, folders)
+    except ValueError as error:
+        raise ImportFailure("saving", str(error)) from error

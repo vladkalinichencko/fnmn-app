@@ -17,6 +17,8 @@ assemble_spec = importlib.util.spec_from_file_location("assemble_book", Path(__f
 assemble_book = importlib.util.module_from_spec(assemble_spec)
 assemble_spec.loader.exec_module(assemble_book)
 validate_book = assemble_book.validate
+assemble_latex = assemble_book.latex
+repair_ocr_math = assemble_book.repair_ocr_math
 
 
 class MathDelimiterTests(unittest.TestCase):
@@ -73,6 +75,21 @@ class MathDelimiterTests(unittest.TestCase):
         markdown = "<!-- PDF page 1 -->\n\n# Title\n"
         result = validate_book(markdown, Path("/tmp/book.md"), 2, [])
         self.assertIn("page_count", result["errors"])
+
+    def test_ocr_joined_math_commands_are_split_during_assembly(self):
+        self.assertEqual(repair_ocr_math(r"x \inD"), r"x \in D")
+        self.assertEqual(repair_ocr_math(r"A \cupB \capC"), r"A \cup B \cap C")
+        self.assertEqual(repair_ocr_math(r"S \subseteqX \notinY"), r"S \subseteq X \notin Y")
+        self.assertEqual(repair_ocr_math(r"\forallX \toY \otimesV"), r"\forall X \to Y \otimes V")
+        self.assertEqual(repair_ocr_math(r"x \inD_1 + y \cupB^2"), r"x \in D_1 + y \cup B^2")
+        self.assertEqual(repair_ocr_math(r"\infty + \index + \mathbb{R} + \toRoman"), r"\infty + \index + \mathbb{R} + \toRoman")
+
+    def test_latex_normalization_repairs_ocr_joins_in_inline_and_display_math(self):
+        text = r"Let \(x \inD\) and \[A \cupB = C\] with $S \subseteqT$."
+        cleaned = assemble_latex(text)
+        self.assertIn(r"$x \in D$", cleaned)
+        self.assertIn("$$\nA \\cup B = C\n$$", cleaned)
+        self.assertIn(r"$S \subseteq T$", cleaned)
 
 
 if __name__ == "__main__":

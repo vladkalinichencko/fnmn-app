@@ -16,9 +16,9 @@ from lxml.etree import LxmlError
 
 from adapters.html_markdown import article_markdown
 from markdown import page_title
-from net.errors import FetchError
+from net.errors import FetchError, HttpStatusError
 from net.web import Web
-from package import Document, Hub, ImportFailure, Report
+from package import Document, Hub, ImportFailure, ImportWarning, Report
 from publisher import publisher_of
 from sources import source_kind
 
@@ -91,9 +91,10 @@ def title(url: str, web: Web) -> str | None:
 
 def document(source: str, markdown: str, assets: dict[str, str], web: Web, report: Report) -> Document:
     """A page already turned into Markdown, with the pictures and videos it names; one the web no longer
-    serves leaves the text."""
+    serves leaves the text and records a structured warning."""
     report("fetchingAssets", 0, len(assets))
     files: dict[str, bytes] = {}
+    failed_assets: list[str] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         fetched = {path: pool.submit(web.bytes, asset_url) for path, asset_url in assets.items()}
         for done, (path, future) in enumerate(fetched.items(), 1):
@@ -101,11 +102,22 @@ def document(source: str, markdown: str, assets: dict[str, str], web: Web, repor
                 files[path] = future.result()
             except (OSError, ValueError) as error:
                 markdown = _without_asset(markdown, path, error)
+                failed_assets.append(f"{assets[path]}: {error}")
             report("fetchingAssets", done, len(assets))
     parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
     page_heading = parsed.xpath("string(//title)").strip() or None
     author = next(iter(parsed.xpath("//meta[@name='author']/@content")), None)
-    return Document(markdown, page_heading, author, files)
+    warnings: tuple[ImportWarning, ...] = ()
+    if failed_assets:
+        warnings = (
+            ImportWarning(
+                code="assets_unavailable",
+                summary="Some images could not be loaded",
+                detail="; ".join(failed_assets),
+                retry_action="retry_import",
+            ),
+        )
+    return Document(markdown, page_heading, author, files, warnings=warnings)
 
 
 def _readable_page(url: str, web: Web, depth: int = 0) -> tuple[str, str, dict[str, str]]:
@@ -126,7 +138,8 @@ def _fetch_readable(url: str, web: Web) -> tuple[str, str, dict[str, str]]:
         try:
             source = web.rendered(url)
         except OSError as browser_error:
-            raise ImportFailure("fetchingPage", f"{http_error}; Chrome: {browser_error}") from browser_error
+            cause = http_error if isinstance(http_error, HttpStatusError) else browser_error
+            raise ImportFailure("fetchingPage", f"{http_error}; Chrome: {browser_error}") from cause
         markdown, assets = article_markdown(source, url)
         return source, markdown, assets
 

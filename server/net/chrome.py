@@ -26,7 +26,7 @@ import websocket
 from net.errors import BrowserError, DnsError
 from net.http import fetch_bytes
 
-PROFILES = Path(__file__).resolve().parents[1] / "digest" / "profiles"
+PROFILES = Path.home() / "Library" / "Application Support" / "REED" / "digest-profiles"
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 HEADLESS = [
     "--headless=new",

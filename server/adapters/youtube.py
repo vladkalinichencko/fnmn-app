@@ -2,7 +2,8 @@
 
 yt-dlp reads the title, the channel and one caption track on the server. A video
 without any caption track still plays; a caption track that fails to download
-stops the import instead of silently leaving the transcript empty.
+still returns a playable video carrying a structured captions warning so the app
+can retry captions independently.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from lxml.etree import LxmlError
 
 from markdown import page_title
 from net.web import Web
-from package import Hub, ImportFailure, Report, Video
+from package import Hub, ImportFailure, ImportWarning, Report, Video
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _OPTIONS = {"skip_download": True, "noplaylist": True, "quiet": True, "noprogress": True,
@@ -56,9 +57,59 @@ def read(url: str, web: Web, report: Report) -> Video | Hub:
     try:
         cues = _download_cues(watch_url, language)
     except (OSError, ValueError, RuntimeError) as error:
-        if os.environ.get("REED_YT_LENIENT_CAPTIONS"):
-            return Video(video_id, title, author)
-        raise ImportFailure("fetchingAssets", f"captions: {error}") from error
+        warning = ImportWarning(
+            code="captions_unavailable",
+            summary="Captions could not be loaded",
+            detail=str(error),
+            retry_action="retry_captions",
+        )
+        return Video(video_id, title, author, cues=(), warnings=(warning,))
+    return Video(video_id, title, author, cues)
+
+
+def fetch_captions(url: str, report: Report = lambda *_: None) -> Video:
+    video_id = video_id_from_url(url)
+    if video_id is None:
+        raise ImportFailure(
+            "fetchingPage",
+            "Link is not a YouTube video",
+            code="invalid_url",
+            detail=f"YouTube address has no video id: {url}",
+            retry_action=None,
+        )
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    report("fetchingPage", None, None)
+    info = _info(watch_url)
+    title = (info.get("title") or "").strip() or video_id
+    author = (info.get("uploader") or info.get("channel") or "").strip() or None
+    language = _caption_language(info)
+    if language is None:
+        raise ImportFailure(
+            "fetchingAssets",
+            "This video has no captions available",
+            code="captions_missing",
+            detail=f"no caption track listed for {watch_url}",
+            retry_action=None,
+        )
+    report("fetchingAssets", None, None)
+    try:
+        cues = _download_cues(watch_url, language)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ImportFailure(
+            "fetchingAssets",
+            "Captions could not be loaded",
+            code="captions_unavailable",
+            detail=str(error),
+            retry_action="retry_captions",
+        ) from error
+    if not cues:
+        raise ImportFailure(
+            "fetchingAssets",
+            "Captions could not be loaded",
+            code="captions_unavailable",
+            detail=f"caption track {language} produced no cues for {watch_url}",
+            retry_action="retry_captions",
+        )
     return Video(video_id, title, author, cues)
 
 
@@ -231,10 +282,14 @@ def _clean(text: str) -> str:
 
 def _info(url: str) -> dict[str, Any]:
     import yt_dlp
+    from yt_dlp.utils import YoutubeDLError
 
     options: Any = _options()
-    with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except YoutubeDLError as error:
+        raise OSError(str(error)) from error
     if not isinstance(info, dict):
         raise ValueError("yt-dlp returned no video")
     return dict(info)

@@ -162,6 +162,10 @@ class ArticleTests(unittest.TestCase):
         self.assertIn("Hi", package["body"])
         self.assertNotIn("assets/", package["body"])
         self.assertEqual(package["files"], {})
+        self.assertEqual(len(package["warnings"]), 1)
+        self.assertEqual(package["warnings"][0]["code"], "assets_unavailable")
+        self.assertEqual(package["warnings"][0]["summary"], "Some images could not be loaded")
+        self.assertEqual(package["warnings"][0]["retry_action"], "retry_import")
 
     def test_missing_video_keeps_article_without_video_block(self):
         source = "<html><body><article><p>Hi</p><video src='clip.mp4'></video></article></body></html>"

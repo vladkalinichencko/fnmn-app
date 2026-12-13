@@ -40,21 +40,26 @@ def _has_forbidden(imported: set[str], forbidden: set[str]) -> list[str]:
 def _live_server_files() -> list[Path]:
     files = [
         SERVER / name
-        for name in ("service.py", "jobs.py", "importer.py", "sources.py", "package.py", "markdown.py", "publisher.py")
+        for name in (
+            "service.py",
+            "jobs.py",
+            "importer.py",
+            "narration.py",
+            "sources.py",
+            "package.py",
+            "markdown.py",
+            "publisher.py",
+        )
     ]
     files += sorted((SERVER / "net").glob("*.py"))
     files += sorted((SERVER / "adapters").glob("*.py"))
     return [path for path in files if path.name != "__init__.py"]
 
 
-def _digest_files() -> list[Path]:
-    return [path for path in sorted((SERVER / "digest").glob("*.py")) if path.name != "__init__.py"]
-
-
 class ServerArchitectureTests(unittest.TestCase):
     def test_only_net_http_imports_httpx(self):
         offenders = []
-        for path in _live_server_files() + _digest_files():
+        for path in _live_server_files():
             if path == SERVER / "net" / "http.py":
                 continue
             if _has_forbidden(_imported_modules(path), {"httpx"}):
@@ -63,7 +68,7 @@ class ServerArchitectureTests(unittest.TestCase):
 
     def test_only_net_chrome_imports_websocket(self):
         offenders = []
-        for path in _live_server_files() + _digest_files():
+        for path in _live_server_files():
             if path == SERVER / "net" / "chrome.py":
                 continue
             if _has_forbidden(_imported_modules(path), {"websocket"}):
@@ -74,19 +79,23 @@ class ServerArchitectureTests(unittest.TestCase):
         rules: list[tuple[list[Path], set[str]]] = [
             (
                 list((SERVER / "net").glob("*.py")),
-                {"adapters", "importer", "jobs", "service", "digest", "sources", "package", "markdown", "publisher"},
+                {"adapters", "importer", "jobs", "narration", "service", "digest", "sources", "package", "markdown", "publisher"},
             ),
             (
                 [SERVER / name for name in ("sources.py", "package.py", "markdown.py", "publisher.py")],
-                {"adapters", "importer", "jobs", "service", "digest", "net.chrome"},
+                {"adapters", "importer", "jobs", "narration", "service", "digest", "net.chrome"},
             ),
             (
                 [path for path in (SERVER / "adapters").glob("*.py") if path.name not in {"__init__.py", "registry.py"}],
-                {"importer", "jobs", "service", "digest", "net.chrome"},
+                {"importer", "jobs", "narration", "service", "digest", "net.chrome"},
             ),
             (
                 [SERVER / "importer.py"],
-                {"jobs", "service", "digest", "net.chrome"},
+                {"jobs", "narration", "service", "digest", "net.chrome"},
+            ),
+            (
+                [SERVER / "narration.py"],
+                {"adapters", "importer", "jobs", "service", "digest", "net"},
             ),
             (
                 [SERVER / "jobs.py"],
@@ -129,8 +138,9 @@ class ServerArchitectureTests(unittest.TestCase):
         self.assertNotIn("on_event(", source)
         self.assertIn("lifespan=", source)
 
-    def test_chrome_profiles_point_at_server_digest_profiles(self):
-        self.assertEqual(chrome.PROFILES, SERVER / "digest" / "profiles")
+    def test_chrome_profiles_live_in_application_support(self):
+        expected = Path.home() / "Library" / "Application Support" / "REED" / "digest-profiles"
+        self.assertEqual(chrome.PROFILES, expected)
 
     def test_http_and_web_delegate_retries_to_net_retry(self):
         for name in ("http.py", "web.py"):
