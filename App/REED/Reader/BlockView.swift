@@ -177,6 +177,7 @@ struct PlateView: View {
     @State private var side: Bool?
     @Environment(\.plateTextWidth) private var textWidth
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
+    @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
 
     private var noting: Bool {
         mode == .noting(blockIndex)
@@ -347,12 +348,14 @@ struct PlateView: View {
         let annotations = blockAnnotations
         let markdown = blockMarkdown
         let folderURL = articleFolderURL
+        let provider = aiProvider
 
         return TextSelectionMenu(
             key: [
                 AnyHashable(coordinator.materialID),
                 AnyHashable(pieceIndex),
                 AnyHashable(annotations),
+                AnyHashable(provider),
             ]
         ) { selected in
             var menuItems: [UIMenuElement] = []
@@ -368,7 +371,7 @@ struct PlateView: View {
                 }
                 menuItems.append(
                     UIAction(
-                        title: "Ask ChatGPT",
+                        title: "Ask \(provider.displayName)",
                         image: UIImage(systemName: "bubble.left.and.text.bubble.right")
                     ) { _ in
                         coordinator.send(.ask(selected.text))

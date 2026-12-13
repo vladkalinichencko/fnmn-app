@@ -73,7 +73,12 @@ private enum ArticleText {
     case loading
     case article(ReaderCoordinator, sourceURL: URL?)
     case video(VideoCoordinator)
-    case failed(String)
+    case failed(UserFacingIssue)
+}
+
+private struct LoadKey: Equatable {
+    let digest: String?
+    let attempt: Int
 }
 
 private struct ArticleOpener: View {
@@ -82,6 +87,8 @@ private struct ArticleOpener: View {
     var startSeconds: Double?
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
+    @State private var retryToken = 0
+    @State private var copiedErrorDetails = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
 
     var body: some View {
@@ -89,17 +96,40 @@ private struct ArticleOpener: View {
             switch loadedContent {
             case .loading:
                 Loading()
-            case let .failed(message):
-                ContentUnavailableView("Couldn’t open this item", systemImage: "doc", description: Text(message))
+            case let .failed(issue):
+                ContentUnavailableView {
+                    Label("Couldn’t Open Item", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(issue.summary)
+                } actions: {
+                    Button("Retry", systemImage: "arrow.clockwise") {
+                        retryToken += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Tokens.accent)
+
+                    Button(
+                        copiedErrorDetails ? "Copied Error Details" : "Copy Error Details",
+                        systemImage: copiedErrorDetails ? "checkmark" : "doc.on.doc"
+                    ) {
+                        UIPasteboard.general.string = issue.developerReport
+                        copiedErrorDetails = true
+                    }
+                    .buttonStyle(.bordered)
+                }
             case let .article(reader, sourceURL):
                 MaterialReader(reader: reader, sourceURL: sourceURL)
             case let .video(video):
                 VideoReaderView(video: video)
             }
         }
-        .task(id: library.queries.item(itemID)?.textDigest) {
+        .task(id: LoadKey(digest: library.queries.item(itemID)?.textDigest, attempt: retryToken)) {
+            loadedContent = .loading
+            copiedErrorDetails = false
             let signpostInterval = Signposts.library.beginInterval("Open material")
-            defer { Signposts.library.endInterval("Open material", signpostInterval) }
+            defer {
+                Signposts.library.endInterval("Open material", signpostInterval)
+            }
 
             do {
                 let openedArticle = try await open()
@@ -107,7 +137,7 @@ private struct ArticleOpener: View {
                 loadedContent = openedArticle
             } catch is CancellationError {
             } catch {
-                loadedContent = .failed(error.localizedDescription)
+                loadedContent = .failed(UserFacingIssue.from(error: error, retryAction: .articleLoad))
             }
         }
     }

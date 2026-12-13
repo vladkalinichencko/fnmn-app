@@ -2,11 +2,27 @@ import REEDCore
 import UIKit
 
 enum ChatGPTHandoff {
-    static let instruction = "Explain this passage. Keep the formulas."
+    static let instruction = AIHandoff.defaultPrompt
     static let passageKey = "reed.lastPrompt"
 
-    static func prompt(title: String, passage: String) -> String {
-        "\(instruction)\n\n\(title)\n\n\(passage)"
+    static var currentProvider: AIProvider {
+        guard let rawValue = UserDefaults.standard.string(forKey: AIHandoff.providerKey),
+              let provider = AIProvider(rawValue: rawValue) else {
+            return .chatgpt
+        }
+        return provider
+    }
+
+    static var currentTemplate: String {
+        AIHandoff.normalizedTemplate(UserDefaults.standard.string(forKey: AIHandoff.promptKey))
+    }
+
+    static func prompt(title: String, passage: String, template: String? = nil) -> String {
+        AIHandoff.prompt(
+            template: template ?? currentTemplate,
+            title: title,
+            passage: passage
+        )
     }
 
     @MainActor
@@ -18,26 +34,17 @@ enum ChatGPTHandoff {
     }
 
     @MainActor
-    static func copyAndOpen(title: String, passage: String) {
+    static func copyAndOpen(title: String, passage: String, provider: AIProvider? = nil) {
         let promptText = remember(title: title, passage: passage)
-        guard let handoffURL = destination(for: promptText) else {
+        let activeProvider = provider ?? currentProvider
+        guard let handoffURL = destination(for: promptText, provider: activeProvider) else {
             return
         }
         UIApplication.shared.open(handoffURL)
     }
 
-    static func destination(for prompt: String) -> URL? {
-        guard prompt.utf8.count < 1800 else {
-            return URL(string: "chatgpt://")
-        }
-
-        let allowedQueryCharacters = CharacterSet.urlQueryAllowed.subtracting(
-            CharacterSet(charactersIn: "&+=?")
-        )
-        guard let encodedQuery = prompt.addingPercentEncoding(withAllowedCharacters: allowedQueryCharacters) else {
-            return URL(string: "chatgpt://")
-        }
-
-        return URL(string: "https://chatgpt.com/?q=\(encodedQuery)")
+    static func destination(for prompt: String, provider: AIProvider? = nil) -> URL? {
+        let activeProvider = provider ?? currentProvider
+        return activeProvider.destinationURL(for: prompt)
     }
 }

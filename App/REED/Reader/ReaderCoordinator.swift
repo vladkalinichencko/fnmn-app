@@ -35,6 +35,7 @@ struct ReaderState: Equatable {
     var mode = PlateMode.reading
     var folded: Set<Int> = []
     var place: Int?
+    var furthestPlace: Int?
     var scrollID: Int?
     var column = Column.laidOut
     var keepsPlace = false
@@ -57,6 +58,16 @@ struct ReaderState: Equatable {
     var find: FindState?
 }
 
+enum ReturnDirection: Equatable {
+    case up
+    case down
+}
+
+struct ReturnTarget: Equatable {
+    let piece: Int
+    let direction: ReturnDirection
+}
+
 enum ReaderAction {
     case opened
     case scrolled(Int)
@@ -74,6 +85,7 @@ enum ReaderAction {
     case copyPrompt(String)
     case speedReading(Bool)
     case speedRead(ReadingLine)
+    case narratedPiece(Int)
     case find(Bool)
     case findQuery(String)
     case findStep(Int)
@@ -100,6 +112,7 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
             nextState.keepsPlace = false
         } else if document.blocks.indices.contains(pieceIndex) {
             nextState.place = pieceIndex
+            nextState.furthestPlace = max(nextState.furthestPlace ?? pieceIndex, pieceIndex)
         }
 
     case let .plate(plateAction):
@@ -124,7 +137,7 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
         nextState.column = .jumping(to: piece, hiding: false)
 
     case let .foldAll(closed):
-        nextState.folded = closed ? document.lowestHeadings : []
+        nextState.folded = closed ? document.collapsibleHeadings : []
 
     case let .readThrough(piece):
         guard nextState.showsLine, let activeLine = nextState.line else {
@@ -149,7 +162,24 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
         }
 
     case let .moveLine(movedLine):
+        let visibleBeforeMove = document.visibleBlocks(folded: nextState.folded)
+        let previousPiece = nextState.line?.piece
         nextState.line = movedLine
+        if let previousPiece, movedLine.piece > previousPiece {
+            for blockIndex in visibleBeforeMove where blockIndex >= previousPiece && blockIndex <= movedLine.piece {
+                if nextState.folded.contains(blockIndex) {
+                    nextState.folded.remove(blockIndex)
+                }
+            }
+        }
+        if nextState.folded.contains(movedLine.piece) {
+            nextState.folded.remove(movedLine.piece)
+        }
+
+    case .settleLine:
+        if let activeLine = nextState.line, nextState.folded.contains(activeLine.piece) {
+            nextState.folded.remove(activeLine.piece)
+        }
 
     case .speedReading(true):
         guard nextState.speedStart == nil else {
@@ -172,13 +202,27 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
         let targetLine = nextPlatePiece.map { ReadingLine(piece: $0, fraction: 0) } ?? shownLine
         nextState.keepsPlace = false
         nextState.place = targetLine.piece
+        nextState.furthestPlace = max(nextState.furthestPlace ?? targetLine.piece, targetLine.piece)
         if nextState.showsLine {
             nextState.line = targetLine
         }
         nextState.folded.subtract(document.headings(holding: targetLine.piece))
         nextState.column = .jumping(to: targetLine.piece, hiding: false)
 
-    case .mark, .note, .settleLine, .ask, .copyPrompt:
+    case let .narratedPiece(piece):
+        guard document.blocks.indices.contains(piece) else {
+            return nextState
+        }
+        nextState.folded.subtract(document.headings(holding: piece))
+        nextState.folded.remove(piece)
+        nextState.keepsPlace = false
+        nextState.place = piece
+        nextState.furthestPlace = max(nextState.furthestPlace ?? piece, piece)
+        if nextState.showsLine {
+            nextState.line = ReadingLine(piece: piece, fraction: 0)
+        }
+
+    case .mark, .note, .ask, .copyPrompt:
         break
 
     case .find(true):
@@ -229,8 +273,11 @@ final class ReaderCoordinator {
     @ObservationIgnored private(set) var rows: [Int: CGRect] = [:]
     @ObservationIgnored private(set) var shown: Set<Int> = []
     @ObservationIgnored private var textLines: [ClosedRange<Double>] = []
+    @ObservationIgnored private var textLinesByPiece: [Int: [ClosedRange<Double>]] = [:]
+    @ObservationIgnored private var stopsByPiece: [Int: BlockStops] = [:]
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var cachedTexts: [Int: String]?
+    @ObservationIgnored private var plainTextPreparationTask: Task<[Int: String], Never>?
     @ObservationIgnored private let plainText: @Sendable (String) -> String
     @ObservationIgnored private let headingTitles: [Int: String]
 
@@ -262,10 +309,10 @@ final class ReaderCoordinator {
         }
         headingTitles = resolvedHeadings
 
-        state = ReaderState(place: place, keepsPlace: note != nil)
+        state = ReaderState(place: place, furthestPlace: place, keepsPlace: note != nil)
         visible = []
 
-        let savedFoldedHeadings = library.progress.folded[materialID].map(Set.init) ?? document.lowestHeadings
+        let savedFoldedHeadings = library.progress.folded[materialID].map(Set.init) ?? document.collapsibleHeadings
         state.folded = (note ?? place).map { anchorPiece in
             savedFoldedHeadings
                 .subtracting(document.headings(holding: anchorPiece))
@@ -294,6 +341,7 @@ final class ReaderCoordinator {
             let updatedVisibleBlocks = document.visibleBlocks(folded: nextState.folded)
             revealed = Set(updatedVisibleBlocks).subtracting(visible)
             visible = updatedVisibleBlocks
+            rebuildAllStops()
         } else {
             revealed = []
         }
@@ -352,6 +400,37 @@ final class ReaderCoordinator {
 
     func current(in visible: [Int]) -> Int? {
         readingPlaceTarget(place: state.place, visible: visible)
+    }
+
+    func returnTarget(minimumBlockDistance: Int = 3) -> ReturnTarget? {
+        guard state.column == .laidOut,
+              let currentScroll = state.scrollID,
+              let currentVisibleIndex = visible.firstIndex(of: currentScroll) else {
+            return nil
+        }
+
+        let rawAnchor: Int?
+        if state.showsLine, let activeLine = state.line {
+            rawAnchor = activeLine.piece
+        } else if let readThroughPiece = library.progress.readThrough[materialID] {
+            rawAnchor = visible.first { $0 > readThroughPiece } ?? readThroughPiece
+        } else if let currentPlace = state.place, currentPlace != currentScroll {
+            rawAnchor = currentPlace
+        } else {
+            rawAnchor = state.furthestPlace
+        }
+
+        guard let anchorPiece = rawAnchor,
+              let targetPiece = readingPlaceTarget(place: anchorPiece, visible: visible),
+              let targetVisibleIndex = visible.firstIndex(of: targetPiece) else {
+            return nil
+        }
+
+        let blockDelta = targetVisibleIndex - currentVisibleIndex
+        guard abs(blockDelta) > minimumBlockDistance else {
+            return nil
+        }
+        return ReturnTarget(piece: targetPiece, direction: blockDelta < 0 ? .up : .down)
     }
 
     func target(_ piece: Int, text: String, quote: String? = nil) -> AnnotationTarget {
@@ -420,12 +499,57 @@ final class ReaderCoordinator {
     }
 
     private func stops(of piece: Int) -> BlockStops? {
-        guard shown.contains(piece), let rowFrame = rows[piece] else {
+        guard shown.contains(piece) else {
             return nil
+        }
+        return stopsByPiece[piece]
+    }
+
+    private func textLines(in contentRange: ClosedRange<Double>) -> [ClosedRange<Double>] {
+        guard !textLines.isEmpty else {
+            return []
+        }
+
+        var lower = 0
+        var upper = textLines.count
+        while lower < upper {
+            let midpoint = lower + (upper - lower) / 2
+            if textLines[midpoint].lowerBound < contentRange.lowerBound {
+                lower = midpoint + 1
+            } else {
+                upper = midpoint
+            }
+        }
+
+        var startIndex = lower
+        while startIndex > 0, textLines[startIndex - 1].upperBound + 1 >= contentRange.lowerBound {
+            startIndex -= 1
+        }
+
+        var bucketedLines: [ClosedRange<Double>] = []
+        var scanIndex = startIndex
+        while scanIndex < textLines.count, textLines[scanIndex].lowerBound <= contentRange.upperBound {
+            let lineRange = textLines[scanIndex]
+            let lineMidpoint = (lineRange.lowerBound + lineRange.upperBound) / 2
+            if contentRange.contains(lineMidpoint) {
+                bucketedLines.append(lineRange)
+            }
+            scanIndex += 1
+        }
+        return bucketedLines
+    }
+
+    private func rebuildStop(for piece: Int) {
+        guard let rowFrame = rows[piece], document.blocks.indices.contains(piece) else {
+            textLinesByPiece[piece] = nil
+            stopsByPiece[piece] = nil
+            return
         }
 
         let contentRange = Double(rowFrame.minY)...Double(rowFrame.maxY - Tokens.gap)
-        let matchingTextLines = textLines.filter { contentRange.contains(($0.lowerBound + $0.upperBound) / 2) }
+        let matchingTextLines = textLines(in: contentRange)
+        textLinesByPiece[piece] = matchingTextLines
+
         let isTextBlock = switch document.blocks[piece] {
         case .heading, .text: true
         case .image, .video, .interactive: false
@@ -442,12 +566,20 @@ final class ReaderCoordinator {
             : ReadingLine.stops(within: contentRange, lines: matchingTextLines)
         let bottomEdge = Double(rowFrame.maxY - Tokens.gap / 2)
 
-        return BlockStops(
+        stopsByPiece[piece] = BlockStops(
             piece: piece,
             row: rowFrame,
             top: (contentRange.lowerBound - Double(Tokens.gap) + firstLineTop) / 2,
             inside: piece == visible.last ? insideStops + [bottomEdge...bottomEdge] : insideStops
         )
+    }
+
+    private func rebuildAllStops() {
+        textLinesByPiece.removeAll(keepingCapacity: true)
+        stopsByPiece.removeAll(keepingCapacity: true)
+        for piece in rows.keys {
+            rebuildStop(for: piece)
+        }
     }
 
     private struct BlockStops {
@@ -462,6 +594,7 @@ final class ReaderCoordinator {
             return
         }
         rows[index] = row
+        rebuildStop(for: index)
         if state.showsLine {
             lineLayoutTick &+= 1
         }
@@ -473,6 +606,9 @@ final class ReaderCoordinator {
             return
         }
         shown = blocks
+        for piece in blocks where rows[piece] != nil && stopsByPiece[piece] == nil {
+            rebuildStop(for: piece)
+        }
         if state.showsLine {
             lineLayoutTick &+= 1
         }
@@ -489,13 +625,34 @@ final class ReaderCoordinator {
         }
 
         textLines = merged
+        rebuildAllStops()
         lineLayoutTick &+= 1
     }
 
     private func animation(for action: ReaderAction) -> Animation? {
         switch action {
         case .plate: .snappy
-        case .toggleSection, .jumpToHeading, .foldAll, .opened, .scrolled, .mark, .note, .readThrough, .showLine, .moveLine, .settleLine, .ask, .copyPrompt, .speedReading, .speedRead, .find, .findQuery, .findStep, .found: nil
+        case .toggleSection,
+             .jumpToHeading,
+             .foldAll,
+             .opened,
+             .scrolled,
+             .mark,
+             .note,
+             .readThrough,
+             .showLine,
+             .moveLine,
+             .settleLine,
+             .ask,
+             .copyPrompt,
+             .speedReading,
+             .speedRead,
+             .narratedPiece,
+             .find,
+             .findQuery,
+             .findStep,
+             .found:
+            nil
         }
     }
 
@@ -535,9 +692,14 @@ final class ReaderCoordinator {
             savePlace(nextState.place)
 
         case .moveLine:
-            break
+            if nextState.folded != previousState.folded {
+                library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
+            }
 
         case .settleLine:
+            if nextState.folded != previousState.folded {
+                library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
+            }
             guard nextState.line != library.progress.lines[materialID] else {
                 return
             }
@@ -619,6 +781,23 @@ final class ReaderCoordinator {
                     self.send(.opened)
                 }
             }
+
+        case let .narratedPiece(piece):
+            if nextState.folded != previousState.folded {
+                library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
+            }
+            if nextState.line != previousState.line {
+                library.apply(.line(nextState.line, itemID: materialID))
+            }
+            savePlace(nextState.place)
+            if nextState.folded != previousState.folded {
+                Task {
+                    await Task.yield()
+                    self.scroll(piece)
+                }
+            } else {
+                scroll(piece)
+            }
         }
     }
 
@@ -635,24 +814,35 @@ final class ReaderCoordinator {
     }
 
     private func search(_ query: String) {
-        guard let cachedTexts else {
-            let searchDocument = document
-            let plainTextRenderer = plainText
-            Task {
-                let extractedTexts = await Task.detached(priority: .userInitiated) {
-                    var textsByPiece: [Int: String] = [:]
-                    for (pieceIndex, block) in searchDocument.blocks.enumerated() {
-                        if case let .text(markdown) = block {
-                            textsByPiece[pieceIndex] = plainTextRenderer(markdown)
-                        }
-                    }
-                    return textsByPiece
-                }.value
-                cachedTexts = extractedTexts
-                send(.found(ReadingSearch.matches(of: query, in: extractedTexts), query: query))
-            }
+        if let cachedTexts {
+            send(.found(ReadingSearch.matches(of: query, in: cachedTexts), query: query))
             return
         }
-        send(.found(ReadingSearch.matches(of: query, in: cachedTexts), query: query))
+
+        let preparationTask: Task<[Int: String], Never>
+        if let existingTask = plainTextPreparationTask {
+            preparationTask = existingTask
+        } else {
+            let searchDocument = document
+            let plainTextRenderer = plainText
+            let newTask = Task.detached(priority: .userInitiated) {
+                var textsByPiece: [Int: String] = [:]
+                for (pieceIndex, block) in searchDocument.blocks.enumerated() {
+                    if case let .text(markdown) = block {
+                        textsByPiece[pieceIndex] = plainTextRenderer(markdown)
+                    }
+                }
+                return textsByPiece
+            }
+            plainTextPreparationTask = newTask
+            preparationTask = newTask
+        }
+
+        Task {
+            let extractedTexts = await preparationTask.value
+            cachedTexts = extractedTexts
+            plainTextPreparationTask = nil
+            send(.found(ReadingSearch.matches(of: query, in: extractedTexts), query: query))
+        }
     }
 }

@@ -39,7 +39,10 @@ extension AnnotationCommand {
 
 struct ReadingSession: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
     let reader: ReaderCoordinator
+    var narratedPiece: Int?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
@@ -64,6 +67,10 @@ struct ReadingSession: View {
         let findMatches = reader.state.find?.matches ?? []
         let findsByPiece = reader.findsByPiece
         let activeFind = reader.state.find?.current.map { findMatches[$0] }
+        let returnTarget = reader.returnTarget()
+        let nextContinueItem = library.queries
+            .continueItems(library.progress)
+            .first { $0.id != reader.materialID && $0.kind != .link && $0.kind != .hub }
 
         ScrollViewReader { proxy in
             ScrollView {
@@ -97,15 +104,50 @@ struct ReadingSession: View {
                             activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
                         )
                         .equatable()
+                        .overlay {
+                            if narratedPiece == pieceIndex {
+                                RoundedRectangle(cornerRadius: Tokens.plateRadius, style: .continuous)
+                                    .strokeBorder(Tokens.accent.opacity(0.65), lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .padding(.bottom, Tokens.gap)
                         .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
                         .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
                         .id(pieceIndex)
                     }
+
+                    endOfArticleFooter(nextItem: nextContinueItem)
+                        .padding(.top, Tokens.gap)
                 }
                 .scrollTargetLayout()
                 .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
-                .onGeometryChange(for: CGFloat.self) {
+                .overlay(alignment: .bottomTrailing) {
+                if let returnTarget {
+                    Button {
+                        withAnimation(.smooth(duration: 0.3)) {
+                            proxy.scrollTo(returnTarget.piece, anchor: .top)
+                        }
+                    } label: {
+                        Image(
+                            systemName: returnTarget.direction == .up
+                                ? "chevron.up"
+                                : "chevron.down"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Return to Reading Place")
+                    .padding(.trailing, Tokens.gutter)
+                    .padding(.bottom, Tokens.gutter)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: returnTarget)
+            .onGeometryChange(for: CGFloat.self) {
                     $0.size.width
                 } action: {
                     columnWidth = $0
@@ -121,6 +163,31 @@ struct ReadingSession: View {
                 }
                 .coordinateSpace(.named(Self.column))
             }
+            .overlay(alignment: .bottomTrailing) {
+                if let returnTarget {
+                    Button {
+                        withAnimation(.smooth(duration: 0.3)) {
+                            proxy.scrollTo(returnTarget.piece, anchor: .top)
+                        }
+                    } label: {
+                        Image(
+                            systemName: returnTarget.direction == .up
+                                ? "chevron.up"
+                                : "chevron.down"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Return to Reading Place")
+                    .padding(.trailing, Tokens.gutter)
+                    .padding(.bottom, Tokens.gutter)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: returnTarget)
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.width
             } action: {
@@ -174,6 +241,67 @@ struct ReadingSession: View {
             return .none
         }
         return reader.state.folded.contains(index) ? .closed(hidden: section.size) : .open
+    }
+
+    private func endOfArticleFooter(nextItem: LibraryItem?) -> some View {
+        Button {
+            completeArticle(nextItem: nextItem)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Tokens.accent)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(nextItem == nil ? "Mark Read & Go Back" : "Mark Read & Open Next")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    if let nextItem {
+                        Text(nextItem.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: nextItem == nil ? "chevron.left" : "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(Tokens.tilePadding)
+            .contentShape(.rect)
+            .plate(cornerRadius: Tokens.plateRadius)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func completeArticle(nextItem: LibraryItem?) {
+        library.apply(.setRead(true, itemID: reader.materialID))
+        Task {
+            await library.saveProgress()
+        }
+
+        guard let nextItem else {
+            dismiss()
+            return
+        }
+
+        let nextRoute = Route.item(nextItem.id)
+        switch navigation.tab {
+        case .library:
+            if !navigation.library.isEmpty {
+                navigation.library[navigation.library.count - 1] = nextRoute
+            } else {
+                navigation.open(nextRoute)
+            }
+        case .shelf:
+            if !navigation.shelf.isEmpty {
+                navigation.shelf[navigation.shelf.count - 1] = nextRoute
+            } else {
+                navigation.open(nextRoute)
+            }
+        }
     }
 }
 

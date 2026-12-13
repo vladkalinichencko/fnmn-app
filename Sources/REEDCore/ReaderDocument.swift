@@ -43,6 +43,14 @@ public struct ReaderDocument: Equatable, Sendable {
         }
     }
 
+    public var collapsibleHeadings: Set<Int> {
+        Set(
+            sections.keys.filter { headingIndex in
+                headingIndex != repeatedTitle && holdsBlocks(headingIndex)
+            }
+        )
+    }
+
     public func heading(before index: Int) -> (index: Int, title: String)? {
         let searchUpperBound = min(max(index, 0), blocks.count)
         for candidateIndex in blocks.indices.prefix(searchUpperBound).reversed() {

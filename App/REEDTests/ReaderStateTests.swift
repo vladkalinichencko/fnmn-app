@@ -222,4 +222,212 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertEqual(coordinator.sectionTitle(before: 3), "plain:One")
         XCTAssertEqual(coordinator.sectionTitle(before: 5), "plain:Two")
     }
+
+    func testCollapseAllFoldsParentAndChildHeadingsAcrossLevels() {
+        let nested = ReaderDocument(
+            markdown: "# Book\n\nIntro.\n\n## Part One\n\n### Child A\n\nBody A.\n\n### Child B\n\nBody B.\n\n## Part Two\n\nBody Two.",
+            title: "Book"
+        )
+
+        let collapsed = readerReduce(ReaderState(place: nil), .foldAll(true), document: nested)
+        XCTAssertEqual(collapsed.folded, nested.collapsibleHeadings)
+        XCTAssertEqual(collapsed.folded, [2, 3, 5, 7])
+        XCTAssertEqual(nested.visibleBlocks(folded: collapsed.folded), [1, 2, 7])
+
+        let expanded = readerReduce(collapsed, .foldAll(false), document: nested)
+        XCTAssertTrue(expanded.folded.isEmpty)
+    }
+
+    func testMovingReadingLineOverCollapsedHeadingUnfoldsOnlyThatHeadingStepByStep() {
+        let nested = ReaderDocument(
+            markdown: "# Book\n\nIntro.\n\n## Part One\n\n### Child A\n\nBody A.\n\n### Child B\n\nBody B.\n\n## Part Two\n\nBody Two.",
+            title: "Book"
+        )
+
+        var state = readerReduce(ReaderState(place: 1), .foldAll(true), document: nested)
+        state.showsLine = true
+        state.line = ReadingLine(piece: 1, fraction: 0.5)
+
+        state = readerReduce(state, .moveLine(ReadingLine(piece: 2, fraction: 0)), document: nested)
+        XCTAssertFalse(state.folded.contains(2))
+        XCTAssertTrue(state.folded.contains(3))
+        XCTAssertTrue(state.folded.contains(5))
+        XCTAssertTrue(state.folded.contains(7))
+
+        state = readerReduce(state, .moveLine(ReadingLine(piece: 3, fraction: 0)), document: nested)
+        XCTAssertFalse(state.folded.contains(3))
+        XCTAssertTrue(state.folded.contains(5))
+        XCTAssertTrue(state.folded.contains(7))
+    }
+
+    func testFastDownwardMoveUnfoldsCrossedVisibleHeadingsWithoutUnfoldingNestedChildren() {
+        let nested = ReaderDocument(
+            markdown: "# Book\n\nIntro.\n\n## Part One\n\n### Child A\n\nBody A.\n\n## Part Two\n\nBody Two.",
+            title: "Book"
+        )
+
+        var state = readerReduce(ReaderState(place: 1), .foldAll(true), document: nested)
+        state.showsLine = true
+        state.line = ReadingLine(piece: 1, fraction: 0.5)
+
+        state = readerReduce(state, .moveLine(ReadingLine(piece: 5, fraction: 0)), document: nested)
+        XCTAssertFalse(state.folded.contains(2))
+        XCTAssertFalse(state.folded.contains(5))
+        XCTAssertTrue(state.folded.contains(3))
+    }
+
+    func testSettlingReadingLineOnCollapsedHeadingUnfoldsIt() {
+        let nested = ReaderDocument(
+            markdown: "# Book\n\nIntro.\n\n## Part One\n\n### Child A\n\nBody A.",
+            title: "Book"
+        )
+
+        var state = ReaderState(place: 2)
+        state.folded = [2, 3]
+        state.showsLine = true
+        state.line = ReadingLine(piece: 2, fraction: 0)
+
+        let settled = readerReduce(state, .settleLine, document: nested)
+        XCTAssertFalse(settled.folded.contains(2))
+        XCTAssertTrue(settled.folded.contains(3))
+    }
+
+    @MainActor
+    func testFindDeduplicatesPlainTextPreparationDuringRapidTyping() async {
+        final class ExtractionCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+
+            func increment() {
+                lock.lock()
+                value += 1
+                lock.unlock()
+            }
+
+            var count: Int {
+                lock.lock()
+                defer {
+                    lock.unlock()
+                }
+                return value
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-dedupe-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let counter = ExtractionCounter()
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: nil,
+            note: nil,
+            showsLine: false,
+            library: library,
+            plainText: { markdown in
+                counter.increment()
+                Thread.sleep(forTimeInterval: 0.03)
+                return markdown
+            }
+        )
+
+        let initialCount = counter.count
+        coordinator.send(.find(true))
+        coordinator.send(.findQuery("t"))
+        coordinator.send(.findQuery("te"))
+        coordinator.send(.findQuery("text"))
+
+        for _ in 0 ..< 40 {
+            if case .matches = coordinator.state.find?.result {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+
+        let expectedTextBlocks = document.blocks.filter { block in
+            if case .text = block {
+                return true
+            }
+            return false
+        }.count
+        XCTAssertEqual(counter.count - initialCount, expectedTextBlocks)
+        XCTAssertEqual(coordinator.state.find?.query, "text")
+        XCTAssertEqual(coordinator.state.find?.matches.count, 2)
+    }
+
+    @MainActor
+    func testCachedTextLineStopsResolveLinePositionsAcrossVisibleBlocks() {
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-stops-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: nil,
+            note: nil,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        coordinator.send(.foldAll(false))
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.rowChanged(3, CGRect(x: 0, y: 120, width: 320, height: 100))
+        coordinator.shownChanged([1, 3])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
+
+        let nearSecondBlock = coordinator.line(near: 151)
+        XCTAssertEqual(nearSecondBlock?.piece, 3)
+        XCTAssertNotNil(coordinator.y(of: ReadingLine(piece: 3, fraction: 0.4)))
+    }
+
+    @MainActor
+    func testReturnTargetAppearsWhenScrolledFarFromReadingLine() {
+        let longDocument = ReaderDocument(
+            markdown: "# Book\n\nP1.\n\nP2.\n\nP3.\n\nP4.\n\nP5.\n\nP6.\n\nP7.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-return-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: longDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            note: nil,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        coordinator.send(.opened)
+        coordinator.send(.moveLine(ReadingLine(piece: 6, fraction: 0)))
+        coordinator.send(.scrolled(1))
+        XCTAssertEqual(coordinator.returnTarget(), ReturnTarget(piece: 6, direction: .down))
+
+        coordinator.send(.scrolled(5))
+        XCTAssertNil(coordinator.returnTarget())
+
+        coordinator.send(.moveLine(ReadingLine(piece: 1, fraction: 0)))
+        coordinator.send(.scrolled(6))
+        XCTAssertEqual(coordinator.returnTarget(), ReturnTarget(piece: 1, direction: .up))
+    }
 }

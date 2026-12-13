@@ -4,18 +4,29 @@ import Textual
 
 struct MaterialReader: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(ServerLink.self) private var server
     let reader: ReaderCoordinator
     var sourceURL: URL?
+    @State private var narration: AudioNarrationPlayer?
 
     var body: some View {
-        ReadingSession(reader: reader)
+        let isNarrationActive = narration?.phase.isActive == true
+
+        ReadingSession(reader: reader, narratedPiece: narration?.phase.activePiece)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if reader.state.find != nil {
                     FindBar(reader: reader)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let narration, narration.phase.isActive {
+                    AudioNarrationBar(player: narration)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             .animation(.smooth(duration: 0.22), value: reader.state.find != nil)
+            .animation(.smooth(duration: 0.24), value: isNarrationActive)
             .modifier(ReaderAppearanceModifier())
             .navigationBarTitleDisplayMode(.inline)
             #if targetEnvironment(macCatalyst)
@@ -34,7 +45,12 @@ struct MaterialReader: View {
                 #endif
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    ReaderMenu(reader: reader, page: sourceURL)
+                    ReaderMenu(
+                        reader: reader,
+                        page: sourceURL,
+                        isListening: isNarrationActive,
+                        onListen: toggleNarration
+                    )
                 }
             }
             .fullScreenCover(
@@ -53,8 +69,43 @@ struct MaterialReader: View {
                 }
             }
             .onDisappear {
-                Task { await library.saveProgress() }
+                narration?.stop()
+                Task {
+                    await library.saveProgress()
+                }
             }
+    }
+
+    private func toggleNarration() {
+        if let existing = narration, existing.phase.isActive {
+            existing.stop()
+            return
+        }
+
+        let player: AudioNarrationPlayer
+        if let existing = narration {
+            player = existing
+        } else {
+            let created = AudioNarrationPlayer(server: server)
+            narration = created
+            player = created
+        }
+
+        player.onActivePieceChanged = { piece in
+            reader.send(.narratedPiece(piece))
+        }
+
+        let baseURL = reader.baseURL
+        let blocks = AudioNarrationPlayer.narrationBlocks(from: reader.document) { markdown in
+            MarkedMarkdown.plainText(markdown, baseURL: baseURL)
+        }
+        let startPiece = reader.state.showsLine ? reader.state.line?.piece : reader.state.place
+        player.start(
+            itemID: reader.materialID,
+            title: reader.title,
+            blocks: blocks,
+            startPiece: startPiece
+        )
     }
 
     private var currentHeadingTitle: String {

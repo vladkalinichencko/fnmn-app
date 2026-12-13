@@ -406,6 +406,8 @@ struct ReaderAppearanceControls: View {
 struct ReaderMenu: View {
     let reader: ReaderCoordinator
     let page: URL?
+    var isListening = false
+    var onListen: (() -> Void)?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
@@ -437,12 +439,20 @@ struct ReaderMenu: View {
 
             if isColumn {
                 Section {
+                    if let onListen {
+                        Button(
+                            isListening ? "Stop Audio Narration" : "Listen (Audio Narration)",
+                            systemImage: isListening ? "waveform.slash" : "waveform"
+                        ) {
+                            onListen()
+                        }
+                    }
                     Button("Find in Text", systemImage: "magnifyingglass") {
                         reader.send(.find(true))
                     }
-                    let lowestHeadingIndices = reader.document.lowestHeadings
-                    if !lowestHeadingIndices.isEmpty {
-                        if lowestHeadingIndices.isSubset(of: reader.state.folded) {
+                    let collapsibleHeadingIndices = reader.document.collapsibleHeadings
+                    if !collapsibleHeadingIndices.isEmpty {
+                        if collapsibleHeadingIndices.isSubset(of: reader.state.folded) {
                             Button("Expand All", systemImage: "arrow.up.left.and.arrow.down.right") {
                                 reader.send(.foldAll(false))
                             }
