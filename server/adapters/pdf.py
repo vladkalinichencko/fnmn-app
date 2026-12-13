@@ -8,8 +8,10 @@ The steps run in the pinned `.venv-ocr` environment and take seconds per page.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,10 +23,11 @@ from pathlib import Path
 import pymupdf
 
 from net.web import Web
-from package import Document, ImportFailure, Report
+from package import Document, ImportFailure, Report, UserIssue
 
 _PIPELINE = Path(__file__).resolve().parents[1] / "pdf-book"
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv-ocr" / "bin" / "python"
+_CACHE = Path.home() / "Library" / "Application Support" / "REED" / "pdf-cache"
 _HEADING = re.compile(r"^(#+) (.+)$", re.MULTILINE)
 _OCR = threading.Lock()
 MUPDF_LOCK = threading.Lock()
@@ -47,12 +50,18 @@ def read(url: str, web: Web, report: Report) -> Document:
 
 
 def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Report) -> Document:
-    """One PDF at a time: two copies of the OCR model do not fit in memory together."""
+    """One PDF at a time: two copies of the OCR model do not fit in memory together.
+    Work lives under `_CACHE/<sha256>` so interrupted or failed runs resume without repeating OCR."""
     report("waitingForOCR", None, None)
-    with _OCR, tempfile.TemporaryDirectory() as work:
-        root = Path(work)
+    digest = hashlib.sha256(pdf).hexdigest()
+    root = _CACHE / digest
+    with _OCR:
+        root.mkdir(parents=True, exist_ok=True)
         source = root / "document.pdf"
-        source.write_bytes(pdf)
+        if not source.exists() or source.stat().st_size != len(pdf):
+            incoming = root / "document.pdf.incoming"
+            incoming.write_bytes(pdf)
+            incoming.replace(source)
         with MUPDF_LOCK, pymupdf.open(source) as document:
             pages = len(document)
             metadata = document.metadata or {}
@@ -75,9 +84,30 @@ def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Repor
         config = root / "book.json"
         config.write_text(json.dumps({"title": title or heading, "authors": authors or "", "content_start": heading}))
         exported = root / "app"
-        _step(report, "export", None, None, "export-app-book.py", book, config, exported)
+        _step(report, "export", None, None, "export-app-book.py", book, config, exported, "--allow-warnings")
+        warnings = _export_warnings(exported / "validation.json")
         files = {f"assets/{path.name}": path.read_bytes() for path in (exported / "assets").iterdir() if path.is_file()}
-        return Document((exported / "content.md").read_text(), title or heading, authors, files)
+        result = Document((exported / "content.md").read_text(), title or heading, authors, files, warnings=warnings)
+        shutil.rmtree(root, ignore_errors=True)
+        return result
+
+
+def _export_warnings(validation_path: Path) -> tuple[UserIssue, ...]:
+    if not validation_path.exists():
+        return ()
+    validation = json.loads(validation_path.read_text(encoding="utf-8"))
+    found = list(validation.get("warnings") or [])
+    if not found:
+        return ()
+    preview = ", ".join(str(item) for item in found[:6])
+    suffix = f" (+{len(found) - 6} more)" if len(found) > 6 else ""
+    return (
+        UserIssue(
+            code="pdf_warnings",
+            summary="Imported with minor PDF formatting issues",
+            detail=f"PDF export warnings ({len(found)}): {preview}{suffix}",
+        ),
+    )
 
 
 def _first_assembly(report: Report, source: Path, ocr: Path, book: Path) -> None:
@@ -92,7 +122,8 @@ def _first_assembly(report: Report, source: Path, ocr: Path, book: Path) -> None
 def _step(report: Report, stage: str, total: int | None, done: Callable[[], int] | None, script: str, *args: Path | str) -> None:
     if total == 0:
         return
-    report(stage, 0 if total else None, total)
+    initial = done() if done is not None else (0 if total else None)
+    report(stage, initial, total)
     with tempfile.TemporaryDirectory() as logs:
         out, err = Path(logs) / "out.log", Path(logs) / "err.log"
         with out.open("w") as stdout, err.open("w") as stderr:

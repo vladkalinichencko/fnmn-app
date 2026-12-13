@@ -1,13 +1,16 @@
+import hashlib
 import html
 import io
 import json
 import tarfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pymupdf
 
+from adapters import pdf as pdf_adapter
 from adapters import youtube
 from adapters.arxiv import paper_id
 from adapters.youtube import cues_from_timedtext
@@ -763,3 +766,45 @@ deforestation in the Amazon rainforest.
         article_pkg = import_link("https://essay.example/", [], fakes.web(lambda url: essay_html, lambda url: b""))
         self.assertEqual(article_pkg.package["material"]["kind"], "article")
         self.assertIn("full-length essay", article_pkg.package["body"])
+
+    def test_pdf_transcribe_preserves_cache_on_failure_and_cleans_up_on_success(self):
+        raw_pdf = _one_page_pdf("Deep Learning", "Foundations of deep learning.")
+        digest = hashlib.sha256(raw_pdf).hexdigest()
+        with TemporaryDirectory() as cache_folder:
+            cache_root = Path(cache_folder)
+            fail_assembly = True
+
+            def fake_step(report, stage, total, done, script, *args):
+                nonlocal fail_assembly
+                if script == "run-ocr2.py":
+                    ocr_dir = Path(args[1])
+                    ocr_dir.mkdir(parents=True, exist_ok=True)
+                    (ocr_dir / "page-1.md").write_text("ocr", encoding="utf-8")
+                    (ocr_dir / "page-1.json").write_text(json.dumps({"page": 1, "finish_reason": "stop"}), encoding="utf-8")
+                elif script == "assemble-book.py":
+                    book_path = Path(args[2])
+                    book_path.write_text("# Deep Learning\n\nFoundations.\n", encoding="utf-8")
+                    book_path.with_suffix(".candidates.json").write_text("[]", encoding="utf-8")
+                    if fail_assembly and "--footnote-overrides" in args:
+                        raise ImportFailure("assembly", "synthetic failure")
+                elif script == "export-app-book.py":
+                    self.assertIn("--allow-warnings", args)
+                    exported = Path(args[2])
+                    (exported / "assets").mkdir(parents=True, exist_ok=True)
+                    (exported / "content.md").write_text("# Deep Learning\n\nFoundations.\n", encoding="utf-8")
+                    (exported / "validation.json").write_text(
+                        json.dumps({"headings": 1, "images": 0, "errors": [], "warnings": ["unbalanced_group:42"]}),
+                        encoding="utf-8",
+                    )
+
+            with patch.object(pdf_adapter, "_CACHE", cache_root), patch.object(pdf_adapter, "_step", fake_step):
+                with self.assertRaises(ImportFailure):
+                    pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+                self.assertTrue((cache_root / digest / "ocr" / "page-1.json").exists())
+
+                fail_assembly = False
+                document = pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+                self.assertIn("Foundations.", document.markdown)
+                self.assertEqual(len(document.warnings), 1)
+                self.assertEqual(document.warnings[0].code, "pdf_warnings")
+                self.assertFalse((cache_root / digest).exists())

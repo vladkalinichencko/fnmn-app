@@ -340,8 +340,8 @@ class PageBuild:
         self.equation_issues = []
         self.image_index = 0
         self.render()
-        self.definitions = self.footnote_definitions()
         self.unmatched = self.restore_prose()
+        self.definitions = self.footnote_definitions()
         return self.finish()
 
     def render(self):
@@ -405,12 +405,35 @@ class PageBuild:
             self.content.append((bbox[1], rendered))
 
     def footnote_definitions(self):
+        referenced = {
+            match[1]
+            for _, text in self.content
+            for match in re.finditer(r'\[\^(p\d+-\d+)\](?!:)', text)
+        }
         definitions = []
+        defined_labels = set()
         for note in self.notes:
             override = valid_override(self.footnote_overrides, f'{self.number}:{note["number"]}')
             if override or not note['needs_ocr']:
-                definitions.append(footnote_definition(
-                    f'p{self.number}-{note["number"]}', latex(override) if override else note['text']))
+                label = f'p{self.number}-{note["number"]}'
+                body = latex(override) if override else note['text']
+                if label in referenced:
+                    definitions.append(footnote_definition(label, body))
+                    defined_labels.add(label)
+                else:
+                    self.content.append((999, f'> Footnote {note["number"]}: {body}'))
+        if referenced - defined_labels:
+            self.content = [
+                (
+                    position,
+                    re.sub(
+                        r'\[\^(p\d+-(\d+))\](?!:)',
+                        lambda match: match[0] if match[1] in defined_labels else f'^{match[2]}',
+                        text,
+                    ),
+                )
+                for position, text in self.content
+            ]
         return definitions
 
     def restore_prose(self):

@@ -3,7 +3,8 @@
 ### December 13 · Follow-up to the 20-point REED audit
 
 - [x] Refactor folder sync, delivery, media, import, reader and settings. Add regression coverage for both clients and the Python service.
-- [ ] Verify the signed apps on Apple hardware and run the full Xcode 27 suite.
+- [x] Verify the signed apps on Apple hardware and run the full Xcode 27 suite.
+- [x] Prevent multi-hour PDF transcriptions from timing out in `ServerPort.finished`, cache PDF OCR durably under `Application Support/REED/pdf-cache` for instant resume, and keep orphan footnotes inline instead of failing `footnote_links`.
 
 Файл идёт сверху вниз: milestone (`##`), тема (`###`), задача, подзадачи вложены отступом. Milestone задаёт крупную возможность приложения и порядок, в котором они наращиваются: каждый следующий опирается на данные и интерфейс предыдущего. Закрытые задачи остаются на месте.
 

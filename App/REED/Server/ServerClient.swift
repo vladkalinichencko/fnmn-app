@@ -32,27 +32,40 @@ extension ServerPort {
         pollStep: Duration = .seconds(1),
         onStep: (ImportStep) -> Void
     ) async throws -> ServerJob {
-        let deadline = ContinuousClock.now + maxWait
+        var stallDeadline = ContinuousClock.now + maxWait
         var currentJob = job
         var backoffSteps = 1
 
         while currentJob.isWaiting {
-            if ContinuousClock.now >= deadline {
+            if !currentJob.isQueuedForWork, ContinuousClock.now >= stallDeadline {
                 throw ServerError.timedOut
             }
 
             onStep(currentJob.step)
-            let remaining = deadline - ContinuousClock.now
-            let stepDuration = min(pollStep * backoffSteps, remaining)
+            let nextInterval = pollStep * backoffSteps
+            let stepDuration: Duration = if currentJob.isQueuedForWork {
+                nextInterval
+            } else {
+                min(nextInterval, max(.zero, stallDeadline - ContinuousClock.now))
+            }
             if stepDuration > .zero {
                 try await Task.sleep(for: stepDuration)
             }
-            if ContinuousClock.now >= deadline {
-                throw ServerError.timedOut
-            }
 
             let updatedJob = try await self.job(currentJob.id, connection: connection)
-            backoffSteps = updatedJob.step == currentJob.step ? min(backoffSteps + 1, 5) : 1
+            let madeProgress = updatedJob.advanced(from: currentJob)
+            if madeProgress {
+                stallDeadline = ContinuousClock.now + maxWait
+                backoffSteps = 1
+            } else if updatedJob.isQueuedForWork {
+                stallDeadline = ContinuousClock.now + maxWait
+                backoffSteps = min(backoffSteps + 1, 5)
+            } else {
+                backoffSteps = min(backoffSteps + 1, 5)
+                if updatedJob.isWaiting, ContinuousClock.now >= stallDeadline {
+                    throw ServerError.timedOut
+                }
+            }
             currentJob = updatedJob
         }
 
@@ -61,6 +74,17 @@ extension ServerPort {
 }
 
 extension ServerJob {
+    var isQueuedForWork: Bool {
+        phase == .queued || stage == "waitingForOCR"
+    }
+
+    func advanced(from previous: ServerJob) -> Bool {
+        phase != previous.phase
+            || stage != previous.stage
+            || done != previous.done
+            || total != previous.total
+    }
+
     var step: ImportStep {
         let progressFraction = total.flatMap { totalCount in
             done.map { completedCount in

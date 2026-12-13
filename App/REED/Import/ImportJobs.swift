@@ -423,7 +423,8 @@ final class ImportJobs {
     ) async throws -> ServerJob {
         if let existingServerJobID,
            let existingJob = try? await server.port.job(existingServerJobID, connection: connection),
-           existingJob.phase != .failed {
+           existingJob.phase != .failed,
+           existingJob.error == nil {
             return existingJob
         }
         return try await start(connection)

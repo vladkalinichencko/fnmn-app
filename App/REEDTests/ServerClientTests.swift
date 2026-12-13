@@ -135,6 +135,59 @@ final class ServerClientTests: XCTestCase {
         }
     }
 
+    func testFinishedKeepsPollingPastMaxWaitWhileJobAdvancesProgress() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 200, body: #"{"id":"book","phase":"running","stage":"ocr","done":1,"total":4}"#),
+            .response(status: 200, body: #"{"id":"book","phase":"running","stage":"ocr","done":2,"total":4}"#),
+            .response(status: 200, body: #"{"id":"book","phase":"running","stage":"ocr","done":3,"total":4}"#),
+            .response(status: 200, body: #"{"id":"book","phase":"running","stage":"assembly"}"#),
+            .response(status: 200, body: #"{"id":"book","phase":"done","stage":"export"}"#),
+        ])
+        let client = try makeClient()
+        let job = ServerJob(id: "book", phase: .running, stage: "ocr", done: 0, total: 4, error: nil)
+        var seenSteps: [String] = []
+
+        let result = try await client.finished(
+            job,
+            connection: connection(),
+            maxWait: .milliseconds(45),
+            pollStep: .milliseconds(15)
+        ) { step in
+            seenSteps.append(step.text)
+        }
+
+        XCTAssertEqual(result.phase, .done)
+        XCTAssertEqual(seenSteps, [
+            "Reading page 0 of 4",
+            "Reading page 1 of 4",
+            "Reading page 2 of 4",
+            "Reading page 3 of 4",
+            "Joining OCR with the PDF text",
+        ])
+    }
+
+    func testFinishedKeepsPollingPastMaxWaitWhileWaitingInQueue() async throws {
+        StubURLProtocol.respond(with: [
+            .response(status: 200, body: #"{"id":"book2","phase":"running","stage":"waitingForOCR"}"#),
+            .response(status: 200, body: #"{"id":"book2","phase":"running","stage":"waitingForOCR"}"#),
+            .response(status: 200, body: #"{"id":"book2","phase":"running","stage":"waitingForOCR"}"#),
+            .response(status: 200, body: #"{"id":"book2","phase":"running","stage":"ocr","done":1,"total":1}"#),
+            .response(status: 200, body: #"{"id":"book2","phase":"done"}"#),
+        ])
+        let client = try makeClient()
+        let job = ServerJob(id: "book2", phase: .queued, stage: nil, done: nil, total: nil, error: nil)
+
+        let result = try await client.finished(
+            job,
+            connection: connection(),
+            maxWait: .milliseconds(40),
+            pollStep: .milliseconds(15)
+        ) { _ in
+        }
+
+        XCTAssertEqual(result.phase, .done)
+    }
+
     func testJobReadsServerMetadataWarningsAndNarrationProgress() throws {
         let payload = """
         {

@@ -340,12 +340,15 @@ final class AudioNarrationTests: XCTestCase {
         let player = AudioNarrationPlayer(
             server: ServerLink(port: port, storage: StaticConnectionStorage(connection)),
             cacheRoot: cacheRoot,
-            engine: FakeNarrationAudioEngine()
+            engine: FakeNarrationAudioEngine(),
+            pollStep: .milliseconds(5),
+            tickInterval: .seconds(60)
         )
         player.start(itemID: "..", title: "Test", blocks: [NarrationBlock(index: 1, text: "First")])
         await waitUntil {
             player.phase.isPlaying
         }
+        XCTAssertTrue(player.phase.isPlaying)
         player.stop()
 
         let folders = try FileManager.default.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: nil)

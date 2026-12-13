@@ -311,6 +311,71 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(fakePort.startJobCalls, 0)
     }
 
+    func testRetryStartsFreshJobWhenServerFinishedWithError() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-degraded-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let articlePackage = ImportPackage(
+            material: Material(id: "article:retried", kind: .article, title: "Retried", sourceURL: url),
+            sections: [],
+            blocks: [],
+            body: "Full article content."
+        )
+        let archiveURL = root.appending(path: "retried.tar")
+        try DeliveryArchive.write(articlePackage, files: [], to: archiveURL)
+
+        let fakePort = FakeServerPort()
+        fakePort.startJobReply = ServerJob(id: "srv-degraded", phase: .running, stage: "ocr", done: nil, total: nil, error: nil)
+        fakePort.jobReplies = [
+            .failure(ServerError.timedOut),
+            .success(
+                ServerJob(
+                    id: "srv-degraded",
+                    phase: .done,
+                    stage: "assembly",
+                    done: nil,
+                    total: nil,
+                    error: "Could not extract text from PDF",
+                    errorCode: "pdf_failed"
+                )
+            ),
+            .success(ServerJob(id: "srv-degraded", phase: .done, stage: nil, done: nil, total: nil, error: nil))
+        ]
+        fakePort.deliveryURLToReturn = archiveURL
+
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let imports = ImportJobs(library: library, server: server)
+        let jobID = UUID()
+        imports.send(.submit(.link(url), id: jobID))
+
+        try await waitUntil {
+            if case .failed = imports.jobs.first(where: { $0.id == jobID })?.phase {
+                return true
+            }
+            return false
+        }
+
+        imports.send(.retry(jobID))
+        try await waitUntil {
+            imports.jobs.isEmpty
+        }
+
+        XCTAssertEqual(fakePort.startJobCalls, 2)
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         condition: @MainActor () -> Bool

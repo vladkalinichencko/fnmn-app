@@ -6,6 +6,7 @@ import ast
 import unittest
 from pathlib import Path
 
+from adapters import pdf as pdf_adapter
 from adapters.registry import ADAPTERS
 from net import chrome
 from sources import SPECS
@@ -141,6 +142,10 @@ class ServerArchitectureTests(unittest.TestCase):
     def test_chrome_profiles_live_in_application_support(self):
         expected = Path.home() / "Library" / "Application Support" / "REED" / "digest-profiles"
         self.assertEqual(chrome.PROFILES, expected)
+
+    def test_pdf_cache_lives_in_application_support(self):
+        expected = Path.home() / "Library" / "Application Support" / "REED" / "pdf-cache"
+        self.assertEqual(pdf_adapter._CACHE, expected)
 
     def test_http_and_web_delegate_retries_to_net_retry(self):
         for name in ("http.py", "web.py"):

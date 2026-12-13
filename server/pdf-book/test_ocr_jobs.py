@@ -21,7 +21,9 @@ def _load(name: str, filename: str):
 
 run_formula_ocr = _load("run_formula_ocr", "run-formula-ocr.py")
 run_footnote_ocr = _load("run_footnote_ocr", "run-footnote-ocr.py")
+run_ocr2 = _load("run_ocr2", "run-ocr2.py")
 assemble_book = _load("assemble_book", "assemble-book.py")
+export_app_book = _load("export_app_book", "export-app-book.py")
 
 
 class EmptyRunTests(unittest.TestCase):
@@ -166,3 +168,87 @@ class EmptyRunTests(unittest.TestCase):
                 validation = assemble_book.validate(markdown, root / "book.md", 1, [])
                 self.assertEqual(validation["errors"], [])
                 self.assertIn("[^p1-1]: Plain footnote text.", markdown)
+
+    def test_unreferenced_footnote_stays_inline_and_passes_validation(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            assets = root / "assets"
+            assets.mkdir()
+            pdf = pymupdf.open()
+            page = pdf.new_page(width=600, height=800)
+            page.insert_text((72, 120), "Body paragraph with no superscript match.", fontsize=10)
+            page.insert_text((72, 700), "1 Orphan footnote text.", fontsize=9)
+            ocr = [
+                {"kind": "text", "bbox": [100, 130, 500, 170], "text": "Body paragraph with no superscript match."},
+            ]
+            with mock.patch.object(
+                assemble_book,
+                "footnotes",
+                return_value=[{"number": "1", "indices": [1], "text": "Orphan footnote text.", "needs_ocr": False}],
+            ):
+                text, _, _ = assemble_book.build_page(
+                    page,
+                    1,
+                    ocr,
+                    [],
+                    0,
+                    assets,
+                    Counter(),
+                    {},
+                    {},
+                )
+            markdown = f"<!-- PDF page 1 -->\n\n{text}\n"
+            validation = assemble_book.validate(markdown, root / "book.md", 1, [])
+            self.assertEqual(validation["errors"], [])
+            self.assertNotIn("[^p1-1]", markdown)
+            self.assertIn("Orphan footnote text.", markdown)
+
+    def test_run_ocr2_skips_cached_pages_without_loading_model(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pdf_path = root / "book.pdf"
+            output = root / "ocr"
+            output.mkdir()
+            doc = pymupdf.open()
+            doc.new_page().insert_text((72, 72), "Page one")
+            doc.new_page().insert_text((72, 72), "Page two")
+            doc.save(pdf_path)
+            doc.close()
+
+            for page_number in (1, 2):
+                (output / f"page-{page_number}.md").write_text(f"Cached page {page_number}", encoding="utf-8")
+                (output / f"page-{page_number}.json").write_text(
+                    json.dumps({"page": page_number, "finish_reason": "stop"}),
+                    encoding="utf-8",
+                )
+
+            processed = run_ocr2.run_pages(pdf_path, output, model_name="a-model-that-is-not-installed")
+            self.assertEqual(processed, 0)
+
+    def test_export_reconciles_footnotes_and_allow_warnings_preserves_book(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "book.md"
+            config = root / "book.json"
+            strict_out = root / "strict"
+            lenient_out = root / "lenient"
+            source.write_text(
+                "<!-- PDF page 1 -->\n\n"
+                "# Chapter 1 Intro\n\n"
+                "Body text with orphan note[^p1-2] and unbalanced math $\\frac{1}{2$.\n\n"
+                "[^p1-1]: Unused footnote from another section.\n",
+                encoding="utf-8",
+            )
+            config.write_text(
+                json.dumps({"title": "Book", "authors": "", "content_start": "Chapter 1 Intro"}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                export_app_book.export_book(source, config, strict_out, allow_warnings=False)
+
+            validation = export_app_book.export_book(source, config, lenient_out, allow_warnings=True)
+            self.assertEqual(validation["errors"], [])
+            self.assertTrue(validation["warnings"])
+            exported_text = (lenient_out / "content.md").read_text(encoding="utf-8")
+            self.assertNotIn("[^p1-1]", exported_text)
+            self.assertNotIn("[^p1-2]", exported_text)

@@ -51,17 +51,39 @@ def join_pages(left, right):
     return left + (' ' if continues and not block_boundary else '\n\n') + right
 
 
+def reconcile_footnotes(body, footnote_blocks):
+    referenced = set(re.findall(r'\[\^([^]]+)\](?!:)', body))
+    kept = []
+    defined = set()
+    for block in footnote_blocks:
+        for entry in re.split(r'(?m)^(?=\[\^[^]]+\]:)', block.strip()):
+            entry = entry.strip()
+            match = re.match(r'^\[\^([^]]+)\]:', entry)
+            if not match:
+                continue
+            label = match[1]
+            if label in referenced and label not in defined:
+                kept.append(entry)
+                defined.add(label)
+    if referenced - defined:
+        body = re.sub(
+            r'\[\^([^]]+)\](?!:)',
+            lambda match: match[0] if match[1] in defined else '',
+            body,
+        )
+    return body, kept
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path)
 parser.add_argument('config', type=Path)
 parser.add_argument('output', type=Path)
+parser.add_argument('--allow-warnings', action='store_true')
 
 
-def main():
-    options = parser.parse_args()
-
-    config = json.loads(options.config.read_text())
-    text = options.source.read_text()
+def export_book(source: Path, config_path: Path, output: Path, *, allow_warnings: bool = False):
+    config = json.loads(config_path.read_text())
+    text = source.read_text()
     start, _ = section_bounds(text, config['content_start'])
     text = text[start:]
     for title in config.get('drop_sections', []):
@@ -81,6 +103,7 @@ def main():
     text = ''
     for page in pages:
         text = join_pages(text, page)
+    text, footnotes = reconcile_footnotes(text, footnotes)
     if footnotes:
         text += '\n\n' + '\n\n'.join(footnotes)
     if config.get('strip_heading_numbers', True):
@@ -88,23 +111,24 @@ def main():
     text = re.sub(r'!\[Figure from PDF page \d+\]', '![Figure]', text)
     text = normalize(re.sub(r'\n{3,}', '\n\n', text)).strip() + '\n'
 
-    options.output.mkdir(parents=True, exist_ok=True)
-    (options.output / 'content.md').write_text(text)
-    assets = options.output / 'assets'
+    output.mkdir(parents=True, exist_ok=True)
+    (output / 'content.md').write_text(text)
+    assets = output / 'assets'
     assets.mkdir(exist_ok=True)
     images = re.findall(r'!\[[^]]*\]\(([^)]+)\)', text)
     for image in images:
-        source = options.source.parent / image
-        shutil.copy2(source, assets / Path(image).name)
+        asset_source = source.parent / image
+        shutil.copy2(asset_source, assets / Path(image).name)
 
     toc = [{'ordinal': index, 'level': len(match[1]), 'title': match[2].strip()}
            for index, match in enumerate(HEADING.finditer(text), 1)]
     metadata = {key: value for key, value in config.items()
                 if key not in {'content_start', 'drop_sections', 'strip_heading_numbers'}}
     metadata.update(schema_version=1, content_file='content.md', assets_directory='assets', toc=toc)
-    (options.output / 'metadata.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n')
+    (output / 'metadata.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n')
 
     errors = []
+    quality_issues = []
     if '<!-- PDF page ' in text or 'Figure from PDF page ' in text:
         errors.append('page_markers')
     if any(match[2].strip() in config.get('drop_sections', []) for match in HEADING.finditer(text)):
@@ -112,8 +136,8 @@ def main():
     if any(NUMBER.match(match[2]) or re.match(r'^\$\\infty', match[2])
            or (len(match[1]) == 1 and re.match(r'^[A-Z]\s+', match[2]))
            for match in HEADING.finditer(text)):
-        errors.append('numbered_headings')
-    if any(not (options.output / image).exists() for image in images):
+        quality_issues.append('numbered_headings')
+    if any(not (output / image).exists() for image in images):
         errors.append('missing_images')
     references = set(re.findall(r'\[\^([^]]+)\](?!:)', text))
     definitions = set(re.findall(r'^\[\^([^]]+)\]:', text, re.M))
@@ -123,12 +147,21 @@ def main():
         errors.append('excess_blank_lines')
     outside_code = re.sub(r'```.*?```', '', text, flags=re.S)
     if re.search(r'<table\b', outside_code, re.I):
-        errors.append('raw_html_tables')
-    errors.extend(math_delimiter_errors(text))
-    validation = {'headings': len(toc), 'images': len(images), 'errors': errors}
-    (options.output / 'validation.json').write_text(json.dumps(validation, indent=2) + '\n')
+        quality_issues.append('raw_html_tables')
+    quality_issues.extend(math_delimiter_errors(text))
+    warnings = quality_issues if allow_warnings else []
+    if not allow_warnings:
+        errors.extend(quality_issues)
+    validation = {'headings': len(toc), 'images': len(images), 'errors': errors, 'warnings': warnings}
+    (output / 'validation.json').write_text(json.dumps(validation, indent=2) + '\n')
     if errors:
         raise RuntimeError(f'app export validation failed: {errors}')
+    return validation
+
+
+def main():
+    options = parser.parse_args()
+    export_book(options.source, options.config, options.output, allow_warnings=options.allow_warnings)
 
 
 if __name__ == '__main__':
