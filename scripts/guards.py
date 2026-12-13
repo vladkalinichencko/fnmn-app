@@ -29,6 +29,7 @@ SERVER_LINT_PATHS = [
     "server/service.py",
     "server/jobs.py",
     "server/importer.py",
+    "server/narration.py",
     "server/sources.py",
     "server/package.py",
     "server/markdown.py",
@@ -36,6 +37,7 @@ SERVER_LINT_PATHS = [
     "server/tests/test_architecture.py",
     "server/tests/test_web.py",
     "server/tests/test_chrome.py",
+    "server/tests/test_narration.py",
 ]
 
 CYRILLIC = re.compile(r"[\u0400-\u04FF]")
@@ -115,7 +117,8 @@ def diff_violations(base):
         if CYRILLIC.search(text):
             found.append((path, number, "cyrillic", "Russian text in a change; the repository is written in English"))
         if is_swift and comment_in(text):
-            found.append((path, number, "comment", "a comment in the code; the names and the shape carry the meaning"))
+            if not (path.endswith("Package.swift") and number == 1 and text.startswith("// swift-tools-version:")):
+                found.append((path, number, "comment", "a comment in the code; the names and the shape carry the meaning"))
         if is_swift and (ONE_LINE_BLOCK.match(text) or ELSE_ONE_LINE.match(text)):
             found.append((path, number, "one-line block", "block body on one line; put the statements on their own lines"))
         if is_swift and AMONG.search(text):
@@ -177,6 +180,8 @@ def swift_comments(path: Path, name: str) -> list[str]:
             in_multiline = not in_multiline
             continue
         if in_multiline:
+            continue
+        if number == 1 and name.endswith("Package.swift") and line.startswith("// swift-tools-version:"):
             continue
         masked = re.sub(r'#+"(?:[^"]|"(?!#))*"#+|"(?:[^"\\]|\\.)*"', lambda m: "x" * len(m.group()), line)
         if comment_in(masked):

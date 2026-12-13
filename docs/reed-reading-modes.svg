@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-labelledby="modes-title modes-desc">
+  <title id="modes-title">REED Reading Modes</title>
+  <desc id="modes-desc">Four reading modes side by side: Plate Column with Red Reading Line and auto-unfolding TOC, Single-Plate Pager, RSVP Speed Reading, and Server-Generated Audio Narration.</desc>
+  <defs>
+    <linearGradient id="modesBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAFBFC"/>
+      <stop offset="100%" stop-color="#F1F4F8"/>
+    </linearGradient>
+    <filter id="modeShadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .serif { font-family: 'New York', Georgia, 'Times New Roman', serif; }
+    </style>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="2" y="2" width="1196" height="376" rx="24" fill="url(#modesBg)" stroke="#DFE4EC" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="38" y="40" class="sans" font-size="20" font-weight="750" fill="#0F172A">Four Reading Modes, One Synchronized Position</text>
+  <text x="38" y="61" class="sans" font-size="13" fill="#475569">Switch modes at any paragraph without losing place, highlights, margin notes, or read progress</text>
+
+  <!-- Mode 1: Plate Column + Red Reading Line -->
+  <g transform="translate(38, 84)" filter="url(#modeShadow)">
+    <rect x="0" y="0" width="268" height="266" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="16" y="28" class="sans" font-size="13.5" font-weight="700" fill="#0F172A">1. Plate Column + Red Line</text>
+
+    <!-- Mockup Canvas -->
+    <rect x="14" y="40" width="240" height="162" rx="12" fill="#F8FAFC" stroke="#E8EDF3" stroke-width="1"/>
+    <!-- Collapsible Section Header -->
+    <text x="26" y="59" class="sans" font-size="10.5" font-weight="700" fill="#475569">v  2.1 Gradient Flow</text>
+    <!-- Read Plate (dimmed) -->
+    <rect x="24" y="68" width="220" height="34" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" opacity="0.55"/>
+    <rect x="34" y="79" width="180" height="4" rx="2" fill="#94A3B8"/>
+    <rect x="34" y="88" width="142" height="4" rx="2" fill="#CBD5E1"/>
+
+    <!-- Red Reading Line -->
+    <line x1="22" y1="112" x2="246" y2="112" stroke="#FF3B30" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="18" y="107" width="18" height="10" rx="5" fill="#FF3B30"/>
+
+    <!-- Unread Plate -->
+    <rect x="24" y="122" width="220" height="42" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <rect x="34" y="133" width="194" height="4" rx="2" fill="#334155"/>
+    <rect x="34" y="142" width="166" height="4" rx="2" fill="#475569"/>
+    <rect x="34" y="151" width="112" height="4" rx="2" fill="#64748B"/>
+
+    <!-- Auto-Unfold Next Section Pill -->
+    <rect x="24" y="172" width="220" height="22" rx="7" fill="#FFF1F0" stroke="#FECACA" stroke-width="1"/>
+    <text x="134" y="186.5" text-anchor="middle" class="sans" font-size="9.5" font-weight="650" fill="#DC2626">Auto-unfolds next heading on drag</text>
+
+    <!-- Caption -->
+    <text x="16" y="224" class="sans" font-size="11.5" fill="#475569">Collapsible headings, margin notes,</text>
+    <text x="16" y="241" class="sans" font-size="11.5" fill="#475569">and exact red-line read tracking.</text>
+  </g>
+
+  <!-- Mode 2: Single-Plate Pager -->
+  <g transform="translate(324, 84)" filter="url(#modeShadow)">
+    <rect x="0" y="0" width="268" height="266" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="16" y="28" class="sans" font-size="13.5" font-weight="700" fill="#0F172A">2. Single-Plate Pager</text>
+
+    <!-- Mockup Canvas -->
+    <rect x="14" y="40" width="240" height="162" rx="12" fill="#F8FAFC" stroke="#E8EDF3" stroke-width="1"/>
+    <!-- Stacked shadow card behind -->
+    <rect x="34" y="62" width="200" height="114" rx="12" fill="#E2E8F0" opacity="0.6"/>
+    <!-- Front Focused Plate -->
+    <rect x="26" y="54" width="216" height="114" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="40" y="76" class="sans" font-size="9.5" font-weight="700" fill="#FF3B30">PLATE 14 OF 62</text>
+    <text x="40" y="96" class="serif" font-size="11.5" fill="#0F172A">Each plate isolates a single</text>
+    <text x="40" y="112" class="serif" font-size="11.5" fill="#0F172A">paragraph or display equation</text>
+    <text x="40" y="128" class="serif" font-size="11.5" fill="#0F172A">with zero peripheral clutter.</text>
+    <rect x="40" y="142" width="188" height="16" rx="5" fill="#F1F5F9"/>
+    <text x="134" y="153.5" text-anchor="middle" class="serif" font-size="10.5" font-style="italic" fill="#334155">L(&#x03B8;) = E[ &#x2212;log p(x | &#x03B8;) ]</text>
+
+    <!-- Pager Dots -->
+    <circle cx="118" cy="188" r="3" fill="#CBD5E1"/>
+    <circle cx="134" cy="188" r="4" fill="#FF3B30"/>
+    <circle cx="150" cy="188" r="3" fill="#CBD5E1"/>
+
+    <!-- Caption -->
+    <text x="16" y="224" class="sans" font-size="11.5" fill="#475569">One block per viewport with</text>
+    <text x="16" y="241" class="sans" font-size="11.5" fill="#475569">velocity-aware horizontal flicks.</text>
+  </g>
+
+  <!-- Mode 3: RSVP Speed Reading -->
+  <g transform="translate(610, 84)" filter="url(#modeShadow)">
+    <rect x="0" y="0" width="268" height="266" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="16" y="28" class="sans" font-size="13.5" font-weight="700" fill="#0F172A">3. RSVP Speed Reading</text>
+
+    <!-- Mockup Canvas -->
+    <rect x="14" y="40" width="240" height="162" rx="12" fill="#0F172A"/>
+    <!-- Progress bar -->
+    <rect x="28" y="54" width="212" height="3" rx="1.5" fill="#334155"/>
+    <rect x="28" y="54" width="102" height="3" rx="1.5" fill="#FF3B30"/>
+
+    <!-- ORP Pivot Ticks -->
+    <line x1="126" y1="84" x2="126" y2="94" stroke="#FF3B30" stroke-width="2" stroke-linecap="round"/>
+    <line x1="126" y1="132" x2="126" y2="142" stroke="#FF3B30" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Surrounding muted words + Pivot word -->
+    <text x="58" y="119" text-anchor="end" class="sans" font-size="11" fill="#475569">the</text>
+    <text x="122" y="121" text-anchor="end" class="sans" font-size="22" font-weight="650" fill="#F8FAFC">trans</text>
+    <text x="126" y="121" text-anchor="middle" class="sans" font-size="22" font-weight="800" fill="#FF3B30">f</text>
+    <text x="131" y="121" text-anchor="start" class="sans" font-size="22" font-weight="650" fill="#F8FAFC">ormer</text>
+    <text x="208" y="119" text-anchor="start" class="sans" font-size="11" fill="#475569">layer</text>
+
+    <!-- Speed & Pause Pill -->
+    <rect x="46" y="160" width="176" height="26" rx="13" fill="#1E293B"/>
+    <text x="134" y="177" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">300 WPM · 6 pause scales</text>
+
+    <!-- Caption -->
+    <text x="16" y="224" class="sans" font-size="11.5" fill="#475569">Anchored red pivot letter, hold to</text>
+    <text x="16" y="241" class="sans" font-size="11.5" fill="#475569">inspect plate, stops for formulas.</text>
+  </g>
+
+  <!-- Mode 4: Audio Narration -->
+  <g transform="translate(896, 84)" filter="url(#modeShadow)">
+    <rect x="0" y="0" width="268" height="266" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="16" y="28" class="sans" font-size="13.5" font-weight="700" fill="#0F172A">4. Audio Narration</text>
+
+    <!-- Mockup Canvas -->
+    <rect x="14" y="40" width="240" height="162" rx="12" fill="#F8FAFC" stroke="#E8EDF3" stroke-width="1"/>
+    <!-- Highlighted Spoken Plate -->
+    <rect x="24" y="52" width="220" height="58" rx="10" fill="#FFFFFF" stroke="#FF3B30" stroke-width="1.4"/>
+    <rect x="34" y="64" width="194" height="4.5" rx="2" fill="#0F172A"/>
+    <rect x="34" y="75" width="180" height="4.5" rx="2" fill="#334155"/>
+    <rect x="34" y="86" width="136" height="4.5" rx="2" fill="#64748B"/>
+    <rect x="180" y="92" width="54" height="12" rx="6" fill="#FFF1F0"/>
+    <text x="207" y="101" text-anchor="middle" class="mono" font-size="8" font-weight="700" fill="#DC2626">PIECE 14</text>
+
+    <!-- Waveform Bars -->
+    <g transform="translate(34, 122)">
+      <rect x="0" y="10" width="4" height="12" rx="2" fill="#FF3B30"/>
+      <rect x="9" y="5" width="4" height="22" rx="2" fill="#FF3B30"/>
+      <rect x="18" y="1" width="4" height="30" rx="2" fill="#FF3B30"/>
+      <rect x="27" y="7" width="4" height="18" rx="2" fill="#FF3B30"/>
+      <rect x="36" y="3" width="4" height="26" rx="2" fill="#FF3B30"/>
+      <rect x="45" y="9" width="4" height="14" rx="2" fill="#FF3B30"/>
+      <rect x="54" y="4" width="4" height="24" rx="2" fill="#FF3B30"/>
+      <rect x="63" y="8" width="4" height="16" rx="2" fill="#FF3B30"/>
+      <rect x="72" y="2" width="4" height="28" rx="2" fill="#FF3B30"/>
+      <rect x="81" y="6" width="4" height="20" rx="2" fill="#FF3B30"/>
+      <rect x="90" y="10" width="4" height="12" rx="2" fill="#CBD5E1"/>
+      <rect x="99" y="5" width="4" height="22" rx="2" fill="#CBD5E1"/>
+      <rect x="108" y="8" width="4" height="16" rx="2" fill="#CBD5E1"/>
+      <rect x="117" y="3" width="4" height="26" rx="2" fill="#CBD5E1"/>
+      <rect x="126" y="9" width="4" height="14" rx="2" fill="#CBD5E1"/>
+      <rect x="135" y="6" width="4" height="20" rx="2" fill="#CBD5E1"/>
+      <rect x="144" y="10" width="4" height="12" rx="2" fill="#CBD5E1"/>
+      <rect x="153" y="4" width="4" height="24" rx="2" fill="#CBD5E1"/>
+      <rect x="162" y="8" width="4" height="16" rx="2" fill="#CBD5E1"/>
+      <rect x="171" y="11" width="4" height="10" rx="2" fill="#CBD5E1"/>
+      <rect x="180" y="7" width="4" height="18" rx="2" fill="#CBD5E1"/>
+      <rect x="189" y="10" width="4" height="12" rx="2" fill="#CBD5E1"/>
+    </g>
+
+    <!-- Transport Controls -->
+    <g transform="translate(24, 162)">
+      <rect x="0" y="0" width="220" height="30" rx="15" fill="#0F172A"/>
+      <text x="26" y="19" text-anchor="middle" class="mono" font-size="10" fill="#94A3B8">1.25x</text>
+      <circle cx="110" cy="15" r="10" fill="#FF3B30"/>
+      <rect x="106.5" y="10.5" width="2.5" height="9" rx="1" fill="#FFFFFF"/>
+      <rect x="111" y="10.5" width="2.5" height="9" rx="1" fill="#FFFFFF"/>
+      <text x="192" y="19" text-anchor="middle" class="mono" font-size="9.5" fill="#CBD5E1">Qwen3</text>
+    </g>
+
+    <!-- Caption -->
+    <text x="16" y="224" class="sans" font-size="11.5" fill="#475569">MLX Qwen3-TTS audio cached on</text>
+    <text x="16" y="241" class="sans" font-size="11.5" fill="#475569">device, synced to exact block indices.</text>
+  </g>
+</svg>
