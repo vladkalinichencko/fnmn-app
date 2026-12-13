@@ -20,18 +20,20 @@ protocol DeliveryTarget {
 enum DeliverySync {
     static func run(
         _ target: some DeliveryTarget,
-        in folder: URL?,
-        download: @escaping (URL) async throws -> Void = { archiveURL in
-            try await CloudFolder.requestDownload(archiveURL)
-        }
+        in folder: URL,
+        storage: (any LibraryStoragePort)? = nil,
+        download: ((URL) async throws -> Void)? = nil
     ) async -> (failures: [String], pending: [URL]) {
         guard !Task.isCancelled else {
             return ([], [])
         }
 
+        let port = storage ?? DevFolderStorage(platform: .mac, overrideRoot: folder)
         let archiveURLs: [URL]
         do {
-            archiveURLs = try await CloudFolder.archives(in: folder, subfolder: target.subfolder)
+            archiveURLs = try await port.enumerateEntries(in: target.subfolder)
+                .filter { !$0.isDirectory && $0.url.pathExtension == "tar" }
+                .map(\.url)
         } catch is CancellationError {
             return ([], [])
         } catch {
@@ -61,7 +63,11 @@ enum DeliverySync {
                 return (failureMessages, pendingArchiveURLs)
             }
             do {
-                try await download(archiveURL)
+                if let download {
+                    try await download(archiveURL)
+                } else {
+                    try await port.requestDownload(of: archiveURL)
+                }
                 if Task.isCancelled {
                     return (failureMessages, pendingArchiveURLs)
                 }

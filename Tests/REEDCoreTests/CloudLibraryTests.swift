@@ -65,7 +65,7 @@ private let illustrated = ImportPackage(
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(cloud)
 
-    let library = try await file.storeArticle(archive: download, into: LibrarySnapshot())
+    let library = try await file.storeArticle(archive: download, into: LibrarySnapshot()).snapshot
     let entry = try #require(library.articles.first)
     let placed = try #require(await file.deliveryURL(of: entry))
     #expect(placed.deletingLastPathComponent().lastPathComponent == "deliveries")
@@ -209,7 +209,7 @@ private func writeLateIDDelivery(materialID: String, bodyBytes: Int, to url: URL
     #expect(found.deliveries.isEmpty)
 }
 
-@Test func aCatalogFromBeforeDeletionsWereKeptLearnsThemFromTheJournals() async throws {
+@Test func aLegacyCatalogNeverTreatsDiagnosticJournalEventsAsDeletions() async throws {
     let (phone, _, deliveries, root) = try await twoDevices()
     try await phone.appendJournal([JournalEvent(time: .now.addingTimeInterval(60), change: .library(.delete(itemID: page.material.id)))], device: "phone")
     let older = root.appending(path: "older")
@@ -220,8 +220,8 @@ private func writeLateIDDelivery(materialID: String, bodyBytes: Int, to url: URL
     let (library, _) = try await device.load()
 
     let found = try await device.changedDeliveries(deliveries, in: library)
-    #expect(found.deliveries.isEmpty)
-    #expect(found.snapshot.deletedAt[page.material.id] != nil)
+    #expect(found.deliveries == deliveries)
+    #expect(found.snapshot == library)
 }
 
 @Test func aJournalLineWithANoteThatHasNewlinesStaysOneLine() async throws {

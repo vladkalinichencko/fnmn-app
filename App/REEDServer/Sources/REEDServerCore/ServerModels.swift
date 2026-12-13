@@ -1,71 +1,5 @@
 import Foundation
-
-public struct DiagnosticError: Error, Equatable, Sendable {
-    public let summary: String
-    public let code: String?
-    public let technicalDetail: String
-
-    public init(
-        summary: String,
-        code: String? = nil,
-        technicalDetail: String
-    ) {
-        self.summary = summary
-        self.code = code
-        self.technicalDetail = technicalDetail
-    }
-
-    public var copyableReport: String {
-        var lines = [
-            "REED Server Error",
-            "Summary: \(summary)",
-        ]
-        if let code {
-            if !code.isEmpty {
-                lines.append("Code: \(code)")
-            }
-        }
-        if !technicalDetail.isEmpty {
-            lines.append("Details: \(technicalDetail)")
-        }
-        return lines.joined(separator: "\n")
-    }
-}
-
-public struct JobWarning: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let code: String?
-    public let summary: String
-    public let detail: String
-
-    public init(
-        code: String? = nil,
-        summary: String,
-        detail: String = ""
-    ) {
-        self.code = code
-        self.summary = summary
-        self.detail = detail
-        let keyCode = code ?? "warning"
-        self.id = "\(keyCode):\(summary)"
-    }
-
-    public var copyableReport: String {
-        var lines = [
-            "REED Import Warning",
-            "Summary: \(summary)",
-        ]
-        if let code {
-            if !code.isEmpty {
-                lines.append("Code: \(code)")
-            }
-        }
-        if !detail.isEmpty {
-            lines.append("Details: \(detail)")
-        }
-        return lines.joined(separator: "\n")
-    }
-}
+import REEDCore
 
 public enum JobSource: Equatable, Sendable {
     case website(url: String, folders: [String])
@@ -104,65 +38,44 @@ public enum JobPhase: Equatable, Sendable {
     case queued
     case running(stage: String?, done: Int?, total: Int?)
     case retrying(requestID: UUID)
-    case succeeded(warnings: [JobWarning])
-    case failed(DiagnosticError, warnings: [JobWarning])
+    case delivering(warnings: [UserFacingIssue])
+    case deliveryFailed(UserFacingIssue, warnings: [UserFacingIssue])
+    case succeeded(warnings: [UserFacingIssue])
+    case failed(UserFacingIssue, warnings: [UserFacingIssue])
 
     public var isActive: Bool {
         switch self {
-        case .queued:
+        case .queued, .running, .retrying, .delivering:
             return true
-        case .running:
-            return true
-        case .retrying:
-            return true
-        case .succeeded:
-            return false
-        case .failed:
+        case .succeeded, .failed, .deliveryFailed:
             return false
         }
     }
 
     public var needsPolling: Bool {
         switch self {
-        case .queued:
+        case .queued, .running:
             return true
-        case .running:
-            return true
-        case .retrying:
-            return false
-        case .succeeded:
-            return false
-        case .failed:
+        case .retrying, .delivering, .deliveryFailed, .succeeded, .failed:
             return false
         }
     }
 
-    public var diagnosticError: DiagnosticError? {
+    public var diagnosticError: UserFacingIssue? {
         switch self {
-        case let .failed(error, _):
+        case let .failed(error, _), let .deliveryFailed(error, _):
             return error
-        case .queued:
-            return nil
-        case .running:
-            return nil
-        case .retrying:
-            return nil
-        case .succeeded:
+        case .queued, .running, .retrying, .delivering, .succeeded:
             return nil
         }
     }
 
-    public var warnings: [JobWarning] {
+    public var warnings: [UserFacingIssue] {
         switch self {
-        case let .succeeded(warnings):
+        case let .succeeded(warnings), let .delivering(warnings),
+             let .deliveryFailed(_, warnings), let .failed(_, warnings):
             return warnings
-        case let .failed(_, warnings):
-            return warnings
-        case .queued:
-            return []
-        case .running:
-            return []
-        case .retrying:
+        case .queued, .running, .retrying:
             return []
         }
     }
@@ -225,7 +138,7 @@ public struct ServerJob: Equatable, Sendable, Identifiable {
 public enum NarrationBackendStatus: Equatable, Sendable {
     case ready(model: String, backend: String)
     case unavailable(model: String, backend: String, reason: String)
-    case unknown(DiagnosticError)
+    case unknown(UserFacingIssue)
 }
 
 public enum TailscaleStatus: Equatable, Sendable {
@@ -265,71 +178,23 @@ public struct ServerSnapshot: Equatable, Sendable {
 }
 
 public enum WebsiteURLValidator {
-    public static func validate(_ rawInput: String) -> Result<URL, DiagnosticError> {
+    public static func validate(_ rawInput: String) -> Result<URL, UserFacingIssue> {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return .failure(
-                DiagnosticError(
-                    summary: "Enter a website address before importing.",
-                    code: "empty_url",
-                    technicalDetail: "URL field was empty."
-                )
-            )
+        guard !trimmed.isEmpty else {
+            return .failure(UserFacingIssue(
+                code: "empty_url",
+                summary: "Enter a website address before importing.",
+                detail: "URL field was empty."
+            ))
         }
-        if trimmed.contains(where: { $0.isWhitespace }) {
-            return .failure(
-                DiagnosticError(
-                    summary: "Website address cannot contain spaces.",
-                    code: "invalid_url",
-                    technicalDetail: "Rejected URL with whitespace: \(trimmed)"
-                )
-            )
-        }
-        guard let components = URLComponents(string: trimmed) else {
-            return .failure(
-                DiagnosticError(
-                    summary: "Enter a valid website address starting with https:// or http://.",
-                    code: "invalid_url",
-                    technicalDetail: "URLComponents failed to parse: \(trimmed)"
-                )
-            )
-        }
-        let scheme = (components.scheme ?? "").lowercased()
-        guard scheme == "http" || scheme == "https" else {
-            return .failure(
-                DiagnosticError(
-                    summary: "Website address must start with https:// or http://.",
-                    code: "invalid_url_scheme",
-                    technicalDetail: "Unsupported URL scheme '\(scheme)' for input: \(trimmed)"
-                )
-            )
-        }
-        guard let host = components.host else {
-            return .failure(
-                DiagnosticError(
-                    summary: "Website address must include a domain name.",
-                    code: "missing_url_host",
-                    technicalDetail: "URL host was nil for input: \(trimmed)"
-                )
-            )
-        }
-        if host.isEmpty {
-            return .failure(
-                DiagnosticError(
-                    summary: "Website address must include a domain name.",
-                    code: "missing_url_host",
-                    technicalDetail: "URL host was empty for input: \(trimmed)"
-                )
-            )
-        }
-        guard let url = components.url else {
-            return .failure(
-                DiagnosticError(
-                    summary: "Website address could not be parsed.",
-                    code: "invalid_url",
-                    technicalDetail: "URLComponents.url returned nil for input: \(trimmed)"
-                )
-            )
+        guard !trimmed.contains(where: { $0.isWhitespace }),
+              let url = URL(string: trimmed),
+              CaptureRoute.source(for: url) != nil else {
+            return .failure(UserFacingIssue(
+                code: "invalid_url_scheme",
+                summary: "Enter a valid website address starting with https:// or http://.",
+                detail: "Rejected website address: \(trimmed)"
+            ))
         }
         return .success(url)
     }

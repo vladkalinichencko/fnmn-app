@@ -157,12 +157,16 @@ final class LibrarySyncTests: XCTestCase {
 
         await pair.pad.syncWithOtherDevices()
 
+        await pair.pad.syncWithOtherDevices()
         XCTAssertFalse(pair.pad.snapshot.isArchived(itemID))
+        let catalogCache = pair.root.appending(path: "pad-cache/catalog.sqlite")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: catalogCache.path))
         let logURL = pair.pad.storageURL.appending(path: "contradictions.log")
         XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
         let logContent = try String(contentsOf: logURL, encoding: .utf8)
         XCTAssertTrue(logContent.contains(itemID))
         XCTAssertTrue(logContent.contains("field=archivedAt"))
+        XCTAssertEqual(logContent.split(separator: "\n").count, 1)
     }
 
     func testAnnotationsAreRestoredAfterLocalCatalogLossFromPerArticleState() async throws {
@@ -210,18 +214,17 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertEqual(pair.pad.snapshot.browserCatalog?.collections.map(\.name), ["Theory", "Design"])
     }
 
-    func testAnAnnotationNotFlushedYetSurvivesAReplay() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    func testAnAnnotationIsAvailableBeforeTheDiagnosticJournalFlushes() async throws {
+        let pair = try await makePair()
         defer {
-            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: pair.root)
+            UserDefaults.standard.removeObject(forKey: "deviceID")
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
         }
-        let journal = JournalSync(file: LibraryFile(url: root))
         let target = AnnotationTarget(materialID: "article:pending", piece: 0, text: "Not flushed")
-        journal.record(.library(.mark(.highlight, target)))
-
-        let restored = journal.replayingAnnotations([], into: LibrarySnapshot())
-
-        XCTAssertEqual(restored.annotations.map(\.text), ["Not flushed"])
+        await pair.phone.apply(.mark(.highlight, target))
+        await pair.pad.syncWithOtherDevices()
+        XCTAssertEqual(pair.pad.snapshot.annotations.map(\.text), ["Not flushed"])
     }
 
     private func writeDelivery(_ package: ImportPackage, to url: URL) throws {

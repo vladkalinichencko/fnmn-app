@@ -30,6 +30,63 @@ private func mergeLibrary(_ events: [JournalEvent], into snapshot: LibrarySnapsh
     merge(events, into: snapshot, ReadingProgress(), sync: JournalKnowledge()).catalog
 }
 
+@Test func explicitClearsReachAnotherDeviceWithoutClearingUnrelatedFields() throws {
+    let id = "book"
+    var snapshot = LibrarySnapshot()
+    try snapshot.importPackage(package(id: id), at: .distantPast)
+    snapshot = try snapshot.applying(.renameMaterial(itemID: id, title: "Mine"))
+    var progress = ReadingProgress()
+    progress.folded[id] = [1]
+    progress.lines[id] = ReadingLine(piece: 3, fraction: 0.5)
+    progress.readThrough[id] = 2
+    progress.readings[id] = MaterialReading(isRead: true, progress: 0.8)
+    let cleared = PerArticleState(
+        itemID: id,
+        isReadUpdatedAt: .now,
+        foldedUpdatedAt: .now,
+        readingLineUpdatedAt: .now,
+        customTitleUpdatedAt: .now
+    )
+    let result = PerArticleStateMigration.apply(
+        states: [id: cleared], collections: CollectionsIndex(), to: snapshot, progress: progress
+    )
+    #expect(result.snapshot.titles[id] == nil)
+    #expect(result.snapshot.articles.first?.material.title == id)
+    #expect(result.progress.folded[id] == nil)
+    #expect(result.progress.lines[id] == nil)
+    #expect(result.progress.readings[id]?.isRead == false)
+    #expect(result.progress.readThrough[id] == 2)
+    #expect(result.progress.readings[id]?.progress == 0.8)
+}
+
+@Test func deletionSurvivesOfflineEditsButNotAnIntentionalReimport() throws {
+    let id = "article:removed"
+    let created = Date(timeIntervalSince1970: 100)
+    let deleted = Date(timeIntervalSince1970: 200)
+    let restored = Date(timeIntervalSince1970: 300)
+    var snapshot = LibrarySnapshot()
+    try snapshot.importPackage(package(id: id), at: created)
+    let old = PerArticleState(itemID: id, isRead: true, isReadUpdatedAt: restored, addedAt: created)
+    let tombstone = PerArticleState(itemID: id, deletedAt: deleted)
+    #expect(PerArticleState.merged(old, with: tombstone) == tombstone)
+    #expect(PerArticleState.merged(tombstone, with: old) == tombstone)
+    let removed = PerArticleStateMigration.apply(
+        states: [id: tombstone], collections: CollectionsIndex(), to: snapshot,
+        progress: ReadingProgress().applying(.setRead(true, itemID: id))
+    )
+    #expect(removed.snapshot.articles.isEmpty)
+    #expect(removed.snapshot.deletedAt[id] == deleted)
+    #expect(removed.progress.readings[id] == nil)
+    var reimported = removed.snapshot
+    try reimported.importPackage(package(id: id), at: restored)
+    let next = PerArticleStateMigration.apply(
+        states: [id: tombstone], collections: CollectionsIndex(), to: reimported, progress: removed.progress
+    )
+    #expect(next.snapshot == reimported)
+    let fresh = PerArticleState.merged(tombstone, with: PerArticleState(itemID: id, addedAt: restored))
+    #expect(PerArticleState.merged(fresh, with: old) == fresh)
+}
+
 @Test func aFirstDeliveryLearnsItsFolders() throws {
     var library = LibrarySnapshot()
     try library.importPackage(package(id: "article:new", folders: ["Suggested"]), at: .now)

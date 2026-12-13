@@ -200,10 +200,7 @@ public struct LibraryQueries: Sendable {
                 guard let openedAt = progress.readings[item.id]?.openedAt else {
                     continue
                 }
-                let groupKeys = grouping == .albums
-                    ? snapshot.albums(of: item.id)
-                    : Self.group(of: item, by: grouping).map { [$0.key] } ?? []
-                for groupKey in groupKeys {
+                for groupKey in groupKeys(of: item.id, by: grouping) {
                     let groupID = AlbumSummary.id(grouping, groupKey)
                     openedDatesByGroup[groupID] = max(openedDatesByGroup[groupID] ?? .distantPast, openedAt)
                 }
@@ -214,6 +211,49 @@ public struct LibraryQueries: Sendable {
             }
         }
         return summaries
+    }
+
+    private func groupKeys(of itemID: String, by grouping: LibraryGrouping) -> [String] {
+        if grouping == .albums {
+            return snapshot.albums(of: itemID)
+        }
+        guard let item = byID[itemID], let group = Self.group(of: item, by: grouping) else {
+            return []
+        }
+        return [group.key]
+    }
+
+    public func searchSections(
+        for hits: [SearchHit],
+        by grouping: LibraryGrouping,
+        sortedBy sort: GroupSort,
+        progress: ReadingProgress
+    ) -> [(title: String, hits: [SearchHit])] {
+        let collections = groups(by: grouping, sortedBy: sort, progress: progress)
+        let keys = Set(collections.map(\.key))
+        var matches: [String: [SearchHit]] = [:]
+        var unmatched: [SearchHit] = []
+
+        for hit in hits {
+            let memberships = groupKeys(of: hit.itemID, by: grouping).filter(keys.contains)
+            if memberships.isEmpty {
+                unmatched.append(hit)
+            }
+            for key in memberships {
+                matches[key, default: []].append(hit)
+            }
+        }
+
+        var sections: [(title: String, hits: [SearchHit])] = []
+        for collection in collections {
+            if let hits = matches[collection.key] {
+                sections.append((collection.name, hits))
+            }
+        }
+        if !unmatched.isEmpty {
+            sections.append((grouping == .albums ? "Unsorted" : "Other", unmatched))
+        }
+        return sections
     }
 
     public func items(in grouping: LibraryGrouping, key: String) -> [LibraryItem] {

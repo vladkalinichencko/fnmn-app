@@ -264,8 +264,9 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(fakePort.jobLookupIDs, ["srv-resume", "srv-resume"])
         XCTAssertEqual(fakePort.forgottenIDs, ["srv-resume"])
         XCTAssertEqual(imports.recentWarnings.count, 1)
-        XCTAssertEqual(imports.recentWarnings.first?.code, "captions_unavailable")
-        XCTAssertEqual(imports.recentWarnings.first?.retryAction, .captions)
+        XCTAssertEqual(imports.recentWarnings.first?.itemID, articlePackage.material.id)
+        XCTAssertEqual(imports.recentWarnings.first?.issue.code, "captions_unavailable")
+        XCTAssertEqual(imports.recentWarnings.first?.issue.retryAction, .captions)
     }
 
     func testDuplicateURLSurfacesDuplicateNoticeWithoutSubmittingToServer() async throws {

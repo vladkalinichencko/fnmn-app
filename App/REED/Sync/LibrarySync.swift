@@ -112,37 +112,27 @@ final class LibrarySync {
             return 0
         }
 
-        let loaded = try await file.readPerArticleStatesAndCollections()
-        if !loaded.states.isEmpty || !loaded.collections.entries.isEmpty {
-            try await host.write(true) { snapshot in
-                var updatedProgressSnapshot: ReadingProgress?
-                host.mergeProgress { liveProgress in
-                    let applied = PerArticleStateMigration.apply(
-                        states: loaded.states,
-                        collections: loaded.collections,
-                        to: snapshot,
-                        progress: liveProgress
-                    )
-                    updatedProgressSnapshot = applied.progress
-                    return applied.progress
-                }
-                let (_, currentProgress) = host.currentSnapshotAndProgress()
+        var waiting = 0
+        try await host.write(true) { [file] snapshot in
+            let loaded = try await file.readPerArticleStatesAndCollections()
+            waiting = loaded.waiting
+            _ = await file.runPassiveJournalAudit(states: loaded.states)
+            var updated = snapshot
+            host.mergeProgress { liveProgress in
                 let applied = PerArticleStateMigration.apply(
                     states: loaded.states,
                     collections: loaded.collections,
                     to: snapshot,
-                    progress: updatedProgressSnapshot ?? currentProgress
+                    progress: liveProgress
                 )
-                return applied.snapshot
+                updated = applied.snapshot
+                return applied.progress
             }
-            let (_, latestProgress) = host.currentSnapshotAndProgress()
-            try await file.saveProgress(latestProgress)
+            return updated
         }
-
-        let (snapshotAfterStates, progressAfterStates) = host.currentSnapshotAndProgress()
-        _ = try? await file.refreshLocalCatalogCache(snapshot: snapshotAfterStates, progress: progressAfterStates)
-        _ = await file.runPassiveJournalAudit(states: loaded.states)
-        return loaded.waiting
+        let (_, latestProgress) = host.currentSnapshotAndProgress()
+        try await file.saveProgress(latestProgress)
+        return waiting
     }
 
     private func readCatalog(host: Host) async throws -> Int {
@@ -159,8 +149,6 @@ final class LibrarySync {
 
     private func readDeliveries(host: Host) async throws -> Int {
         let pendingArchiveURLs = try await importer.readChangedDeliveries(in: host.cloudFolder, write: host.write)
-        let (latestSnapshot, latestProgress) = host.currentSnapshotAndProgress()
-        _ = try? await file.refreshLocalCatalogCache(snapshot: latestSnapshot, progress: latestProgress)
         return pendingArchiveURLs.count
     }
 }

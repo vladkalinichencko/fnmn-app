@@ -273,7 +273,7 @@ final class FolderFirstStorageTests: XCTestCase {
             parsedIDs.append(entry.id)
             return ParsedCatalogItem(
                 row: CachedCatalogRow(
-                    id: entry.id,
+                    id: "article:\(entry.id)",
                     path: entry.path,
                     title: "Title \(entry.id)",
                     snippet: "Unique phrase for \(entry.id)",
@@ -393,8 +393,10 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertFalse(states["article:1"]?.isRead ?? true)
 
         let logURL = root.appending(path: "contradictions.log")
-        try JournalAudit.appendLog(contradictions, to: logURL)
+        try JournalAudit.writeLog(contradictions, to: logURL)
+        try JournalAudit.writeLog(contradictions.reversed(), to: logURL)
         let loggedText = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertEqual(loggedText.split(separator: "\n").count, contradictions.count)
         XCTAssertTrue(loggedText.contains("item=article:1"))
         XCTAssertTrue(loggedText.contains("field=archivedAt"))
         XCTAssertTrue(loggedText.contains("field=isRead"))
@@ -407,6 +409,25 @@ final class FolderFirstStorageTests: XCTestCase {
             isReadUpdatedAt: Date(timeIntervalSince1970: 300)
         )
         XCTAssertTrue(JournalAudit.detectContradictions(events: events, states: ["article:1": newerState]).isEmpty)
+        try JournalAudit.writeLog([], to: logURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: logURL.path))
+    }
+
+    func testServerIssueCodesSelectTheRightRetryAndKeepTechnicalDetailsOutOfSummaries() {
+        let cases: [(String, UserFacingIssue.RetryKind)] = [
+            ("access_denied", .importJob),
+            ("site_unavailable", .importJob),
+            ("assets_unavailable", .importJob),
+            ("captions_missing", .captions),
+            ("narration_failed", .narration)
+        ]
+        for (code, action) in cases {
+            let issue = UserFacingIssue.from(code: code, message: "technical detail")
+            XCTAssertEqual(issue.code, code)
+            XCTAssertEqual(issue.retryAction, action)
+            XCTAssertEqual(issue.detail, "technical detail")
+            XCTAssertNotEqual(issue.summary, issue.detail)
+        }
     }
 
     func testUserFacingIssueMapsKnownCodesAndStripsRawStackTraces() {

@@ -1,4 +1,5 @@
 import Foundation
+import struct REEDCore.UserFacingIssue
 import REEDServerCore
 import XCTest
 
@@ -60,10 +61,10 @@ final class ServerStateTests: XCTestCase {
 
         let thirdID = UUID()
         let thirdRefreshing = serverReduce(offline, .refreshRequested(requestID: thirdID))
-        let failure = DiagnosticError(
-            summary: "Server rejected the Keychain token.",
+        let failure = UserFacingIssue(
             code: "unauthorized",
-            technicalDetail: "GET http://127.0.0.1:8765/health returned HTTP 401"
+            summary: "Server rejected the Keychain token.",
+            detail: "GET http://127.0.0.1:8765/health returned HTTP 401"
         )
         let failed = serverReduce(
             thirdRefreshing,
@@ -93,10 +94,10 @@ final class ServerStateTests: XCTestCase {
             .refreshing(requestID: secondID, previous: nil)
         )
 
-        let staleError = DiagnosticError(
-            summary: "Stale timeout",
+        let staleError = UserFacingIssue(
             code: "timed_out",
-            technicalDetail: "first request timed out"
+            summary: "Stale timeout",
+            detail: "first request timed out"
         )
         let afterStaleFailure = serverReduce(
             afterStaleSuccess,
@@ -128,10 +129,10 @@ final class ServerStateTests: XCTestCase {
         XCTAssertFalse(ServerSelectors.canStopServer(in: state))
         XCTAssertFalse(ServerSelectors.canRestartServer(in: state))
 
-        let startError = DiagnosticError(
-            summary: "Could not start the REED server.",
+        let startError = UserFacingIssue(
             code: "start_failed",
-            technicalDetail: "exit code 1"
+            summary: "Could not start the REED server.",
+            detail: "exit code 1"
         )
         state = serverReduce(state, .lifecycleFailed(requestID: startID, error: startError))
         XCTAssertEqual(
@@ -161,10 +162,10 @@ final class ServerStateTests: XCTestCase {
             state.serverPhase,
             .changing(.restarting, requestID: restartID, previous: healthySnapshot)
         )
-        let restartError = DiagnosticError(
-            summary: "Could not restart the REED server.",
+        let restartError = UserFacingIssue(
             code: "restart_failed",
-            technicalDetail: "launchctl failed"
+            summary: "Could not restart the REED server.",
+            detail: "launchctl failed"
         )
         state = serverReduce(state, .lifecycleFailed(requestID: restartID, error: restartError))
         XCTAssertEqual(
@@ -302,10 +303,10 @@ final class ServerStateTests: XCTestCase {
         await port.setPollJobHandler { jobID in
             let count = await pollCounter.increment()
             if jobID == "web-job-1" {
-                let error = DiagnosticError(
-                    summary: "Site temporarily rate-limited requests",
+                let error = UserFacingIssue(
                     code: "rate_limited",
-                    technicalDetail: "HTTP 429 from https://example.com/deep-dive"
+                    summary: "Site temporarily rate-limited requests",
+                    detail: "HTTP 429 from https://example.com/deep-dive"
                 )
                 return ServerJob(
                     id: jobID,
@@ -315,10 +316,11 @@ final class ServerStateTests: XCTestCase {
                 )
             }
             if jobID == "file-job-1" {
-                let warning = JobWarning(
+                let warning = UserFacingIssue(
                     code: "ocr_fallback",
                     summary: "Two scanned pages had low contrast.",
-                    detail: "Pages 7 and 12 fell back to text layer."
+                    detail: "Pages 7 and 12 fell back to text layer.",
+                    severity: .warning
                 )
                 return ServerJob(
                     id: jobID,
@@ -375,10 +377,10 @@ final class ServerStateTests: XCTestCase {
             return
         }
         XCTAssertEqual(jobError.summary, "Site temporarily rate-limited requests")
-        XCTAssertTrue(jobError.copyableReport.contains("Code: rate_limited"))
-        XCTAssertTrue(jobError.copyableReport.contains("HTTP 429"))
+        XCTAssertTrue(jobError.developerReport.contains("Code: rate_limited"))
+        XCTAssertTrue(jobError.developerReport.contains("HTTP 429"))
 
-        coordinator.copyDiagnostic(jobError.copyableReport)
+        coordinator.copyDiagnostic(jobError.developerReport)
         await waitUntil {
             if case .info(_, "Error details copied") = coordinator.state.noticePhase {
                 return true
@@ -386,7 +388,7 @@ final class ServerStateTests: XCTestCase {
             return false
         }
         let copied = await port.copiedStrings
-        XCTAssertEqual(copied.last, jobError.copyableReport)
+        XCTAssertEqual(copied.last, jobError.developerReport)
 
         guard let finishedFileJob = coordinator.state.jobs.first(where: { $0.id == "file-job-1" }) else {
             XCTFail("Expected file-job-1 in jobs")
@@ -471,6 +473,85 @@ final class ServerStateTests: XCTestCase {
             return calls == 2
         }
         coordinator.stopAllTasks()
+    }
+
+    @MainActor
+    func testCompanionPublishesBeforeCleanupAndIgnoresOtherClients() async throws {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let ready = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"mine","kind":"import","url":"example.com","companion":true,"phase":"done"}"#.utf8
+        ))
+        let phone = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"phone","kind":"import","url":"example.com","phase":"done"}"#.utf8
+        ))
+        let narration = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"audio","kind":"narration","url":"item","phase":"done"}"#.utf8
+        ))
+        XCTAssertEqual(narration.source, .other(kind: "narration", target: "item"))
+        let gate = AsyncGate()
+        await port.setSubmitWebsiteHandler { _, _ in ready }
+        await port.setDiskJobsHandler { [ready, phone, narration] }
+        await port.setDeliveryHandler {
+            await gate.wait()
+        }
+
+        let coordinator = ServerCoordinator(port: port)
+        defer {
+            coordinator.stopAllTasks()
+        }
+        coordinator.updateWebsiteDraft("https://example.com")
+        coordinator.submitWebsite()
+        await waitUntil {
+            await port.deliveries.count == 1
+        }
+        coordinator.refresh()
+        await waitUntil {
+            coordinator.state.jobs.count == 3
+        }
+        let beforeSave = await port.forgottenIDs
+        XCTAssertTrue(beforeSave.isEmpty)
+        XCTAssertTrue(ServerSelectors.activeJobs(in: coordinator.state).contains { $0.id == ready.id })
+        await gate.open()
+        await waitUntil {
+            await port.forgottenIDs == [ready.id]
+        }
+        let delivered = await port.deliveries.map(\.id)
+        let forgotten = await port.forgottenIDs
+        XCTAssertEqual(delivered, [ready.id])
+        XCTAssertEqual(forgotten, [ready.id])
+        XCTAssertEqual(coordinator.state.jobs.first { $0.id == ready.id }?.phase, .succeeded(warnings: []))
+    }
+
+    @MainActor
+    func testDiskFallbackDeliveryRetriesWithoutResubmittingOrForgettingOnFailure() async throws {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let fallback = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"saved","kind":"file","url":"draft.pdf","companion":true,"phase":"done","error":"Saved original"}"#.utf8
+        ))
+        await port.setDiskJobsHandler { [fallback] }
+        await port.setDeliveryHandler {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        let coordinator = ServerCoordinator(port: port)
+        defer {
+            coordinator.stopAllTasks()
+        }
+        coordinator.refresh()
+        await waitUntil {
+            coordinator.state.jobs.first?.phase.diagnosticError != nil
+        }
+        let beforeRetry = await port.forgottenIDs
+        XCTAssertTrue(beforeRetry.isEmpty)
+        await port.setDeliveryHandler {}
+        coordinator.retryJob(id: fallback.id)
+        await waitUntil {
+            await port.forgottenIDs == [fallback.id]
+        }
+        let attempts = await port.deliveries.count
+        let uploads = await port.importedFiles
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(uploads.isEmpty)
+        XCTAssertEqual(coordinator.state.jobs.first?.phase.warnings.first?.summary, "Saved original")
     }
 
     func testWireDecodersParseServerAndTailscalePayloads() throws {

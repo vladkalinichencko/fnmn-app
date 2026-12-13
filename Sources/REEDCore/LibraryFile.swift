@@ -116,7 +116,7 @@ public actor LibraryFile {
     public private(set) var cloudFolder: URL?
     public private(set) var corruptPackageNames: [String] = []
     private var legacyVideoFiles: [String: String] = [:]
-    private var deletionsKnown = true
+    private var auditEvents: [URL: (modified: Date, size: Int, events: [JournalEvent])] = [:]
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -171,7 +171,6 @@ public actor LibraryFile {
             legacyPackages = state.legacyPackages
             legacyProgress = state.legacyProgress
             legacyVideoFiles = state.legacyVideoFiles
-            deletionsKnown = state.deletedAt != nil
         }
 
         corruptPackageNames = []
@@ -244,7 +243,7 @@ public actor LibraryFile {
             throw LibraryError.cloudFolderMissing
         }
         let destinationURL = try requireCloudFolder().appending(path: "originals").appending(path: originalFilename)
-        try placeInCloud(file, at: destinationURL)
+        try Self.placeInCloud(file, at: destinationURL)
     }
 
     public func removeOriginal(_ file: URL) throws {
@@ -281,19 +280,35 @@ public actor LibraryFile {
         defer { try? FileManager.default.removeItem(at: archiveURL) }
 
         try DeliveryArchive.write(package, files: [], to: archiveURL)
-        return try storeArticle(archive: archiveURL, into: snapshot)
+        return try storeArticle(archive: archiveURL, into: snapshot).snapshot
     }
 
-    public func storeArticle(archive: URL, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
-        let package = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _) in nil }
-        let destinationURL = try requireCloudFolder()
-            .appending(path: "deliveries")
-            .appending(path: Self.deliveryName(package.material.id))
-
-        try placeInCloud(archive, at: destinationURL)
-        let updatedSnapshot = try addCloudDelivery(destinationURL, into: snapshot)
+    public func storeArticle(archive: URL, into snapshot: LibrarySnapshot) throws -> (snapshot: LibrarySnapshot, itemID: String) {
+        let destinationURL = try Self.publishDelivery(archive, in: requireCloudFolder())
+        let prepared = try prepareCloudDelivery(destinationURL)
+        let updatedSnapshot = try applyPreparedDelivery(prepared, into: snapshot)
         try save(updatedSnapshot, previous: snapshot)
-        return updatedSnapshot
+        return (updatedSnapshot, prepared.package.material.id)
+    }
+
+    public static func publishDelivery(
+        _ archive: URL,
+        in cloudFolder: URL,
+        original: (file: URL, pathExtension: String)? = nil
+    ) throws -> URL {
+        let package = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _) in nil }
+        let name = deliveryName(package.material.id)
+        if let original {
+            let entry = ArticleEntry(package, delivery: name)
+            guard let originalName = entry.originalName(pathExtension: original.pathExtension) else {
+                throw LibraryError.cloudFolderMissing
+            }
+            let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
+            try placeInCloud(original.file, at: destination)
+        }
+        let destination = cloudFolder.appending(path: "deliveries").appending(path: name)
+        try placeInCloud(archive, at: destination)
+        return destination
     }
 
     public func package(ofFile file: URL) throws -> ImportPackage {
@@ -402,29 +417,18 @@ public actor LibraryFile {
         _ files: [URL],
         in snapshot: LibrarySnapshot
     ) async throws -> (deliveries: [URL], snapshot: LibrarySnapshot) {
-        var updatedSnapshot = snapshot
-        if !deletionsKnown {
-            for event in try await unreadJournalEvents(except: "", sync: JournalKnowledge()).events {
-                guard case let .library(.delete(itemID)) = event.change else {
-                    continue
-                }
-                updatedSnapshot.deletedAt[itemID] = max(updatedSnapshot.deletedAt[itemID] ?? .distantPast, event.time)
-            }
-            deletionsKnown = true
-        }
-
         let deliveredAtByArchive = Dictionary(
-            updatedSnapshot.articles.compactMap { entry in entry.delivery.map { ($0, entry.deliveredAt) } },
+            snapshot.articles.compactMap { entry in entry.delivery.map { ($0, entry.deliveredAt) } },
             uniquingKeysWith: { first, _ in first }
         )
         let deliveredAtByMaterial = Dictionary(
-            updatedSnapshot.articles.compactMap { entry in
+            snapshot.articles.compactMap { entry in
                 entry.deliveredAt.map { (entry.material.id, $0) }
             },
             uniquingKeysWith: max
         )
         let deletedAtByArchive = Dictionary(
-            updatedSnapshot.deletedAt.map { (Self.deliveryName($0.key), $0.value) },
+            snapshot.deletedAt.map { (Self.deliveryName($0.key), $0.value) },
             uniquingKeysWith: max
         )
 
@@ -441,13 +445,13 @@ public actor LibraryFile {
                         archiveURL,
                         changedAt: changedAt,
                         deliveredAt: deliveredAtByMaterial,
-                        deletedAt: updatedSnapshot.deletedAt
+                        deletedAt: snapshot.deletedAt
                     )
                 }
                 return changedAt.map { $0 > deletedAtDate } ?? false
             }
         }
-        return (changedArchives, updatedSnapshot)
+        return (changedArchives, snapshot)
     }
 
     private static func isNewDelivery(
@@ -609,7 +613,7 @@ public actor LibraryFile {
             let deliveryDestinationURL = cloudRoot
                 .appending(path: "deliveries")
                 .appending(path: Self.deliveryName(materialID))
-            try placeInCloud(temporaryArchiveURL, at: deliveryDestinationURL)
+            try Self.placeInCloud(temporaryArchiveURL, at: deliveryDestinationURL)
             updatedSnapshot = try addCloudDelivery(deliveryDestinationURL, into: updatedSnapshot)
         }
 
@@ -760,26 +764,142 @@ public actor LibraryFile {
         )
     }
 
-    public func stateStore() -> PerArticleStateStore? {
+    private func stateStore() -> PerArticleStateStore? {
         cloudFolder.map(PerArticleStateStore.init(cloudRoot:))
     }
 
-    public func writePerArticleState(_ state: PerArticleState) throws {
+    public func migrateLegacyStateIfNeeded(snapshot: LibrarySnapshot, progress: ReadingProgress) throws {
+        guard let store = stateStore(),
+              !snapshot.articles.isEmpty || !snapshot.albums.isEmpty || !snapshot.annotations.isEmpty,
+              try store.allStateFiles().isEmpty else {
+            return
+        }
+        _ = try PerArticleStateMigration.migrate(snapshot: snapshot, progress: progress, into: store.cloudRoot)
+    }
+
+    public func persistProgress(
+        _ progress: ReadingProgress,
+        changes: [String: [(ProgressChange, Date)]],
+        snapshot: LibrarySnapshot
+    ) throws {
+        try saveProgress(progress)
         guard let store = stateStore() else {
             return
         }
-        try store.writeState(state)
+        for (itemID, itemChanges) in changes where snapshot.deletedAt[itemID] == nil {
+            var state = PerArticleState(itemID: itemID, addedAt: snapshot.addedAt[itemID])
+            for (change, date) in itemChanges {
+                applyProgressChange(change, at: date, to: &state)
+            }
+            try store.writeState(state)
+        }
     }
 
-    public func removePerArticleState(for itemID: String) {
-        stateStore()?.removeState(for: itemID)
+    private func applyProgressChange(_ change: ProgressChange, at date: Date, to state: inout PerArticleState) {
+        switch change {
+        case .open:
+            state.lastOpened = date
+            state.lastOpenedUpdatedAt = date
+        case let .setRead(isRead, _):
+            state.isRead = isRead
+            state.isReadUpdatedAt = date
+        case let .savePosition(position, _, progressValue):
+            state.position = position
+            state.progress = progressValue
+            state.positionUpdatedAt = date
+        case let .readThrough(piece, _):
+            state.readThrough = piece
+            state.readThroughUpdatedAt = date
+        case let .line(readingLine, _):
+            state.readingLine = readingLine
+            state.readingLineUpdatedAt = date
+        case let .fold(headings, _):
+            state.folded = headings
+            state.foldedUpdatedAt = date
+        case .reset:
+            state.position = nil
+            state.progress = nil
+            state.readThrough = nil
+            state.readingLine = nil
+            state.lastOpened = nil
+            state.isRead = false
+            state.resetAt = date
+        case .restart:
+            state.position = nil
+            state.progress = nil
+            state.readThrough = nil
+            state.readingLine = nil
+            state.folded = []
+            state.positionUpdatedAt = date
+            state.readThroughUpdatedAt = date
+            state.readingLineUpdatedAt = date
+            state.foldedUpdatedAt = date
+        case .openGroup, .forget:
+            break
+        }
     }
 
-    public func writeCollectionsIndex(_ index: CollectionsIndex) throws {
+    public func persistChange(
+        _ change: LibraryChange,
+        previous: LibrarySnapshot,
+        snapshot: LibrarySnapshot,
+        at date: Date
+    ) throws {
         guard let store = stateStore() else {
             return
         }
-        try store.writeCollections(index)
+
+        func delta(_ itemID: String) -> PerArticleState {
+            PerArticleState(itemID: itemID, addedAt: snapshot.addedAt[itemID])
+        }
+
+        func persistAnnotations(_ itemID: String) throws {
+            var state = delta(itemID)
+            state.annotations = snapshot.annotations.filter { $0.materialID == itemID }
+            let present = Set(state.annotations.map(\.id))
+            for old in previous.annotations where old.materialID == itemID && !present.contains(old.id) {
+                state.deletedAnnotationTimestamps[old.id] = date
+            }
+            try store.writeState(state)
+        }
+
+        switch change {
+        case let .setArchived(isArchived, itemID):
+            var state = delta(itemID)
+            state.archivedAt = isArchived ? date : nil
+            state.archivedAtUpdatedAt = date
+            try store.writeState(state)
+        case let .mark(_, target), let .unmark(_, target), let .note(_, target):
+            try persistAnnotations(target.materialID)
+        case let .removeAnnotation(annotationID):
+            if let removed = previous.annotations.first(where: { $0.id == annotationID }) {
+                try persistAnnotations(removed.materialID)
+            }
+        case let .renameMaterial(itemID, _):
+            var state = delta(itemID)
+            state.customTitle = snapshot.titles[itemID]
+            state.customTitleUpdatedAt = date
+            try store.writeState(state)
+        case let .delete(itemID):
+            try store.writeState(PerArticleState(itemID: itemID, deletedAt: date))
+        case .createCollection, .renameCollection, .deleteCollection, .addToCollection, .removeFromCollection:
+            if previous.albums != snapshot.albums {
+                var index = try store.readCollections()
+                for name in previous.albums where !snapshot.albums.contains(name) {
+                    index.delete(name, at: date)
+                }
+                for name in snapshot.albums where !previous.albums.contains(name) {
+                    index.upsert(name, at: date)
+                }
+                try store.writeCollections(index)
+            }
+            for (itemID, names) in snapshot.placements where previous.placements[itemID] != names {
+                var state = delta(itemID)
+                state.collections = names
+                state.collectionsUpdatedAt = date
+                try store.writeState(state)
+            }
+        }
     }
 
     public func readPerArticleStatesAndCollections() async throws -> (
@@ -793,7 +913,7 @@ public actor LibraryFile {
         var waitingCount = 0
         var statesByID: [String: PerArticleState] = [:]
 
-        let stateFiles = (try? store.allStateFiles()) ?? []
+        let stateFiles = try store.allStateFiles()
         for stateURL in stateFiles {
             if !CloudFolder.isLocal(stateURL) {
                 try? await CloudFolder.requestDownload(stateURL)
@@ -813,7 +933,7 @@ public actor LibraryFile {
         let collectionsURL = store.collectionsFileURL
         if CloudFolder.contains(collectionsURL) {
             if CloudFolder.isLocal(collectionsURL) {
-                collections = (try? store.readCollections()) ?? CollectionsIndex()
+                collections = try store.readCollections()
             } else {
                 try? await CloudFolder.requestDownload(collectionsURL)
                 waitingCount += 1
@@ -821,56 +941,6 @@ public actor LibraryFile {
         }
 
         return (statesByID, collections, waitingCount)
-    }
-
-    public func refreshLocalCatalogCache(
-        snapshot: LibrarySnapshot,
-        progress: ReadingProgress
-    ) throws -> CatalogRefreshStats {
-        guard let cloudFolder else {
-            return CatalogRefreshStats()
-        }
-        let databaseURL = cache.appending(path: "catalog.sqlite")
-        let catalogCache = try LocalCatalogCache(databaseURL: databaseURL)
-        let entries = try LocalCatalogCache.scanDiskEntries(in: cloudFolder)
-        let articlesByStem = Dictionary(
-            snapshot.articles.compactMap { article -> (String, ArticleEntry)? in
-                guard let stem = article.originalStem else {
-                    return nil
-                }
-                return (stem, article)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let articlesByFolder = Dictionary(
-            snapshot.articles.map { article in
-                (PerArticleStateStore.folderName(for: article.material.id), article)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        return try catalogCache.refresh(from: entries) { entry in
-            let article = articlesByStem[entry.id] ?? articlesByFolder[entry.id]
-            let itemID = article?.material.id ?? entry.id
-            let reading = progress.readings[itemID]
-            let row = CachedCatalogRow(
-                id: itemID,
-                path: entry.path,
-                contentMtime: entry.contentMtime,
-                stateMtime: entry.stateMtime,
-                downloadState: .local,
-                title: article?.material.title ?? entry.fallbackTitle,
-                byline: article?.material.byline,
-                kind: article?.material.kind.rawValue ?? "article",
-                snippet: article?.excerpt,
-                archivedAt: snapshot.isArchived(itemID) ? (snapshot.addedAt[itemID] ?? .now) : nil,
-                lastOpened: reading?.openedAt,
-                readShare: reading?.progress ?? 0,
-                collections: snapshot.albums(of: itemID),
-                annotations: snapshot.annotations.filter { $0.materialID == itemID }
-            )
-            return ParsedCatalogItem(row: row, bodyText: article?.searchText ?? "")
-        }
     }
 
     public func runPassiveJournalAudit(
@@ -881,16 +951,24 @@ public actor LibraryFile {
             return []
         }
         var recentEvents: [JournalEvent] = []
-        for journalFile in journalFiles where CloudFolder.isLocal(journalFile) {
-            if let events = try? readJournal(journalFile) {
-                recentEvents.append(contentsOf: events)
+        let files = journalFiles.filter { !$0.lastPathComponent.hasSuffix(".reading.jsonl") && CloudFolder.isLocal($0) }
+        let existing = Set(files)
+        auditEvents = auditEvents.filter { existing.contains($0.key) }
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                  let modified = values.contentModificationDate, let size = values.fileSize else {
+                continue
+            }
+            if let cached = auditEvents[file], cached.modified == modified, cached.size == size {
+                recentEvents.append(contentsOf: cached.events)
+            } else if let events = try? readJournal(file) {
+                let reduced = compacted(events)
+                auditEvents[file] = (modified, size, reduced)
+                recentEvents.append(contentsOf: reduced)
             }
         }
         let contradictions = JournalAudit.detectContradictions(events: recentEvents, states: states)
-        if !contradictions.isEmpty {
-            let logURL = root.appending(path: "contradictions.log")
-            try? JournalAudit.appendLog(contradictions, to: logURL)
-        }
+        try? JournalAudit.writeLog(contradictions, to: root.appending(path: "contradictions.log"))
         return contradictions
     }
 
@@ -912,19 +990,6 @@ public actor LibraryFile {
             return []
         }
         return text.split(separator: "\n").compactMap { try? decoder.decode(ReadingModeEvent.self, from: Data($0.utf8)) }
-    }
-
-    public func loadSync() throws -> JournalKnowledge {
-        let url = root.appending(path: "sync.json")
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return JournalKnowledge()
-        }
-        return try decoder.decode(JournalKnowledge.self, from: Data(contentsOf: url))
-    }
-
-    public func saveSync(_ sync: JournalKnowledge) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try encoder.encode(sync).write(to: root.appending(path: "sync.json"), options: .atomic)
     }
 
     public func appendJournal(_ events: [JournalEvent], device: String, compactingAfter limit: Int = 2000) async throws {
@@ -1069,7 +1134,7 @@ public actor LibraryFile {
         root.appending(path: "covers").appending(path: articleDirectory(root: root, materialID: materialID).lastPathComponent)
     }
 
-    private func placeInCloud(_ item: URL, at destination: URL) throws {
+    private static func placeInCloud(_ item: URL, at destination: URL) throws {
         let stagingFileURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.copyItem(at: item, to: stagingFileURL)
         defer { try? FileManager.default.removeItem(at: stagingFileURL) }

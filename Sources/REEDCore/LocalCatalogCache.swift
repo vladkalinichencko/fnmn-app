@@ -193,6 +193,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
 
                     let parsedItem = try parse(entry)
                     var normalizedRow = parsedItem.row
+                    normalizedRow.id = entry.id
                     normalizedRow.contentMtime = entry.contentMtime
                     normalizedRow.stateMtime = entry.stateMtime
                     normalizedRow.path = entry.path

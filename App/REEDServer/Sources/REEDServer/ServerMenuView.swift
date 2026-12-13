@@ -99,7 +99,7 @@ struct ServerMenuView: View {
                     coordinator.retryUtilityAction(retryAction)
                 },
                 onCopy: {
-                    coordinator.copyDiagnostic(error.copyableReport)
+                    coordinator.copyDiagnostic(error.developerReport)
                 }
             )
         }
@@ -147,7 +147,7 @@ struct ServerMenuView: View {
                         coordinator.retryServerAction(retryAction)
                     },
                     onCopy: {
-                        coordinator.copyDiagnostic(error.copyableReport)
+                        coordinator.copyDiagnostic(error.developerReport)
                     }
                 )
             }
@@ -232,7 +232,7 @@ struct ServerMenuView: View {
                         isHealthy: false
                     )
                     Button("Copy Error") {
-                        coordinator.copyDiagnostic(error.copyableReport)
+                        coordinator.copyDiagnostic(error.developerReport)
                     }
                     .buttonStyle(.link)
                     .font(.caption2)
@@ -293,7 +293,7 @@ struct ServerMenuView: View {
                         coordinator.retryWebsiteSubmit()
                     },
                     onCopy: {
-                        coordinator.copyDiagnostic(error.copyableReport)
+                        coordinator.copyDiagnostic(error.developerReport)
                     }
                 )
             }
@@ -309,7 +309,7 @@ struct ServerMenuView: View {
                         coordinator.retryFileImport()
                     },
                     onCopy: {
-                        coordinator.copyDiagnostic(error.copyableReport)
+                        coordinator.copyDiagnostic(error.developerReport)
                     }
                 )
             }
@@ -637,14 +637,14 @@ private struct JobRowView: View {
         case .running:
             ProgressView()
                 .controlSize(.mini)
-        case .retrying:
+        case .retrying, .delivering:
             ProgressView()
                 .controlSize(.mini)
         case let .succeeded(warnings):
             Image(systemName: warnings.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(warnings.isEmpty ? .green : .orange)
-        case .failed:
+        case .failed, .deliveryFailed:
             Image(systemName: "xmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(ServerTheme.accent)
@@ -666,11 +666,13 @@ private struct JobRowView: View {
                 return "\(done)/\(total)"
             }
             return formattedStage(stage)
+        case .delivering:
+            return "Saving…"
         case .retrying:
             return "Retrying..."
         case let .succeeded(warnings):
             return warnings.isEmpty ? "Done" : "Warning"
-        case .failed:
+        case .failed, .deliveryFailed:
             return "Failed"
         }
     }
@@ -681,11 +683,11 @@ private struct JobRowView: View {
             return .secondary
         case .running:
             return .secondary
-        case .retrying:
+        case .retrying, .delivering:
             return .secondary
         case let .succeeded(warnings):
             return warnings.isEmpty ? .green : .orange
-        case .failed:
+        case .failed, .deliveryFailed:
             return ServerTheme.accent
         }
     }
@@ -707,6 +709,8 @@ private struct JobRowView: View {
                         .controlSize(.small)
                 }
             }
+        case .delivering:
+            Text("Saving to iCloud…")
         case .retrying:
             Text("Resubmitting import...")
                 .font(.caption2)
@@ -719,10 +723,18 @@ private struct JobRowView: View {
                     retryTitle: nil,
                     onRetry: nil,
                     onCopy: {
-                        onCopyError(firstWarning.copyableReport)
+                        onCopyError(firstWarning.developerReport)
                     }
                 )
             }
+        case let .deliveryFailed(error, _):
+            DiagnosticBanner(
+                severity: .error,
+                summary: error.summary,
+                retryTitle: "Retry",
+                onRetry: onRetry,
+                onCopy: { onCopyError(error.developerReport) }
+            )
         case let .failed(error, _):
             DiagnosticBanner(
                 severity: .error,
@@ -730,7 +742,7 @@ private struct JobRowView: View {
                 retryTitle: job.source.canRetry ? "Retry" : nil,
                 onRetry: job.source.canRetry ? onRetry : nil,
                 onCopy: {
-                    onCopyError(error.copyableReport)
+                    onCopyError(error.developerReport)
                 }
             )
         }

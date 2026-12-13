@@ -32,7 +32,7 @@ final class ArchitectureGuardTests: XCTestCase {
     func testLibraryModelDoesNotOwnTheJournalOrTheImportDiskWork() throws {
         let source = try contents(of: "LibraryModel.swift")
         let banned = [
-            "appendJournal(", "loadSync(", "saveSync(", "unreadJournalEvents(", "changedDeliveries(",
+            "appendJournal(", "unreadJournalEvents(", "changedDeliveries(",
             "addCloudDelivery(", "applyBrowserCatalog(", "storeArticle(", "storeMade(", "moveIntoCloud(",
             "holdsMaterialsInApp(", "package(ofFile",
         ]
@@ -69,6 +69,48 @@ final class ArchitectureGuardTests: XCTestCase {
         }
     }
 
+    func testAccessibleOverlayControlsAreNotDuplicated() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            var controls: Set<String> = []
+            for range in source.ranges(of: ".overlay(") {
+                let overlay = body(of: ".overlay(", in: String(source[range.lowerBound...]))
+                guard let overlay, overlay.contains(".accessibilityLabel(") else {
+                    continue
+                }
+                let control = overlay.filter { !$0.isWhitespace }
+                XCTAssertTrue(controls.insert(control).inserted, "\(file.lastPathComponent) repeats an accessible overlay")
+            }
+        }
+    }
+
+    func testCredentialsAndSyncEachHaveOneWriter() throws {
+        let operations = ["SecItemAdd(", "SecItemCopyMatching(", "SecItemUpdate(", "SecItemDelete(", "var pendingSyncFolderURL"]
+        var owners: [String: [String]] = [:]
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for operation in operations {
+                for _ in source.ranges(of: operation) {
+                    owners[operation, default: []].append(file.lastPathComponent)
+                }
+            }
+        }
+        for (operation, files) in owners {
+            XCTAssertEqual(files.count, 1, "\(operation) has multiple owners in \(files)")
+        }
+    }
+
+    func testFolderPickersRespectTheStorageMode() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard source.contains("ChooseLibraryFolderButton(") else {
+                continue
+            }
+            let picker = body(of: "if library.requiresUserFolderSelection", in: source)
+            XCTAssertTrue(picker?.contains("ChooseLibraryFolderButton(") == true, "\(file.lastPathComponent) offers a picker for managed storage")
+        }
+    }
+
     func testTabSearchSharesOneOverlay() throws {
         for file in ["LibraryScreen.swift", "ShelfScreen.swift"] {
             XCTAssertTrue(try contents(of: file).contains(".searchResults(query:"), "\(file) builds its own search overlay")
@@ -99,12 +141,20 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testMaterialContainersOfferSelection() throws {
-        let tiles = ["ItemGrid(", "ItemList(", "ItemTile(", "ItemRow("]
+        let tiles = ["ItemGrid(", "ItemList(", "ItemTile(", "ItemRow(", "SearchResults("]
         let components: Set<String> = ["ItemTile.swift", "ItemList.swift"]
         for file in try AppSources.files() {
             let source = try String(contentsOf: file, encoding: .utf8)
             guard tiles.contains(where: { source.contains($0) }) else {
                 continue
+            }
+            if source.contains("struct SearchResults:") {
+                XCTAssertFalse(source.contains(".itemSelection("), "Search results must inherit their screen's selection")
+                continue
+            }
+            if let search = source.range(of: "SearchResults(") {
+                let selection = try XCTUnwrap(source.range(of: ".itemSelection("), file.lastPathComponent)
+                XCTAssertLessThan(search.lowerBound, selection.lowerBound, "\(file.lastPathComponent) leaves search outside selection")
             }
             if components.contains(file.lastPathComponent) {
                 XCTAssertTrue(source.contains("\\.itemSelection"), "\(file.lastPathComponent) draws material cards without reading the selection")
@@ -125,7 +175,7 @@ final class ArchitectureGuardTests: XCTestCase {
 
     func testDeliverySyncRequestsDownloadsWithoutPolling() throws {
         let source = try String(contentsOf: AppSources.file(named: "DeliverySync.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("CloudFolder.requestDownload("), "DeliverySync must request evicted iCloud files without blocking")
+        XCTAssertTrue(source.contains("port.requestDownload("), "DeliverySync must request evicted iCloud files without blocking")
         XCTAssertFalse(source.contains("CloudFolder.download("), "DeliverySync must not call the polling CloudFolder.download")
     }
 
@@ -251,6 +301,17 @@ final class ArchitectureGuardTests: XCTestCase {
     func testFolderFirstPrimaryStateNeverReadsJournalsOrWritesSyncedIndex() throws {
         let modelSource = try contents(of: "LibraryModel.swift")
         let syncSource = try contents(of: "LibrarySync.swift")
+        let libraryFile = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Sources/REEDCore/LibraryFile.swift")
+        let diskSource = try String(contentsOf: libraryFile, encoding: .utf8)
+        let deliveries = try XCTUnwrap(body(of: "func changedDeliveries(", in: diskSource))
+        XCTAssertFalse(deliveries.contains("unreadJournalEvents("))
+        XCTAssertFalse(syncSource.contains("refreshLocalCatalogCache("))
+        XCTAssertFalse(modelSource.contains("PerArticleStateStore("))
+        XCTAssertFalse(try contents(of: "LibraryImporter.swift").contains("scopeController"))
         for forbidden in ["unreadJournalEvents(", "replayingAnnotations(", "pendingRead(", "journal.merging("] {
             XCTAssertFalse(
                 modelSource.contains(forbidden),
@@ -282,12 +343,11 @@ final class ArchitectureGuardTests: XCTestCase {
         )
     }
 
-    func testRemoteCoversUseBoundedImagePipeline() throws {
-        let source = try contents(of: "ItemTile.swift")
-        XCTAssertFalse(
-            source.contains("AsyncImage("),
-            "ItemTile.swift bypasses the bounded ImageFiles thumbnail cache with raw AsyncImage"
-        )
+    func testRemoteImagesUseBoundedImagePipeline() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(source.contains("AsyncImage("), "\(file.lastPathComponent) bypasses ImageFiles")
+        }
     }
 
     func testImportActivityDoesNotSwallowTaskSubmissionFailure() throws {

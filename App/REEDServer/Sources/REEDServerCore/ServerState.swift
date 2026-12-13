@@ -1,4 +1,5 @@
 import Foundation
+import struct REEDCore.UserFacingIssue
 
 public enum ServerLifecycleAction: Equatable, Sendable {
     case starting
@@ -54,7 +55,7 @@ public enum ServerPhase: Equatable, Sendable {
     case running(ServerSnapshot)
     case offline(ServerSnapshot?)
     case changing(ServerLifecycleAction, requestID: UUID, previous: ServerSnapshot?)
-    case failed(DiagnosticError, retryAction: ServerRetryAction, previous: ServerSnapshot?)
+    case failed(UserFacingIssue, retryAction: ServerRetryAction, previous: ServerSnapshot?)
 
     public var snapshot: ServerSnapshot? {
         switch self {
@@ -94,13 +95,13 @@ public enum ServerPhase: Equatable, Sendable {
 public enum WebsiteSubmitPhase: Equatable, Sendable {
     case idle
     case submitting(requestID: UUID, url: String)
-    case failed(DiagnosticError, url: String, collection: String)
+    case failed(UserFacingIssue, url: String, collection: String)
 }
 
 public enum FileImportPhase: Equatable, Sendable {
     case idle
     case importing(requestID: UUID, fileName: String)
-    case failed(DiagnosticError, fileURL: URL)
+    case failed(UserFacingIssue, fileURL: URL)
 }
 
 public enum UtilityRetryAction: Equatable, Sendable {
@@ -126,7 +127,7 @@ public enum UtilityRetryAction: Equatable, Sendable {
 public enum NoticePhase: Equatable, Sendable {
     case none
     case info(id: UUID, message: String)
-    case failed(DiagnosticError, retryAction: UtilityRetryAction)
+    case failed(UserFacingIssue, retryAction: UtilityRetryAction)
 }
 
 public struct ServerState: Equatable, Sendable {
@@ -160,31 +161,32 @@ public struct ServerState: Equatable, Sendable {
 public enum ServerAction: Equatable, Sendable {
     case refreshRequested(requestID: UUID)
     case refreshSucceeded(requestID: UUID, snapshot: ServerSnapshot)
-    case refreshFailed(requestID: UUID, error: DiagnosticError)
+    case refreshFailed(requestID: UUID, error: UserFacingIssue)
 
     case lifecycleRequested(ServerLifecycleAction, requestID: UUID)
     case lifecycleSucceeded(requestID: UUID, nextRefreshID: UUID)
-    case lifecycleFailed(requestID: UUID, error: DiagnosticError)
+    case lifecycleFailed(requestID: UUID, error: UserFacingIssue)
 
     case websiteDraftChanged(String)
     case collectionDraftChanged(String)
     case submitWebsiteRequested(requestID: UUID)
     case submitWebsiteSucceeded(requestID: UUID, job: ServerJob)
-    case submitWebsiteFailed(requestID: UUID, error: DiagnosticError)
+    case submitWebsiteFailed(requestID: UUID, error: UserFacingIssue)
 
     case importFileRequested(requestID: UUID, fileURL: URL)
     case importFileSucceeded(requestID: UUID, job: ServerJob)
-    case importFileFailed(requestID: UUID, fileURL: URL, error: DiagnosticError)
+    case importFileFailed(requestID: UUID, fileURL: URL, error: UserFacingIssue)
 
     case diskJobsLoaded([ServerJob])
+    case deliveryUpdated(ServerJob)
     case jobPolled(ServerJob)
-    case jobPollFailed(jobID: String, error: DiagnosticError)
+    case jobPollFailed(jobID: String, error: UserFacingIssue)
 
     case retryJobRequested(jobID: String, requestID: UUID)
     case retryJobSucceeded(oldJobID: String, requestID: UUID, replacement: ServerJob)
-    case retryJobFailed(jobID: String, requestID: UUID, error: DiagnosticError)
+    case retryJobFailed(jobID: String, requestID: UUID, error: UserFacingIssue)
 
     case noticeShown(id: UUID, message: String)
-    case noticeFailed(error: DiagnosticError, retryAction: UtilityRetryAction)
+    case noticeFailed(error: UserFacingIssue, retryAction: UtilityRetryAction)
     case noticeDismissed(id: UUID?)
 }

@@ -455,6 +455,7 @@ def main():
     step("pyright", [find_tool("pyright"), "--pythonpath", server_python()])
     step("swiftlint --strict", ["swiftlint", "--strict"])
     step("swift test", ["swift", "test"])
+    step("REED Server tests", ["swift", "test", "--package-path", "App/REEDServer"])
     step(
         "server tests",
         [server_python(), "-m", "unittest", "discover", "-s", "tests"],

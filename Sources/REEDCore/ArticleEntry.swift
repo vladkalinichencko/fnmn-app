@@ -3,6 +3,7 @@ import Foundation
 
 public struct ArticleEntry: Codable, Equatable, Sendable {
     public let material: Material
+    let originalTitle: String?
     public let excerpt: String?
     public let cover: Cover?
     public let searchText: String
@@ -12,6 +13,7 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
 
     public init(_ package: ImportPackage, delivery: String? = nil, deliveredAt: Date? = nil) {
         material = package.material
+        originalTitle = nil
         self.deliveredAt = deliveredAt
         excerpt = switch package.material.kind {
         case .video: package.material.byline
@@ -35,6 +37,7 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
 
     private init(
         material: Material,
+        originalTitle: String?,
         excerpt: String?,
         cover: Cover?,
         searchText: String,
@@ -43,6 +46,7 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         deliveredAt: Date?
     ) {
         self.material = material
+        self.originalTitle = originalTitle
         self.excerpt = excerpt
         self.cover = cover
         self.searchText = searchText
@@ -72,6 +76,7 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         }
         return ArticleEntry(
             material: updatedMaterial,
+            originalTitle: title == originalTitle ? nil : originalTitle ?? material.title,
             excerpt: excerpt,
             cover: cover,
             searchText: updatedSearchText,

@@ -1,4 +1,5 @@
 import AppKit
+import REEDCore
 import Foundation
 
 public struct LiveServerControlConfig: Sendable {
@@ -32,8 +33,7 @@ public struct LiveServerControlConfig: Sendable {
         self.serverScriptURL = serverScriptURL ?? LiveServerControlConfig.locateServerScript(home: home)
         self.jobsStateDirectory = jobsStateDirectory ?? home
             .appendingPathComponent("Library/Application Support/REED/jobs/state", isDirectory: true)
-        self.cloudFolderURL = cloudFolderURL ?? home
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/REED", isDirectory: true)
+        self.cloudFolderURL = cloudFolderURL ?? DevFolderStorage.defaultMacRootURL(homeDirectory: home)
         self.serverLogURL = serverLogURL ?? home
             .appendingPathComponent("Library/Logs/REED/local.reed.service.log", isDirectory: false)
     }
@@ -217,7 +217,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         folders: [String]
     ) async throws -> ServerJob {
         let token = try await readToken()
-        let endpoint = config.localBaseURL.appendingPathComponent("jobs")
+        let endpoint = config.localBaseURL.appendingPathComponent("jobs").appending(queryItems: [URLQueryItem(name: "companion", value: "true")])
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -244,9 +244,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func importFile(at fileURL: URL) async throws -> ServerJob {
-        let fileData: Data
+        let fileSize: Int
         do {
-            fileData = try Data(contentsOf: fileURL)
+            fileSize = try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         } catch {
             throw ServerControlError(
                 summary: "Could not read '\(fileURL.lastPathComponent)'.",
@@ -254,11 +254,11 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Reading \(fileURL.path) failed: \(error)"
             )
         }
-        if fileData.count > LiveServerControlAdapter.maxUploadBytes {
+        if fileSize > LiveServerControlAdapter.maxUploadBytes {
             throw ServerControlError(
                 summary: "File is larger than the 500 MB upload limit.",
                 code: "file_too_large",
-                technicalDetail: "\(fileURL.lastPathComponent) is \(fileData.count) bytes."
+                technicalDetail: "\(fileURL.lastPathComponent) is \(fileSize) bytes."
             )
         }
 
@@ -274,7 +274,8 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             )
         }
         components.queryItems = [
-            URLQueryItem(name: "name", value: fileURL.lastPathComponent)
+            URLQueryItem(name: "name", value: fileURL.lastPathComponent),
+            URLQueryItem(name: "companion", value: "true")
         ]
         guard let endpoint = components.url else {
             throw ServerControlError(
@@ -288,10 +289,10 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.httpBody = fileData
 
         let data = try await performAuthorizedRequest(
             request,
+            upload: fileURL,
             failureSummary: "Could not upload '\(fileURL.lastPathComponent)' to REED server."
         )
         do {
@@ -330,6 +331,38 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "GET /jobs/\(id) decode failed: \(error)"
             )
         }
+    }
+
+    public func deliver(_ job: ServerJob) async throws {
+        let endpoint = config.localBaseURL.appending(component: "jobs").appending(component: job.id).appending(component: "package")
+        var request = URLRequest(url: endpoint)
+        let token = try await readToken()
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (archive, response) = try await session.download(for: request)
+        defer {
+            try? FileManager.default.removeItem(at: archive)
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        try Task.checkCancellation()
+        let original: (file: URL, pathExtension: String)?
+        switch job.source {
+        case .localFile, .remoteFile:
+            let upload = config.jobsStateDirectory.appending(component: job.id + ".upload")
+            original = (upload, (job.title as NSString).pathExtension)
+        case .website, .other:
+            original = nil
+        }
+        _ = try LibraryFile.publishDelivery(archive, in: config.cloudFolderURL, original: original)
+    }
+
+    public func forget(id: String) async throws {
+        var request = URLRequest(url: config.localBaseURL.appending(component: "jobs").appending(component: id))
+        request.httpMethod = "DELETE"
+        let token = try await readToken()
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        _ = try await performAuthorizedRequest(request, failureSummary: "Saved, but could not remove the server copy.")
     }
 
     public func listDiskJobs() async -> [ServerJob] {
@@ -540,10 +573,15 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
 
     private func performAuthorizedRequest(
         _ request: URLRequest,
+        upload: URL? = nil,
         failureSummary: String
     ) async throws -> Data {
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = if let upload {
+                try await session.upload(for: request, fromFile: upload)
+            } else {
+                try await session.data(for: request)
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw ServerControlError(
                     summary: failureSummary,
@@ -646,51 +684,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
         return parts.joined(separator: " | ")
     }
-
-    private func runProcess(
-        executable: String,
-        arguments: [String]
-    ) async throws -> ProcessResult {
-        try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-
-            let stdoutPipe = Pipe()
-            let stderrPipe = Pipe()
-            process.standardOutput = stdoutPipe
-            process.standardError = stderrPipe
-
-            do {
-                try process.run()
-            } catch {
-                throw ServerControlError(
-                    summary: "Could not run system tool '\(URL(fileURLWithPath: executable).lastPathComponent)'.",
-                    code: "process_launch_failed",
-                    technicalDetail: "Launching \(executable) \(arguments.joined(separator: " ")) failed: \(error)"
-                )
-            }
-
-            let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-
-            return ProcessResult(
-                exitCode: process.terminationStatus,
-                stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-                stderr: String(data: stderrData, encoding: .utf8) ?? ""
-            )
-        }.value
-    }
 }
 
 private struct SubmitWebsitePayload: Encodable {
     let url: String
     let folders: [String]
-}
-
-private struct ProcessResult: Sendable {
-    let exitCode: Int32
-    let stdout: String
-    let stderr: String
 }

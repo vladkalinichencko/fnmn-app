@@ -154,6 +154,9 @@ public final class DevFolderStorage: LibraryStoragePort, @unchecked Sendable {
     }
 
     public func resolveRootURL() -> URL? {
+        if let current = activeScopedURL.withLock({ $0 }) {
+            return current
+        }
         if let overrideRoot {
             return overrideRoot
         }
@@ -239,7 +242,7 @@ public final class DevFolderStorage: LibraryStoragePort, @unchecked Sendable {
             current = newURL
             return old
         }
-        if let previousURL, previousURL != newURL {
+        if let previousURL {
             scopeController.stopAccessing(previousURL)
         }
     }

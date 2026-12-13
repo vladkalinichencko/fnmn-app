@@ -90,23 +90,27 @@ extension LibrarySnapshot {
             }
 
         case let .delete(itemID):
-            let sourcePageKey = articles
-                .first { $0.material.id == itemID }?
-                .material.sourceURL
-                .map(SourceIndex.key)
-            updatedSnapshot.articles.removeAll { $0.material.id == itemID }
-            updatedSnapshot.forgetMarks(of: itemID)
-            updatedSnapshot.placements[itemID] = nil
-            updatedSnapshot.archived.removeAll { $0 == itemID }
-            updatedSnapshot.addedAt[itemID] = nil
-            updatedSnapshot.articleRevisions[itemID] = nil
-            updatedSnapshot.titles[itemID] = nil
-            updatedSnapshot.deletedAt[itemID] = date
-            if let sourcePageKey {
-                updatedSnapshot.deletedAt["page:\(sourcePageKey)"] = date
-            }
+            updatedSnapshot.delete(itemID, at: date)
         }
         return updatedSnapshot
+    }
+
+    mutating func delete(_ itemID: String, at date: Date) {
+        let sourcePageKey = articles
+            .first { $0.material.id == itemID }?
+            .material.sourceURL
+            .map(SourceIndex.key)
+        articles.removeAll { $0.material.id == itemID }
+        forgetMarks(of: itemID)
+        placements[itemID] = nil
+        archived.removeAll { $0 == itemID }
+        addedAt[itemID] = nil
+        articleRevisions[itemID] = nil
+        titles[itemID] = nil
+        deletedAt[itemID] = date
+        if let sourcePageKey {
+            deletedAt["page:\(sourcePageKey)"] = date
+        }
     }
 
     private func freshAlbumName(_ name: String, replacing current: String? = nil) throws -> String {

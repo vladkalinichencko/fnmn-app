@@ -31,7 +31,7 @@ final class JournalSyncTests: XCTestCase {
         AnnotationTarget(materialID: "material", piece: 0, text: "First paragraph.")
     }
 
-    func testARecordedChangeGoesToTheJournalAndIsReadBackOnce() async throws {
+    func testRepeatedFlushWritesOnlyNewEventsAndNoReadOffsets() async throws {
         let fixture = try await makeFixture()
         defer {
             try? FileManager.default.removeItem(at: fixture.root)
@@ -42,22 +42,11 @@ final class JournalSyncTests: XCTestCase {
         let phone = JournalSync(file: fixture.file)
         phone.record(.library(.mark(.highlight, target)))
         try await phone.flush()
-        let written = try String(contentsOf: journal(of: "phone", in: fixture.cloud), encoding: .utf8)
-        XCTAssertEqual(written.split(separator: "\n").count, 1)
-
-        device("tablet")
-        let tablet = JournalSync(file: fixture.file)
-        try await tablet.load()
-        let first = try await tablet.pendingRead()
-        XCTAssertEqual(first.events.count, 1)
-        let second = try await tablet.pendingRead()
-        XCTAssertEqual(second.events.count, 1)
-        tablet.commit(applied: second.applied)
-        try await tablet.save()
-        let third = JournalSync(file: fixture.file)
-        try await third.load()
-        let after = try await third.pendingRead()
-        XCTAssertEqual(after.events.count, 0)
+        try await phone.flush()
+        let written = try Data(contentsOf: journal(of: "phone", in: fixture.cloud))
+        let event = try JSONDecoder().decode(JournalEvent.self, from: written)
+        XCTAssertEqual(event.change, .library(.mark(.highlight, target)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appending(path: "app/sync.json").path))
     }
 
     func testAChangeThatDidNotReachTheDiskWaitsForTheNextWrite() async throws {
@@ -80,78 +69,5 @@ final class JournalSyncTests: XCTestCase {
         try await phone.flush()
         let written = try String(contentsOf: journal(of: "phone", in: fixture.cloud), encoding: .utf8)
         XCTAssertEqual(written.split(separator: "\n").count, 1)
-    }
-
-    func testAnUnreadJournalIsNotConsumedUntilItIsCommitted() async throws {
-        let fixture = try await makeFixture()
-        defer {
-            try? FileManager.default.removeItem(at: fixture.root)
-            UserDefaults.standard.removeObject(forKey: "deviceID")
-        }
-
-        device("phone")
-        let phone = JournalSync(file: fixture.file)
-        phone.record(.library(.mark(.highlight, target)))
-        try await phone.flush()
-
-        device("tablet")
-        let tablet = JournalSync(file: fixture.file)
-        try await tablet.load()
-        let read = try await tablet.pendingRead()
-        let events = read.events
-        XCTAssertEqual(events.count, 1)
-
-        let again = try await tablet.pendingRead()
-        XCTAssertEqual(again.events.count, 1)
-
-        let merged = tablet.merging(events, into: LibrarySnapshot(), ReadingProgress())
-        tablet.commit(merged.sync, applied: read.applied)
-        try await tablet.save()
-
-        let reloaded = JournalSync(file: fixture.file)
-        try await reloaded.load()
-        let after = try await reloaded.pendingRead()
-        XCTAssertEqual(after.events.count, 0)
-    }
-
-    func testMergingAppliesAnotherDevicesChange() async throws {
-        let fixture = try await makeFixture()
-        defer {
-            try? FileManager.default.removeItem(at: fixture.root)
-            UserDefaults.standard.removeObject(forKey: "deviceID")
-        }
-
-        device("phone")
-        let phone = JournalSync(file: fixture.file)
-        phone.record(.library(.mark(.highlight, target)))
-        try await phone.flush()
-
-        device("tablet")
-        let tablet = JournalSync(file: fixture.file)
-        try await tablet.load()
-        let read = try await tablet.pendingRead()
-        let events = read.events
-        let merged = tablet.merging(events, into: LibrarySnapshot(), ReadingProgress())
-        XCTAssertEqual(merged.catalog.annotations.count, 1)
-        XCTAssertEqual(merged.catalog.annotations.first?.text, "First paragraph.")
-    }
-
-    func testOwnJournalIsReadBackWhenSyncKnowledgeIsLost() async throws {
-        let fixture = try await makeFixture()
-        defer {
-            try? FileManager.default.removeItem(at: fixture.root)
-            UserDefaults.standard.removeObject(forKey: "deviceID")
-        }
-
-        device("phone")
-        let phone = JournalSync(file: fixture.file)
-        phone.record(.progress(.setRead(true, itemID: "article:one")))
-        try await phone.flush()
-
-        let recovered = JournalSync(file: fixture.file)
-        let read = try await recovered.pendingRead()
-        XCTAssertEqual(read.events.count, 1)
-        let merged = recovered.merging(read.events, into: LibrarySnapshot(), ReadingProgress())
-        XCTAssertEqual(merged.progress.readings["article:one"]?.isRead, true)
     }
 }

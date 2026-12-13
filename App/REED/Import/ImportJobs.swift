@@ -36,7 +36,6 @@ struct ImportJob: Identifiable, Equatable {
     let id: UUID
     let input: Input
     var phase: Phase
-    var warnings: [UserFacingIssue] = []
 
     var itemID: String? {
         switch phase {
@@ -112,7 +111,6 @@ enum ImportAction {
     case placed(UUID, itemID: String)
     case assignedServerJob(UUID, serverJobID: String)
     case progressed(UUID, ImportStep)
-    case warned(UUID, [UserFacingIssue])
     case duplicated(UUID, itemID: String, notice: String)
     case finished(UUID)
     case failed(UUID, UserFacingIssue)
@@ -172,10 +170,6 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
             }
             job.phase = .preparing(nextStep, on: place, serverJobID: serverJobID)
         }
-    case let .warned(jobID, issues):
-        update(jobID) { job in
-            job.warnings = issues
-        }
     case let .duplicated(jobID, itemID, notice):
         update(jobID) { job in
             guard job.isPreparing else {
@@ -231,7 +225,16 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
 @MainActor @Observable
 final class ImportJobs {
     private(set) var jobs: [ImportJob] = []
-    private(set) var recentWarnings: [UserFacingIssue] = []
+    struct Warning: Identifiable, Equatable {
+        let itemID: String
+        let issue: UserFacingIssue
+
+        var id: String {
+            itemID + ":" + issue.id
+        }
+    }
+
+    private(set) var recentWarnings: [Warning] = []
     private let library: LibraryModel
     private let server: ServerLink
     private var shownJobID: UUID?
@@ -243,7 +246,7 @@ final class ImportJobs {
         self.server = server
     }
 
-    func dismissWarning(_ warning: UserFacingIssue) {
+    func dismissWarning(_ warning: Warning) {
         recentWarnings.removeAll { $0.id == warning.id }
     }
 
@@ -444,13 +447,6 @@ final class ImportJobs {
             send(.progressed(jobID, importStep))
         }
 
-        if !finishedServerJob.warningIssues.isEmpty {
-            send(.warned(jobID, finishedServerJob.warningIssues))
-            for warning in finishedServerJob.warningIssues where !recentWarnings.contains(warning) {
-                recentWarnings.append(warning)
-            }
-        }
-
         do {
             guard finishedServerJob.phase == .done, finishedServerJob.error == nil else {
                 throw ServerError.failed(finishedServerJob.failureIssue(retryAction: retryKind))
@@ -462,7 +458,14 @@ final class ImportJobs {
                 try? FileManager.default.removeItem(at: downloadedArchiveURL)
             }
             send(.progressed(jobID, .saving))
-            try await library.store(archive: downloadedArchiveURL)
+            let itemID = try await library.store(archive: downloadedArchiveURL)
+            recentWarnings.removeAll { $0.itemID == itemID }
+            for issue in finishedServerJob.warningIssues {
+                let warning = Warning(itemID: itemID, issue: issue)
+                if !recentWarnings.contains(where: { $0.id == warning.id }) {
+                    recentWarnings.append(warning)
+                }
+            }
         } catch {
             if let serverError = error as? ServerError, !serverError.isRecoverableByPolling {
                 await forget(finishedServerJob.id, connection: connection)

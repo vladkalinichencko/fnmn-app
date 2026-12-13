@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "REEDCore",
-    platforms: [.iOS(.v27), .macOS(.v27)],
+    platforms: [.iOS(.v27), .macOS(.v15)],
     products: [.library(name: "REEDCore", targets: ["REEDCore"])],
     targets: [
         .target(name: "REEDCore"),

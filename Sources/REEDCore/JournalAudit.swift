@@ -35,8 +35,14 @@ public struct JournalContradiction: Equatable, Sendable {
 public enum JournalAudit {
     public static func detectContradictions(
         events: [JournalEvent],
-        states: [String: PerArticleState]
+        states allStates: [String: PerArticleState]
     ) -> [JournalContradiction] {
+        let states = allStates.filter { _, state in
+            guard let deletedAt = state.deletedAt else {
+                return true
+            }
+            return (state.addedAt ?? .distantPast) > deletedAt
+        }
         var latestByKey: [String: JournalEvent] = [:]
         var deleteEvents: [String: JournalEvent] = [:]
 
@@ -195,13 +201,21 @@ public enum JournalAudit {
         return contradictions
     }
 
-    public static func appendLog(_ contradictions: [JournalContradiction], to logURL: URL) throws {
+    public static func writeLog(_ contradictions: [JournalContradiction], to logURL: URL) throws {
+        let fileManager = FileManager.default
         guard !contradictions.isEmpty else {
+            if fileManager.fileExists(atPath: logURL.path) {
+                try fileManager.removeItem(at: logURL)
+            }
             return
         }
-        let parent = logURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let text = contradictions.map(\.logLine).joined(separator: "\n") + "\n"
-        try JSONLines.append(Data(text.utf8), to: logURL)
+        let lines = Set(contradictions.map(\.logLine)).sorted()
+        let report = Data((lines.joined(separator: "\n") + "\n").utf8)
+        if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           size == report.count, (try? Data(contentsOf: logURL)) == report {
+            return
+        }
+        try fileManager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try report.write(to: logURL, options: .atomic)
     }
 }

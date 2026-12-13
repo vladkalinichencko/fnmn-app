@@ -60,141 +60,7 @@ extension ServerPort {
     }
 }
 
-struct ServerWarning: Decodable, Equatable, Sendable {
-    let code: String?
-    let message: String
-    let detail: String?
-
-    enum CodingKeys: String, CodingKey {
-        case code
-        case message
-        case detail
-    }
-
-    init(code: String? = nil, message: String, detail: String? = nil) {
-        self.code = code
-        self.message = message
-        self.detail = detail
-    }
-
-    init(from decoder: Decoder) throws {
-        if let single = try? decoder.singleValueContainer(),
-           let plainMessage = try? single.decode(String.self) {
-            code = nil
-            message = plainMessage
-            detail = nil
-            return
-        }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        code = try container.decodeIfPresent(String.self, forKey: .code)
-        message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
-        detail = try container.decodeIfPresent(String.self, forKey: .detail)
-    }
-
-    var userFacingIssue: UserFacingIssue {
-        let retryKind: UserFacingIssue.RetryKind? = if let code, code.lowercased().contains("caption") {
-            .captions
-        } else {
-            nil
-        }
-        return UserFacingIssue.from(
-            code: code,
-            message: message,
-            detail: detail,
-            retryAction: retryKind,
-            severity: .warning
-        )
-    }
-}
-
-struct ServerJob: Decodable, Equatable, Sendable {
-    enum Phase: String, Decodable, Sendable {
-        case queued
-        case running
-        case done
-        case failed
-    }
-
-    let id: String
-    let phase: Phase
-    let stage: String?
-    let done: Int?
-    let total: Int?
-    let error: String?
-    let errorCode: String?
-    let errorDetail: String?
-    let warnings: [ServerWarning]
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case jobID = "job_id"
-        case phase
-        case stage
-        case done
-        case total
-        case error
-        case errorCode = "error_code"
-        case errorDetail = "error_detail"
-        case warnings
-    }
-
-    init(
-        id: String,
-        phase: Phase,
-        stage: String?,
-        done: Int?,
-        total: Int?,
-        error: String?,
-        errorCode: String? = nil,
-        errorDetail: String? = nil,
-        warnings: [ServerWarning] = []
-    ) {
-        self.id = id
-        self.phase = phase
-        self.stage = stage
-        self.done = done
-        self.total = total
-        self.error = error
-        self.errorCode = errorCode
-        self.errorDetail = errorDetail
-        self.warnings = warnings
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let decodedID = try container.decodeIfPresent(String.self, forKey: .id) {
-            id = decodedID
-        } else {
-            id = try container.decode(String.self, forKey: .jobID)
-        }
-        phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .queued
-        stage = try container.decodeIfPresent(String.self, forKey: .stage)
-        done = try container.decodeIfPresent(Int.self, forKey: .done)
-        total = try container.decodeIfPresent(Int.self, forKey: .total)
-        error = try container.decodeIfPresent(String.self, forKey: .error)
-        errorCode = try container.decodeIfPresent(String.self, forKey: .errorCode)
-        errorDetail = try container.decodeIfPresent(String.self, forKey: .errorDetail)
-        warnings = try container.decodeIfPresent([ServerWarning].self, forKey: .warnings) ?? []
-    }
-
-    var isWaiting: Bool {
-        phase == .queued || phase == .running
-    }
-
-    var warningIssues: [UserFacingIssue] {
-        warnings.map(\.userFacingIssue)
-    }
-
-    func failureIssue(retryAction: UserFacingIssue.RetryKind = .importJob) -> UserFacingIssue {
-        UserFacingIssue.from(
-            code: errorCode,
-            message: error ?? "The server could not prepare this item.",
-            detail: errorDetail ?? error,
-            retryAction: retryAction,
-            severity: .error
-        )
-    }
-
+extension ServerJob {
     var step: ImportStep {
         let progressFraction = total.flatMap { totalCount in
             done.map { completedCount in
@@ -236,7 +102,7 @@ struct ServerJob: Decodable, Equatable, Sendable {
             return ("Downloading the video" + megabyteSuffix, "arrow.down.circle")
         case "captions":
             return ("Fetching captions", "captions.bubble")
-        case "narration":
+        case "narration", "narrating":
             return ("Generating narration" + progressSuffix, "waveform")
         case let customStage:
             return (customStage, "gearshape")

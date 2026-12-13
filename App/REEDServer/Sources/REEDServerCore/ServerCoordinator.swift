@@ -1,4 +1,5 @@
 import Foundation
+import struct REEDCore.UserFacingIssue
 import Observation
 
 @MainActor
@@ -16,6 +17,7 @@ public final class ServerCoordinator {
     @ObservationIgnored private var submitWebsiteTask: Task<Void, Never>?
     @ObservationIgnored private var importFileTask: Task<Void, Never>?
     @ObservationIgnored private var retryJobTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var deliveries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
 
@@ -152,6 +154,10 @@ public final class ServerCoordinator {
         guard let job = state.jobs.first(where: { $0.id == id }) else {
             return
         }
+        if case let .deliveryFailed(_, warnings) = job.phase {
+            apply(.deliveryUpdated(job.withPhase(.delivering(warnings: warnings))))
+            return
+        }
         guard job.source.canRetry else {
             return
         }
@@ -204,10 +210,10 @@ public final class ServerCoordinator {
 
     public func copyServerAddress() {
         guard let address = ServerSelectors.preferredAddress(for: state) else {
-            let diagnostic = DiagnosticError(
-                summary: "Server address is not available yet.",
+            let diagnostic = UserFacingIssue(
                 code: "address_unavailable",
-                technicalDetail: "No server snapshot has been loaded yet."
+                summary: "Server address is not available yet.",
+                detail: "No server snapshot has been loaded yet."
             )
             apply(.noticeFailed(error: diagnostic, retryAction: .copyAddress))
             return
@@ -340,6 +346,10 @@ public final class ServerCoordinator {
             task.cancel()
         }
         retryJobTasks.removeAll()
+        for task in deliveries.values {
+            task.cancel()
+        }
+        deliveries.removeAll()
         pollingTask?.cancel()
         pollingTask = nil
         noticeDismissTask?.cancel()
@@ -410,6 +420,28 @@ public final class ServerCoordinator {
     private func apply(_ action: ServerAction) {
         state = serverReduce(state, action)
         syncPollingTask()
+        for job in state.jobs where deliveries[job.id] == nil {
+            guard case let .delivering(warnings) = job.phase else {
+                continue
+            }
+            deliveries[job.id] = Task { [weak self, port] in
+                defer {
+                    self?.deliveries[job.id] = nil
+                }
+                do {
+                    try await port.deliver(job)
+                    try Task.checkCancellation()
+                    try await port.forget(id: job.id)
+                    self?.apply(.deliveryUpdated(job.withPhase(.succeeded(warnings: warnings))))
+                } catch {
+                    guard !Task.isCancelled else {
+                        return
+                    }
+                    let issue = ServerControlError.from(error, fallbackSummary: "Could not finish saving this import.")
+                    self?.apply(.deliveryUpdated(job.withPhase(.deliveryFailed(issue, warnings: warnings))))
+                }
+            }
+        }
     }
 
     private func syncPollingTask() {

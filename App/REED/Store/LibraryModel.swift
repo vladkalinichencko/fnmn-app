@@ -127,7 +127,6 @@ final class LibraryModel {
         do {
             (snapshot, progress) = try await file.load()
             refreshQueries()
-            try await journal.load()
             await relinkCloudFolder()
             loadState = .ready
             if cloudFolder != nil {
@@ -152,9 +151,12 @@ final class LibraryModel {
         let changeDate = Date.now
         do {
             try await performWrite(saving: true, annotationsOnly: change.isAnnotationOnly) { currentSnapshot in
-                try currentSnapshot.applying(change, at: changeDate)
+                let updated = try currentSnapshot.applying(change, at: changeDate)
+                if updated != currentSnapshot {
+                    try await self.file.persistChange(change, previous: currentSnapshot, snapshot: updated, at: changeDate)
+                }
+                return updated
             }
-            try await persistPerArticleState(for: change, at: changeDate)
             journal.record(.library(change))
             scheduleSave()
             if let deletedTarget {
@@ -206,18 +208,7 @@ final class LibraryModel {
         dirtyProgressChanges = [:]
 
         do {
-            try await file.saveProgress(progressSnapshot)
-            if let folder = cloudFolder {
-                let store = PerArticleStateStore(cloudRoot: folder)
-                for (itemID, itemChanges) in changesToPersist {
-                    var state = (try? store.readState(for: itemID))
-                        ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progressSnapshot, at: .now)
-                    for (change, changeDate) in itemChanges {
-                        applyProgressChange(change, at: changeDate, to: &state)
-                    }
-                    try await file.writePerArticleState(state)
-                }
-            }
+            try await file.persistProgress(progressSnapshot, changes: changesToPersist, snapshot: snapshot)
             try await journal.flush()
             if progressRevision == savedRevision {
                 progressUnsaved = false
@@ -280,7 +271,12 @@ final class LibraryModel {
                         return
                     }
                     self.foldPlaces()
-                    let merged = transform(self.progress)
+                    var merged = transform(self.progress)
+                    for changes in self.dirtyProgressChanges.values {
+                        for (change, date) in changes {
+                            merged = merged.applying(change, at: date)
+                        }
+                    }
                     if merged != self.progress {
                         self.progress = merged
                     }
@@ -411,7 +407,8 @@ final class LibraryModel {
         queries = LibraryQueries(snapshot)
     }
 
-    func store(archive: URL) async throws {
+    @discardableResult
+    func store(archive: URL) async throws -> String {
         try await importer.store(archive: archive, write: self.write)
     }
 
@@ -431,7 +428,7 @@ final class LibraryModel {
         try await importer.adopt(folder)
         cloudFolder = folder
         try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
-        try await migrateLegacyStateIfNeeded(in: folder)
+        try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
         try await importer.readFolder(folder, onStep: onStep, write: self.write)
         await readOriginals()
         startFolderObservation()
@@ -566,141 +563,6 @@ final class LibraryModel {
         try? await file.appendReadingMode(event, device: journal.device)
     }
 
-    private func migrateLegacyStateIfNeeded(in folder: URL) async throws {
-        guard !snapshot.articles.isEmpty || !snapshot.albums.isEmpty || !snapshot.annotations.isEmpty else {
-            return
-        }
-        let store = PerArticleStateStore(cloudRoot: folder)
-        let existingFiles = (try? store.allStateFiles()) ?? []
-        if existingFiles.isEmpty {
-            _ = try PerArticleStateMigration.migrate(snapshot: snapshot, progress: progress, into: folder)
-        }
-    }
-
-    private func persistPerArticleState(for change: LibraryChange, at date: Date) async throws {
-        guard let folder = cloudFolder else {
-            return
-        }
-        let store = PerArticleStateStore(cloudRoot: folder)
-
-        switch change {
-        case let .setArchived(isArchived, itemID):
-            var state = (try? store.readState(for: itemID))
-                ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progress, at: date)
-            state.archivedAt = isArchived ? date : nil
-            state.archivedAtUpdatedAt = date
-            try await file.writePerArticleState(state)
-
-        case let .createCollection(name):
-            var index = (try? store.readCollections()) ?? CollectionsIndex()
-            index.upsert(name, at: date)
-            try await file.writeCollectionsIndex(index)
-
-        case let .renameCollection(oldName, newName):
-            var index = (try? store.readCollections()) ?? CollectionsIndex()
-            index.rename(oldName, to: newName, at: date)
-            try await file.writeCollectionsIndex(index)
-            for (itemID, collections) in snapshot.placements where collections.contains(newName) {
-                var state = (try? store.readState(for: itemID))
-                    ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progress, at: date)
-                state.collections = collections
-                state.collectionsUpdatedAt = date
-                try await file.writePerArticleState(state)
-            }
-
-        case let .deleteCollection(name):
-            var index = (try? store.readCollections()) ?? CollectionsIndex()
-            index.delete(name, at: date)
-            try await file.writeCollectionsIndex(index)
-
-        case let .addToCollection(name, itemIDs):
-            var index = (try? store.readCollections()) ?? CollectionsIndex()
-            index.upsert(name, at: date)
-            try await file.writeCollectionsIndex(index)
-            for itemID in itemIDs {
-                var state = (try? store.readState(for: itemID))
-                    ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progress, at: date)
-                state.collections = snapshot.placements[itemID] ?? [name]
-                state.collectionsUpdatedAt = date
-                try await file.writePerArticleState(state)
-            }
-
-        case let .removeFromCollection(_, itemID):
-            var state = (try? store.readState(for: itemID))
-                ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progress, at: date)
-            state.collections = snapshot.placements[itemID] ?? []
-            state.collectionsUpdatedAt = date
-            try await file.writePerArticleState(state)
-
-        case let .mark(_, target), let .unmark(_, target), let .note(_, target):
-            var state = (try? store.readState(for: target.materialID))
-                ?? PerArticleStateMigration.state(for: target.materialID, from: snapshot, progress: progress, at: date)
-            state.annotations = snapshot.annotations.filter { $0.materialID == target.materialID }
-            try await file.writePerArticleState(state)
-
-        case let .removeAnnotation(annotationID):
-            let affectedStates = (try? store.readAllStates()) ?? [:]
-            for (_, var state) in affectedStates where state.annotations.contains(where: { $0.id == annotationID }) {
-                state.annotations.removeAll { $0.id == annotationID }
-                state.deletedAnnotationTimestamps[annotationID] = date
-                try await file.writePerArticleState(state)
-            }
-
-        case let .renameMaterial(itemID, title):
-            var state = (try? store.readState(for: itemID))
-                ?? PerArticleStateMigration.state(for: itemID, from: snapshot, progress: progress, at: date)
-            state.customTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            state.customTitleUpdatedAt = date
-            try await file.writePerArticleState(state)
-
-        case let .delete(itemID):
-            await file.removePerArticleState(for: itemID)
-        }
-    }
-
-    private func applyProgressChange(_ change: ProgressChange, at date: Date, to state: inout PerArticleState) {
-        switch change {
-        case .open:
-            state.lastOpened = date
-            state.lastOpenedUpdatedAt = date
-        case let .setRead(isRead, _):
-            state.isRead = isRead
-            state.isReadUpdatedAt = date
-        case let .savePosition(position, _, progressValue):
-            state.position = position
-            state.progress = progressValue
-            state.positionUpdatedAt = date
-        case let .readThrough(piece, _):
-            state.readThrough = piece
-            state.readThroughUpdatedAt = date
-        case let .line(readingLine, _):
-            state.readingLine = readingLine
-            state.readingLineUpdatedAt = date
-        case let .fold(headings, _):
-            state.folded = headings
-            state.foldedUpdatedAt = date
-        case .reset:
-            state.position = nil
-            state.progress = nil
-            state.readThrough = nil
-            state.readingLine = nil
-            state.lastOpened = nil
-            state.isRead = false
-            state.resetAt = date
-        case .restart:
-            state.position = nil
-            state.progress = nil
-            state.readThrough = nil
-            state.readingLine = nil
-            state.folded = []
-            state.positionUpdatedAt = date
-            state.readThroughUpdatedAt = date
-            state.readingLineUpdatedAt = date
-            state.foldedUpdatedAt = date
-        case .openGroup, .forget:
-            break
-        }
-    }
 
     private func affectedItemID(of change: ProgressChange) -> String? {
         switch change {
@@ -749,7 +611,7 @@ final class LibraryModel {
         cloudFolder = cloudFolderURL
         do {
             try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
-            try await migrateLegacyStateIfNeeded(in: cloudFolderURL)
+            try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
         } catch {
             reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
         }

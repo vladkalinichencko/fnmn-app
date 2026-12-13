@@ -140,28 +140,33 @@ private func stamp(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceRefe
     #expect(merged.progress.positions[id] == nil)
 }
 
-@Test func savedKnowledgeOfTheJournalsSurvivesTheDiskRoundTrip() async throws {
+@Test func removingTheLastAnnotationContentPersistsATombstone() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+        try? FileManager.default.removeItem(at: root)
+    }
+    let device = LibraryFile(url: root.appending(path: "app"))
     let cloud = root.appending(path: "REED")
-    let phone = LibraryFile(url: root.appending(path: "phone"))
-    let tablet = LibraryFile(url: root.appending(path: "tablet"))
-    await phone.useCloudFolder(cloud)
-    await tablet.useCloudFolder(cloud)
+    await device.useCloudFolder(cloud)
+    let store = PerArticleStateStore(cloudRoot: cloud)
     let target = AnnotationTarget(materialID: paper.material.id, piece: 0, text: "First paragraph.")
-    let events = JournalEvent.events(for: .library(.mark(.highlight, target)), at: stamp(1))
-    try await phone.appendJournal(events, device: "phone")
-
-    let known = try await tablet.loadSync()
-    let unread = try await tablet.unreadJournalEvents(except: "tablet", sync: known)
-    #expect(unread.events == events)
-    var after = known
-    after.applied = unread.applied
-    let merged = merge(unread.events, into: try library(), ReadingProgress(), sync: after)
-    try await tablet.saveSync(merged.sync)
-
-    let reloaded = try await tablet.loadSync()
-    #expect(reloaded == merged.sync)
-    #expect(try await tablet.unreadJournalEvents(except: "tablet", sync: reloaded).events.isEmpty)
+    let changes: [(LibraryChange, LibraryChange)] = [
+        (.mark(.highlight, target), .unmark(.highlight, target)),
+        (.note("Note", target), .note("", target))
+    ]
+    for (index, changeset) in changes.enumerated() {
+        let start = stamp(TimeInterval(index * 2 + 1))
+        let end = stamp(TimeInterval(index * 2 + 2))
+        let empty = try library()
+        let edited = try empty.applying(changeset.0, at: start)
+        let annotation = try #require(edited.annotations.first)
+        try await device.persistChange(changeset.0, previous: empty, snapshot: edited, at: start)
+        let cleared = try edited.applying(changeset.1, at: end)
+        try await device.persistChange(changeset.1, previous: edited, snapshot: cleared, at: end)
+        let state = try #require(try store.readState(for: target.materialID))
+        #expect(state.annotations.isEmpty)
+        #expect(state.deletedAnnotationTimestamps[annotation.id] == end)
+    }
 }
 
 @Test func anAnnotationDeletedOnOneDeviceIsGoneOnTheOther() throws {

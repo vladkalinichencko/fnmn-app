@@ -84,7 +84,7 @@ private let paperLink = ImportPackage(
     let delivery = root.appending(path: "link.tar")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     try writeDelivery(paperLink, to: delivery)
-    let imported = try await libraryFile(root).storeArticle(archive: delivery, into: LibrarySnapshot())
+    let imported = try await libraryFile(root).storeArticle(archive: delivery, into: LibrarySnapshot()).snapshot
     let item = try #require(LibraryQueries(imported).items(inAlbum: "HCI").first)
     #expect(item.id == paperLink.material.id)
     #expect(item.kind == .link)
@@ -132,7 +132,7 @@ private let paperLink = ImportPackage(
     let packaged = ImportPackage(material: article.material, sections: article.sections, blocks: article.blocks, folders: article.folders, body: "A $x$ line.")
     let delivery = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".tar")
     try writeDelivery(packaged, to: delivery)
-    var library = try await file.storeArticle(archive: delivery, into: LibrarySnapshot())
+    var library = try await file.storeArticle(archive: delivery, into: LibrarySnapshot()).snapshot
     library = try library.applying(.renameCollection("Inbox", to: "Later"))
     #expect(try await file.openCloudArticle(try #require(library.articles.first)).body == "A $x$ line.")
     #expect(library.albums(of: article.material.id) == ["Later"])
@@ -816,7 +816,7 @@ private func span(_ quote: String) -> AnnotationTarget {
     _ = try await file.load()
     let delivery = directory.appending(path: "a.tar")
     try writeDelivery(article, to: delivery)
-    let library = try await file.storeArticle(archive: delivery, into: LibrarySnapshot())
+    let library = try await file.storeArticle(archive: delivery, into: LibrarySnapshot()).snapshot
     #expect(await file.holdsMaterialsInApp(library))
     _ = try await file.moveIntoCloud(library)
     let entry = try #require(library.articles.first)

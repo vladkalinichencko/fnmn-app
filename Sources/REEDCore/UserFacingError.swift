@@ -1,6 +1,6 @@
 import Foundation
 
-public struct UserFacingIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
+public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable, Sendable {
     public enum Severity: String, Codable, Equatable, Hashable, Sendable {
         case warning
         case error
@@ -223,7 +223,7 @@ public struct UserFacingIssue: Codable, Equatable, Hashable, Identifiable, Senda
         severity: Severity
     ) -> UserFacingIssue? {
         switch code {
-        case "captions_unavailable", "no_captions", "subtitles_unavailable":
+        case "captions_unavailable", "captions_missing", "no_captions", "subtitles_unavailable":
             return UserFacingIssue(
                 code: code,
                 summary: "Captions were not available for this video.",
@@ -247,7 +247,7 @@ public struct UserFacingIssue: Codable, Equatable, Hashable, Identifiable, Senda
                 retryAction: fallbackRetry ?? .importJob,
                 severity: severity
             )
-        case "dns_error", "network_error", "server_unreachable":
+        case "dns_error", "network_error", "server_unreachable", "site_unavailable":
             return UserFacingIssue(
                 code: code,
                 summary: "Could not reach the source or server.",
@@ -255,7 +255,7 @@ public struct UserFacingIssue: Codable, Equatable, Hashable, Identifiable, Senda
                 retryAction: fallbackRetry ?? .importJob,
                 severity: severity
             )
-        case "http_403", "forbidden", "paywall":
+        case "http_403", "forbidden", "paywall", "access_denied":
             return UserFacingIssue(
                 code: code,
                 summary: "This page blocked automated access.",
@@ -301,6 +301,22 @@ public struct UserFacingIssue: Codable, Equatable, Hashable, Identifiable, Senda
                 summary: "The server rejected your access token.",
                 detail: detail.isEmpty ? "HTTP 401 Unauthorized." : detail,
                 retryAction: fallbackRetry,
+                severity: severity
+            )
+        case "assets_unavailable":
+            return UserFacingIssue(
+                code: code,
+                summary: "Some images could not be loaded.",
+                detail: detail,
+                retryAction: fallbackRetry ?? .importJob,
+                severity: severity
+            )
+        case "narration_failed":
+            return UserFacingIssue(
+                code: code,
+                summary: "Audio narration could not be generated.",
+                detail: detail,
+                retryAction: fallbackRetry ?? .narration,
                 severity: severity
             )
         case "narration_unavailable":

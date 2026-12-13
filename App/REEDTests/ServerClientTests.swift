@@ -135,6 +135,29 @@ final class ServerClientTests: XCTestCase {
         }
     }
 
+    func testJobReadsServerMetadataWarningsAndNarrationProgress() throws {
+        let payload = """
+        {
+          "job_id": "job-12", "kind": "narration", "phase": "running", "stage": "narrating",
+          "done": 1, "total": 3, "folders": ["Saved"], "companion": true,
+          "warnings": [
+            {"code": "assets_unavailable", "summary": "Two images missing", "detail": "404", "retry_action": "retry_import"},
+            {"code": "source_busy", "summary": "Try later", "retry_action": "retry_captions"},
+            {"code": "voice_busy", "summary": "Voice busy", "retry_action": "retry_narration"}
+          ]
+        }
+        """
+        let job = try JSONDecoder().decode(ServerJob.self, from: Data(payload.utf8))
+        XCTAssertEqual(job.id, "job-12")
+        XCTAssertEqual(job.kind, "narration")
+        XCTAssertEqual(job.folders, ["Saved"])
+        XCTAssertTrue(job.companion)
+        XCTAssertEqual(job.step.text, "Generating narration 1 of 3")
+        XCTAssertEqual(job.warningIssues.first?.summary, "Two images missing")
+        XCTAssertEqual(job.warningIssues.first?.detail, "404")
+        XCTAssertEqual(job.warningIssues.map(\.retryAction), [.importJob, .captions, .narration])
+    }
+
     func testJobDecodesStructuredErrorCodeDetailAndWarnings() async throws {
         let payload = """
         {

@@ -26,6 +26,7 @@ public struct PerArticleState: Codable, Equatable, Sendable {
     public var customTitleUpdatedAt: Date?
     public var addedAt: Date?
     public var resetAt: Date?
+    public var deletedAt: Date?
 
     public init(
         itemID: String,
@@ -51,7 +52,8 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         customTitle: String? = nil,
         customTitleUpdatedAt: Date? = nil,
         addedAt: Date? = nil,
-        resetAt: Date? = nil
+        resetAt: Date? = nil,
+        deletedAt: Date? = nil
     ) {
         self.itemID = itemID
         self.position = position
@@ -77,6 +79,7 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         self.customTitleUpdatedAt = customTitleUpdatedAt
         self.addedAt = addedAt
         self.resetAt = resetAt
+        self.deletedAt = deletedAt
     }
 
     public var isArchived: Bool {
@@ -84,7 +87,21 @@ public struct PerArticleState: Codable, Equatable, Sendable {
     }
 
     public static func merged(_ local: PerArticleState, with remote: PerArticleState) -> PerArticleState {
+        let deletion = latestDate(local.deletedAt, remote.deletedAt)
+        if let deletion {
+            let localSurvives = (local.addedAt ?? .distantPast) > deletion
+            let remoteSurvives = (remote.addedAt ?? .distantPast) > deletion
+            if !localSurvives && !remoteSurvives {
+                return PerArticleState(itemID: local.itemID, deletedAt: deletion)
+            }
+            if localSurvives != remoteSurvives {
+                var restored = localSurvives ? local : remote
+                restored.deletedAt = deletion
+                return restored
+            }
+        }
         var result = local
+        result.deletedAt = deletion
         let mergedResetAt = latestDate(local.resetAt, remote.resetAt)
         result.resetAt = mergedResetAt
 
@@ -714,7 +731,7 @@ public enum PerArticleStateMigration {
             try store.writeState(itemState)
         }
 
-        var collectionsIndex = (try? store.readCollections()) ?? CollectionsIndex()
+        var collectionsIndex = try store.readCollections()
         for albumName in snapshot.albums {
             collectionsIndex.upsert(albumName, at: timestamp)
         }
@@ -751,17 +768,19 @@ public enum PerArticleStateMigration {
         }
 
         for (itemID, itemState) in states {
-            if let deletedAt = nextSnapshot.deletedAt[itemID] {
-                let stateLatest = max(
-                    itemState.collectionsUpdatedAt ?? .distantPast,
-                    max(
-                        itemState.archivedAtUpdatedAt ?? .distantPast,
-                        itemState.lastOpenedUpdatedAt ?? .distantPast
-                    )
-                )
-                if stateLatest <= deletedAt {
+            if let deletion = itemState.deletedAt {
+                let delivery = nextSnapshot.articles.first { $0.material.id == itemID }?.deliveredAt
+                let imported = delivery ?? nextSnapshot.addedAt[itemID] ?? .distantPast
+                if imported <= deletion && (nextSnapshot.deletedAt[itemID] ?? .distantPast) < deletion {
+                    nextSnapshot.delete(itemID, at: deletion)
+                    nextProgress = nextProgress.applying(.forget(itemID: itemID))
+                }
+                if (itemState.addedAt ?? .distantPast) <= deletion {
                     continue
                 }
+            }
+            if let deletion = nextSnapshot.deletedAt[itemID], (itemState.addedAt ?? .distantPast) <= deletion {
+                continue
             }
 
             if let itemCollections = itemState.collections {
@@ -772,15 +791,21 @@ public enum PerArticleStateMigration {
                 }
             }
 
-            nextSnapshot.archived.removeAll { $0 == itemID }
-            if itemState.isArchived {
-                nextSnapshot.archived.append(itemID)
+            if itemState.isArchived || itemState.archivedAtUpdatedAt != nil {
+                nextSnapshot.archived.removeAll { $0 == itemID }
+                if itemState.isArchived {
+                    nextSnapshot.archived.append(itemID)
+                }
             }
 
-            if let customTitle = itemState.customTitle, !customTitle.isEmpty {
-                nextSnapshot.titles[itemID] = customTitle
+            if itemState.customTitle != nil || itemState.customTitleUpdatedAt != nil {
+                let title = itemState.customTitle.flatMap { $0.isEmpty ? nil : $0 }
+                nextSnapshot.titles[itemID] = title
                 if let index = nextSnapshot.articles.firstIndex(where: { $0.material.id == itemID }) {
-                    nextSnapshot.articles[index] = nextSnapshot.articles[index].renamed(to: customTitle)
+                    let entry = nextSnapshot.articles[index]
+                    if let effectiveTitle = title ?? entry.originalTitle, effectiveTitle != entry.material.title {
+                        nextSnapshot.articles[index] = entry.renamed(to: effectiveTitle)
+                    }
                 }
             }
 
@@ -791,41 +816,33 @@ public enum PerArticleStateMigration {
             nextSnapshot.annotations.removeAll { $0.materialID == itemID }
             nextSnapshot.annotations.append(contentsOf: itemState.annotations)
 
-            if let position = itemState.position {
-                nextProgress.positions[itemID] = position
-            } else if itemState.resetAt != nil {
-                nextProgress.positions[itemID] = nil
+            if itemState.resetAt != nil {
+                nextProgress = nextProgress.applying(.reset(itemID: itemID))
+            }
+            if itemState.position != nil || itemState.positionUpdatedAt != nil {
+                nextProgress.positions[itemID] = itemState.position
+            }
+            if itemState.readThrough != nil || itemState.readThroughUpdatedAt != nil {
+                nextProgress.readThrough[itemID] = itemState.readThrough
+            }
+            if !itemState.folded.isEmpty || itemState.foldedUpdatedAt != nil {
+                nextProgress.folded[itemID] = itemState.folded.isEmpty ? nil : itemState.folded
+            }
+            if itemState.readingLine != nil || itemState.readingLineUpdatedAt != nil {
+                nextProgress.lines[itemID] = itemState.readingLine
             }
 
-            if let readThrough = itemState.readThrough {
-                nextProgress.readThrough[itemID] = readThrough
-            } else if itemState.resetAt != nil {
-                nextProgress.readThrough[itemID] = nil
+            var reading = nextProgress.readings[itemID] ?? MaterialReading()
+            if itemState.lastOpened != nil || itemState.lastOpenedUpdatedAt != nil {
+                reading.openedAt = itemState.lastOpened
             }
-
-            if !itemState.folded.isEmpty {
-                nextProgress.folded[itemID] = itemState.folded
-            }
-
-            if let readingLine = itemState.readingLine {
-                nextProgress.lines[itemID] = readingLine
-            } else if itemState.resetAt != nil {
-                nextProgress.lines[itemID] = nil
-            }
-
-            if itemState.lastOpened != nil || itemState.isRead || itemState.progress != nil {
-                var reading = nextProgress.readings[itemID] ?? MaterialReading()
-                if let lastOpened = itemState.lastOpened {
-                    reading.openedAt = max(reading.openedAt ?? .distantPast, lastOpened)
-                }
+            if itemState.isRead || itemState.isReadUpdatedAt != nil {
                 reading.isRead = itemState.isRead
-                if let progressValue = itemState.progress {
-                    reading.progress = progressValue
-                }
-                nextProgress.readings[itemID] = reading
-            } else if itemState.resetAt != nil {
-                nextProgress.readings[itemID] = nil
             }
+            if itemState.progress != nil || itemState.positionUpdatedAt != nil {
+                reading.progress = itemState.progress
+            }
+            nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading
         }
 
         return (nextSnapshot, nextProgress)

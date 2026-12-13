@@ -56,7 +56,7 @@ final class LibraryImporterTests: XCTestCase {
         let read = Published()
         let other = LibraryFile(url: fixture.root.appending(path: "other"), cache: fixture.root.appending(path: "cache"))
         await other.useCloudFolder(fixture.cloud)
-        let second = LibraryImporter(file: other)
+        let second = LibraryImporter(file: other, storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud))
         try await second.readChangedDeliveries(in: fixture.cloud, write: read.write)
         XCTAssertEqual(read.snapshot.articles.count, 1)
     }
@@ -83,7 +83,7 @@ final class LibraryImporterTests: XCTestCase {
         try Data("still not a tar".utf8).write(to: deliveries.appending(path: "b.tar"))
         let published = Published()
         do {
-            try await LibraryImporter(file: fixture.file).readChangedDeliveries(in: fixture.cloud, write: published.write)
+            try await LibraryImporter(file: fixture.file, storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud)).readChangedDeliveries(in: fixture.cloud, write: published.write)
             XCTFail("two unreadable deliveries must fail")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("a.tar"))
@@ -326,8 +326,7 @@ final class LibraryImporterTests: XCTestCase {
         let spy = ScopeSpy()
         let importer = LibraryImporter(
             file: fixture.file,
-            storagePort: DevFolderStorage(platform: .mac, overrideRoot: first),
-            scopeController: spy
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: first, scopeController: spy)
         )
         try await importer.adopt(first)
         try await importer.adopt(second)
@@ -336,18 +335,16 @@ final class LibraryImporterTests: XCTestCase {
         importer.releaseScopedAccess()
         XCTAssertEqual(spy.stopped, [first, second])
 
-        let errorSpy = ScopeSpy()
+        XCTAssertEqual(spy.started, [first, second])
         let failingImporter = LibraryImporter(
             file: fixture.file,
-            storagePort: FailingAdoptStorage(),
-            scopeController: errorSpy
+            storagePort: FailingAdoptStorage()
         )
         do {
             try await failingImporter.adopt(first)
             XCTFail("expected adoptFolder failure")
         } catch {
-            XCTAssertEqual(errorSpy.started, [first])
-            XCTAssertEqual(errorSpy.stopped, [first])
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
         }
     }
 }

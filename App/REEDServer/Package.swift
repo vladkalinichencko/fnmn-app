@@ -14,9 +14,13 @@ let package = Package(
             targets: ["REEDServer"]
         ),
     ],
+    dependencies: [
+        .package(name: "REEDCore", path: "../.."),
+    ],
     targets: [
         .target(
-            name: "REEDServerCore"
+            name: "REEDServerCore",
+            dependencies: [.product(name: "REEDCore", package: "REEDCore")]
         ),
         .executableTarget(
             name: "REEDServer",
@@ -24,7 +28,7 @@ let package = Package(
         ),
         .testTarget(
             name: "REEDServerTests",
-            dependencies: ["REEDServerCore"]
+            dependencies: ["REEDServerCore", .product(name: "REEDCore", package: "REEDCore")]
         ),
     ]
 )

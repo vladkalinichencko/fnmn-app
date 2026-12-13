@@ -148,6 +148,12 @@ public func serverReduce(
         next.jobs = mergeDiskJobs(loaded, into: state.jobs)
 
     case let .jobPolled(updated):
+        guard state.jobs.first(where: { $0.id == updated.id })?.phase.needsPolling == true else {
+            return state
+        }
+        next.jobs = upsertJob(updated, into: state.jobs)
+
+    case let .deliveryUpdated(updated):
         next.jobs = upsertJob(updated, into: state.jobs)
 
     case let .jobPollFailed(jobID, error):
@@ -242,8 +248,11 @@ private func mergeDiskJobs(
     }
     for diskJob in diskJobs {
         if let existing = byID[diskJob.id] {
-            if case .retrying = existing.phase {
+            switch existing.phase {
+            case .retrying, .deliveryFailed, .delivering, .succeeded:
                 continue
+            case .failed, .queued, .running:
+                break
             }
             byID[diskJob.id] = diskJob.mergingSource(from: existing)
         } else {

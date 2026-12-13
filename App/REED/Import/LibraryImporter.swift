@@ -9,17 +9,13 @@ final class LibraryImporter {
 
     private let file: LibraryFile
     private let storagePort: any LibraryStoragePort
-    private let scopeController: any SecurityScopeControlling
-    private var scopedFolderURL: URL?
 
     init(
         file: LibraryFile,
-        storagePort: any LibraryStoragePort = LibraryStorageFactory.defaultPort(),
-        scopeController: any SecurityScopeControlling = SystemSecurityScopeController()
+        storagePort: any LibraryStoragePort = LibraryStorageFactory.defaultPort()
     ) {
         self.file = file
         self.storagePort = storagePort
-        self.scopeController = scopeController
     }
 
     var requiresUserFolderSelection: Bool {
@@ -27,17 +23,20 @@ final class LibraryImporter {
     }
 
     func releaseScopedAccess() {
-        if let activeScopedURL = scopedFolderURL {
-            scopeController.stopAccessing(activeScopedURL)
-            scopedFolderURL = nil
-        }
         storagePort.stopAccessingActiveRoot()
     }
 
-    func store(archive: URL, write: Write) async throws {
+    func store(archive: URL, write: Write) async throws -> String {
+        var itemID: String?
         try await write(false) { [file] snapshot in
-            try await file.storeArticle(archive: archive, into: snapshot)
+            let result = try await file.storeArticle(archive: archive, into: snapshot)
+            itemID = result.itemID
+            return result.snapshot
         }
+        guard let itemID else {
+            throw CancellationError()
+        }
+        return itemID
     }
 
     func storeLink(_ url: URL, write: Write) async throws {
@@ -55,25 +54,14 @@ final class LibraryImporter {
     }
 
     func adopt(_ folder: URL) async throws {
-        let didStart = scopeController.startAccessing(folder)
-        do {
-            let adoptedURL = try storagePort.adoptFolder(folder)
-            replaceScopedFolder(with: didStart ? adoptedURL : nil, alreadyStarted: true)
-            await file.useCloudFolder(adoptedURL)
-        } catch {
-            if didStart {
-                scopeController.stopAccessing(folder)
-            }
-            throw error
-        }
+        let adoptedURL = try storagePort.adoptFolder(folder)
+        await file.useCloudFolder(adoptedURL)
     }
 
     func relinkedFolder() async -> URL? {
         guard let resolvedURL = storagePort.resolveRootURL() else {
             return nil
         }
-        let didStart = scopeController.startAccessing(resolvedURL)
-        replaceScopedFolder(with: didStart ? resolvedURL : nil, alreadyStarted: true)
         await file.useCloudFolder(resolvedURL)
         return resolvedURL
     }
@@ -123,7 +111,10 @@ final class LibraryImporter {
         write: @escaping Write
     ) async throws -> [URL] {
         let target = LibraryDeliveries(file: file, write: write, onStep: onStep)
-        let syncResult = await DeliverySync.run(target, in: folder)
+        guard let folder else {
+            return []
+        }
+        let syncResult = await DeliverySync.run(target, in: folder, storage: storagePort)
         guard syncResult.failures.isEmpty else {
             throw DeliverySyncError.failed(syncResult.failures.joined(separator: "; "))
         }
@@ -136,22 +127,6 @@ final class LibraryImporter {
             (fileURL.deletingPathExtension().lastPathComponent, fileURL)
         }
         return Dictionary(keyedFileURLs, uniquingKeysWith: { first, _ in first })
-    }
-
-    private func replaceScopedFolder(with nextURL: URL?, alreadyStarted: Bool) {
-        if !alreadyStarted, let nextURL {
-            guard scopeController.startAccessing(nextURL) else {
-                if let previous = scopedFolderURL {
-                    scopeController.stopAccessing(previous)
-                    scopedFolderURL = nil
-                }
-                return
-            }
-        }
-        if let previous = scopedFolderURL, previous != nextURL {
-            scopeController.stopAccessing(previous)
-        }
-        scopedFolderURL = nextURL
     }
 }
 
