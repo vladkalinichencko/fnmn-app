@@ -20,6 +20,19 @@ def strip(text: str) -> str:
     ).strip()
 
 
+def _parse_bbox(raw: str) -> list[int]:
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list) and parsed and isinstance(parsed[0], list) and len(parsed[0]) >= 4:
+            return [int(v) for v in parsed[0][:4]]
+    except (ValueError, TypeError):
+        pass
+    numbers = re.findall(r"-?\d+(?:\.\d+)?", raw)
+    if len(numbers) >= 4:
+        return [int(float(v)) for v in numbers[:4]]
+    return [0, 0, 0, 0]
+
+
 def blocks(text: str) -> list[dict]:
     """Every grounded region: its kind, its box, and the text that follows it."""
     matches = list(BLOCK.finditer(text))
@@ -28,7 +41,7 @@ def blocks(text: str) -> list[dict]:
     return [
         {
             "kind": match[1],
-            "bbox": json.loads(match[2])[0],
+            "bbox": _parse_bbox(match[2]),
             "text": text[match.end(): matches[i + 1].start() if i + 1 < len(matches) else len(text)].strip(),
         }
         for i, match in enumerate(matches)

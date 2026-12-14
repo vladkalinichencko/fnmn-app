@@ -30,3 +30,7 @@ class BlockTests(unittest.TestCase):
 
     def test_an_empty_page_has_no_blocks(self):
         self.assertEqual(blocks(""), [])
+
+    def test_malformed_bbox_json_recovers_four_coordinates(self):
+        text = "<|ref|>text<|/ref|><|det|>[[10, 20 30, 40]]<|/det|>\nRecovered"
+        self.assertEqual(blocks(text), [{"kind": "text", "bbox": [10, 20, 30, 40], "text": "Recovered"}])

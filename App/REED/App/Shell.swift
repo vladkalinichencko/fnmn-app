@@ -166,8 +166,6 @@ struct AppShell: View {
                 ShelfScreen()
             }
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .defaultTabBarPlacement(.sidebar)
         .environment(\.zoomNamespace, zoom)
         .scrollEdgeEffectStyle(.soft, for: .all)
         .libraryDialogs()

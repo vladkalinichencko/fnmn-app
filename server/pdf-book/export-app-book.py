@@ -109,7 +109,7 @@ def export_book(source: Path, config_path: Path, output: Path, *, allow_warnings
     if config.get('strip_heading_numbers', True):
         text = HEADING.sub(lambda match: f'{match[1]} {clean_heading(len(match[1]), match[2])}', text)
     text = re.sub(r'!\[Figure from PDF page \d+\]', '![Figure]', text)
-    text = normalize(re.sub(r'\n{3,}', '\n\n', text)).strip() + '\n'
+    text = re.sub(r'\n{3,}', '\n\n', normalize(text)).strip() + '\n'
 
     output.mkdir(parents=True, exist_ok=True)
     (output / 'content.md').write_text(text)
