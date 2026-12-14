@@ -7,26 +7,58 @@ struct ServerMenuView: View {
     let coordinator: ServerCoordinator
 
     @State private var expandedJobID: String?
-    @State private var showsPairing = false
+    @State private var showsPairing: Bool
+    @State private var jobsContentHeight: CGFloat = 0
+
+    init(
+        coordinator: ServerCoordinator,
+        initialExpandedJobID: String? = nil,
+        initialShowsPairing: Bool = false
+    ) {
+        self.coordinator = coordinator
+        self._expandedJobID = State(initialValue: initialExpandedJobID)
+        self._showsPairing = State(initialValue: initialShowsPairing)
+    }
 
     private var state: ServerState {
         coordinator.state
+    }
+
+    private var visibleJobs: [ServerJob] {
+        ServerSelectors.visibleJobs(in: state)
+    }
+
+    private var pairingTaskID: String {
+        let address = state.serverPhase.snapshot?.preferredAddress ?? ""
+        return "\(showsPairing)-\(address)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
             headerSection
             noticeSection
-            Divider()
-            jobsSection
-            Divider()
-            utilitiesSection
+
+            if !visibleJobs.isEmpty {
+                sectionDivider
+                jobsSection
+            }
+
+            sectionDivider
+            footerSection
         }
-        .padding(ServerTheme.Spacing.lg)
+        .padding(ServerTheme.Spacing.outer)
         .frame(width: ServerTheme.Metrics.popoverWidth)
         .tint(ServerTheme.accent)
         .onAppear {
-            coordinator.refresh()
+            coordinator.setPopoverOpen(true)
+        }
+        .onDisappear {
+            coordinator.setPopoverOpen(false)
+        }
+        .task(id: pairingTaskID) {
+            if showsPairing {
+                coordinator.loadPairingLink()
+            }
         }
     }
 
@@ -35,60 +67,54 @@ struct ServerMenuView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("REED Server")
                     .font(.headline)
+                    .foregroundStyle(.primary)
                 Text(ServerSelectors.statusTitle(for: state))
                     .font(.subheadline)
                     .foregroundStyle(statusColor)
             }
 
-            Spacer()
+            Spacer(minLength: ServerTheme.Spacing.sm)
 
-            HStack(spacing: 6) {
+            ServerGlassGroup(spacing: 6) {
                 if ServerSelectors.canStopServer(in: state) {
-                    Button {
+                    ServerHeaderIconButton(
+                        systemImage: "stop.fill",
+                        helpText: "Stop Server"
+                    ) {
                         coordinator.stopServer()
-                    } label: {
-                        Image(systemName: "stop.fill")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Stop Server")
                 } else {
-                    Button {
+                    ServerHeaderIconButton(
+                        systemImage: "play.fill",
+                        helpText: "Start Server",
+                        prominent: true,
+                        isDisabled: !ServerSelectors.canStartServer(in: state)
+                    ) {
                         coordinator.startServer()
-                    } label: {
-                        Image(systemName: "play.fill")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(!ServerSelectors.canStartServer(in: state))
-                    .help("Start Server")
                 }
 
-                Button {
+                ServerHeaderIconButton(
+                    systemImage: "arrow.trianglehead.2.clockwise",
+                    helpText: "Restart Server",
+                    isDisabled: !ServerSelectors.canRestartServer(in: state)
+                ) {
                     coordinator.restartServer()
-                } label: {
-                    Image(systemName: "arrow.trianglehead.2.clockwise")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!ServerSelectors.canRestartServer(in: state))
-                .help("Restart Server")
 
                 if case .refreshing = state.serverPhase {
-                    ProgressView()
-                        .controlSize(.small)
+                    ServerHeaderSpinner()
                 } else {
-                    Button {
+                    ServerHeaderIconButton(
+                        systemImage: "arrow.clockwise",
+                        helpText: "Refresh Status"
+                    ) {
                         coordinator.refresh()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Refresh Status")
                 }
             }
         }
+        .padding(.horizontal, ServerTheme.Spacing.sm)
     }
 
     @ViewBuilder
@@ -101,29 +127,37 @@ struct ServerMenuView: View {
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(2)
+                Spacer(minLength: ServerTheme.Spacing.xs)
                 Button {
                     coordinator.dismissNotice()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("Dismiss")
             }
+            .padding(.horizontal, ServerTheme.Spacing.md)
+            .padding(.vertical, ServerTheme.Spacing.sm)
+            .serverSubtleCard(cornerRadius: ServerTheme.Radius.row)
         case let .failed(error, retryAction):
             HStack(spacing: ServerTheme.Spacing.sm) {
                 Text(error.summary)
                     .font(.subheadline)
                     .foregroundStyle(ServerTheme.accent)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer()
+                Spacer(minLength: ServerTheme.Spacing.xs)
                 Button(retryAction.buttonTitle) {
                     coordinator.retryUtilityAction(retryAction)
                 }
-                .buttonStyle(.bordered)
+                .serverSystemButton()
                 .controlSize(.small)
             }
+            .padding(.horizontal, ServerTheme.Spacing.md)
+            .padding(.vertical, ServerTheme.Spacing.sm)
+            .serverSubtleCard(cornerRadius: ServerTheme.Radius.row)
             .contextMenu {
                 Button("Copy Error Details", systemImage: "doc.on.doc") {
                     coordinator.copyDiagnostic(error.developerReport)
@@ -133,50 +167,57 @@ struct ServerMenuView: View {
     }
 
     private var jobsSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-            if state.jobs.isEmpty {
-                Text("No active or recent jobs")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, ServerTheme.Spacing.xs)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
-                        ForEach(state.jobs) { job in
-                            JobRowView(
-                                job: job,
-                                isExpanded: expandedJobID == job.id,
-                                onToggleExpand: {
-                                    expandedJobID = expandedJobID == job.id ? nil : job.id
-                                },
-                                onRetry: {
-                                    coordinator.retryJob(id: job.id)
-                                },
-                                onCancel: {
-                                    coordinator.cancelJob(id: job.id)
-                                },
-                                onOpenLogs: {
-                                    coordinator.openServerLogs()
-                                },
-                                onCopyError: { report in
-                                    coordinator.copyDiagnostic(report)
-                                }
-                            )
+        ScrollView {
+            VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+                ForEach(visibleJobs) { job in
+                    JobRowView(
+                        job: job,
+                        isExpanded: expandedJobID == job.id,
+                        onToggleExpand: {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                expandedJobID = expandedJobID == job.id ? nil : job.id
+                            }
+                        },
+                        onRetry: {
+                            coordinator.retryJob(id: job.id)
+                        },
+                        onCancel: {
+                            coordinator.cancelJob(id: job.id)
+                        },
+                        onOpenLogs: {
+                            coordinator.openServerLogs()
+                        },
+                        onCopyError: { report in
+                            coordinator.copyDiagnostic(report)
                         }
-                    }
+                    )
                 }
-                .frame(maxHeight: ServerTheme.Metrics.jobsMaxHeight)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                jobsContentHeight = newHeight
             }
         }
+        .scrollIndicators(.automatic)
+        .scrollDisabled(jobsContentHeight <= ServerTheme.Metrics.jobsMaxHeight)
+        .frame(height: resolvedJobsHeight)
     }
 
-    private var utilitiesSection: some View {
+    private var resolvedJobsHeight: CGFloat {
+        if jobsContentHeight > 0 {
+            return min(jobsContentHeight, ServerTheme.Metrics.jobsMaxHeight)
+        }
+        let estimated = CGFloat(visibleJobs.count) * 42
+        return min(max(estimated, 42), ServerTheme.Metrics.jobsMaxHeight)
+    }
+
+    private var footerSection: some View {
         VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
             if showsNarrationInstall {
                 HStack(spacing: ServerTheme.Spacing.sm) {
-                    menuRowLabel("Audio Narration", systemImage: "waveform")
-                    Spacer()
+                    rowLabel("Audio Narration", systemImage: "waveform")
+                    Spacer(minLength: ServerTheme.Spacing.sm)
                     if coordinator.isInstallingNarration {
                         ProgressView()
                             .controlSize(.small)
@@ -184,45 +225,95 @@ struct ServerMenuView: View {
                         Button("Install") {
                             coordinator.installNarration()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .serverSystemButton(prominent: true)
                         .controlSize(.small)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, ServerTheme.Spacing.sm)
+                .padding(.vertical, 5)
             }
 
-            DisclosureGroup(isExpanded: $showsPairing) {
-                pairingContent
-                    .padding(.top, ServerTheme.Spacing.sm)
-            } label: {
-                menuRowLabel("Pair Device", systemImage: "qrcode")
-            }
-            .onChange(of: showsPairing) { _, isOpen in
-                if isOpen {
-                    coordinator.loadPairingLink()
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    showsPairing.toggle()
                 }
+            } label: {
+                HStack(spacing: ServerTheme.Spacing.sm) {
+                    rowLabel("Pair Device", systemImage: "qrcode")
+                    Spacer(minLength: ServerTheme.Spacing.sm)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showsPairing ? 90 : 0))
+                }
+                .padding(.horizontal, ServerTheme.Spacing.sm)
+                .padding(.vertical, 7)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .serverHoverRow()
+
+            if showsPairing {
+                pairingContent
+                    .padding(.vertical, ServerTheme.Spacing.xs)
             }
 
-            menuActionRow("Open Library Folder", systemImage: "folder") {
-                coordinator.openCloudFolder()
-            }
-
-            menuActionRow("Open Logs", systemImage: "doc.text") {
-                coordinator.openServerLogs()
-            }
-
-            Divider()
+            sectionDivider
                 .padding(.vertical, ServerTheme.Spacing.xs)
 
-            menuActionRow("Quit REED Server", systemImage: "power") {
-                coordinator.stopAllTasks()
-                NSApplication.shared.terminate(nil)
+            HStack(spacing: ServerTheme.Spacing.sm) {
+                Menu {
+                    Button("Open Library Folder", systemImage: "folder") {
+                        coordinator.openCloudFolder()
+                    }
+                    Button("Open Logs", systemImage: "doc.text") {
+                        coordinator.openServerLogs()
+                    }
+                    Button("Copy Token", systemImage: "key") {
+                        coordinator.copyToken()
+                    }
+                    Divider()
+                    Button("Restart Server", systemImage: "arrow.trianglehead.2.clockwise") {
+                        coordinator.restartServer()
+                    }
+                    .disabled(!ServerSelectors.canRestartServer(in: state))
+                } label: {
+                    rowLabel("More", systemImage: "ellipsis.circle")
+                        .padding(.horizontal, ServerTheme.Spacing.sm)
+                        .padding(.vertical, 6)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .tint(.secondary)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .serverHoverRow()
+
+                Spacer(minLength: ServerTheme.Spacing.sm)
+
+                Button("Quit") {
+                    coordinator.stopAllTasks()
+                    NSApplication.shared.terminate(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, ServerTheme.Spacing.sm)
+                .padding(.vertical, 6)
+                .contentShape(.rect)
+                .serverHoverRow()
             }
         }
     }
 
+    private var sectionDivider: some View {
+        Divider()
+            .opacity(0.5)
+            .padding(.horizontal, ServerTheme.Spacing.sm)
+    }
+
     private var showsNarrationInstall: Bool {
-        guard let snapshot = state.serverPhase.snapshot else {
+        guard case let .running(snapshot) = state.serverPhase else {
             return false
         }
         if case .unavailable = snapshot.narration {
@@ -231,71 +322,99 @@ struct ServerMenuView: View {
         return false
     }
 
+    private var needsTailscaleSetup: Bool {
+        guard let snapshot = state.serverPhase.snapshot else {
+            return false
+        }
+        if case .offline = snapshot.tailscale {
+            return true
+        }
+        return false
+    }
+
     @ViewBuilder
     private var pairingContent: some View {
-        if let link = coordinator.pairingLink {
-            HStack(alignment: .center, spacing: ServerTheme.Spacing.md) {
-                if let qrImage = Self.makeQRCode(from: link) {
-                    Image(nsImage: qrImage)
-                        .interpolation(.none)
-                        .resizable()
-                        .frame(width: ServerTheme.Metrics.qrSize, height: ServerTheme.Metrics.qrSize)
-                        .clipShape(.rect(cornerRadius: 8))
-                }
+        VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
+            if let link = coordinator.pairingLink {
+                HStack(alignment: .center, spacing: ServerTheme.Spacing.md) {
+                    if let qrImage = Self.makeQRCode(from: link) {
+                        Image(nsImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(
+                                width: ServerTheme.Metrics.qrSize,
+                                height: ServerTheme.Metrics.qrSize
+                            )
+                            .padding(6)
+                            .background {
+                                RoundedRectangle(
+                                    cornerRadius: ServerTheme.Radius.qr,
+                                    style: .continuous
+                                )
+                                .fill(Color.white)
+                            }
+                    }
 
-                VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
-                    Button("Open in REED") {
-                        if let url = URL(string: link) {
-                            NSWorkspace.shared.open(url)
+                    VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
+                        Button {
+                            if let url = URL(string: link) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Text("Open in REED")
+                                .frame(maxWidth: .infinity)
                         }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .serverSystemButton(prominent: true)
 
-                    Button("Copy Setup Link") {
-                        coordinator.copyPairingLink()
+                        Button {
+                            coordinator.copyPairingLink()
+                        } label: {
+                            Text("Copy Link")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .serverSystemButton()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button("Copy Token") {
-                        coordinator.copyToken()
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
                 }
+            } else {
+                Text("Start the server to pair")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-        } else {
-            Text("Start the server to pair a device")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+
+            if needsTailscaleSetup {
+                Button {
+                    openTailscaleSetup()
+                } label: {
+                    Text("Set Up Tailscale")
+                        .frame(maxWidth: .infinity)
+                }
+                .serverSystemButton()
+            }
+        }
+        .padding(ServerTheme.Spacing.md)
+        .serverSubtleCard(cornerRadius: ServerTheme.Radius.card)
+    }
+
+    private func openTailscaleSetup() {
+        let appURL = URL(fileURLWithPath: "/Applications/Tailscale.app")
+        if FileManager.default.fileExists(atPath: appURL.path) {
+            NSWorkspace.shared.open(appURL)
+        } else if let downloadURL = URL(string: "https://tailscale.com/download/mac") {
+            NSWorkspace.shared.open(downloadURL)
         }
     }
 
-    private func menuRowLabel(_ title: String, systemImage: String) -> some View {
+    private func rowLabel(_ title: String, systemImage: String) -> some View {
         HStack(spacing: ServerTheme.Spacing.sm) {
             Image(systemName: systemImage)
+                .font(.body)
                 .frame(width: ServerTheme.Metrics.iconColumnWidth, alignment: .center)
                 .foregroundStyle(.secondary)
             Text(title)
+                .font(.body)
                 .foregroundStyle(.primary)
         }
-    }
-
-    private func menuActionRow(
-        _ title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            menuRowLabel(title, systemImage: systemImage)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 3)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 
     private var statusColor: Color {
@@ -319,7 +438,13 @@ struct ServerMenuView: View {
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else {
             return nil
         }
-        return NSImage(cgImage: cgImage, size: NSSize(width: 96, height: 96))
+        return NSImage(
+            cgImage: cgImage,
+            size: NSSize(
+                width: ServerTheme.Metrics.qrSize,
+                height: ServerTheme.Metrics.qrSize
+            )
+        )
     }
 }
 
@@ -332,38 +457,74 @@ private struct JobRowView: View {
     let onOpenLogs: () -> Void
     let onCopyError: (String) -> Void
 
+    private var contentLeadingInset: CGFloat {
+        ServerTheme.Metrics.iconColumnWidth + ServerTheme.Spacing.sm
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+        VStack(alignment: .leading, spacing: 6) {
             Button(action: onToggleExpand) {
-                HStack(alignment: .firstTextBaseline, spacing: ServerTheme.Spacing.sm) {
-                    Text(job.title)
-                        .font(.subheadline.weight(.medium))
+                HStack(alignment: .center, spacing: ServerTheme.Spacing.sm) {
+                    Image(systemName: phaseSymbolName)
+                        .font(.body)
+                        .foregroundStyle(phaseSymbolColor)
+                        .frame(
+                            width: ServerTheme.Metrics.iconColumnWidth,
+                            alignment: .center
+                        )
+
+                    Text(displayTitle)
+                        .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Spacer(minLength: 4)
+
+                    Spacer(minLength: ServerTheme.Spacing.sm)
+
                     Text(statusText)
                         .font(.subheadline)
-                        .foregroundStyle(isFailed ? ServerTheme.accent : .secondary)
+                        .foregroundStyle(statusTextColor)
                         .monospacedDigit()
+                        .fixedSize()
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
 
-            if case let .running(_, done, total) = job.phase,
-               let done,
-               let total,
-               total > 0 {
-                ProgressView(value: Double(min(done, total)), total: Double(total))
+            if case let .running(_, done, total) = job.phase {
+                if let done, let total, total > 0 {
+                    ProgressView(
+                        value: Double(min(done, total)),
+                        total: Double(total)
+                    )
                     .progressViewStyle(.linear)
+                    .tint(ServerTheme.accent)
+                    .padding(.leading, contentLeadingInset)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(ServerTheme.accent)
+                        .padding(.leading, contentLeadingInset)
+                }
             }
 
             if isExpanded {
                 expandedControls
+                    .padding(.leading, contentLeadingInset)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, ServerTheme.Spacing.sm)
+        .padding(.vertical, 8)
+        .background {
+            if isExpanded {
+                RoundedRectangle(
+                    cornerRadius: ServerTheme.Radius.row,
+                    style: .continuous
+                )
+                .fill(.primary.opacity(0.05))
+            }
+        }
+        .serverHoverRow()
         .contextMenu {
             if isActive {
                 Button("Cancel", systemImage: "xmark.circle", role: .destructive) {
@@ -387,32 +548,84 @@ private struct JobRowView: View {
     }
 
     private var expandedControls: some View {
-        HStack(spacing: ServerTheme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
             Text(detailLine)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.subheadline)
+                .foregroundStyle(isFailed ? ServerTheme.accent : .secondary)
                 .lineLimit(2)
-            Spacer(minLength: 4)
-            if isActive {
-                Button("Cancel", role: .destructive) {
-                    onCancel()
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: ServerTheme.Spacing.sm) {
+                if isActive {
+                    Button("Cancel", role: .destructive) {
+                        onCancel()
+                    }
+                    .serverSystemButton()
+                    .controlSize(.small)
+                } else if isFailed, job.source.canRetry {
+                    Button("Retry") {
+                        onRetry()
+                    }
+                    .serverSystemButton(prominent: true)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            } else if isFailed, job.source.canRetry {
-                Button("Retry") {
-                    onRetry()
+
+                Button("Open Log") {
+                    onOpenLogs()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+                .serverSystemButton()
+                .controlSize(.small)
+
+                Spacer(minLength: 0)
             }
-            Button("Logs") {
-                onOpenLogs()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
         }
         .padding(.top, 2)
+    }
+
+    private var displayTitle: String {
+        let raw = job.title
+        if raw.hasPrefix("https://") {
+            let stripped = String(raw.dropFirst("https://".count))
+            return stripped.hasPrefix("www.") ? String(stripped.dropFirst(4)) : stripped
+        }
+        if raw.hasPrefix("http://") {
+            let stripped = String(raw.dropFirst("http://".count))
+            return stripped.hasPrefix("www.") ? String(stripped.dropFirst(4)) : stripped
+        }
+        return raw
+    }
+
+    private var phaseSymbolName: String {
+        switch job.phase {
+        case .running:
+            return "arrow.down.circle.fill"
+        case .retrying:
+            return "arrow.clockwise.circle.fill"
+        case .queued:
+            return "clock"
+        case .succeeded:
+            return "checkmark.circle"
+        case .failed:
+            return "exclamationmark.circle.fill"
+        }
+    }
+
+    private var phaseSymbolColor: Color {
+        switch job.phase {
+        case .running, .retrying, .failed:
+            return ServerTheme.accent
+        case .queued, .succeeded:
+            return .secondary
+        }
+    }
+
+    private var statusTextColor: Color {
+        switch job.phase {
+        case .running, .retrying, .failed:
+            return ServerTheme.accent
+        case .queued, .succeeded:
+            return .secondary
+        }
     }
 
     private var isActive: Bool {
@@ -459,7 +672,7 @@ private struct JobRowView: View {
             }
             return formattedStage(stage)
         case .retrying:
-            return "Resubmitting"
+            return "Resubmitting job"
         case let .succeeded(warnings):
             return warnings.first?.summary ?? "Delivered to library"
         case let .failed(error, _):
@@ -483,6 +696,20 @@ private struct JobRowView: View {
             return "Running"
         }
         let trimmed = stage.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Running" : trimmed
+        if trimmed.isEmpty {
+            return "Running"
+        }
+        switch trimmed.lowercased() {
+        case "ocr":
+            return "OCR"
+        case "assembly":
+            return "Assembling"
+        case "fetchingpage":
+            return "Fetching page"
+        case "downloading":
+            return "Downloading"
+        default:
+            return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
+        }
     }
 }

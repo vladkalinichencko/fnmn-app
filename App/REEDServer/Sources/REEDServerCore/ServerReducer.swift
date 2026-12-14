@@ -261,8 +261,10 @@ private func mergeDiskJobs(
 
 private func sortedJobs(_ jobs: [ServerJob]) -> [ServerJob] {
     let sorted = jobs.sorted { lhs, rhs in
-        if lhs.phase.isActive != rhs.phase.isActive {
-            return lhs.phase.isActive
+        let lhsRank = phaseSortRank(lhs.phase)
+        let rhsRank = phaseSortRank(rhs.phase)
+        if lhsRank != rhsRank {
+            return lhsRank < rhsRank
         }
         if lhs.updatedAt != rhs.updatedAt {
             return lhs.updatedAt > rhs.updatedAt
@@ -272,9 +274,33 @@ private func sortedJobs(_ jobs: [ServerJob]) -> [ServerJob] {
     return Array(sorted.prefix(20))
 }
 
+private func phaseSortRank(_ phase: JobPhase) -> Int {
+    switch phase {
+    case .running:
+        return 0
+    case .retrying:
+        return 1
+    case .queued:
+        return 2
+    case .failed, .succeeded:
+        return 3
+    }
+}
+
 public enum ServerSelectors {
     public static func activeJobs(in state: ServerState) -> [ServerJob] {
         state.jobs.filter { $0.phase.isActive }
+    }
+
+    public static func visibleJobs(in state: ServerState) -> [ServerJob] {
+        state.jobs.filter { job in
+            switch job.phase {
+            case .running, .retrying, .queued, .failed:
+                return true
+            case .succeeded:
+                return false
+            }
+        }
     }
 
     public static func pollingJobIDs(in state: ServerState) -> [String] {
@@ -310,23 +336,43 @@ public enum ServerSelectors {
     public static func statusTitle(for state: ServerState) -> String {
         switch state.serverPhase {
         case .idle:
-            return "Checking Server"
+            return "Checking"
         case .refreshing:
-            return "Checking Server..."
+            return "Checking..."
         case .running:
-            let activeCount = activeJobs(in: state).count
-            if activeCount > 0 {
-                let word = activeCount == 1 ? "Job" : "Jobs"
-                return "Running · \(activeCount) Active \(word)"
-            }
-            return "Server Running"
+            return "Running"
         case .offline:
-            return "Server Offline"
+            return "Offline"
         case let .changing(action, _, _):
             return action.progressLabel
         case .failed:
-            return "Server Attention Needed"
+            return "Attention Needed"
         }
+    }
+
+    public static func jobsSummary(in state: ServerState) -> String? {
+        var runningCount = 0
+        var queuedCount = 0
+        for job in state.jobs {
+            switch job.phase {
+            case .running, .retrying:
+                runningCount += 1
+            case .queued:
+                queuedCount += 1
+            case .succeeded, .failed:
+                break
+            }
+        }
+        if runningCount > 0, queuedCount > 0 {
+            return "\(runningCount) active, \(queuedCount) queued"
+        }
+        if runningCount > 0 {
+            return "\(runningCount) active"
+        }
+        if queuedCount > 0 {
+            return "\(queuedCount) queued"
+        }
+        return nil
     }
 
     public static func preferredAddress(for state: ServerState) -> String? {

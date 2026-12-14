@@ -375,7 +375,22 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         ) else {
             return nil
         }
-        return try? ServerWireDecoder.decodeJobs(from: data, updatedAt: Date())
+        guard let decoded = try? ServerWireDecoder.decodeJobs(from: data, updatedAt: Date()) else {
+            return nil
+        }
+        return decoded.map { job in
+            let stateFile = config.jobsStateDirectory.appendingPathComponent("\(job.id).json", isDirectory: false)
+            let values = try? stateFile.resourceValues(forKeys: [.contentModificationDateKey])
+            if let modifiedAt = values?.contentModificationDate {
+                return ServerJob(
+                    id: job.id,
+                    source: job.source,
+                    phase: job.phase,
+                    updatedAt: modifiedAt
+                )
+            }
+            return job
+        }
     }
 
     public func cancelJob(id: String) async throws {

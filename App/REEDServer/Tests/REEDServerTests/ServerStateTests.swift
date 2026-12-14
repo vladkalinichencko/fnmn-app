@@ -701,6 +701,107 @@ final class ServerStateTests: XCTestCase {
         coordinator.stopAllTasks()
     }
 
+    func testStatusTitleHasNoMiddleDotAndJobsSummaryCountsActiveAndQueued() {
+        let error = UserFacingIssue(
+            code: "test_error",
+            summary: "Failed",
+            detail: "detail"
+        )
+        let phases: [ServerPhase] = [
+            .idle,
+            .refreshing(requestID: UUID(), previous: nil),
+            .running(healthySnapshot),
+            .offline(offlineSnapshot),
+            .changing(.starting, requestID: UUID(), previous: nil),
+            .changing(.stopping, requestID: UUID(), previous: nil),
+            .changing(.restarting, requestID: UUID(), previous: nil),
+            .failed(error, retryAction: .refresh, previous: nil),
+        ]
+        let runningJob = ServerJob(
+            id: "run-1",
+            source: .remoteFile(fileName: "Book.pdf"),
+            phase: .running(stage: "ocr", done: 10, total: 20)
+        )
+        let queuedJob = ServerJob(
+            id: "queue-1",
+            source: .remoteFile(fileName: "Next.pdf"),
+            phase: .queued
+        )
+        for phase in phases {
+            let state = ServerState(serverPhase: phase, jobs: [runningJob, queuedJob])
+            let title = ServerSelectors.statusTitle(for: state)
+            XCTAssertFalse(title.contains("·"), "Unexpected middle dot in status title: \(title)")
+        }
+
+        let mixedState = ServerState(serverPhase: .running(healthySnapshot), jobs: [runningJob, queuedJob])
+        XCTAssertEqual(ServerSelectors.jobsSummary(in: mixedState), "1 active, 1 queued")
+
+        let queuedOnlyState = ServerState(serverPhase: .running(healthySnapshot), jobs: [queuedJob])
+        XCTAssertEqual(ServerSelectors.jobsSummary(in: queuedOnlyState), "1 queued")
+
+        let idleState = ServerState(serverPhase: .running(healthySnapshot), jobs: [])
+        XCTAssertNil(ServerSelectors.jobsSummary(in: idleState))
+    }
+
+    func testSortedJobsPlacesRunningBeforeQueuedBeforeRecent() {
+        let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+        let queuedFirstAlpha = ServerJob(
+            id: "000-queued",
+            source: .remoteFile(fileName: "Queued.pdf"),
+            phase: .queued,
+            updatedAt: timestamp
+        )
+        let runningLastAlpha = ServerJob(
+            id: "zzz-running",
+            source: .remoteFile(fileName: "Running.pdf"),
+            phase: .running(stage: "ocr", done: 150, total: 271),
+            updatedAt: timestamp
+        )
+        let doneRecent = ServerJob(
+            id: "aaa-done",
+            source: .remoteFile(fileName: "Done.pdf"),
+            phase: .succeeded(warnings: []),
+            updatedAt: timestamp.addingTimeInterval(100)
+        )
+
+        let state = serverReduce(
+            ServerState(),
+            .diskJobsLoaded([doneRecent, queuedFirstAlpha, runningLastAlpha])
+        )
+        XCTAssertEqual(state.jobs.map(\.id), ["zzz-running", "000-queued", "aaa-done"])
+        XCTAssertEqual(ServerSelectors.visibleJobs(in: state).map(\.id), ["zzz-running", "000-queued"])
+    }
+
+    @MainActor
+    func testCoordinatorPollsWhilePopoverIsOpenEvenWhenJobsStartEmpty() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let listCalls = LockedCounter()
+        await port.setDiskJobsHandler {
+            let count = await listCalls.increment()
+            if count >= 2 {
+                return [
+                    ServerJob(
+                        id: "external-job-1",
+                        source: .remoteFile(fileName: "BatchBook.pdf"),
+                        phase: .running(stage: "ocr", done: 12, total: 100)
+                    )
+                ]
+            }
+            return []
+        }
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .milliseconds(30))
+        coordinator.setPopoverOpen(true)
+
+        await waitUntil(timeoutSeconds: 2.0) {
+            coordinator.state.jobs.contains(where: { $0.id == "external-job-1" })
+        }
+        XCTAssertTrue(coordinator.state.jobs.contains(where: { $0.id == "external-job-1" }))
+
+        coordinator.setPopoverOpen(false)
+        coordinator.stopAllTasks()
+    }
+
     @MainActor
     private func waitUntil(
         timeoutSeconds: Double = 2.0,

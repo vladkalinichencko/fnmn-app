@@ -21,6 +21,7 @@ public final class ServerCoordinator {
     @ObservationIgnored private var retryJobTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var isPopoverOpen = false
 
     public init(
         port: any ServerControlPort,
@@ -32,6 +33,14 @@ public final class ServerCoordinator {
         self.pollInterval = pollInterval
         self.noticeDuration = noticeDuration
         self.makeID = makeID
+    }
+
+    public func setPopoverOpen(_ isOpen: Bool) {
+        isPopoverOpen = isOpen
+        if isOpen {
+            refresh()
+        }
+        syncPollingTask()
     }
 
     public func refresh() {
@@ -415,6 +424,7 @@ public final class ServerCoordinator {
     }
 
     public func stopAllTasks() {
+        isPopoverOpen = false
         refreshTask?.cancel()
         refreshTask = nil
         lifecycleTask?.cancel()
@@ -500,8 +510,8 @@ public final class ServerCoordinator {
     }
 
     private func syncPollingTask() {
-        let hasActivePoll = !ServerSelectors.pollingJobIDs(in: state).isEmpty
-        if hasActivePoll {
+        let shouldPoll = isPopoverOpen || !ServerSelectors.pollingJobIDs(in: state).isEmpty
+        if shouldPoll {
             if pollingTask == nil {
                 pollingTask = Task { [weak self] in
                     guard let self else {
@@ -516,7 +526,7 @@ public final class ServerCoordinator {
                         if Task.isCancelled {
                             return
                         }
-                        if ServerSelectors.pollingJobIDs(in: self.state).isEmpty {
+                        if !self.isPopoverOpen && ServerSelectors.pollingJobIDs(in: self.state).isEmpty {
                             self.pollingTask = nil
                             return
                         }
