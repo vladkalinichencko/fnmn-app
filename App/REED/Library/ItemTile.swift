@@ -10,7 +10,7 @@ struct ItemGrid: View {
     var dimmed = false
 
     var body: some View {
-        CardColumns(items: items, idealWidth: 170) { item in
+        REEDCardColumns(items: items, idealWidth: 170) { item in
             ItemTile(item: item, album: album, query: query, dimmed: dimmed)
         }
     }
@@ -58,100 +58,73 @@ struct ItemTile: View {
 
     private func unifiedTile(job: ImportJob?) -> some View {
         let displayedProgress = job?.fraction ?? progress
-        let bottomCaptionPadding = (displayedProgress ?? 0) > 0
-            ? ProgressLine.clearance - (Tokens.tilePadding - 2)
-            : 0
-        let tileShape = RoundedRectangle(cornerRadius: Tokens.tileRadius, style: .continuous)
 
-        return Color.clear
-            .aspectRatio(Tokens.tileAspect, contentMode: .fit)
-            .overlay {
-                if let itemCover = item.cover {
-                    CoverImage(cover: itemCover, cornerRadius: 0) {
-                        excerptBackdrop
-                    }
-                    .saturation(dimmed ? 0.4 : 1)
-                    .opacity(dimmed ? 0.78 : 1)
-                } else {
+        return REEDTile(
+            progress: displayedProgress,
+            progressColor: job == nil ? REEDColor.accent : .secondary
+        ) {
+            if let itemCover = item.cover {
+                CoverImage(cover: itemCover, cornerRadius: 0) {
                     excerptBackdrop
-                        .opacity(dimmed ? 0.78 : 1)
+                }
+                .saturation(dimmed ? 0.4 : 1)
+                .opacity(dimmed ? 0.78 : 1)
+            } else {
+                excerptBackdrop
+                    .opacity(dimmed ? 0.78 : 1)
+            }
+        } caption: {
+            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                header(job)
+                title.lineLimit(3)
+                if let collectionLabel, !collectionLabel.isEmpty {
+                    Label(collectionLabel, systemImage: "rectangle.stack")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(REEDColor.metaText)
+                        .lineLimit(1)
+                }
+                if let activeImportJob = job {
+                    JobStatus(phase: activeImportJob.phase)
                 }
             }
-            .overlay {
-                LinearGradient(stops: Self.fade, startPoint: .center, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    header(job)
-                    title.lineLimit(3)
-                    if let collectionLabel, !collectionLabel.isEmpty {
-                        Label(collectionLabel, systemImage: "rectangle.stack")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Tokens.metaText)
-                            .lineLimit(1)
-                    }
-                    if let activeImportJob = job {
-                        JobStatus(phase: activeImportJob.phase)
-                    }
-                }
-                .padding(Tokens.tilePadding - 2)
-                .padding(.bottom, bottomCaptionPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .progressLine(
-                    displayedProgress,
-                    cornerRadius: Tokens.captionRadius,
-                    color: job == nil ? Tokens.accent : .secondary
-                )
-                .glassEffect(.regular, in: .rect(cornerRadius: Tokens.captionRadius, style: .continuous))
-                .padding(Tokens.captionInset)
-            }
-            .clipShape(tileShape)
-            .plate(in: tileShape)
-            .contentShape(tileShape)
+        }
     }
 
     private var excerptBackdrop: some View {
         ZStack(alignment: .topLeading) {
-            Tokens.plateTint
+            REEDColor.plateTint
             if let matchedExcerpt, !matchedExcerpt.isEmpty {
                 Text(AttributedString.highlighted(matchedExcerpt, spans: matchedSpans))
                     .font(.callout)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineSpacing(2)
                     .lineLimit(8)
                     .multilineTextAlignment(.leading)
-                    .padding(Tokens.tilePadding)
+                    .padding(REEDMetrics.cardPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if let itemExcerpt = item.excerpt, !itemExcerpt.isEmpty {
                 itemText(itemExcerpt, matching: query)
                     .font(.callout)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineSpacing(2)
                     .lineLimit(8)
                     .multilineTextAlignment(.leading)
-                    .padding(Tokens.tilePadding)
+                    .padding(REEDMetrics.cardPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if let sourceName = item.source?.name {
                 Text(sourceName)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(Tokens.metaText)
-                    .padding(Tokens.tilePadding)
+                    .foregroundStyle(REEDColor.metaText)
+                    .padding(REEDMetrics.cardPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
     }
 
-    private static let fade: [Gradient.Stop] = (0 ... 12).map { stepIndex in
-        let normalizedStep = Double(stepIndex) / 12
-        let smoothOpacity = normalizedStep * normalizedStep * (3 - 2 * normalizedStep)
-        return Gradient.Stop(color: Tokens.plateTint.opacity(smoothOpacity), location: normalizedStep)
-    }
-
     private var title: some View {
         itemText(item.title, matching: query)
             .font(.title3.weight(.black))
-            .foregroundStyle(dimmed ? Tokens.metaText : .primary)
+            .foregroundStyle(dimmed ? REEDColor.metaText : .primary)
             .lineLimit(4)
             .multilineTextAlignment(.leading)
     }
@@ -170,7 +143,7 @@ struct ItemTile: View {
             }
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Tokens.metaText)
+        .foregroundStyle(REEDColor.metaText)
     }
 
     private func open() {
@@ -496,7 +469,7 @@ struct PreparingTile: View {
     @Environment(WindowNavigation.self) private var navigation
 
     private var actionButtonRadius: CGFloat {
-        Tokens.concentric(Tokens.tileRadius, inset: Tokens.tilePadding)
+        REEDRadius.concentric(REEDRadius.tile, inset: REEDMetrics.cardPadding)
     }
 
     var body: some View {
@@ -506,7 +479,7 @@ struct PreparingTile: View {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: job.symbol)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 Text(item?.title ?? job.title)
                     .font(.title3.weight(.black))
@@ -523,7 +496,7 @@ struct PreparingTile: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .glassEffect(
-                                .regular.tint(Tokens.accent).interactive(),
+                                .regular.tint(REEDColor.accent).interactive(),
                                 in: .rect(cornerRadius: actionButtonRadius, style: .continuous)
                             )
                     }
@@ -574,23 +547,23 @@ struct JobStatus: View {
                 if importStep.fraction == nil {
                     ProgressView()
                         .controlSize(.mini)
-                        .progressViewStyle(GraySpinner())
+                        .progressViewStyle(REEDGraySpinner())
                 }
                 Text(importStep.text)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(1)
             case let .failed(issue, _, _):
                 Text(issue.summary)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
             case .stopped:
                 Text("Stopped waiting")
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(1)
             case let .duplicate(_, notice):
                 Text(notice)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
@@ -647,7 +620,7 @@ struct TileCard<Content: View>: View {
     let color: Color
     let content: Content
 
-    init(progress: Double? = nil, color: Color = Tokens.accent, @ViewBuilder content: () -> Content) {
+    init(progress: Double? = nil, color: Color = REEDColor.accent, @ViewBuilder content: () -> Content) {
         self.progress = progress
         self.color = color
         self.content = content()
@@ -671,7 +644,7 @@ struct CoverImage<Fallback: View>: View {
 
     init(
         cover: Cover,
-        cornerRadius: CGFloat = Tokens.concentric(Tokens.tileRadius, inset: Tokens.tilePadding),
+        cornerRadius: CGFloat = REEDRadius.concentric(REEDRadius.tile, inset: REEDMetrics.cardPadding),
         side: CGFloat? = nil,
         @ViewBuilder fallback: () -> Fallback
     ) {
@@ -710,7 +683,7 @@ struct CoverImage<Fallback: View>: View {
 extension CoverImage where Fallback == EmptyView {
     init(
         cover: Cover,
-        cornerRadius: CGFloat = Tokens.concentric(Tokens.tileRadius, inset: Tokens.tilePadding),
+        cornerRadius: CGFloat = REEDRadius.concentric(REEDRadius.tile, inset: REEDMetrics.cardPadding),
         side: CGFloat? = nil
     ) {
         self.init(cover: cover, cornerRadius: cornerRadius, side: side) {

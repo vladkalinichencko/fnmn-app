@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import XCTest
+import REEDDesignSystem
 @testable import REED
 
 final class LibraryDialogsTests: XCTestCase {
@@ -78,7 +79,7 @@ final class LibraryDialogsTests: XCTestCase {
                 }
             }
         }
-        .tint(Tokens.accent)
+        .tint(REEDColor.accent)
 
         let host = UIHostingController(rootView: rootView)
         let window = UIWindow(windowScene: scene)

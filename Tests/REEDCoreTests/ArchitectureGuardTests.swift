@@ -207,7 +207,7 @@ final class ArchitectureGuardTests: XCTestCase {
         let source = try contents(of: "Collections.swift")
         let fan = try XCTUnwrap(body(of: "private struct AlbumFan", in: source))
         XCTAssertFalse(
-            fan.contains(".plate(in:"),
+            fan.contains(".plate(in:") || fan.contains(".reedPlate(in:"),
             "AlbumFan nests Liquid Glass plates on its three mini-cards, which stalls sheet scrolling on macOS"
         )
         XCTAssertFalse(
@@ -227,7 +227,7 @@ final class ArchitectureGuardTests: XCTestCase {
         let source = try contents(of: "ItemTile.swift")
         let itemTile = try XCTUnwrap(body(of: "struct ItemTile:", in: source))
         XCTAssertFalse(itemTile.contains("TileCard("), "ItemTile must use one unified layout for cover and text-only cards")
-        XCTAssertTrue(itemTile.contains(".glassEffect("), "ItemTile must keep the Liquid Glass caption pill")
+        XCTAssertTrue(itemTile.contains("REEDTile("), "ItemTile must render through REEDTile with its Liquid Glass caption pill")
     }
 
     func testMacCatalystAppRefreshPairsTitleAndSyncIndicator() throws {
@@ -422,11 +422,23 @@ final class ArchitectureGuardTests: XCTestCase {
             "ServerTheme.swift must stay removed; REEDServer consumes Packages/REEDDesignSystem directly"
         )
 
-        let tokensSource = try contents(of: "Tokens.swift")
-        for forbidden in ["private struct Plate", "struct TurnedRectangle", "struct GraySpinner", "struct Loading"] {
+        let tokensFile = root.appending(path: "App/REED/App/Tokens.swift")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: tokensFile.path),
+            "Tokens.swift must stay removed; App/REED consumes Packages/REEDDesignSystem directly"
+        )
+
+        let designFiles = try FileManager.default.subpathsOfDirectory(
+            atPath: root.appending(path: "Packages/REEDDesignSystem/Sources").path
+        )
+        for relative in designFiles where relative.hasSuffix(".swift") {
+            let source = try String(
+                contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/\(relative)"),
+                encoding: .utf8
+            )
             XCTAssertFalse(
-                tokensSource.contains(forbidden),
-                "Tokens.swift must not redefine \(forbidden); import it from REEDDesignSystem"
+                source.contains("#available"),
+                "Packages/REEDDesignSystem/Sources/\(relative) must not carry #available Liquid Glass fallbacks"
             )
         }
 

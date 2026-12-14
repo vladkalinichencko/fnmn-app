@@ -1,0 +1,221 @@
+import SwiftUI
+
+public struct REEDCatalogStory: Identifiable {
+    public let id: String
+    public let title: String
+    public let width: CGFloat
+    public let view: AnyView
+
+    public init<Content: View>(
+        id: String,
+        title: String,
+        width: CGFloat = 390,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.id = id
+        self.title = title
+        self.width = width
+        self.view = AnyView(content())
+    }
+}
+
+@MainActor
+public enum REEDCatalog {
+    public static func stories() -> [REEDCatalogStory] {
+        [
+            REEDCatalogStory(id: "surfaces", title: "Tokens and Surfaces") {
+                surfacesSheet
+            },
+            REEDCatalogStory(id: "controls", title: "Controls and Notices", width: REEDMetrics.popoverWidth) {
+                controlsSheet
+            },
+            REEDCatalogStory(id: "rows-jobs", title: "Rows and Jobs", width: REEDMetrics.popoverWidth) {
+                rowsSheet
+            },
+            REEDCatalogStory(id: "tiles", title: "Tile and Progress") {
+                tileSheet
+            },
+            REEDCatalogStory(id: "reader", title: "Reader Bar") {
+                readerSheet
+            },
+            REEDCatalogStory(id: "widgets", title: "Widgets", width: REEDMetrics.popoverWidth) {
+                widgetsSheet
+            },
+        ]
+    }
+
+    static var surfacesSheet: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
+            REEDSection("Surfaces") {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    Text("Glass Plate")
+                        .font(REEDTypography.rowTitle)
+                    Text("Primary card and reader block container")
+                        .font(.subheadline)
+                        .foregroundStyle(REEDColor.metaText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(REEDMetrics.cardPadding)
+                .reedSurface(.plate())
+
+                HStack {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    Text("Find in Text")
+                        .font(.subheadline)
+                    Spacer()
+                    Text("2 of 9")
+                        .font(REEDTypography.timestamp)
+                        .foregroundStyle(.secondary)
+                }
+                .reedSurface(.floatingCapsule)
+            }
+        }
+        .padding(REEDSpacing.gutter)
+        .background(REEDColor.canvas)
+    }
+
+    static var controlsSheet: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
+            REEDGlassGroup {
+                REEDIconButton("Start", systemImage: "play.fill", size: .compact, variant: .glassProminent) {}
+                REEDIconButton("Stop", systemImage: "stop.fill", size: .compact, variant: .glass) {}
+                REEDIconButton("Restart", systemImage: "arrow.trianglehead.2.clockwise", size: .compact, variant: .glass, isDisabled: true) {}
+                REEDGlassSpinner()
+            }
+
+            HStack(spacing: REEDSpacing.sm) {
+                Button("Open in REED") {}
+                    .reedSystemButton(prominent: true)
+                Button("Copy Link") {}
+                    .reedSystemButton()
+            }
+
+            REEDNoticeBanner(message: "Pairing link copied", tone: .info, onDismiss: {})
+            REEDNoticeBanner(message: "Server is offline", tone: .error, actionTitle: "Retry", onAction: {})
+        }
+        .padding(REEDSpacing.gutter)
+        .background(REEDColor.canvas)
+    }
+
+    static var rowsSheet: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            REEDJobRow(
+                title: "arxiv.org/abs/2501.00001",
+                symbolName: "arrow.down.circle.fill",
+                statusText: "3/8",
+                tone: .active,
+                progress: .determinate(done: 3, total: 8),
+                isExpanded: true,
+                onToggleExpand: {}
+            ) {
+                HStack(spacing: REEDSpacing.sm) {
+                    Button("Cancel", role: .destructive) {}
+                        .reedSystemButton()
+                        .controlSize(.small)
+                    Button("Open Log") {}
+                        .reedSystemButton()
+                        .controlSize(.small)
+                }
+            }
+            REEDJobRow(title: "Deep Learning Theory", symbolName: "checkmark.circle", statusText: "Done", tone: .neutral)
+            REEDJobRow(title: "example.com/blocked", symbolName: "exclamationmark.circle.fill", statusText: "Failed", tone: .failed)
+        }
+        .padding(REEDSpacing.gutter)
+        .background(REEDColor.canvas)
+    }
+
+    static var tileSheet: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
+            REEDTile(progress: 0.62) {
+                ZStack(alignment: .topLeading) {
+                    REEDColor.plateTint
+                    Text("The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.")
+                        .font(.callout)
+                        .foregroundStyle(REEDColor.metaText)
+                        .padding(REEDMetrics.cardPadding)
+                }
+            } caption: {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    Text("arXiv")
+                        .font(REEDTypography.meta)
+                        .foregroundStyle(REEDColor.metaText)
+                    Text("Attention Is All You Need")
+                        .font(REEDTypography.cardTitle)
+                }
+            }
+            .frame(width: 220)
+
+            HStack(spacing: REEDSpacing.md) {
+                REEDProgressLine(progress: 0.45)
+                REEDProgressRing(fraction: 0.72)
+                    .frame(width: 28, height: 28)
+                    .tint(REEDColor.accent)
+            }
+        }
+        .padding(REEDSpacing.gutter)
+        .background(REEDColor.canvas)
+    }
+
+    static var readerSheet: some View {
+        VStack(spacing: REEDSpacing.sm) {
+            REEDProgressLine(progress: 0.38)
+            HStack(spacing: REEDSpacing.md) {
+                Text("1.2x")
+                    .font(REEDTypography.timestamp)
+                Spacer()
+                REEDIconButton("Back", systemImage: "gobackward.15", size: .regular, variant: .plain) {}
+                REEDIconButton("Pause", systemImage: "pause.fill", size: .prominent, variant: .solidAccent) {}
+                REEDIconButton("Forward", systemImage: "goforward.15", size: .regular, variant: .plain) {}
+                Spacer()
+                REEDIconButton("Close", systemImage: "xmark", size: .control, variant: .plain) {}
+            }
+        }
+        .reedSurface(.floatingBar())
+        .background(REEDColor.canvas)
+    }
+
+    static var widgetsSheet: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
+            VStack(alignment: .leading, spacing: REEDMetrics.widgetGap) {
+                REEDWidgetSectionHeader(title: "Continue")
+                Text("Scaling Laws for Neural Language Models")
+                    .font(.callout.weight(.semibold))
+                REEDProgressLine(progress: 0.55)
+            }
+            .padding(REEDSpacing.md)
+            .reedSurface(.subtle())
+
+            REEDWidgetEmptyState(title: "Everything read", systemImage: "checkmark.circle")
+                .frame(height: 80)
+                .padding(REEDSpacing.md)
+                .reedSurface(.subtle())
+        }
+        .padding(REEDSpacing.gutter)
+        .background(REEDColor.canvas)
+    }
+}
+
+#Preview("Surfaces") {
+    REEDCatalog.surfacesSheet.frame(width: 390)
+}
+
+#Preview("Controls") {
+    REEDCatalog.controlsSheet.frame(width: REEDMetrics.popoverWidth)
+}
+
+#Preview("Rows and Jobs") {
+    REEDCatalog.rowsSheet.frame(width: REEDMetrics.popoverWidth)
+}
+
+#Preview("Tile and Progress") {
+    REEDCatalog.tileSheet.frame(width: 390)
+}
+
+#Preview("Reader Bar") {
+    REEDCatalog.readerSheet.frame(width: 390)
+}
+
+#Preview("Widgets") {
+    REEDCatalog.widgetsSheet.frame(width: REEDMetrics.popoverWidth)
+}

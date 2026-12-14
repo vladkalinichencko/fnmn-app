@@ -22,28 +22,28 @@ struct AudioNarrationBar: View {
                 failedContent(issue: issue)
             }
         }
-        .reedFloatingBar()
+        .reedSurface(.floatingBar())
     }
 
     private func preparingContent(stage: String, done: Int?, total: Int?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "waveform")
-                    .foregroundStyle(Tokens.accent)
+                    .foregroundStyle(REEDColor.accent)
                 Text(stage)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if done == nil || total == nil {
                     ProgressView()
-                        .progressViewStyle(GraySpinner())
+                        .progressViewStyle(REEDGraySpinner())
                 }
                 closeButton
             }
 
             if let done, let total, total > 0 {
                 ProgressView(value: Double(done), total: Double(total))
-                    .tint(Tokens.accent)
+                    .tint(REEDColor.accent)
             }
         }
     }
@@ -51,12 +51,12 @@ struct AudioNarrationBar: View {
     private var downloadingContent: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.down.circle")
-                .foregroundStyle(Tokens.accent)
+                .foregroundStyle(REEDColor.accent)
             Text("Downloading audio…")
                 .font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
             ProgressView()
-                .progressViewStyle(GraySpinner())
+                .progressViewStyle(REEDGraySpinner())
             closeButton
         }
     }
@@ -106,41 +106,30 @@ struct AudioNarrationBar: View {
 
                 Spacer(minLength: 4)
 
-                Button("Previous Block", systemImage: "backward.end.fill") {
+                REEDIconButton("Previous Block", systemImage: "backward.end.fill", size: .regular, variant: .plain) {
                     player.previousBlock()
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 36)
 
-                Button("Back 15 Seconds", systemImage: "gobackward.15") {
+                REEDIconButton("Back 15 Seconds", systemImage: "gobackward.15", size: .regular, variant: .plain) {
                     player.skip(by: -15)
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 36)
 
-                Button(
+                REEDIconButton(
                     isPlaying ? "Pause" : "Play",
-                    systemImage: isPlaying ? "pause.fill" : "play.fill"
+                    systemImage: isPlaying ? "pause.fill" : "play.fill",
+                    size: .prominent,
+                    variant: .solidAccent
                 ) {
                     player.togglePlayPause()
                 }
-                .labelStyle(.iconOnly)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(Tokens.accent, in: .circle)
 
-                Button("Forward 15 Seconds", systemImage: "goforward.15") {
+                REEDIconButton("Forward 15 Seconds", systemImage: "goforward.15", size: .regular, variant: .plain) {
                     player.skip(by: 15)
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 36)
 
-                Button("Next Block", systemImage: "forward.end.fill") {
+                REEDIconButton("Next Block", systemImage: "forward.end.fill", size: .regular, variant: .plain) {
                     player.nextBlock()
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 36, height: 36)
 
                 Spacer(minLength: 4)
 
@@ -154,19 +143,13 @@ struct AudioNarrationBar: View {
         HStack(spacing: 10) {
             Text(issue.summary)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Tokens.metaText)
+                .foregroundStyle(REEDColor.metaText)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button("Retry", systemImage: "arrow.clockwise") {
+            REEDIconButton("Retry", systemImage: "arrow.clockwise", size: .control, variant: .solidAccent) {
                 player.retry()
             }
-            .labelStyle(.iconOnly)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .frame(width: 32, height: 32)
-            .background(Tokens.accent, in: .circle)
-            .buttonStyle(.plain)
 
             closeButton
         }
@@ -184,14 +167,10 @@ struct AudioNarrationBar: View {
     }
 
     private var closeButton: some View {
-        Button("Close Audio Narration", systemImage: "xmark") {
+        REEDIconButton("Close Audio Narration", systemImage: "xmark", size: .control, variant: .plain) {
             player.stop()
         }
-        .labelStyle(.iconOnly)
-        .font(.subheadline.weight(.semibold))
         .foregroundStyle(.secondary)
-        .frame(width: 32, height: 32)
-        .buttonStyle(.plain)
     }
 
     private static func formatRate(_ rate: Float) -> String {

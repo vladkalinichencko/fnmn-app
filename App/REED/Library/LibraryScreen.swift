@@ -17,7 +17,7 @@ struct LibraryScreen: View {
             ScrollView {
                 sections
             }
-            .background(Tokens.canvas)
+            .background(REEDColor.canvas)
             .searchResults(query: $query) { searchQuery in
                 SearchResults(
                     query: searchQuery,
@@ -65,7 +65,7 @@ struct LibraryScreen: View {
             progress: library.progress
         )
 
-        return VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+        return VStack(alignment: .leading, spacing: REEDSpacing.section) {
             InProgressSection()
 
             if !continueItems.isEmpty {
@@ -94,7 +94,7 @@ struct LibraryScreen: View {
                 CollectionOptions(grouping: $grouping, sort: $sort)
             } content: {
                 if layout == .grid {
-                    CardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
+                    REEDCardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
                         AlbumTile(album: collectionGroup)
                     }
                 } else {
@@ -102,8 +102,8 @@ struct LibraryScreen: View {
                 }
             }
         }
-        .padding(.horizontal, Tokens.gutter)
-        .padding(.bottom, Tokens.sectionGap)
+        .padding(.horizontal, REEDSpacing.gutter)
+        .padding(.bottom, REEDSpacing.section)
     }
 
     private func librarySearchGroups(_ hits: [SearchHit]) -> [(title: String, hits: [SearchHit])] {
@@ -135,7 +135,7 @@ private struct InProgressSection: View {
         if !activeJobs.isEmpty {
             LibrarySection("In Progress") {
                 if layout == .grid {
-                    CardColumns(items: activeJobs, idealWidth: 170) { importJob in
+                    REEDCardColumns(items: activeJobs, idealWidth: 170) { importJob in
                         PreparingTile(
                             job: importJob,
                             item: importJob.itemID.flatMap { itemID in

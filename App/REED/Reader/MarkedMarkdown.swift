@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 struct MarkedMarkdown: MarkupParser {
     let baseURL: URL?
@@ -200,7 +201,7 @@ private struct ParagraphPicture: Attachment {
 
     var body: some View {
         FileImage(url: url, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: Tokens.codeRadius, style: .continuous))
+            .clipShape(.rect(cornerRadius: REEDRadius.code, style: .continuous))
             .opensMedia(url)
     }
 
@@ -211,7 +212,7 @@ private struct ParagraphPicture: Attachment {
 }
 
 extension Color {
-    static let highlight = Tokens.accent.opacity(0.3)
-    static let find = Tokens.accent.opacity(0.4)
-    static let findActive = Tokens.accent.opacity(0.8)
+    static let highlight = REEDColor.accent.opacity(0.3)
+    static let find = REEDColor.accent.opacity(0.4)
+    static let findActive = REEDColor.accent.opacity(0.8)
 }

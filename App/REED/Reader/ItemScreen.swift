@@ -96,7 +96,7 @@ private struct ArticleOpener: View {
         Group {
             switch loadedContent {
             case .loading:
-                Loading()
+                REEDLoadingView()
             case let .failed(issue):
                 ContentUnavailableView {
                     Label("Couldn’t Open Item", systemImage: "exclamationmark.triangle")
@@ -107,7 +107,7 @@ private struct ArticleOpener: View {
                         retryToken += 1
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Tokens.accent)
+                    .tint(REEDColor.accent)
 
                     Button(
                         copiedErrorDetails ? "Copied Error Details" : "Copy Error Details",
@@ -200,20 +200,24 @@ struct MaterialHeader: View {
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
 
     var body: some View {
-        REEDMaterialHeader(
-            title: title,
-            sourceName: source?.name,
-            titleFont: readerFont.font(.largeTitle).bold(),
-            onSourceTap: source.map { source in
-                {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            if let source {
+                Button(source.name) {
                     navigation.open(.source(source.id))
                 }
+                .font(REEDTypography.meta)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
             }
-        )
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = title
-            }
+
+            Text(title)
+                .font(readerFont.font(.largeTitle).bold())
+                .contextMenu {
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = title
+                    }
+                }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

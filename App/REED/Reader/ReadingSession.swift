@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 enum PlateMode: Equatable {
     case reading
@@ -80,11 +81,11 @@ struct ReadingSession: View {
                         let coverImageURL = reader.baseURL.appending(path: imagePath)
                         LeadImage(url: coverImageURL)
                             .opensMedia(coverImageURL)
-                            .padding(.bottom, Tokens.gap)
+                            .padding(.bottom, REEDSpacing.gap)
                     }
 
                     MaterialHeader(title: reader.title, source: reader.source)
-                        .padding(.bottom, 2 * Tokens.gap)
+                        .padding(.bottom, 2 * REEDSpacing.gap)
 
                     ForEach(visibleIndices, id: \.self) { pieceIndex in
                         let readShare = activeReadingLine.map {
@@ -106,19 +107,19 @@ struct ReadingSession: View {
                         .equatable()
                         .overlay {
                             if narratedPiece == pieceIndex {
-                                RoundedRectangle(cornerRadius: Tokens.plateRadius, style: .continuous)
-                                    .strokeBorder(Tokens.accent.opacity(0.65), lineWidth: 2)
+                                RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
+                                    .strokeBorder(REEDColor.accent.opacity(0.65), lineWidth: 2)
                                     .allowsHitTesting(false)
                             }
                         }
-                        .padding(.bottom, Tokens.gap)
+                        .padding(.bottom, REEDSpacing.gap)
                         .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
                         .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
                         .id(pieceIndex)
                     }
 
                     endOfArticleFooter(nextItem: nextContinueItem)
-                        .padding(.top, Tokens.gap)
+                        .padding(.top, REEDSpacing.gap)
                 }
                 .scrollTargetLayout()
                 .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
@@ -127,7 +128,7 @@ struct ReadingSession: View {
                 } action: {
                     columnWidth = $0
                 }
-                .padding(.horizontal, Tokens.gutter)
+                .padding(.horizontal, REEDSpacing.gutter)
                 .padding(.bottom, 80)
                 .frame(maxWidth: containerWidth > 0 ? column.width(in: containerWidth) : .infinity)
                 .frame(maxWidth: .infinity)
@@ -157,8 +158,8 @@ struct ReadingSession: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Return to Reading Place")
-                    .padding(.trailing, Tokens.gutter)
-                    .padding(.bottom, Tokens.gutter)
+                    .padding(.trailing, REEDSpacing.gutter)
+                    .padding(.bottom, REEDSpacing.gutter)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
@@ -190,7 +191,7 @@ struct ReadingSession: View {
         .presentsMedia(mediaPresenter)
         .environment(\.mediaZoom, mediaZoom)
         .environment(\.mediaPresenter, mediaPresenter)
-        .environment(\.plateTextWidth, columnWidth > 0 ? columnWidth - 2 * Tokens.tilePadding : nil)
+        .environment(\.plateTextWidth, columnWidth > 0 ? columnWidth - 2 * REEDMetrics.cardPadding : nil)
         .environment(\.openURL, OpenURLAction { destinationURL in
             guard destinationURL.isFileURL, ImageFiles.headerSize(of: destinationURL) != nil else {
                 return .systemAction
@@ -225,7 +226,7 @@ struct ReadingSession: View {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(Tokens.accent)
+                    .foregroundStyle(REEDColor.accent)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(nextItem == nil ? "Mark Read & Go Back" : "Mark Read & Open Next")
@@ -244,9 +245,9 @@ struct ReadingSession: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(Tokens.tilePadding)
+            .padding(REEDMetrics.cardPadding)
             .contentShape(.rect)
-            .plate(cornerRadius: Tokens.plateRadius)
+            .reedSurface(.plate(cornerRadius: REEDRadius.plate))
         }
         .buttonStyle(.plain)
     }

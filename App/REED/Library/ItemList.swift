@@ -74,12 +74,13 @@ struct ItemRow: View {
         let activeImportJob = job
 
         Button(action: tap) {
-            HStack(alignment: .top, spacing: 12) {
+            REEDRow(alignment: .top, spacing: REEDSpacing.md, horizontalPadding: REEDSpacing.md, verticalPadding: 10) {
                 thumb
-                VStack(alignment: .leading, spacing: 4) {
+            } content: {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                     itemText(item.title, matching: query)
                         .font(.headline)
-                        .foregroundStyle(dimmed ? Tokens.metaText : .primary)
+                        .foregroundStyle(dimmed ? REEDColor.metaText : .primary)
                         .lineLimit(2)
                     meta(activeImportJob)
                     if let activeImportJob {
@@ -88,23 +89,19 @@ struct ItemRow: View {
                     if let itemExcerpt = item.excerpt {
                         itemText(itemExcerpt, matching: query)
                             .font(.callout)
-                            .foregroundStyle(Tokens.metaText)
+                            .foregroundStyle(REEDColor.metaText)
                             .lineLimit(2)
                     }
                     if let displayedProgress = activeImportJob?.fraction ?? progress, displayedProgress > 0 {
-                        ProgressLine(
+                        REEDProgressLine(
                             progress: displayedProgress,
-                            color: activeImportJob == nil ? Tokens.accent : .secondary
+                            color: activeImportJob == nil ? REEDColor.accent : .secondary
                         )
-                        .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
-                        .padding(.top, 2)
+                        .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
+                        .padding(.top, REEDSpacing.xxs)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
             .overlay(alignment: .topTrailing) {
                 SelectionMark(itemID: item.id)
             }
@@ -138,7 +135,7 @@ struct ItemRow: View {
             .overlay {
                 Image(systemName: item.kind.badge ?? "doc.text")
                     .font(.title3)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
             }
     }
 
@@ -156,7 +153,7 @@ struct ItemRow: View {
             }
         }
         .font(.subheadline.weight(.medium))
-        .foregroundStyle(Tokens.metaText)
+        .foregroundStyle(REEDColor.metaText)
     }
 
     private func open() {
@@ -185,7 +182,7 @@ struct PreparingRow: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: job.symbol)
                 .font(.title3)
-                .foregroundStyle(Tokens.metaText)
+                .foregroundStyle(REEDColor.metaText)
                 .frame(width: 48, height: 48)
                 .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
@@ -209,7 +206,7 @@ struct PreparingRow: View {
                         .lineLimit(1)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .glassEffect(.regular.tint(Tokens.accent).interactive(), in: .capsule)
+                        .glassEffect(.regular.tint(REEDColor.accent).interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
             }

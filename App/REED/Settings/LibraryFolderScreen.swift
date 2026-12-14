@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import REEDDesignSystem
 
 struct LibraryFolderScreen: View {
     @Environment(LibraryModel.self) private var library
@@ -20,7 +21,7 @@ struct LibraryFolderScreen: View {
                     .buttonStyle(.glassProminent)
             }
         } else {
-            Loading()
+            REEDLoadingView()
         }
     }
 }

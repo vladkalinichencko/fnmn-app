@@ -42,10 +42,10 @@ struct ShelfScreen: View {
         switch currentPhase {
         case .content:
             ScrollView {
-                VStack(alignment: .leading, spacing: Tokens.sectionGap * 1.4) {
+                VStack(alignment: .leading, spacing: REEDSpacing.section * 1.4) {
                     if !annotationGroups.isEmpty {
                         ShelfSection("Annotations", route: .annotations) {
-                            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+                            VStack(alignment: .leading, spacing: REEDSpacing.section) {
                                 ForEach(annotationGroups.prefix(2)) { annotationGroup in
                                     AnnotationGroupSection(group: annotationGroup) { totalAnnotations in
                                         totalAnnotations == 1 ? 2 : totalAnnotations
@@ -64,12 +64,12 @@ struct ShelfScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, Tokens.gutter)
-                .padding(.bottom, Tokens.sectionGap)
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.bottom, REEDSpacing.section)
             }
-            .background(Tokens.canvas)
+            .background(REEDColor.canvas)
         case .settling:
-            Loading()
+            REEDLoadingView()
         case let .waiting(pendingCount):
             ContentUnavailableView {
                 Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
@@ -82,7 +82,7 @@ struct ShelfScreen: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Tokens.accent)
+                .tint(REEDColor.accent)
             }
         case .empty:
             ContentUnavailableView(
@@ -185,15 +185,15 @@ struct AnnotationsScreen: View {
             ? library.queries.annotationGroups
             : library.queries.annotationGroups(matching: debouncedQuery)
         ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+            VStack(alignment: .leading, spacing: REEDSpacing.section) {
                 ForEach(annotationGroups) { annotationGroup in
                     AnnotationGroupSection(group: annotationGroup)
                 }
             }
-            .padding(.horizontal, Tokens.gutter)
-            .padding(.vertical, Tokens.gap)
+            .padding(.horizontal, REEDSpacing.gutter)
+            .padding(.vertical, REEDSpacing.gap)
         }
-        .background(Tokens.canvas)
+        .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: annotationGroups.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -211,7 +211,7 @@ private struct AnnotationGroupSection: View {
             AnnotationEntry(item: group.item, annotation: annotation)
         }
 
-        VStack(alignment: .leading, spacing: Tokens.gap) {
+        VStack(alignment: .leading, spacing: REEDSpacing.gap) {
             Button {
                 navigation.open(.item(group.item.id))
             } label: {
@@ -224,15 +224,15 @@ private struct AnnotationGroupSection: View {
                     Spacer(minLength: 4)
                     Text(group.annotations.count, format: .number)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                 }
             }
             .buttonStyle(.plain)
 
-            CardColumns(
+            REEDCardColumns(
                 items: annotationEntries,
                 idealWidth: 300,
-                spacing: Tokens.sectionGap,
+                spacing: REEDSpacing.section,
                 height: { entry, _ in
                     Double(entry.weight)
                 },
@@ -264,9 +264,9 @@ struct ArchiveScreen: View {
                     ItemList(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
                 }
             }
-            .padding(.horizontal, Tokens.gutter)
+            .padding(.horizontal, REEDSpacing.gutter)
         }
-        .background(Tokens.canvas)
+        .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: filteredArchivedItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -312,7 +312,7 @@ private struct AnnotationCard: View {
                 if showsTitle {
                     Text(entry.item.title)
                         .font(.headline)
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                         .lineLimit(1)
                 }
                 composition
@@ -358,11 +358,11 @@ private struct AnnotationCard: View {
     private func quote(_ annotation: Annotation) -> some View {
         Text(Self.marked(annotation))
             .font(.system(.callout, design: .serif))
-            .padding(Tokens.tilePadding)
+            .padding(REEDMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .rotationEffect(.degrees(Self.quoteTurn))
-            .plate(in: TurnedRectangle(cornerRadius: Tokens.plateRadius, degrees: Self.quoteTurn))
+            .reedPlate(in: TurnedRectangle(cornerRadius: REEDRadius.plate, degrees: Self.quoteTurn))
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { measuredHeight in
@@ -392,13 +392,13 @@ private struct AnnotationCard: View {
     private func note(_ text: String, alone: Bool) -> some View {
         Text(text)
             .font(.callout.weight(.semibold))
-            .padding(Tokens.tilePadding - 2)
+            .padding(REEDMetrics.cardPadding - 2)
             .background {
                 Rectangle()
                     .fill(.thickMaterial)
-                    .overlay(Tokens.canvas.opacity(0.85))
+                    .overlay(REEDColor.canvas.opacity(0.85))
                     .mask {
-                        RoundedRectangle(cornerRadius: Tokens.plateRadius, style: .continuous)
+                        RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
                             .padding(30)
                             .blur(radius: 12)
                     }

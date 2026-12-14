@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import WebKit
+import REEDDesignSystem
 
 enum CropPhase: Equatable {
     case loading
@@ -43,7 +44,7 @@ struct LiveCropView: View {
                 .opacity(isShown ? 1 : 0)
 
             if case .loading = phase {
-                Loading()
+                REEDLoadingView()
             }
 
             if case let .failed(message) = phase {
@@ -51,12 +52,12 @@ struct LiveCropView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Tokens.tilePadding)
+                    .padding(REEDMetrics.cardPadding)
             }
         }
         .frame(height: height)
-        .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
-        .plate(cornerRadius: Tokens.plateRadius)
+        .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
+        .reedSurface(.plate(cornerRadius: REEDRadius.plate))
         .onChange(of: phase) {
             if case let .shown(measuredHeight) = phase {
                 Self.cacheHeight(measuredHeight, for: cacheKey)
@@ -80,7 +81,7 @@ struct LiveCropView: View {
         case let .shown(measuredHeight):
             return max(measuredHeight, 44)
         case .loading:
-            return Self.shownHeights[cacheKey].map { max($0, 44) } ?? Tokens.embedHeight
+            return Self.shownHeights[cacheKey].map { max($0, 44) } ?? REEDMetrics.embedHeight
         case .failed:
             return nil
         }

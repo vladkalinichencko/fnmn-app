@@ -78,14 +78,15 @@ struct ServerMenuView: View {
 
             REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
                 if ServerSelectors.canStopServer(in: state) {
-                    REEDIconButton("Stop Server", systemImage: "stop.fill") {
+                    REEDIconButton("Stop Server", systemImage: "stop.fill", size: .compact, variant: .glass) {
                         coordinator.stopServer()
                     }
                 } else {
                     REEDIconButton(
                         "Start Server",
                         systemImage: "play.fill",
-                        prominent: true,
+                        size: .compact,
+                        variant: .glassProminent,
                         isDisabled: !ServerSelectors.canStartServer(in: state)
                     ) {
                         coordinator.startServer()
@@ -95,6 +96,8 @@ struct ServerMenuView: View {
                 REEDIconButton(
                     "Restart Server",
                     systemImage: "arrow.trianglehead.2.clockwise",
+                    size: .compact,
+                    variant: .glass,
                     isDisabled: !ServerSelectors.canRestartServer(in: state)
                 ) {
                     coordinator.restartServer()
@@ -103,7 +106,7 @@ struct ServerMenuView: View {
                 if case .refreshing = state.serverPhase {
                     REEDGlassSpinner()
                 } else {
-                    REEDIconButton("Refresh Status", systemImage: "arrow.clockwise") {
+                    REEDIconButton("Refresh Status", systemImage: "arrow.clockwise", size: .compact, variant: .glass) {
                         coordinator.refresh()
                     }
                 }
@@ -191,9 +194,21 @@ struct ServerMenuView: View {
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             if showsNarrationInstall {
-                HStack(spacing: REEDSpacing.sm) {
-                    REEDIconRowLabel("Audio Narration", systemImage: "waveform")
-                    Spacer(minLength: REEDSpacing.sm)
+                REEDRow(
+                    alignment: .center,
+                    spacing: REEDSpacing.sm,
+                    horizontalPadding: REEDSpacing.sm,
+                    verticalPadding: 5
+                ) {
+                    Image(systemName: "waveform")
+                        .font(.body)
+                        .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
+                        .foregroundStyle(.secondary)
+                } content: {
+                    Text("Audio Narration")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                } trailing: {
                     if coordinator.isInstallingNarration {
                         ProgressView()
                             .controlSize(.small)
@@ -205,8 +220,6 @@ struct ServerMenuView: View {
                         .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, REEDSpacing.sm)
-                .padding(.vertical, 5)
             }
 
             Button {
@@ -214,14 +227,23 @@ struct ServerMenuView: View {
                     showsPairing.toggle()
                 }
             } label: {
-                HStack(spacing: REEDSpacing.sm) {
-                    REEDIconRowLabel("Pair Device", systemImage: "qrcode")
-                    Spacer(minLength: REEDSpacing.sm)
+                REEDRow(
+                    alignment: .center,
+                    spacing: REEDSpacing.sm,
+                    horizontalPadding: REEDSpacing.sm,
+                    verticalPadding: 7
+                ) {
+                    Image(systemName: "qrcode")
+                        .font(.body)
+                        .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
+                        .foregroundStyle(.secondary)
+                } content: {
+                    Text("Pair Device")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                } trailing: {
                     REEDDisclosureChevron(open: showsPairing)
                 }
-                .padding(.horizontal, REEDSpacing.sm)
-                .padding(.vertical, 7)
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .reedHoverRow()
@@ -251,7 +273,9 @@ struct ServerMenuView: View {
                     }
                     .disabled(!ServerSelectors.canRestartServer(in: state))
                 } label: {
-                    REEDIconRowLabel("More", systemImage: "ellipsis.circle")
+                    Label("More", systemImage: "ellipsis.circle")
+                        .font(.body)
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, REEDSpacing.sm)
                         .padding(.vertical, REEDMetrics.listRowSpacing)
                         .contentShape(.rect)
@@ -363,7 +387,7 @@ struct ServerMenuView: View {
             }
         }
         .padding(REEDSpacing.md)
-        .reedSubtleCard(cornerRadius: REEDRadius.serverCard)
+        .reedSurface(.subtle(cornerRadius: REEDRadius.serverCard))
     }
 
     private func openTailscaleSetup() {

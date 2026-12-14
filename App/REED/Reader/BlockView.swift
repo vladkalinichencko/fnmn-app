@@ -2,6 +2,7 @@ import AVKit
 import REEDCore
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 struct BlockView: View, Equatable {
     let block: DocumentBlock
@@ -62,12 +63,12 @@ extension View {
         if readShare <= 0 {
             self
         } else if readShare >= 1 {
-            opacity(Tokens.readOpacity)
+            opacity(REEDColor.readOpacity)
         } else {
             mask {
                 GeometryReader { geometry in
                     VStack(spacing: 0) {
-                        Color.black.opacity(Tokens.readOpacity)
+                        Color.black.opacity(REEDColor.readOpacity)
                             .frame(height: geometry.size.height * min(max(readShare, 0), 1))
                         Color.black
                     }
@@ -127,11 +128,11 @@ struct HeadingView: View {
                     .transition(.blurReplace)
             }
             if fold != .none {
-                DisclosureChevron(open: fold == .open, width: chevronWidth)
+                REEDDisclosureChevron(open: fold == .open, width: chevronWidth)
             }
         }
         .animation(.snappy(duration: 0.22), value: fold)
-        .padding(.top, level <= 2 ? Tokens.gap : 4)
+        .padding(.top, level <= 2 ? REEDSpacing.gap : 4)
         .contentShape(.rect)
     }
 
@@ -152,7 +153,7 @@ struct LeadImage: View {
     var body: some View {
         FileImage(url: url, contentMode: .fill)
             .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 260)
-        .clipShape(.rect(cornerRadius: Tokens.tileRadius, style: .continuous))
+        .clipShape(.rect(cornerRadius: REEDRadius.tile, style: .continuous))
     }
 }
 
@@ -211,7 +212,7 @@ struct PlateView: View {
                     active: noting && drag == 0,
                     save: saveNote
                 )
-                .frame(width: max(noteWidth - Tokens.gap, 0), height: size.height)
+                .frame(width: max(noteWidth - REEDSpacing.gap, 0), height: size.height)
                 .opacity(offset < 0 ? 1 : 0)
                 .allowsHitTesting(noting)
             }
@@ -235,7 +236,7 @@ struct PlateView: View {
 
     private var readButton: some View {
         let pull = max(offset, 0)
-        return Tokens.accent
+        return REEDColor.accent
             .overlay {
                 VStack(spacing: 3) {
                     Image(systemName: markedReadThrough ? "arrow.uturn.backward" : "checkmark")
@@ -250,7 +251,7 @@ struct PlateView: View {
                 .animation(.snappy, value: pull >= Self.commit)
             }
             .frame(width: max(pull - Self.pullGap, 0), height: size.height)
-            .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
+            .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(pull > 0 ? 1 : 0)
             .allowsHitTesting(false)
@@ -304,12 +305,12 @@ struct PlateView: View {
         ])
         .plateText()
         .environment(\.textualSelectionMenu, selectionMenu)
-        .padding(Tokens.tilePadding)
+        .padding(REEDMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .grayed(readShare)
-        .plate(cornerRadius: Tokens.plateRadius)
+        .reedSurface(.plate(cornerRadius: REEDRadius.plate))
         .overlay(alignment: .topTrailing) { noteMark }
-        .contentShape(.interaction, .rect(cornerRadius: Tokens.plateRadius, style: .continuous))
+        .contentShape(.interaction, .rect(cornerRadius: REEDRadius.plate, style: .continuous))
         .gesture(
             TapGesture().onEnded {
                 side = false
@@ -327,7 +328,7 @@ struct PlateView: View {
             Capsule()
                 .fill(.tint)
                 .frame(width: 4, height: noteMarkHeight)
-                .padding(.top, Tokens.tilePadding + 2)
+                .padding(.top, REEDMetrics.cardPadding + 2)
                 .offset(x: 2)
         }
     }
@@ -338,7 +339,7 @@ struct PlateView: View {
             (paragraphNote.count + 27) / 28
         )
         let estimatedHeight = CGFloat(estimatedLines) * 22
-        let maxHeight = max(size.height - 2 * Tokens.tilePadding - 4, 22)
+        let maxHeight = max(size.height - 2 * REEDMetrics.cardPadding - 4, 22)
         return min(max(estimatedHeight, 22), maxHeight)
     }
 
@@ -547,7 +548,7 @@ private struct MarginNote: View {
             content
                 .font(font)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, Tokens.tilePadding)
+                .padding(.vertical, REEDMetrics.cardPadding)
         }
     }
 
@@ -564,15 +565,15 @@ private struct StandaloneImage: View {
     var body: some View {
         FileImage(url: url, contentMode: .fit) { isLoading in
             if isLoading {
-                Loading()
-                    .frame(height: Tokens.embedHeight)
-                    .plate(cornerRadius: Tokens.plateRadius)
+                REEDLoadingView()
+                    .frame(height: REEDMetrics.embedHeight)
+                    .reedSurface(.plate(cornerRadius: REEDRadius.plate))
             } else {
                 Text(alt.isEmpty ? "Image unavailable" : alt)
                     .foregroundStyle(.secondary)
             }
         }
-        .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
+        .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
         .opensMedia(url)
     }
 }
@@ -598,8 +599,8 @@ struct ArticleVideo: View {
                 preview
             }
         }
-        .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
-        .plate(cornerRadius: Tokens.plateRadius)
+        .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
+        .reedSurface(.plate(cornerRadius: REEDRadius.plate))
     }
 
     private var preview: some View {
@@ -645,7 +646,7 @@ struct ArticleVideo: View {
         } else {
             switch poster {
             case .loading:
-                Loading()
+                REEDLoadingView()
             case let .frame(frame):
                 Image(uiImage: frame).resizable().scaledToFit()
             case .none:

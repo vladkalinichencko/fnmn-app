@@ -1,5 +1,6 @@
 import REEDCore
 import XCTest
+import REEDDesignSystem
 @testable import REED
 
 @MainActor
@@ -116,8 +117,8 @@ final class LibraryUITests: XCTestCase {
     func testProgressLineAndShadowTokensStaySubtle() {
         XCTAssertEqual(ProgressLine.thickness, 3)
         XCTAssertLessThanOrEqual(ProgressLine.rowMaxWidth, 180)
-        XCTAssertLessThanOrEqual(Tokens.cardShadowOpacity, 0.05)
-        XCTAssertLessThanOrEqual(Tokens.cardShadowRadius, 2)
+        XCTAssertLessThanOrEqual(REEDMetrics.cardShadowOpacity, 0.05)
+        XCTAssertLessThanOrEqual(REEDMetrics.cardShadowRadius, 2)
     }
 
     private func makeItem(

@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 extension View {
     func screenSearch(_ query: Binding<String>) -> some View {
@@ -51,7 +52,7 @@ private struct SearchResultsOverlay<Results: View>: ViewModifier {
                 results(query)
                     .background {
                         Rectangle()
-                            .fill(Tokens.canvas)
+                            .fill(REEDColor.canvas)
                             .ignoresSafeArea()
                     }
             }
@@ -67,23 +68,23 @@ struct SearchResultsList<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+            VStack(alignment: .leading, spacing: REEDSpacing.section) {
                 content()
                 if searching, !empty {
                     ProgressView()
-                        .progressViewStyle(GraySpinner())
+                        .progressViewStyle(REEDGraySpinner())
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                 }
             }
-            .padding(.horizontal, Tokens.gutter)
-            .padding(.vertical, Tokens.gap)
+            .padding(.horizontal, REEDSpacing.gutter)
+            .padding(.vertical, REEDSpacing.gap)
         }
         .overlay {
             if empty {
                 if searching {
                     ProgressView()
-                        .progressViewStyle(GraySpinner())
+                        .progressViewStyle(REEDGraySpinner())
                 } else {
                     ContentUnavailableView.search(text: query)
                 }

@@ -1,0 +1,133 @@
+import SwiftUI
+
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+public enum REEDColor {
+    public static let accent = Color.red
+    public static let metaText = Color.primary.opacity(0.72)
+    public static let subtleCardFill = Color.primary.opacity(0.045)
+    public static let hoverFill = Color.primary.opacity(0.06)
+    public static let expandedFill = Color.primary.opacity(0.05)
+    public static let readOpacity = 0.6
+
+    public static var canvas: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(white: 0.05, alpha: 1)
+                    : UIColor(white: 0.985, alpha: 1)
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(white: 0.05, alpha: 1)
+                    : NSColor(white: 0.985, alpha: 1)
+            }
+        )
+        #else
+        .clear
+        #endif
+    }
+
+    public static var plateTint: Color {
+        #if canImport(UIKit)
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #elseif canImport(AppKit)
+        Color(nsColor: .controlBackgroundColor)
+        #else
+        Color.secondary.opacity(0.12)
+        #endif
+    }
+}
+
+public enum REEDSpacing {
+    public static let xxs: CGFloat = 2
+    public static let xs: CGFloat = 4
+    public static let sm: CGFloat = 8
+    public static let md: CGFloat = 12
+    public static let gap: CGFloat = 14
+    public static let gutter: CGFloat = 16
+    public static let section: CGFloat = 28
+}
+
+public enum REEDRadius {
+    public static let control: CGFloat = 10
+    public static let row: CGFloat = 10
+    public static let cover: CGFloat = 10
+    public static let floatingBar: CGFloat = 24
+    public static let plate: CGFloat = 28
+    public static let tile: CGFloat = 38
+
+    public static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat {
+        max(outer - inset, 0)
+    }
+
+    public static var caption: CGFloat {
+        concentric(tile, inset: REEDMetrics.captionInset)
+    }
+
+    public static var code: CGFloat {
+        concentric(plate, inset: REEDMetrics.cardPadding)
+    }
+
+    public static var serverCard: CGFloat {
+        concentric(plate, inset: REEDSpacing.gutter)
+    }
+
+    public static var qr: CGFloat {
+        concentric(serverCard, inset: REEDSpacing.xs)
+    }
+}
+
+public enum REEDTypography {
+    public static let sectionTitle = Font.title.bold()
+    public static let cardTitle = Font.title3.weight(.black)
+    public static let rowTitle = Font.headline
+    public static let meta = Font.subheadline.weight(.semibold)
+    public static let widgetHeader = Font.caption2.weight(.medium)
+    public static let timestamp = Font.footnote.monospacedDigit()
+}
+
+public enum REEDMetrics {
+    public static let cardAspect: CGFloat = 0.74
+    public static let cardPadding: CGFloat = 16
+    public static let captionInset: CGFloat = 8
+    public static let listRowSpacing: CGFloat = 6
+    public static let cardShadowOpacity: Double = 0.04
+    public static let cardShadowRadius: CGFloat = 1.5
+    public static let embedHeight: CGFloat = 180
+    public static let readingFraction: CGFloat = 0.6
+    public static let minReadingWidth: CGFloat = 560
+    public static let progressInset: CGFloat = 8
+    public static let progressThickness: CGFloat = 3
+    public static let progressRowMaxWidth: CGFloat = 140
+    public static let popoverWidth: CGFloat = 320
+    public static let jobsMaxHeight: CGFloat = 240
+    public static let iconColumnWidth: CGFloat = 20
+    public static let headerButtonSize: CGFloat = 28
+    public static let qrSize: CGFloat = 96
+    public static let touchTarget: CGFloat = 44
+    public static let widgetSpacing: CGFloat = 4
+    public static let widgetGap: CGFloat = 8
+    public static let widgetHeaderHeight: CGFloat = 16
+
+    public static var progressClearance: CGFloat {
+        progressInset + progressThickness + 5
+    }
+
+    public static func readingWidth(in width: CGFloat) -> CGFloat {
+        min(width, max(width * readingFraction, minReadingWidth))
+    }
+}
+
+public enum REEDMotion {
+    public static let snappy = Animation.snappy(duration: 0.2)
+    public static let smooth = Animation.smooth(duration: 0.25)
+}

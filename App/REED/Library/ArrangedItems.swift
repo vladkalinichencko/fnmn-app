@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 struct ArrangedItems: View {
     let items: [LibraryItem]
@@ -36,9 +37,9 @@ struct ArrangedItems: View {
     var body: some View {
         let currentKey = arrangeKey
 
-        VStack(alignment: .leading, spacing: Tokens.sectionGap) {
+        VStack(alignment: .leading, spacing: REEDSpacing.section) {
             ForEach(arrangedSections) { section in
-                VStack(alignment: .leading, spacing: Tokens.gap) {
+                VStack(alignment: .leading, spacing: REEDSpacing.gap) {
                     if let sectionTitle = section.title {
                         Text(sectionTitle)
                             .font(.title2.weight(.black))

@@ -1,0 +1,171 @@
+import SwiftUI
+
+public enum REEDIconButtonSize: Sendable {
+    case compact
+    case control
+    case regular
+    case prominent
+
+    public var points: CGFloat {
+        switch self {
+        case .compact:
+            REEDMetrics.headerButtonSize
+        case .control:
+            32
+        case .regular:
+            36
+        case .prominent:
+            40
+        }
+    }
+
+    public var iconFont: Font {
+        switch self {
+        case .compact:
+            .system(size: 12, weight: .semibold)
+        case .control:
+            .subheadline.weight(.semibold)
+        case .regular:
+            .body
+        case .prominent:
+            .title3
+        }
+    }
+}
+
+public enum REEDIconButtonVariant: Sendable {
+    case glass
+    case glassProminent
+    case solidAccent
+    case plain
+}
+
+public struct REEDIconButton: View {
+    public let title: String
+    public let systemImage: String
+    public var size: REEDIconButtonSize
+    public var variant: REEDIconButtonVariant
+    public var isDisabled: Bool
+    public let action: () -> Void
+
+    public init(
+        _ title: String,
+        systemImage: String,
+        size: REEDIconButtonSize = .compact,
+        variant: REEDIconButtonVariant = .glass,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.size = size
+        self.variant = variant
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    public var body: some View {
+        let base = Button(title, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .font(size.iconFont)
+            .frame(width: size.points, height: size.points)
+            .contentShape(.circle)
+            .buttonStyle(.plain)
+
+        styled(base)
+            .opacity(isDisabled ? 0.35 : 1)
+            .disabled(isDisabled)
+            .help(title)
+    }
+
+    @ViewBuilder
+    private func styled<V: View>(_ view: V) -> some View {
+        switch variant {
+        case .glass:
+            view
+                .foregroundStyle(.primary)
+                .glassEffect(.regular.interactive(), in: .circle)
+        case .glassProminent:
+            view
+                .foregroundStyle(.white)
+                .background {
+                    Circle()
+                        .fill(REEDColor.accent)
+                }
+                .glassEffect(.regular.tint(REEDColor.accent).interactive(), in: .circle)
+        case .solidAccent:
+            view
+                .foregroundStyle(.white)
+                .background(REEDColor.accent, in: .circle)
+        case .plain:
+            view
+                .foregroundStyle(.primary)
+        }
+    }
+}
+
+public struct REEDGlassSpinner: View {
+    public var size: REEDIconButtonSize
+
+    public init(size: REEDIconButtonSize = .compact) {
+        self.size = size
+    }
+
+    public var body: some View {
+        ProgressView()
+            .controlSize(.mini)
+            .frame(width: size.points, height: size.points)
+            .glassEffect(.regular, in: .circle)
+    }
+}
+
+public struct REEDGraySpinner: ProgressViewStyle {
+    public init() {
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ProgressView(configuration)
+            .tint(.secondary)
+    }
+}
+
+public struct REEDLoadingView: View {
+    public init() {
+    }
+
+    public var body: some View {
+        ProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+public struct REEDDisclosureChevron: View {
+    public let open: Bool
+    public var width: CGFloat
+
+    public init(open: Bool, width: CGFloat = 18) {
+        self.open = open
+        self.width = width
+    }
+
+    public var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(open ? 90 : 0))
+            .frame(width: width, height: width)
+            .accessibilityHidden(true)
+    }
+}
+
+public extension View {
+    @ViewBuilder
+    func reedSystemButton(prominent: Bool = false) -> some View {
+        if prominent {
+            buttonStyle(.glassProminent)
+                .tint(REEDColor.accent)
+        } else {
+            buttonStyle(.glass)
+        }
+    }
+}

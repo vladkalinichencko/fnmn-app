@@ -2,6 +2,7 @@ import AVKit
 import REEDCore
 import SwiftUI
 import UniformTypeIdentifiers
+import REEDDesignSystem
 
 @Observable
 final class MediaPresenter {
@@ -116,7 +117,7 @@ private struct ImageViewer: View {
             Color.black.ignoresSafeArea()
             switch phase {
             case .loading:
-                Loading()
+                REEDLoadingView()
             case let .ready(image):
                 ZoomingImage(image: image)
                     .ignoresSafeArea()

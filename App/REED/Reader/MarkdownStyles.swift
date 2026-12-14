@@ -1,5 +1,6 @@
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 extension View {
     func plateMarkdownStyles() -> some View {
@@ -46,7 +47,7 @@ private struct BarQuote: StructuredText.BlockQuoteStyle {
 
 private struct PlateCode: StructuredText.CodeBlockStyle {
     func makeBody(configuration: Configuration) -> some View {
-        let codeBlockShape = RoundedRectangle(cornerRadius: Tokens.codeRadius, style: .continuous)
+        let codeBlockShape = RoundedRectangle(cornerRadius: REEDRadius.code, style: .continuous)
 
         Overflow {
             configuration.label

@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 struct SearchGridEntry: Identifiable, Equatable {
     let id: String
@@ -59,7 +60,7 @@ struct SearchResults: View {
             empty: groupedSections.allSatisfy(\.hits.isEmpty)
         ) {
             ForEach(Array(groupedSections.enumerated()), id: \.offset) { sectionIndex, resultSection in
-                VStack(alignment: .leading, spacing: Tokens.gap) {
+                VStack(alignment: .leading, spacing: REEDSpacing.gap) {
                     Text(resultSection.title)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.primary)
@@ -69,11 +70,11 @@ struct SearchResults: View {
                             resultSection.hits,
                             sectionPrefix: "\(sectionIndex):\(resultSection.title)"
                         )
-                        CardColumns(items: gridEntries, idealWidth: 170) { entry in
+                        REEDCardColumns(items: gridEntries, idealWidth: 170) { entry in
                             searchGridCard(entry)
                         }
                     } else {
-                        LazyVStack(spacing: Tokens.listRowSpacing) {
+                        LazyVStack(spacing: REEDMetrics.listRowSpacing) {
                             ForEach(Array(resultSection.hits.enumerated()), id: \.offset) { _, searchHit in
                                 Button {
                                     navigation.open(searchHit.route)
@@ -214,24 +215,24 @@ struct ResultRow: View {
                 if let seconds {
                     Text(Self.time(seconds))
                         .font(.subheadline.weight(.medium).monospacedDigit())
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                 } else if let subtitle {
                     Text(subtitle)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                         .lineLimit(1)
                 }
             }
             if !collections.isEmpty {
                 Label(collections.joined(separator: " · "), systemImage: "rectangle.stack")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(1)
             }
             if let excerpt, !excerpt.isEmpty {
                 Text(AttributedString.highlighted(excerpt, spans: spans))
                     .font(.callout)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }

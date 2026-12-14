@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 enum CollectionMembership: Equatable {
     case none
@@ -57,7 +58,7 @@ struct AlbumTile: View {
     private var label: some View {
         VStack(alignment: .leading, spacing: 4) {
             AlbumFan(front: album.front)
-                .aspectRatio(Tokens.tileAspect, contentMode: .fit)
+                .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
                     if let membership {
                         CollectionMembershipBadge(state: membership)
@@ -69,7 +70,7 @@ struct AlbumTile: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(album.count, format: .number)
-                    .foregroundStyle(Tokens.metaText)
+                    .foregroundStyle(REEDColor.metaText)
             }
             .font(.title3.weight(.black))
             .padding(.horizontal, 4)
@@ -86,11 +87,11 @@ private struct CollectionMembershipBadge: View {
         case .all:
             Image(systemName: "checkmark.circle.fill")
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(Tokens.accent)
+                .foregroundStyle(REEDColor.accent)
         case .partial:
             Image(systemName: "minus.circle.fill")
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(Tokens.accent)
+                .foregroundStyle(REEDColor.accent)
         case .none:
             EmptyView()
         }
@@ -140,7 +141,7 @@ private struct AlbumRow: View {
                         .lineLimit(1)
                     Text("^[\(album.count) item](inflect: true)")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                 }
                 Spacer(minLength: 4)
                 if let membership {
@@ -175,9 +176,9 @@ private struct AlbumFan: View {
                 if front.isEmpty {
                     Image(systemName: "rectangle.stack")
                         .font(.largeTitle)
-                        .foregroundStyle(Tokens.metaText)
+                        .foregroundStyle(REEDColor.metaText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .plate(cornerRadius: Tokens.tileRadius)
+                        .reedSurface(.plate(cornerRadius: REEDRadius.tile))
                 } else {
                     ZStack {
                         ForEach(Array(front.prefix(3).enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
@@ -204,11 +205,11 @@ private struct AlbumFan: View {
     }
 
     private func card(_ item: LibraryItem, place: Place) -> some View {
-        let cardShape = RoundedRectangle(cornerRadius: Tokens.tileRadius, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
 
         return Group {
             if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: Tokens.tileRadius) {
+                CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile) {
                     titleFace(item)
                 }
             } else {
@@ -216,14 +217,14 @@ private struct AlbumFan: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(cardShape.fill(Tokens.plateTint))
+        .background(cardShape.fill(REEDColor.plateTint))
         .clipShape(cardShape)
         .overlay {
             cardShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
         .shadow(
-            color: .black.opacity(Tokens.cardShadowOpacity),
-            radius: Tokens.cardShadowRadius,
+            color: .black.opacity(REEDMetrics.cardShadowOpacity),
+            radius: REEDMetrics.cardShadowRadius,
             y: 1
         )
         .scaleEffect(place.scale)
@@ -237,10 +238,10 @@ private struct AlbumFan: View {
             .foregroundStyle(.primary)
             .lineLimit(5)
             .multilineTextAlignment(.leading)
-            .padding(Tokens.tilePadding)
+            .padding(REEDMetrics.cardPadding)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Tokens.plateTint)
+            .background(REEDColor.plateTint)
     }
 
     private static let angles: [Double] = [-4, 0, 5]
@@ -261,11 +262,11 @@ private struct AlbumRowStack: View {
         ZStack(alignment: .leading) {
             if front.isEmpty {
                 RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                    .fill(Tokens.plateTint)
+                    .fill(REEDColor.plateTint)
                     .overlay {
                         Image(systemName: "rectangle.stack")
                             .font(.callout)
-                            .foregroundStyle(Tokens.metaText)
+                            .foregroundStyle(REEDColor.metaText)
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -307,8 +308,8 @@ private struct AlbumRowStack: View {
             shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
         .shadow(
-            color: .black.opacity(Tokens.cardShadowOpacity),
-            radius: Tokens.cardShadowRadius,
+            color: .black.opacity(REEDMetrics.cardShadowOpacity),
+            radius: REEDMetrics.cardShadowRadius,
             y: 1
         )
     }
@@ -321,7 +322,7 @@ private struct AlbumRowStack: View {
             .multilineTextAlignment(.leading)
             .padding(4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Tokens.plateTint)
+            .background(REEDColor.plateTint)
     }
 }
 
@@ -387,9 +388,9 @@ struct GroupScreen: View {
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
-                .padding(.horizontal, Tokens.gutter)
+                .padding(.horizontal, REEDSpacing.gutter)
         }
-        .background(Tokens.canvas)
+        .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -426,9 +427,9 @@ struct AlbumScreen: View {
             if library.queries.albumSummaries.contains(where: { $0.name == name }) {
                 ScrollView {
                     ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
-                        .padding(.horizontal, Tokens.gutter)
+                        .padding(.horizontal, REEDSpacing.gutter)
                 }
-                .background(Tokens.canvas)
+                .background(REEDColor.canvas)
                 .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
             } else {
                 ContentUnavailableView("This collection is gone", systemImage: "rectangle.stack.badge.minus")
@@ -469,7 +470,7 @@ struct AlbumPicker: View {
             ScrollView {
                 Group {
                     if layout == .grid {
-                        CardColumns(items: allAlbums, idealWidth: 170) { albumSummary in
+                        REEDCardColumns(items: allAlbums, idealWidth: 170) { albumSummary in
                             AlbumTile(
                                 album: albumSummary,
                                 membership: membership(of: albumSummary)
@@ -485,10 +486,10 @@ struct AlbumPicker: View {
                         )
                     }
                 }
-                .padding(.horizontal, Tokens.gutter)
-                .padding(.vertical, Tokens.gap)
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.vertical, REEDSpacing.gap)
             }
-            .background(Tokens.canvas)
+            .background(REEDColor.canvas)
             .navigationTitle("Collections")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -551,9 +552,9 @@ struct SourceScreen: View {
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "source:\(id)")
-                .padding(.horizontal, Tokens.gutter)
+                .padding(.horizontal, REEDSpacing.gutter)
         }
-        .background(Tokens.canvas)
+        .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)

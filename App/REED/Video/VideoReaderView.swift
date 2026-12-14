@@ -2,6 +2,7 @@ import AVKit
 import REEDCore
 import SwiftUI
 import WebKit
+import REEDDesignSystem
 
 private struct DownloadTaskID: Equatable {
     let file: URL
@@ -64,7 +65,7 @@ struct VideoReaderView: View {
             if isSideBySide {
                 HStack(spacing: 0) {
                     stage
-                        .padding(Tokens.gutter)
+                        .padding(REEDSpacing.gutter)
                         .frame(
                             width: showsCaptions ? containerSize.width * 0.58 : containerSize.width,
                             height: containerSize.height
@@ -79,12 +80,12 @@ struct VideoReaderView: View {
                 ZStack(alignment: showsCaptions ? .top : .center) {
                     if showsCaptions {
                         captions
-                            .contentMargins(.top, stageHeight + Tokens.gap, for: .scrollContent)
+                            .contentMargins(.top, stageHeight + REEDSpacing.gap, for: .scrollContent)
                             .contentMargins(.top, stageHeight, for: .scrollIndicators)
                             .transition(.opacity)
                     }
                     stage
-                        .padding(.horizontal, Tokens.gutter)
+                        .padding(.horizontal, REEDSpacing.gutter)
                         .onGeometryChange(for: CGFloat.self) {
                             $0.size.height
                         } action: {
@@ -210,8 +211,8 @@ struct VideoReaderView: View {
     private var stage: some View {
         player
             .aspectRatio(16 / 9, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: Tokens.plateRadius, style: .continuous))
-            .plate(cornerRadius: Tokens.plateRadius)
+            .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
+            .reedSurface(.plate(cornerRadius: REEDRadius.plate))
     }
 
     @ViewBuilder
@@ -221,7 +222,7 @@ struct VideoReaderView: View {
         case let .coming(file):
             VideoPlaceholder {
                 if let downloadIssue = video.downloadIssue {
-                    VStack(spacing: Tokens.gap) {
+                    VStack(spacing: REEDSpacing.gap) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.title2)
                             .foregroundStyle(.orange)
@@ -236,7 +237,7 @@ struct VideoReaderView: View {
                     }
                     .padding()
                 } else {
-                    Loading()
+                    REEDLoadingView()
                 }
             }
             .task(id: DownloadTaskID(file: file, retryToken: video.downloadRetryToken)) {
@@ -317,13 +318,13 @@ struct VideoReaderView: View {
                 switch playerPhase {
                 case .loading:
                     VideoPlaceholder {
-                        Loading()
+                        REEDLoadingView()
                     }
                 case .ready:
                     EmptyView()
                 case let .failed(message):
                     VideoPlaceholder {
-                        VStack(spacing: Tokens.gap) {
+                        VStack(spacing: REEDSpacing.gap) {
                             Image(systemName: "play.fill")
                                 .font(.largeTitle)
                                 .foregroundStyle(.tertiary)
@@ -400,7 +401,7 @@ struct VideoReaderView: View {
                     if let currentCueAnchor {
                         let cueFrame = proxy[currentCueAnchor]
                         Color.clear
-                            .plate(cornerRadius: Tokens.concentric(Tokens.plateRadius, inset: 8))
+                            .reedSurface(.plate(cornerRadius: REEDRadius.concentric(REEDRadius.plate, inset: 8)))
                             .frame(width: cueFrame.width, height: cueFrame.height)
                             .offset(x: cueFrame.minX, y: cueFrame.minY)
                             .transition(.opacity)
@@ -408,8 +409,8 @@ struct VideoReaderView: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, Tokens.gutter)
-            .padding(.vertical, Tokens.gap)
+            .padding(.horizontal, REEDSpacing.gutter)
+            .padding(.vertical, REEDSpacing.gap)
         }
         .scrollPosition(id: video.binding(\.pinnedCue, send: VideoAction.pinned), anchor: .center)
         .onScrollPhaseChange { _, phase in

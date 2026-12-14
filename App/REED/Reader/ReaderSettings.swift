@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 enum ReaderBackground: String, CaseIterable, Identifiable {
     case plain, gray, paper
@@ -77,7 +78,7 @@ enum ReaderBackground: String, CaseIterable, Identifiable {
 
     var link: Color {
         guard self != .plain else {
-            return Tokens.accent
+            return REEDColor.accent
         }
         return Self.adaptive(
             light: PageColors.link(on: page.light, dark: false),
@@ -284,11 +285,11 @@ enum ReaderColumn: String, CaseIterable, Identifiable {
     func width(in screen: CGFloat) -> CGFloat {
         switch self {
         case .narrow:
-            return Tokens.readingWidth(in: screen) * 0.86
+            return REEDMetrics.readingWidth(in: screen) * 0.86
         case .regular:
-            return Tokens.readingWidth(in: screen)
+            return REEDMetrics.readingWidth(in: screen)
         case .wide:
-            return min(screen, max(screen * 0.8, Tokens.minReading))
+            return min(screen, max(screen * 0.8, REEDMetrics.minReadingWidth))
         }
     }
 }

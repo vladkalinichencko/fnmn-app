@@ -1,0 +1,469 @@
+import SwiftUI
+
+public struct REEDProgressLine: View {
+    public let progress: Double?
+    public var color: Color
+
+    public static let inset: CGFloat = REEDMetrics.progressInset
+    public static let thickness: CGFloat = REEDMetrics.progressThickness
+    public static let rowMaxWidth: CGFloat = REEDMetrics.progressRowMaxWidth
+
+    public static var clearance: CGFloat {
+        REEDMetrics.progressClearance
+    }
+
+    public init(progress: Double?, color: Color = REEDColor.accent) {
+        self.progress = progress
+        self.color = color
+    }
+
+    public var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.quaternary)
+                if let progress, progress > 0 {
+                    Capsule()
+                        .fill(color)
+                        .frame(
+                            width: max(
+                                geometry.size.width * min(max(progress, 0), 1),
+                                REEDMetrics.progressThickness
+                            )
+                        )
+                }
+            }
+        }
+        .frame(height: REEDMetrics.progressThickness)
+    }
+}
+
+public extension View {
+    func reedProgressLine(
+        _ progress: Double?,
+        cornerRadius: CGFloat,
+        color: Color = REEDColor.accent
+    ) -> some View {
+        overlay(alignment: .bottom) {
+            if let progress, progress > 0 {
+                REEDProgressLine(progress: progress, color: color)
+                    .padding(.horizontal, cornerRadius)
+                    .padding(.bottom, REEDMetrics.progressInset)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+public struct REEDProgressRing: View {
+    public let fraction: Double?
+    public var lineWidth: CGFloat
+
+    public init(fraction: Double?, lineWidth: CGFloat = 3) {
+        self.fraction = fraction
+        self.lineWidth = lineWidth
+    }
+
+    public var body: some View {
+        ZStack {
+            Circle()
+                .stroke(.secondary.opacity(0.3), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: min(max(fraction ?? 0, 0), 1))
+                .stroke(.tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(lineWidth / 2)
+    }
+}
+
+public enum REEDNoticeTone: Equatable, Sendable {
+    case info
+    case error
+}
+
+public struct REEDNoticeBanner: View {
+    public let message: String
+    public let tone: REEDNoticeTone
+    public var actionTitle: String?
+    public var onAction: (() -> Void)?
+    public var onDismiss: (() -> Void)?
+
+    public init(
+        message: String,
+        tone: REEDNoticeTone = .info,
+        actionTitle: String? = nil,
+        onAction: (() -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.message = message
+        self.tone = tone
+        self.actionTitle = actionTitle
+        self.onAction = onAction
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        HStack(spacing: REEDSpacing.sm) {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(tone == .error ? REEDColor.accent : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: REEDSpacing.xs)
+            if let actionTitle, let onAction {
+                Button(actionTitle, action: onAction)
+                    .reedSystemButton()
+                    .controlSize(.small)
+            }
+            if let onDismiss {
+                Button("Dismiss", systemImage: "xmark", action: onDismiss)
+                    .labelStyle(.iconOnly)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .help("Dismiss")
+            }
+        }
+        .padding(.horizontal, REEDSpacing.md)
+        .padding(.vertical, REEDSpacing.sm)
+        .reedSurface(.subtle(cornerRadius: REEDRadius.row))
+    }
+}
+
+public struct REEDRow<Leading: View, Content: View, Trailing: View>: View {
+    public var alignment: VerticalAlignment
+    public var spacing: CGFloat
+    public var horizontalPadding: CGFloat
+    public var verticalPadding: CGFloat
+    private let leading: Leading
+    private let content: Content
+    private let trailing: Trailing
+
+    public init(
+        alignment: VerticalAlignment = .center,
+        spacing: CGFloat = REEDSpacing.md,
+        horizontalPadding: CGFloat = REEDSpacing.md,
+        verticalPadding: CGFloat = REEDSpacing.sm,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.leading = leading()
+        self.content = content()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(alignment: alignment, spacing: spacing) {
+            leading
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .contentShape(.rect)
+    }
+}
+
+public extension REEDRow where Trailing == EmptyView {
+    init(
+        alignment: VerticalAlignment = .top,
+        spacing: CGFloat = REEDSpacing.md,
+        horizontalPadding: CGFloat = REEDSpacing.md,
+        verticalPadding: CGFloat = 10,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            alignment: alignment,
+            spacing: spacing,
+            horizontalPadding: horizontalPadding,
+            verticalPadding: verticalPadding,
+            leading: leading,
+            content: content,
+            trailing: {
+                EmptyView()
+            }
+        )
+    }
+}
+
+public enum REEDJobTone: Equatable, Sendable {
+    case active
+    case neutral
+    case failed
+
+    public var color: Color {
+        switch self {
+        case .active, .failed:
+            REEDColor.accent
+        case .neutral:
+            .secondary
+        }
+    }
+}
+
+public enum REEDJobProgress: Equatable, Sendable {
+    case none
+    case indeterminate
+    case determinate(done: Int, total: Int)
+}
+
+public struct REEDJobRow<ExpandedContent: View>: View {
+    public let title: String
+    public let symbolName: String
+    public let statusText: String
+    public let tone: REEDJobTone
+    public let progress: REEDJobProgress
+    public let isExpanded: Bool
+    public let onToggleExpand: () -> Void
+    private let expandedContent: ExpandedContent
+
+    public init(
+        title: String,
+        symbolName: String,
+        statusText: String,
+        tone: REEDJobTone,
+        progress: REEDJobProgress = .none,
+        isExpanded: Bool = false,
+        onToggleExpand: @escaping () -> Void,
+        @ViewBuilder expandedContent: () -> ExpandedContent
+    ) {
+        self.title = title
+        self.symbolName = symbolName
+        self.statusText = statusText
+        self.tone = tone
+        self.progress = progress
+        self.isExpanded = isExpanded
+        self.onToggleExpand = onToggleExpand
+        self.expandedContent = expandedContent()
+    }
+
+    private var contentLeadingInset: CGFloat {
+        REEDMetrics.iconColumnWidth + REEDSpacing.sm
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: REEDMetrics.listRowSpacing) {
+            Button(action: onToggleExpand) {
+                REEDRow(alignment: .center, spacing: REEDSpacing.sm, horizontalPadding: 0, verticalPadding: 0) {
+                    Image(systemName: symbolName)
+                        .font(.body)
+                        .foregroundStyle(tone.color)
+                        .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
+                } content: {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } trailing: {
+                    Text(statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(tone.color)
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+            }
+            .buttonStyle(.plain)
+
+            switch progress {
+            case .none:
+                EmptyView()
+            case .indeterminate:
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(REEDColor.accent)
+                    .padding(.leading, contentLeadingInset)
+            case let .determinate(done, total):
+                ProgressView(value: Double(min(done, total)), total: Double(max(total, 1)))
+                    .progressViewStyle(.linear)
+                    .tint(REEDColor.accent)
+                    .padding(.leading, contentLeadingInset)
+            }
+
+            if isExpanded {
+                expandedContent
+                    .padding(.leading, contentLeadingInset)
+            }
+        }
+        .padding(.horizontal, REEDSpacing.sm)
+        .padding(.vertical, REEDSpacing.sm)
+        .background {
+            if isExpanded {
+                RoundedRectangle(cornerRadius: REEDRadius.row)
+                    .fill(REEDColor.expandedFill)
+            }
+        }
+        .reedHoverRow()
+    }
+}
+
+public extension REEDJobRow where ExpandedContent == EmptyView {
+    init(
+        title: String,
+        symbolName: String,
+        statusText: String,
+        tone: REEDJobTone,
+        progress: REEDJobProgress = .none,
+        onToggleExpand: @escaping () -> Void = {}
+    ) {
+        self.init(
+            title: title,
+            symbolName: symbolName,
+            statusText: statusText,
+            tone: tone,
+            progress: progress,
+            isExpanded: false,
+            onToggleExpand: onToggleExpand,
+            expandedContent: {
+                EmptyView()
+            }
+        )
+    }
+}
+
+public struct REEDTile<Backdrop: View, Caption: View>: View {
+    public var aspectRatio: CGFloat
+    public var progress: Double?
+    public var progressColor: Color
+    public var showsFade: Bool
+    private let backdrop: Backdrop
+    private let caption: Caption
+
+    public init(
+        aspectRatio: CGFloat = REEDMetrics.cardAspect,
+        progress: Double? = nil,
+        progressColor: Color = REEDColor.accent,
+        showsFade: Bool = true,
+        @ViewBuilder backdrop: () -> Backdrop,
+        @ViewBuilder caption: () -> Caption
+    ) {
+        self.aspectRatio = aspectRatio
+        self.progress = progress
+        self.progressColor = progressColor
+        self.showsFade = showsFade
+        self.backdrop = backdrop()
+        self.caption = caption()
+    }
+
+    public var body: some View {
+        let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile)
+        let bottomCaptionPadding = (progress ?? 0) > 0
+            ? REEDMetrics.progressClearance - (REEDMetrics.cardPadding - 2)
+            : 0
+
+        Color.clear
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            .overlay {
+                backdrop
+            }
+            .overlay {
+                if showsFade {
+                    LinearGradient(stops: REEDTileGradient.fade, startPoint: .center, endPoint: .bottom)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                caption
+                    .padding(REEDMetrics.cardPadding - 2)
+                    .padding(.bottom, bottomCaptionPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
+                    .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
+                    .padding(REEDMetrics.captionInset)
+            }
+            .clipShape(tileShape)
+            .reedPlate(in: tileShape)
+            .contentShape(tileShape)
+    }
+}
+
+private enum REEDTileGradient {
+    static let fade: [Gradient.Stop] = (0 ... 12).map { stepIndex in
+        let normalizedStep = Double(stepIndex) / 12
+        let smoothOpacity = normalizedStep * normalizedStep * (3 - 2 * normalizedStep)
+        return Gradient.Stop(color: REEDColor.plateTint.opacity(smoothOpacity), location: normalizedStep)
+    }
+}
+
+public struct REEDTileCard<Content: View>: View {
+    public var progress: Double?
+    public var progressColor: Color
+    public var aspectRatio: CGFloat?
+    private let content: Content
+
+    public init(
+        progress: Double? = nil,
+        progressColor: Color = REEDColor.accent,
+        aspectRatio: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.progress = progress
+        self.progressColor = progressColor
+        self.aspectRatio = aspectRatio
+        self.content = content()
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: REEDRadius.tile)
+        let card = content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(REEDMetrics.cardPadding)
+            .padding(.bottom, (progress ?? 0) > 0 ? REEDMetrics.progressClearance - REEDMetrics.cardPadding : 0)
+            .reedProgressLine(progress, cornerRadius: REEDRadius.tile, color: progressColor)
+            .clipShape(shape)
+            .reedPlate(in: shape)
+            .contentShape(shape)
+
+        if let aspectRatio {
+            card.aspectRatio(aspectRatio, contentMode: .fit)
+        } else {
+            card
+        }
+    }
+}
+
+public struct REEDWidgetSectionHeader: View {
+    public let title: String
+
+    public init(title: String) {
+        self.title = title
+    }
+
+    public var body: some View {
+        Text(title)
+            .font(REEDTypography.widgetHeader)
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+public struct REEDWidgetEmptyState: View {
+    public let title: String
+    public let systemImage: String
+
+    public init(title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
+            Image(systemName: systemImage)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}

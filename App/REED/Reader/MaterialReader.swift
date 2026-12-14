@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import Textual
+import REEDDesignSystem
 
 struct MaterialReader: View {
     @Environment(LibraryModel.self) private var library
@@ -13,13 +14,13 @@ struct MaterialReader: View {
         let isNarrationActive = narration?.phase.isActive == true
 
         ReadingSession(reader: reader, narratedPiece: narration?.phase.activePiece)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .safeAreaBar(edge: .top, spacing: 0) {
                 if reader.state.find != nil {
                     FindBar(reader: reader)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 if let narration, narration.phase.isActive {
                     AudioNarrationBar(player: narration)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -236,7 +237,7 @@ private struct ContentsPopover: View {
                             HStack(spacing: 8) {
                                 Text(headingTitle)
                                     .font(heading.level == baseLevel ? .subheadline.weight(.semibold) : .subheadline)
-                                    .foregroundStyle(isCurrent ? Tokens.accent : .primary)
+                                    .foregroundStyle(isCurrent ? REEDColor.accent : .primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,7 +245,7 @@ private struct ContentsPopover: View {
                                 if isCurrent {
                                     Image(systemName: "checkmark")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(Tokens.accent)
+                                        .foregroundStyle(REEDColor.accent)
                                 }
                             }
                             .padding(.leading, 12 + indent)

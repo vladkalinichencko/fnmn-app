@@ -54,7 +54,7 @@ private struct AppRefresh: ViewModifier {
                 #else
                 .controlSize(.regular)
                 #endif
-                .progressViewStyle(GraySpinner())
+                .progressViewStyle(REEDGraySpinner())
         } else if case let .waiting(pending) = library.syncState {
             Button {
                 Task {
@@ -73,8 +73,11 @@ struct SettingsToolbarButton: View {
     let action: () -> Void
 
     var body: some View {
-        REEDToolbarButton("Settings", systemImage: "gearshape", action: action)
-            .tint(nil)
+        Button(action: action) {
+            Label("Settings", systemImage: "gearshape")
+                .foregroundStyle(.primary)
+        }
+        .tint(nil)
     }
 }
 

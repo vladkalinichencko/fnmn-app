@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 enum Column: Equatable {
     case laidOut
@@ -449,7 +450,7 @@ final class ReaderCoordinator {
             return visibleBlocks
                 .last { $0 < line.piece }
                 .flatMap { shown.contains($0) ? rows[$0] : nil }
-                .map { $0.maxY - Tokens.gap / 2 }
+                .map { $0.maxY - REEDSpacing.gap / 2 }
         }
 
         guard let blockStops = stops(of: line.piece) else {
@@ -459,10 +460,10 @@ final class ReaderCoordinator {
             return CGFloat(blockStops.top)
         }
         guard line.fraction < 1 else {
-            return blockStops.row.maxY - Tokens.gap / 2
+            return blockStops.row.maxY - REEDSpacing.gap / 2
         }
 
-        let verticalPosition = Double(blockStops.row.minY + line.fraction * (blockStops.row.height - Tokens.gap))
+        let verticalPosition = Double(blockStops.row.minY + line.fraction * (blockStops.row.height - REEDSpacing.gap))
         return CGFloat(ReadingLine.nearest(to: verticalPosition, in: blockStops.inside) ?? verticalPosition)
     }
 
@@ -471,7 +472,7 @@ final class ReaderCoordinator {
         var closestLine: (line: ReadingLine, distance: Double)?
 
         for blockStops in visible.compactMap(stops(of:)) {
-            let contentHeight = max(Double(blockStops.row.height - Tokens.gap), 1)
+            let contentHeight = max(Double(blockStops.row.height - REEDSpacing.gap), 1)
             let lineCandidates = blockStops.inside.map { stopRange in
                 let candidateY = min(max(targetY, stopRange.lowerBound), stopRange.upperBound)
                 let fraction = min((candidateY - Double(blockStops.row.minY)) / contentHeight, 1)
@@ -546,7 +547,7 @@ final class ReaderCoordinator {
             return
         }
 
-        let contentRange = Double(rowFrame.minY)...Double(rowFrame.maxY - Tokens.gap)
+        let contentRange = Double(rowFrame.minY)...Double(rowFrame.maxY - REEDSpacing.gap)
         let matchingTextLines = textLines(in: contentRange)
         textLinesByPiece[piece] = matchingTextLines
 
@@ -564,12 +565,12 @@ final class ReaderCoordinator {
         let insideStops = isTextBlock && matchingTextLines.isEmpty
             ? []
             : ReadingLine.stops(within: contentRange, lines: matchingTextLines)
-        let bottomEdge = Double(rowFrame.maxY - Tokens.gap / 2)
+        let bottomEdge = Double(rowFrame.maxY - REEDSpacing.gap / 2)
 
         stopsByPiece[piece] = BlockStops(
             piece: piece,
             row: rowFrame,
-            top: (contentRange.lowerBound - Double(Tokens.gap) + firstLineTop) / 2,
+            top: (contentRange.lowerBound - Double(REEDSpacing.gap) + firstLineTop) / 2,
             inside: piece == visible.last ? insideStops + [bottomEdge...bottomEdge] : insideStops
         )
     }

@@ -33,26 +33,31 @@ struct FindBar: View {
                 .lineLimit(1)
                 .contentTransition(.numericText())
 
-            Button("Previous Match", systemImage: "chevron.up") {
+            REEDIconButton(
+                "Previous Match",
+                systemImage: "chevron.up",
+                size: .control,
+                variant: .plain,
+                isDisabled: findState.current == nil
+            ) {
                 reader.send(.findStep(-1))
             }
-            .frame(width: 32, height: 44)
-            .disabled(findState.current == nil)
 
-            Button("Next Match", systemImage: "chevron.down") {
+            REEDIconButton(
+                "Next Match",
+                systemImage: "chevron.down",
+                size: .control,
+                variant: .plain,
+                isDisabled: findState.current == nil
+            ) {
                 reader.send(.findStep(1))
             }
-            .frame(width: 32, height: 44)
-            .disabled(findState.current == nil)
 
-            Button("Done", systemImage: "xmark") {
+            REEDIconButton("Done", systemImage: "xmark", size: .control, variant: .plain) {
                 reader.send(.find(false))
             }
-            .frame(width: 32, height: 44)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.plain)
-        .reedFloatingCapsule()
+        .reedSurface(.floatingCapsule)
         .onAppear {
             isFieldFocused = true
         }

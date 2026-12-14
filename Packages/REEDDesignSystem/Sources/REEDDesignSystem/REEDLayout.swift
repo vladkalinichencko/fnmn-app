@@ -1,0 +1,181 @@
+import SwiftUI
+
+public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
+    public let items: [Item]
+    public var idealWidth: CGFloat
+    public var spacing: CGFloat
+    public var height: (Item, CGFloat) -> Double
+    public var limit: ((Int) -> Int)?
+    public var separates: Bool
+    private let content: (Item) -> Content
+
+    @State private var width: CGFloat = 0
+
+    public init(
+        items: [Item],
+        idealWidth: CGFloat,
+        spacing: CGFloat = REEDSpacing.gap,
+        height: @escaping (Item, CGFloat) -> Double = { _, _ in
+            1
+        },
+        limit: ((Int) -> Int)? = nil,
+        separates: Bool = false,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) {
+        self.items = items
+        self.idealWidth = idealWidth
+        self.spacing = spacing
+        self.height = height
+        self.limit = limit
+        self.separates = separates
+        self.content = content
+    }
+
+    public var body: some View {
+        let columnCount = Self.columns(forWidth: width, idealWidth: idealWidth, spacing: spacing)
+        let maxItemCount: Int = if let limit {
+            limit(columnCount)
+        } else {
+            items.count
+        }
+        let visibleItems = Array(items.prefix(maxItemCount))
+        let columnWidth = max((width - spacing * CGFloat(columnCount - 1)) / CGFloat(columnCount), 1)
+        let columns = Self.split(visibleItems, into: columnCount, columnWidth: columnWidth, height: height)
+
+        HStack(alignment: .top, spacing: spacing) {
+            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                LazyVStack(spacing: spacing) {
+                    ForEach(Array(column.enumerated()), id: \.element.id) { index, item in
+                        if separates, index > 0 {
+                            Divider()
+                        }
+                        content(item)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
+        .opacity(width > 0 ? 1 : 0)
+    }
+
+    public nonisolated static func columns(forWidth width: CGFloat, idealWidth: CGFloat, spacing: CGFloat) -> Int {
+        guard width > 0 else {
+            return 1
+        }
+        return max(1, Int((width + spacing) / (idealWidth + spacing)))
+    }
+
+    public nonisolated static func split(
+        _ items: [Item],
+        into count: Int,
+        columnWidth: CGFloat,
+        height: (Item, CGFloat) -> Double
+    ) -> [[Item]] {
+        var columns = Array(repeating: [Item](), count: max(count, 1))
+        var columnHeights = Array(repeating: 0.0, count: columns.count)
+
+        for item in items {
+            let shortest = columnHeights.indices.min {
+                columnHeights[$0] < columnHeights[$1]
+            } ?? 0
+            columns[shortest].append(item)
+            columnHeights[shortest] += height(item, columnWidth)
+        }
+
+        return columns
+    }
+}
+
+public struct REEDCardList<Item: Identifiable, Content: View>: View {
+    public let items: [Item]
+    public var spacing: CGFloat
+    private let content: (Item) -> Content
+
+    public init(
+        items: [Item],
+        spacing: CGFloat = REEDMetrics.listRowSpacing,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) {
+        self.items = items
+        self.spacing = spacing
+        self.content = content
+    }
+
+    public var body: some View {
+        if !items.isEmpty {
+            LazyVStack(spacing: spacing) {
+                ForEach(items) { rowItem in
+                    content(rowItem)
+                }
+            }
+        }
+    }
+}
+
+public struct REEDSection<Content: View, Accessory: View>: View {
+    public let title: String
+    private let onTitleTap: (() -> Void)?
+    private let accessory: Accessory
+    private let content: Content
+
+    public init(
+        _ title: String,
+        onTitleTap: (() -> Void)? = nil,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.onTitleTap = onTitleTap
+        self.accessory = accessory()
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.gap) {
+            HStack(alignment: .firstTextBaseline) {
+                if let onTitleTap {
+                    Button(action: onTitleTap) {
+                        HStack(spacing: REEDSpacing.xs) {
+                            Text(title)
+                                .font(REEDTypography.sectionTitle)
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.forward")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(REEDColor.metaText)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(title)
+                        .font(REEDTypography.sectionTitle)
+                }
+                Spacer(minLength: REEDSpacing.xs)
+                accessory
+            }
+            content
+        }
+    }
+}
+
+public extension REEDSection where Accessory == EmptyView {
+    init(
+        _ title: String,
+        onTitleTap: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            title,
+            onTitleTap: onTitleTap,
+            accessory: {
+                EmptyView()
+            },
+            content: content
+        )
+    }
+}

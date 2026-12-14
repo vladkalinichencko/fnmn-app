@@ -3,6 +3,7 @@ import Observation
 import REEDCore
 import Security
 import SwiftUI
+import REEDDesignSystem
 
 enum ConnectionCheck: Equatable {
     case editing
@@ -293,7 +294,7 @@ struct SettingsScreen: View {
         case .editing:
             EmptyView()
         case .checking:
-            ProgressView().progressViewStyle(GraySpinner())
+            ProgressView().progressViewStyle(REEDGraySpinner())
         case .connected:
             Label("Connected", systemImage: "checkmark.circle")
         case let .failed(errorMessage):

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "REEDDesignSystem",
-    platforms: [.iOS(.v27), .macOS(.v15)],
+    platforms: [.iOS(.v27), .macOS(.v26)],
     products: [
         .library(
             name: "REEDDesignSystem",

@@ -240,9 +240,9 @@ struct SpeedReader: View {
             controls
                 .padding(.bottom, 8)
         }
-        .padding(.horizontal, Tokens.gutter)
+        .padding(.horizontal, REEDSpacing.gutter)
         .background(background.canvas)
-        .tint(Tokens.accent)
+        .tint(REEDColor.accent)
         .environment(reader)
         .task {
             player.wordsPerMinute = wordsPerMinute
@@ -321,7 +321,7 @@ struct SpeedReader: View {
         let progressShare = activeToken.map { (Double($0.block) + $0.share) / Double(blockCount) } ?? 0
 
         return VStack(alignment: .leading, spacing: 8) {
-            ReaderProgressBar(share: progressShare)
+            REEDProgressLine(progress: progressShare)
             Text(sectionTitle(of: activeToken?.block ?? start.piece))
                 .font(.headline)
                 .lineLimit(1)
@@ -339,7 +339,7 @@ struct SpeedReader: View {
                     .foregroundStyle(.secondary)
             }
         } else {
-            Loading()
+            REEDLoadingView()
         }
     }
 
@@ -459,14 +459,6 @@ struct SpeedReader: View {
     }
 }
 
-struct ReaderProgressBar: View {
-    let share: Double
-
-    var body: some View {
-        REEDProgressLine(progress: share)
-    }
-}
-
 private struct PivotWord: View {
     let text: String
     let before: String
@@ -481,7 +473,7 @@ private struct PivotWord: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.15)
                 .fontWeight(.bold)
-                .foregroundStyle(Tokens.accent)
+                .foregroundStyle(REEDColor.accent)
             Text(Self.attributed(suffix: wordSuffix, after: after))
                 .lineLimit(1)
                 .minimumScaleFactor(0.15)

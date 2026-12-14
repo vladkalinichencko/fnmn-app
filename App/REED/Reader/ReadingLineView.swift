@@ -1,5 +1,6 @@
 import REEDCore
 import SwiftUI
+import REEDDesignSystem
 
 enum ReadingLineSide: String, CaseIterable, Identifiable {
     case left, right
@@ -56,7 +57,7 @@ struct ReadingLineView: View {
     private static let edgeInset: CGFloat = 4
 
     private var glowColor: Color {
-        Tokens.accent.opacity(colorScheme == .dark ? 0.6 : 0.9)
+        REEDColor.accent.opacity(colorScheme == .dark ? 0.6 : 0.9)
     }
 
     private var glowRadius: CGFloat {
@@ -68,13 +69,13 @@ struct ReadingLineView: View {
            let verticalOffset = reader.y(of: activeLine) {
             ZStack(alignment: side.alignment) {
                 Rectangle()
-                    .fill(Tokens.accent)
+                    .fill(REEDColor.accent)
                     .frame(height: 1.5)
                     .shadow(color: glowColor, radius: glowRadius)
                     .allowsHitTesting(false)
 
                 Capsule()
-                    .fill(Tokens.accent)
+                    .fill(REEDColor.accent)
                     .frame(width: Self.pinSize.width, height: Self.pinSize.height)
                     .shadow(color: glowColor, radius: glowRadius + 1)
                     .frame(width: Self.gripSize, height: Self.gripSize, alignment: side.alignment)

@@ -166,6 +166,8 @@ struct AppShell: View {
                 ShelfScreen()
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        .defaultTabBarPlacement(.sidebar)
         .environment(\.zoomNamespace, zoom)
         .scrollEdgeEffectStyle(.soft, for: .all)
         .libraryDialogs()
@@ -190,11 +192,13 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
     }
 
     var body: some View {
-        REEDNavigationStack(path: $path) {
+        NavigationStack(path: $path) {
             root
-        } destination: {
-            destination($0)
+                .navigationDestination(for: Path.self) {
+                    destination($0)
+                }
         }
+        .tint(REEDColor.accent)
         .environment(\.stackTop, path.last.map { AnyHashable($0) })
         .toolbarVisibility(path.isEmpty ? .automatic : .hidden, for: .tabBar)
         .allowsHitTesting(!isInteractionLocked)

@@ -1,6 +1,7 @@
 import REEDCore
 import QuickLook
 import SwiftUI
+import REEDDesignSystem
 
 @MainActor @Observable
 final class AppLifecycleCoordinator {
@@ -112,7 +113,7 @@ struct REEDApp: App {
                 .environment(server)
                 .environment(imports)
                 .environment(lifecycle)
-                .tint(Tokens.accent)
+                .tint(REEDColor.accent)
         }
     }
 }
@@ -129,7 +130,7 @@ private struct WindowRoot: View {
         Group {
             switch library.phase {
             case .loading:
-                Loading()
+                REEDLoadingView()
             case let .failed(message):
                 ContentUnavailableView {
                     Label("Library unavailable", systemImage: "exclamationmark.triangle")
@@ -148,7 +149,7 @@ private struct WindowRoot: View {
                 AppShell()
             }
         }
-        .progressViewStyle(GraySpinner())
+        .progressViewStyle(REEDGraySpinner())
         .environment(navigation)
         .environment(dialogs)
         .quickLookPreview(
