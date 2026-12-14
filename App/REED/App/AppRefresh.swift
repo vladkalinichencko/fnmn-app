@@ -1,3 +1,4 @@
+import REEDDesignSystem
 import SwiftUI
 
 extension View {
@@ -72,11 +73,8 @@ struct SettingsToolbarButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label("Settings", systemImage: "gearshape")
-                .foregroundStyle(.primary)
-        }
-        .tint(nil)
+        REEDToolbarButton("Settings", systemImage: "gearshape", action: action)
+            .tint(nil)
     }
 }
 

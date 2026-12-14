@@ -1,6 +1,7 @@
 #if !targetEnvironment(macCatalyst)
 import ActivityKit
 #endif
+import REEDDesignSystem
 import SwiftUI
 import WidgetKit
 
@@ -8,11 +9,11 @@ import WidgetKit
 struct ImportActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ImportActivityAttributes.self) { context in
-            HStack(spacing: 12) {
+            HStack(spacing: REEDSpacing.md) {
                 Image(systemName: "arrow.down.doc")
                     .font(.title3)
                     .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
                     Text(context.attributes.title)
                         .font(.headline)
                     Text(context.state.status)
@@ -21,11 +22,11 @@ struct ImportActivityWidget: Widget {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
-                Ring(fraction: context.state.fraction)
-                    .frame(width: 28, height: 28)
+                REEDProgressRing(fraction: context.state.fraction)
+                    .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
             }
-            .padding(16)
-            .tint(.red)
+            .padding(REEDSpacing.gutter)
+            .tint(REEDColor.accent)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
@@ -52,25 +53,9 @@ private struct ShareDone: View {
     let fraction: Double?
 
     var body: some View {
-        Ring(fraction: fraction)
+        REEDProgressRing(fraction: fraction)
             .frame(width: 18, height: 18)
-            .tint(.red)
-    }
-}
-
-private struct Ring: View {
-    let fraction: Double?
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(.secondary.opacity(0.3), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: fraction ?? 0)
-                .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .padding(1.5)
+            .tint(REEDColor.accent)
     }
 }
 #endif

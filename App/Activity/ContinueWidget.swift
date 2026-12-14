@@ -1,3 +1,4 @@
+import REEDDesignSystem
 import SwiftUI
 import WidgetKit
 
@@ -61,7 +62,7 @@ struct ContinueEntryView: View {
             ContinueContent(items: stream.items, othersStart: stream.othersStart, plan: plan, size: geometry.size)
         }
         .containerBackground(.background, for: .widget)
-        .tint(.red)
+        .tint(REEDColor.accent)
     }
 }
 
@@ -74,7 +75,8 @@ private struct ContinueContent: View {
     var body: some View {
         Group {
             if items.isEmpty {
-                EmptyWidget(text: "Everything read", symbol: "checkmark.circle")
+                REEDWidgetEmptyState(title: "Everything read", systemImage: "checkmark.circle")
+                    .widgetAccentable()
             } else if plan.columns > 1 {
                 ContinueColumns(items: items, othersStart: othersStart, size: size)
             } else {
@@ -331,24 +333,6 @@ private struct WidgetCover: View {
                 }
                 .clipShape(.rect(cornerRadius: WidgetLayout.coverRadius, style: .continuous))
         }
-    }
-}
-
-struct EmptyWidget: View {
-    let text: String
-    let symbol: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(text)
-                .font(.headline)
-                .foregroundStyle(.primary)
-        }
-        .widgetAccentable()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 

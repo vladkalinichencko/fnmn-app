@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 typealias LibraryItem = REEDCore.LibraryItem
@@ -189,11 +190,10 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        REEDNavigationStack(path: $path) {
             root
-                .navigationDestination(for: Path.self) {
-                    destination($0)
-                }
+        } destination: {
+            destination($0)
         }
         .environment(\.stackTop, path.last.map { AnyHashable($0) })
         .toolbarVisibility(path.isEmpty ? .automatic : .hidden, for: .tabBar)

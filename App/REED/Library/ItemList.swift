@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 enum ItemLayout: String, CaseIterable {
@@ -33,15 +34,7 @@ struct CardList<Item: Identifiable, Content: View>: View {
     @ViewBuilder let content: (Item) -> Content
 
     var body: some View {
-        if items.isEmpty {
-            EmptyView()
-        } else {
-            LazyVStack(spacing: Tokens.listRowSpacing) {
-                ForEach(items) { rowItem in
-                    content(rowItem)
-                }
-            }
-        }
+        REEDCardList(items: items, content: content)
     }
 }
 

@@ -400,4 +400,45 @@ final class ArchitectureGuardTests: XCTestCase {
             "AudioNarrationView.swift must keep Copy Error Details in contextMenu rather than inline bordered buttons"
         )
     }
+
+    func testDesignSystemIsSingleSourceOfUIPrimitives() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let coreFiles = try FileManager.default.subpathsOfDirectory(atPath: root.appending(path: "Sources/REEDCore").path)
+        for relative in coreFiles where relative.hasSuffix(".swift") {
+            let source = try String(contentsOf: root.appending(path: "Sources/REEDCore/\(relative)"), encoding: .utf8)
+            XCTAssertFalse(
+                source.contains("import SwiftUI"),
+                "Sources/REEDCore/\(relative) must not import SwiftUI; UI primitives belong in Packages/REEDDesignSystem"
+            )
+        }
+
+        let serverTheme = root.appending(path: "App/REEDServer/Sources/REEDServer/ServerTheme.swift")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: serverTheme.path),
+            "ServerTheme.swift must stay removed; REEDServer consumes Packages/REEDDesignSystem directly"
+        )
+
+        let tokensSource = try contents(of: "Tokens.swift")
+        for forbidden in ["private struct Plate", "struct TurnedRectangle", "struct GraySpinner", "struct Loading"] {
+            XCTAssertFalse(
+                tokensSource.contains(forbidden),
+                "Tokens.swift must not redefine \(forbidden); import it from REEDDesignSystem"
+            )
+        }
+
+        let widgetLayout = try String(
+            contentsOf: root.appending(path: "App/Activity/WidgetLayout.swift"),
+            encoding: .utf8
+        )
+        for forbidden in ["struct ProgressLine", "struct WidgetSectionHeader"] {
+            XCTAssertFalse(
+                widgetLayout.contains(forbidden),
+                "WidgetLayout.swift must not redefine \(forbidden); import it from REEDDesignSystem"
+            )
+        }
+    }
 }

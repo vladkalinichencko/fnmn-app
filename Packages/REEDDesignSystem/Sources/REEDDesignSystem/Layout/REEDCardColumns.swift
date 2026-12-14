@@ -1,19 +1,37 @@
 import SwiftUI
 
-struct CardColumns<Item: Identifiable, Content: View>: View {
-    let items: [Item]
-    var idealWidth: CGFloat
-    var spacing: CGFloat = Tokens.gap
-    var height: (Item, CGFloat) -> Double = { _, _ in
-        1
-    }
-    var limit: ((Int) -> Int)? = nil
-    var separates = false
-    @ViewBuilder let content: (Item) -> Content
+public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
+    public let items: [Item]
+    public var idealWidth: CGFloat
+    public var spacing: CGFloat
+    public var height: (Item, CGFloat) -> Double
+    public var limit: ((Int) -> Int)?
+    public var separates: Bool
+    private let content: (Item) -> Content
 
     @State private var width: CGFloat = 0
 
-    var body: some View {
+    public init(
+        items: [Item],
+        idealWidth: CGFloat,
+        spacing: CGFloat = REEDSpacing.gap,
+        height: @escaping (Item, CGFloat) -> Double = { _, _ in
+            1
+        },
+        limit: ((Int) -> Int)? = nil,
+        separates: Bool = false,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) {
+        self.items = items
+        self.idealWidth = idealWidth
+        self.spacing = spacing
+        self.height = height
+        self.limit = limit
+        self.separates = separates
+        self.content = content
+    }
+
+    public var body: some View {
         let columnCount = Self.columns(
             forWidth: width,
             idealWidth: idealWidth,
@@ -55,14 +73,14 @@ struct CardColumns<Item: Identifiable, Content: View>: View {
         .opacity(width > 0 ? 1 : 0)
     }
 
-    static func columns(forWidth width: CGFloat, idealWidth: CGFloat, spacing: CGFloat) -> Int {
+    public nonisolated static func columns(forWidth width: CGFloat, idealWidth: CGFloat, spacing: CGFloat) -> Int {
         guard width > 0 else {
             return 1
         }
         return max(1, Int((width + spacing) / (idealWidth + spacing)))
     }
 
-    static func split(
+    public nonisolated static func split(
         _ items: [Item],
         into count: Int,
         columnWidth: CGFloat,

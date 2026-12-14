@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 struct ItemScreen: View {
@@ -199,24 +200,20 @@ struct MaterialHeader: View {
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let source {
-                Button(source.name) {
+        REEDMaterialHeader(
+            title: title,
+            sourceName: source?.name,
+            titleFont: readerFont.font(.largeTitle).bold(),
+            onSourceTap: source.map { source in
+                {
                     navigation.open(.source(source.id))
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .buttonStyle(.plain)
             }
-
-            Text(title)
-                .font(readerFont.font(.largeTitle).bold())
-                .contextMenu {
-                    Button("Copy", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = title
-                    }
-                }
+        )
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = title
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

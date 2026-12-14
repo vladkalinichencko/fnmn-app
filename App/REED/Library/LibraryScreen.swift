@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 struct LibraryScreen: View {
@@ -188,13 +189,9 @@ struct LibrarySection<Content: View, Accessory: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.gap) {
-            HStack {
-                Text(title)
-                    .font(Tokens.sectionTitle)
-                Spacer(minLength: 4)
-                accessory
-            }
+        REEDSection(title, accessory: {
+            accessory
+        }) {
             content
         }
     }

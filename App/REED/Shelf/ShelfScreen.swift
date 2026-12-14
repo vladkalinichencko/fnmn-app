@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 struct ShelfScreen: View {
@@ -166,21 +167,11 @@ private struct ShelfSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.gap) {
-            Button {
-                navigation.open(route)
-            } label: {
-                Text("\(title) \(Text(Image(systemName: "chevron.forward")).font(.title3.weight(.semibold)).foregroundStyle(Tokens.metaText).baselineOffset(Self.chevronRise))")
-                    .font(Tokens.sectionTitle)
-                    .foregroundStyle(.primary)
-            }
-            .buttonStyle(.plain)
+        REEDSection(title, onTitleTap: {
+            navigation.open(route)
+        }) {
             content
         }
-    }
-
-    private static var chevronRise: CGFloat {
-        (UIFont.preferredFont(forTextStyle: .title1).capHeight - UIFont.preferredFont(forTextStyle: .title3).capHeight) / 2
     }
 }
 

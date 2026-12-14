@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 enum SpeedPlayback: Equatable {
@@ -462,14 +463,7 @@ struct ReaderProgressBar: View {
     let share: Double
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.secondary.opacity(0.25))
-                Capsule().fill(Tokens.accent)
-                    .frame(width: geometry.size.width * min(max(share, 0), 1))
-            }
-        }
-        .frame(height: 3)
+        REEDProgressLine(progress: share)
     }
 }
 

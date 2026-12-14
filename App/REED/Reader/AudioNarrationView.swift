@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 struct AudioNarrationBar: View {
@@ -21,11 +22,7 @@ struct AudioNarrationBar: View {
                 failedContent(issue: issue)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, Tokens.gutter)
-        .padding(.vertical, 8)
+        .reedFloatingBar()
     }
 
     private func preparingContent(stage: String, done: Int?, total: Int?) -> some View {
@@ -74,16 +71,15 @@ struct AudioNarrationBar: View {
         let clampedCurrent = min(max(currentTime, 0), clampedDuration)
         let progress = clampedDuration > 0 ? clampedCurrent / clampedDuration : 0
 
-        return VStack(spacing: 8) {
-            VStack(spacing: 4) {
-                ProgressView(value: progress, total: 1)
-                    .tint(Tokens.accent)
+        return VStack(spacing: REEDSpacing.sm) {
+            VStack(spacing: REEDSpacing.xs) {
+                REEDProgressLine(progress: progress)
                 HStack {
                     Text(Self.formatTimestamp(clampedCurrent))
                     Spacer()
                     Text("-\(Self.formatTimestamp(max(clampedDuration - clampedCurrent, 0)))")
                 }
-                .font(.caption2.monospacedDigit())
+                .font(REEDTypography.timestamp)
                 .foregroundStyle(.secondary)
             }
 

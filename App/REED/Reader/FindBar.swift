@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 
 struct FindBar: View {
@@ -51,11 +52,7 @@ struct FindBar: View {
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.plain)
-        .frame(minHeight: 44)
-        .padding(.horizontal, 14)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, Tokens.gutter)
-        .padding(.vertical, 6)
+        .reedFloatingCapsule()
         .onAppear {
             isFieldFocused = true
         }

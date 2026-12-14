@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import SwiftUI
 import UIKit
 
@@ -653,13 +654,11 @@ struct TileCard<Content: View>: View {
     }
 
     var body: some View {
-        content
-            .padding(Tokens.tilePadding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .aspectRatio(Tokens.tileAspect, contentMode: .fit)
-            .progressLine(progress, cornerRadius: Tokens.tileRadius, color: color)
-            .plate(cornerRadius: Tokens.tileRadius)
-            .contentShape(.rect(cornerRadius: Tokens.tileRadius, style: .continuous))
+        REEDTileCard(progress: progress, progressColor: color) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
     }
 }
 

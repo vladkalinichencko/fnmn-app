@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
+import REEDDesignSystem
 import REEDServerCore
 import SwiftUI
 
@@ -34,7 +35,7 @@ struct ServerMenuView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
             headerSection
             noticeSection
 
@@ -46,9 +47,9 @@ struct ServerMenuView: View {
             sectionDivider
             footerSection
         }
-        .padding(ServerTheme.Spacing.outer)
-        .frame(width: ServerTheme.Metrics.popoverWidth)
-        .tint(ServerTheme.accent)
+        .padding(REEDSpacing.gap)
+        .frame(width: REEDMetrics.popoverWidth)
+        .tint(REEDColor.accent)
         .onAppear {
             coordinator.setPopoverOpen(true)
         }
@@ -63,8 +64,8 @@ struct ServerMenuView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .center, spacing: ServerTheme.Spacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: REEDSpacing.sm) {
+            VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
                 Text("REED Server")
                     .font(.headline)
                     .foregroundStyle(.primary)
@@ -73,20 +74,17 @@ struct ServerMenuView: View {
                     .foregroundStyle(statusColor)
             }
 
-            Spacer(minLength: ServerTheme.Spacing.sm)
+            Spacer(minLength: REEDSpacing.sm)
 
-            ServerGlassGroup(spacing: 6) {
+            REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
                 if ServerSelectors.canStopServer(in: state) {
-                    ServerHeaderIconButton(
-                        systemImage: "stop.fill",
-                        helpText: "Stop Server"
-                    ) {
+                    REEDIconButton("Stop Server", systemImage: "stop.fill") {
                         coordinator.stopServer()
                     }
                 } else {
-                    ServerHeaderIconButton(
+                    REEDIconButton(
+                        "Start Server",
                         systemImage: "play.fill",
-                        helpText: "Start Server",
                         prominent: true,
                         isDisabled: !ServerSelectors.canStartServer(in: state)
                     ) {
@@ -94,27 +92,24 @@ struct ServerMenuView: View {
                     }
                 }
 
-                ServerHeaderIconButton(
+                REEDIconButton(
+                    "Restart Server",
                     systemImage: "arrow.trianglehead.2.clockwise",
-                    helpText: "Restart Server",
                     isDisabled: !ServerSelectors.canRestartServer(in: state)
                 ) {
                     coordinator.restartServer()
                 }
 
                 if case .refreshing = state.serverPhase {
-                    ServerHeaderSpinner()
+                    REEDGlassSpinner()
                 } else {
-                    ServerHeaderIconButton(
-                        systemImage: "arrow.clockwise",
-                        helpText: "Refresh Status"
-                    ) {
+                    REEDIconButton("Refresh Status", systemImage: "arrow.clockwise") {
                         coordinator.refresh()
                     }
                 }
             }
         }
-        .padding(.horizontal, ServerTheme.Spacing.sm)
+        .padding(.horizontal, REEDSpacing.sm)
     }
 
     @ViewBuilder
@@ -123,41 +118,22 @@ struct ServerMenuView: View {
         case .none:
             EmptyView()
         case let .info(_, message):
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Spacer(minLength: ServerTheme.Spacing.xs)
-                Button {
+            REEDNoticeBanner(
+                message: message,
+                tone: .info,
+                onDismiss: {
                     coordinator.dismissNotice()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .help("Dismiss")
-            }
-            .padding(.horizontal, ServerTheme.Spacing.md)
-            .padding(.vertical, ServerTheme.Spacing.sm)
-            .serverSubtleCard(cornerRadius: ServerTheme.Radius.row)
+            )
         case let .failed(error, retryAction):
-            HStack(spacing: ServerTheme.Spacing.sm) {
-                Text(error.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(ServerTheme.accent)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: ServerTheme.Spacing.xs)
-                Button(retryAction.buttonTitle) {
+            REEDNoticeBanner(
+                message: error.summary,
+                tone: .error,
+                actionTitle: retryAction.buttonTitle,
+                onAction: {
                     coordinator.retryUtilityAction(retryAction)
                 }
-                .serverSystemButton()
-                .controlSize(.small)
-            }
-            .padding(.horizontal, ServerTheme.Spacing.md)
-            .padding(.vertical, ServerTheme.Spacing.sm)
-            .serverSubtleCard(cornerRadius: ServerTheme.Radius.row)
+            )
             .contextMenu {
                 Button("Copy Error Details", systemImage: "doc.on.doc") {
                     coordinator.copyDiagnostic(error.developerReport)
@@ -168,13 +144,13 @@ struct ServerMenuView: View {
 
     private var jobsSection: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                 ForEach(visibleJobs) { job in
                     JobRowView(
                         job: job,
                         isExpanded: expandedJobID == job.id,
                         onToggleExpand: {
-                            withAnimation(.snappy(duration: 0.2)) {
+                            withAnimation(REEDMotion.snappy) {
                                 expandedJobID = expandedJobID == job.id ? nil : job.id
                             }
                         },
@@ -200,24 +176,24 @@ struct ServerMenuView: View {
             }
         }
         .scrollIndicators(.automatic)
-        .scrollDisabled(jobsContentHeight <= ServerTheme.Metrics.jobsMaxHeight)
+        .scrollDisabled(jobsContentHeight <= REEDMetrics.jobsMaxHeight)
         .frame(height: resolvedJobsHeight)
     }
 
     private var resolvedJobsHeight: CGFloat {
         if jobsContentHeight > 0 {
-            return min(jobsContentHeight, ServerTheme.Metrics.jobsMaxHeight)
+            return min(jobsContentHeight, REEDMetrics.jobsMaxHeight)
         }
         let estimated = CGFloat(visibleJobs.count) * 42
-        return min(max(estimated, 42), ServerTheme.Metrics.jobsMaxHeight)
+        return min(max(estimated, 42), REEDMetrics.jobsMaxHeight)
     }
 
     private var footerSection: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.xs) {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             if showsNarrationInstall {
-                HStack(spacing: ServerTheme.Spacing.sm) {
-                    rowLabel("Audio Narration", systemImage: "waveform")
-                    Spacer(minLength: ServerTheme.Spacing.sm)
+                HStack(spacing: REEDSpacing.sm) {
+                    REEDIconRowLabel("Audio Narration", systemImage: "waveform")
+                    Spacer(minLength: REEDSpacing.sm)
                     if coordinator.isInstallingNarration {
                         ProgressView()
                             .controlSize(.small)
@@ -225,43 +201,40 @@ struct ServerMenuView: View {
                         Button("Install") {
                             coordinator.installNarration()
                         }
-                        .serverSystemButton(prominent: true)
+                        .reedSystemButton(prominent: true)
                         .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, ServerTheme.Spacing.sm)
+                .padding(.horizontal, REEDSpacing.sm)
                 .padding(.vertical, 5)
             }
 
             Button {
-                withAnimation(.snappy(duration: 0.2)) {
+                withAnimation(REEDMotion.snappy) {
                     showsPairing.toggle()
                 }
             } label: {
-                HStack(spacing: ServerTheme.Spacing.sm) {
-                    rowLabel("Pair Device", systemImage: "qrcode")
-                    Spacer(minLength: ServerTheme.Spacing.sm)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(showsPairing ? 90 : 0))
+                HStack(spacing: REEDSpacing.sm) {
+                    REEDIconRowLabel("Pair Device", systemImage: "qrcode")
+                    Spacer(minLength: REEDSpacing.sm)
+                    REEDDisclosureChevron(open: showsPairing)
                 }
-                .padding(.horizontal, ServerTheme.Spacing.sm)
+                .padding(.horizontal, REEDSpacing.sm)
                 .padding(.vertical, 7)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .serverHoverRow()
+            .reedHoverRow()
 
             if showsPairing {
                 pairingContent
-                    .padding(.vertical, ServerTheme.Spacing.xs)
+                    .padding(.vertical, REEDSpacing.xs)
             }
 
             sectionDivider
-                .padding(.vertical, ServerTheme.Spacing.xs)
+                .padding(.vertical, REEDSpacing.xs)
 
-            HStack(spacing: ServerTheme.Spacing.sm) {
+            HStack(spacing: REEDSpacing.sm) {
                 Menu {
                     Button("Open Library Folder", systemImage: "folder") {
                         coordinator.openCloudFolder()
@@ -278,18 +251,18 @@ struct ServerMenuView: View {
                     }
                     .disabled(!ServerSelectors.canRestartServer(in: state))
                 } label: {
-                    rowLabel("More", systemImage: "ellipsis.circle")
-                        .padding(.horizontal, ServerTheme.Spacing.sm)
-                        .padding(.vertical, 6)
+                    REEDIconRowLabel("More", systemImage: "ellipsis.circle")
+                        .padding(.horizontal, REEDSpacing.sm)
+                        .padding(.vertical, REEDMetrics.listRowSpacing)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .tint(.secondary)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .serverHoverRow()
+                .reedHoverRow()
 
-                Spacer(minLength: ServerTheme.Spacing.sm)
+                Spacer(minLength: REEDSpacing.sm)
 
                 Button("Quit") {
                     coordinator.stopAllTasks()
@@ -298,10 +271,10 @@ struct ServerMenuView: View {
                 .buttonStyle(.plain)
                 .font(.body)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, ServerTheme.Spacing.sm)
-                .padding(.vertical, 6)
+                .padding(.horizontal, REEDSpacing.sm)
+                .padding(.vertical, REEDMetrics.listRowSpacing)
                 .contentShape(.rect)
-                .serverHoverRow()
+                .reedHoverRow()
             }
         }
     }
@@ -309,7 +282,7 @@ struct ServerMenuView: View {
     private var sectionDivider: some View {
         Divider()
             .opacity(0.5)
-            .padding(.horizontal, ServerTheme.Spacing.sm)
+            .padding(.horizontal, REEDSpacing.sm)
     }
 
     private var showsNarrationInstall: Bool {
@@ -334,28 +307,25 @@ struct ServerMenuView: View {
 
     @ViewBuilder
     private var pairingContent: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.md) {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
             if let link = coordinator.pairingLink {
-                HStack(alignment: .center, spacing: ServerTheme.Spacing.md) {
+                HStack(alignment: .center, spacing: REEDSpacing.md) {
                     if let qrImage = Self.makeQRCode(from: link) {
                         Image(nsImage: qrImage)
                             .interpolation(.none)
                             .resizable()
                             .frame(
-                                width: ServerTheme.Metrics.qrSize,
-                                height: ServerTheme.Metrics.qrSize
+                                width: REEDMetrics.qrSize,
+                                height: REEDMetrics.qrSize
                             )
-                            .padding(6)
+                            .padding(REEDMetrics.listRowSpacing)
                             .background {
-                                RoundedRectangle(
-                                    cornerRadius: ServerTheme.Radius.qr,
-                                    style: .continuous
-                                )
-                                .fill(Color.white)
+                                RoundedRectangle(cornerRadius: REEDRadius.qr)
+                                    .fill(Color.white)
                             }
                     }
 
-                    VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
+                    VStack(alignment: .leading, spacing: REEDSpacing.sm) {
                         Button {
                             if let url = URL(string: link) {
                                 NSWorkspace.shared.open(url)
@@ -364,7 +334,7 @@ struct ServerMenuView: View {
                             Text("Open in REED")
                                 .frame(maxWidth: .infinity)
                         }
-                        .serverSystemButton(prominent: true)
+                        .reedSystemButton(prominent: true)
 
                         Button {
                             coordinator.copyPairingLink()
@@ -372,7 +342,7 @@ struct ServerMenuView: View {
                             Text("Copy Link")
                                 .frame(maxWidth: .infinity)
                         }
-                        .serverSystemButton()
+                        .reedSystemButton()
                     }
                 }
             } else {
@@ -389,11 +359,11 @@ struct ServerMenuView: View {
                     Text("Set Up Tailscale")
                         .frame(maxWidth: .infinity)
                 }
-                .serverSystemButton()
+                .reedSystemButton()
             }
         }
-        .padding(ServerTheme.Spacing.md)
-        .serverSubtleCard(cornerRadius: ServerTheme.Radius.card)
+        .padding(REEDSpacing.md)
+        .reedSubtleCard(cornerRadius: REEDRadius.serverCard)
     }
 
     private func openTailscaleSetup() {
@@ -405,22 +375,10 @@ struct ServerMenuView: View {
         }
     }
 
-    private func rowLabel(_ title: String, systemImage: String) -> some View {
-        HStack(spacing: ServerTheme.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.body)
-                .frame(width: ServerTheme.Metrics.iconColumnWidth, alignment: .center)
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.body)
-                .foregroundStyle(.primary)
-        }
-    }
-
     private var statusColor: Color {
         switch state.serverPhase {
         case .failed:
-            return ServerTheme.accent
+            return REEDColor.accent
         case .running, .refreshing, .changing, .offline, .idle:
             return .secondary
         }
@@ -441,8 +399,8 @@ struct ServerMenuView: View {
         return NSImage(
             cgImage: cgImage,
             size: NSSize(
-                width: ServerTheme.Metrics.qrSize,
-                height: ServerTheme.Metrics.qrSize
+                width: REEDMetrics.qrSize,
+                height: REEDMetrics.qrSize
             )
         )
     }
@@ -457,74 +415,18 @@ private struct JobRowView: View {
     let onOpenLogs: () -> Void
     let onCopyError: (String) -> Void
 
-    private var contentLeadingInset: CGFloat {
-        ServerTheme.Metrics.iconColumnWidth + ServerTheme.Spacing.sm
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button(action: onToggleExpand) {
-                HStack(alignment: .center, spacing: ServerTheme.Spacing.sm) {
-                    Image(systemName: phaseSymbolName)
-                        .font(.body)
-                        .foregroundStyle(phaseSymbolColor)
-                        .frame(
-                            width: ServerTheme.Metrics.iconColumnWidth,
-                            alignment: .center
-                        )
-
-                    Text(displayTitle)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Spacer(minLength: ServerTheme.Spacing.sm)
-
-                    Text(statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(statusTextColor)
-                        .monospacedDigit()
-                        .fixedSize()
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-
-            if case let .running(_, done, total) = job.phase {
-                if let done, let total, total > 0 {
-                    ProgressView(
-                        value: Double(min(done, total)),
-                        total: Double(total)
-                    )
-                    .progressViewStyle(.linear)
-                    .tint(ServerTheme.accent)
-                    .padding(.leading, contentLeadingInset)
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(ServerTheme.accent)
-                        .padding(.leading, contentLeadingInset)
-                }
-            }
-
-            if isExpanded {
-                expandedControls
-                    .padding(.leading, contentLeadingInset)
-            }
+        REEDJobRow(
+            title: displayTitle,
+            symbolName: phaseSymbolName,
+            statusText: statusText,
+            tone: tone,
+            progress: rowProgress,
+            isExpanded: isExpanded,
+            onToggleExpand: onToggleExpand
+        ) {
+            expandedControls
         }
-        .padding(.horizontal, ServerTheme.Spacing.sm)
-        .padding(.vertical, 8)
-        .background {
-            if isExpanded {
-                RoundedRectangle(
-                    cornerRadius: ServerTheme.Radius.row,
-                    style: .continuous
-                )
-                .fill(.primary.opacity(0.05))
-            }
-        }
-        .serverHoverRow()
         .contextMenu {
             if isActive {
                 Button("Cancel", systemImage: "xmark.circle", role: .destructive) {
@@ -548,38 +450,59 @@ private struct JobRowView: View {
     }
 
     private var expandedControls: some View {
-        VStack(alignment: .leading, spacing: ServerTheme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
             Text(detailLine)
                 .font(.subheadline)
-                .foregroundStyle(isFailed ? ServerTheme.accent : .secondary)
+                .foregroundStyle(isFailed ? REEDColor.accent : .secondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: ServerTheme.Spacing.sm) {
+            HStack(spacing: REEDSpacing.sm) {
                 if isActive {
                     Button("Cancel", role: .destructive) {
                         onCancel()
                     }
-                    .serverSystemButton()
+                    .reedSystemButton()
                     .controlSize(.small)
                 } else if isFailed, job.source.canRetry {
                     Button("Retry") {
                         onRetry()
                     }
-                    .serverSystemButton(prominent: true)
+                    .reedSystemButton(prominent: true)
                     .controlSize(.small)
                 }
 
                 Button("Open Log") {
                     onOpenLogs()
                 }
-                .serverSystemButton()
+                .reedSystemButton()
                 .controlSize(.small)
 
                 Spacer(minLength: 0)
             }
         }
-        .padding(.top, 2)
+        .padding(.top, REEDSpacing.xxs)
+    }
+
+    private var rowProgress: REEDJobProgress {
+        if case let .running(_, done, total) = job.phase {
+            if let done, let total, total > 0 {
+                return .determinate(done: done, total: total)
+            }
+            return .indeterminate
+        }
+        return .none
+    }
+
+    private var tone: REEDJobTone {
+        switch job.phase {
+        case .running, .retrying:
+            return .active
+        case .failed:
+            return .failed
+        case .queued, .succeeded:
+            return .neutral
+        }
     }
 
     private var displayTitle: String {
@@ -607,24 +530,6 @@ private struct JobRowView: View {
             return "checkmark.circle"
         case .failed:
             return "exclamationmark.circle.fill"
-        }
-    }
-
-    private var phaseSymbolColor: Color {
-        switch job.phase {
-        case .running, .retrying, .failed:
-            return ServerTheme.accent
-        case .queued, .succeeded:
-            return .secondary
-        }
-    }
-
-    private var statusTextColor: Color {
-        switch job.phase {
-        case .running, .retrying, .failed:
-            return ServerTheme.accent
-        case .queued, .succeeded:
-            return .secondary
         }
     }
 

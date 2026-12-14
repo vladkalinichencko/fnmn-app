@@ -17,6 +17,9 @@
     }, {
       "kind": "local",
       "path": "..",
+    }, {
+      "kind": "local",
+      "path": "../Packages/REEDDesignSystem",
     },
   ],
   "files": [
@@ -122,8 +125,8 @@
           "product-name": "REEDCore",
           "build-phase": { "build-phase": "frameworks" },
         }, {
-          "package": "..",
-          "product-name": "REEDCore",
+          "package": "REEDDesignSystem",
+          "product-name": "REEDDesignSystem",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "Textual",
@@ -212,6 +215,13 @@
         "frameworks",
         "resources",
       ],
+      "package-product-members": [
+        {
+          "package": "REEDDesignSystem",
+          "product-name": "REEDDesignSystem",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
       "build-settings": {
         "CODE_SIGN_ENTITLEMENTS": "Activity.entitlements",
         "CURRENT_PROJECT_VERSION": "1",
@@ -255,8 +265,8 @@
           "product-name": "REEDCore",
           "build-phase": { "build-phase": "frameworks" },
         }, {
-          "package": "..",
-          "product-name": "REEDCore",
+          "package": "REEDDesignSystem",
+          "product-name": "REEDDesignSystem",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
-SCOPE = ["App", "Sources", "Tests", "AGENTS.md", ".swiftlint.yml", ".github"]
+SCOPE = ["App", "Packages", "Sources", "Tests", "AGENTS.md", ".swiftlint.yml", ".github"]
 SERVER_LINT_PATHS = [
     "server/net",
     "server/adapters",
@@ -208,7 +208,7 @@ def comments_in_sources(root=ROOT):
         top = path.split("/")[0]
         if not (root / path).exists():
             continue
-        if path.endswith(".swift") and top in ("App", "Sources", "Tests"):
+        if path.endswith(".swift") and top in ("App", "Packages", "Sources", "Tests"):
             problems += swift_comments(root / path, path)
         elif path.endswith(".py") and top in ("server", "scripts"):
             problems += python_comments(root / path, path)
@@ -224,7 +224,11 @@ def swift_style_in_sources(root=ROOT):
     for path in listed.stdout.splitlines():
         if not path.endswith(".swift"):
             continue
-        if not (path.startswith("App/REED/") or path.startswith("Sources/REEDCore/")):
+        if not (
+            path.startswith("App/REED/")
+            or path.startswith("Sources/REEDCore/")
+            or path.startswith("Packages/REEDDesignSystem/")
+        ):
             continue
         file = root / path
         if not file.exists():
@@ -455,6 +459,7 @@ def main():
     step("pyright", [find_tool("pyright"), "--pythonpath", server_python()])
     step("swiftlint --strict", ["swiftlint", "--strict"])
     step("swift test", ["swift", "test"])
+    step("REEDDesignSystem tests", ["swift", "test", "--package-path", "Packages/REEDDesignSystem"])
     step("REED Server tests", ["swift", "test", "--package-path", "App/REEDServer"])
     step(
         "server tests",
