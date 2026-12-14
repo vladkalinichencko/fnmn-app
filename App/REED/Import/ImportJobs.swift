@@ -150,10 +150,23 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
     case let .attach(serverJob, itemID, jobID):
         let title = serverJob.url ?? serverJob.id
         let place: ImportJob.Place = itemID.map(ImportJob.Place.card) ?? .tile
+        let attachedPhase: ImportJob.Phase
+        if serverJob.phase == .failed || serverJob.error != nil {
+            let summary = serverJob.error ?? "Server could not complete this import."
+            let issue = UserFacingIssue.from(
+                code: serverJob.errorCode,
+                message: summary,
+                detail: serverJob.errorDetail ?? summary,
+                retryAction: serverJob.kind == "captions" ? .captions : .importJob
+            )
+            attachedPhase = .failed(issue, on: place, serverJobID: serverJob.id)
+        } else {
+            attachedPhase = .preparing(serverJob.step, on: place, serverJobID: serverJob.id)
+        }
         let attachedJob = ImportJob(
             id: jobID,
             input: .serverJob(serverJobID: serverJob.id, itemID: itemID, title: title),
-            phase: .preparing(serverJob.step, on: place, serverJobID: serverJob.id)
+            phase: attachedPhase
         )
         updatedJobs.insert(attachedJob, at: 0)
     case let .placed(jobID, itemID):
@@ -317,8 +330,30 @@ final class ImportJobs {
             return
         }
 
+        let remoteIDs = Set(remoteJobs.map(\.id))
+        for localJob in jobs {
+            if case let .serverJob(serverJobID, _, _) = localJob.input,
+               !remoteIDs.contains(serverJobID) {
+                send(.dismiss(localJob.id))
+            }
+        }
+
         for remoteJob in remoteJobs where remoteJob.kind != "narration" && remoteJob.kind != "videoFile" {
+            let isCleanDone = remoteJob.phase == .done && remoteJob.error == nil
+            if isCleanDone {
+                for localJob in jobs where localJob.serverJobID == remoteJob.id {
+                    send(.dismiss(localJob.id))
+                }
+                continue
+            }
+            let isFailed = remoteJob.phase == .failed || remoteJob.error != nil
             if jobs.contains(where: { $0.serverJobID == remoteJob.id }) {
+                continue
+            }
+            if isFailed,
+               let existingID = resolvedItemID(for: remoteJob),
+               let existingItem = library.queries.item(existingID),
+               existingItem.kind != .link {
                 continue
             }
             let matchedItemID = await ensureItemID(for: remoteJob)
@@ -326,7 +361,7 @@ final class ImportJobs {
                jobs.contains(where: { $0.itemID == matchedItemID && $0.isPreparing }) {
                 continue
             }
-            if let matchedItemID {
+            if let matchedItemID, !isFailed {
                 for staleJob in jobs where staleJob.itemID == matchedItemID && !staleJob.isPreparing {
                     send(.dismiss(staleJob.id))
                 }

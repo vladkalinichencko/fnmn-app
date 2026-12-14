@@ -116,6 +116,33 @@ class MathDelimiterTests(unittest.TestCase):
         self.assertTrue(repetitive(loop))
         self.assertFalse(repetitive(r"\sum_{i=1}^n x_i + \sum_{j=1}^m y_j"))
 
+    def test_export_book_handles_adversarial_blank_lines_and_ocr_preamble(self):
+        import json
+        import tempfile
+
+        recovered = assemble_book.read_ocr("Stray preamble\n<|ref|>text<|/ref|><|det|>[[0, 0, 10, 10]]<|/det|>\nBody")
+        self.assertEqual(len(recovered), 1)
+        self.assertIn("Body", recovered[0]["text"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.md"
+            source.write_text(
+                "<!-- PDF page 1 -->\n\n# Chapter One\n\n\n\n"
+                "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>\n\n\n\n"
+                "Paragraph with orphan ref[^p1-9].\n\n$$\nx = 1\n$$\n\n\n\nEnd.\n",
+                encoding="utf-8",
+            )
+            config = root / "config.json"
+            config.write_text(
+                json.dumps({"title": "Adversarial", "authors": "Author", "content_start": "Chapter One"}),
+                encoding="utf-8",
+            )
+            exported = root / "out"
+            validation = export_app_book.export_book(source, config, exported, allow_warnings=True)
+            self.assertEqual(validation["errors"], [])
+            self.assertNotIn("\n\n\n", (exported / "content.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,7 +55,9 @@ def parse(description: str) -> argparse.Namespace:
 
 
 def save(output: Path, overrides: dict) -> None:
-    output.write_text(json.dumps(overrides, ensure_ascii=False, indent=2) + "\n")
+    incoming = output.with_suffix(".json.incoming")
+    incoming.write_text(json.dumps(overrides, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    incoming.replace(output)
 
 
 def run(

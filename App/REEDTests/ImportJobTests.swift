@@ -542,6 +542,65 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(imports.jobs.first?.itemID, expectedID)
     }
 
+    func testReattachSyncsFailedServerJobsAndPrunesForgottenJobs() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-sync-fsm-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let fakePort = FakeServerPort()
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let failedDigest = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        fakePort.activeJobReplies = [
+            ServerJob(
+                id: "srv-failed-pdf",
+                phase: .done,
+                stage: "export",
+                done: nil,
+                total: nil,
+                error: "Could not extract text from PDF",
+                errorCode: "pdf_failed",
+                kind: "file",
+                url: "Broken.pdf",
+                digest: failedDigest
+            ),
+            ServerJob(
+                id: "srv-done-clean",
+                phase: .done,
+                stage: nil,
+                done: nil,
+                total: nil,
+                error: nil,
+                kind: "file",
+                url: "Finished.pdf",
+                digest: "1111111111111111111111111111111111111111111111111111111111111111"
+            )
+        ]
+
+        let imports = ImportJobs(library: library, server: server)
+        await imports.reattachActiveJobs()
+
+        XCTAssertEqual(imports.jobs.count, 1)
+        XCTAssertEqual(imports.jobs.first?.serverJobID, "srv-failed-pdf")
+        XCTAssertEqual(imports.jobs.first?.itemID, "file:\(failedDigest)")
+        XCTAssertEqual(imports.jobs.first?.issue?.code, "pdf_failed")
+
+        fakePort.activeJobReplies = []
+        await imports.reattachActiveJobs()
+        XCTAssertTrue(imports.jobs.isEmpty)
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         condition: @MainActor () -> Bool

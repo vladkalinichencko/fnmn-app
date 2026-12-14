@@ -153,6 +153,17 @@ class ServerArchitectureTests(unittest.TestCase):
             self.assertIn("net.retry", imported, f"net/{name} must delegate retries to net.retry")
             self.assertNotIn("time", imported, f"net/{name} must not hand-roll retry sleeps")
 
+    def test_json_state_persistence_uses_atomic_replace(self):
+        for rel in ("jobs.py", "pdf-book/run-ocr2.py", "pdf-book/ocr_jobs.py"):
+            source = (SERVER / rel).read_text(encoding="utf-8")
+            self.assertIn(".replace(", source, f"{rel} must persist JSON state atomically with .replace()")
+
+    def test_service_tests_isolate_live_job_and_library_paths(self):
+        source = (SERVER / "tests" / "test_service.py").read_text(encoding="utf-8")
+        setup_block = source.split("def setUp(self):", 1)[1].split("def test_", 1)[0]
+        self.assertIn("jobs._FILES", setup_block)
+        self.assertIn("jobs._LIBRARY", setup_block)
+
 
 if __name__ == "__main__":
     unittest.main()

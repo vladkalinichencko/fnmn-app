@@ -541,7 +541,7 @@ struct JobStatus: View {
     let phase: ImportJob.Phase
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             switch phase {
             case let .preparing(importStep, _, _):
                 if importStep.fraction == nil {

@@ -112,6 +112,7 @@ def _submit(job: Job) -> Job:
                 return known
         _JOBS[job.id] = job
     _save(job)
+    _publish_pending(job)
     _POOL.submit(_run, job)
     return job
 
@@ -232,6 +233,34 @@ def _save(job: Job) -> None:
     incoming.replace(state)
     if job.phase in {"done", "failed"}:
         upload_path.unlink(missing_ok=True)
+
+
+def _publish_pending(job: Job) -> None:
+    if not _LIBRARY.exists() or job.gone:
+        return
+    try:
+        if job.kind == "file" and job.upload is not None:
+            pending = file_delivery(job.url, job.upload)
+        elif job.kind == "import":
+            pending = link_delivery(job.url, None, job.folders)
+        else:
+            return
+        material = pending.package.get("material")
+        if not isinstance(material, dict):
+            return
+        material_id = material.get("id")
+        if not isinstance(material_id, str) or not material_id:
+            return
+        dest_name = delivery_name(material_id)
+        dest = _LIBRARY / "deliveries" / dest_name
+        if not dest.exists():
+            write_delivery(dest, pending)
+        if job.kind == "file" and job.upload is not None:
+            suffix = Path(job.url).suffix.lower()
+            original_dest = _LIBRARY / "originals" / f"{Path(dest_name).stem}{suffix}"
+            write_if_changed(original_dest, job.upload)
+    except OSError:
+        _LOG.warning("could not publish pending stub for job %s (%s)", job.id, job.url)
 
 
 def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None) -> None:

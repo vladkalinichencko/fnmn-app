@@ -10,7 +10,7 @@ import unicodedata
 
 import pymupdf
 
-from grounding import blocks as grounding_blocks
+from grounding import blocks as grounding_blocks, strip as grounding_strip
 from math_issues import math_issues, repair_math_in_text
 
 
@@ -44,7 +44,11 @@ def scale(bbox, page):
 
 
 def read_ocr(text):
-    return grounding_blocks(text)
+    try:
+        return grounding_blocks(text)
+    except ValueError:
+        cleaned = grounding_strip(text)
+        return [{'kind': 'text', 'bbox': [0, 0, 1000, 1000], 'text': cleaned}] if cleaned else []
 
 
 def pdf_blocks(page):
@@ -576,7 +580,7 @@ def main():
                 continue
             text, audit, level = build_page(page, number, read_ocr(raw[number]), document.get_toc(),
                                             level, assets, margins, footnote_overrides, formula_overrides)
-            audit['finish_reason'] = metrics[number]['finish_reason']
+            audit['finish_reason'] = metrics[number].get('finish_reason', 'stop')
             repetition = repetition_issue(raw[number])
             if repetition:
                 audit['issues'].append(repetition)

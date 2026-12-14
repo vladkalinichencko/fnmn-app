@@ -23,6 +23,7 @@ from tests import fakes
 PICTURE = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADUlEQVR4nGNgGAWkAwABNgABVtF/yAAAAABJRU5ErkJggg=="
 )
+DEFAULT_JOB_FILES = jobs._FILES
 
 
 class ServiceTests(unittest.TestCase):
@@ -30,6 +31,14 @@ class ServiceTests(unittest.TestCase):
         patcher = patch.dict(os.environ, {"REED_TOKEN": "test-token"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        files_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(files_dir.cleanup)
+        files_patcher = patch("jobs._FILES", Path(files_dir.name))
+        files_patcher.start()
+        self.addCleanup(files_patcher.stop)
+        jobs_patcher = patch.dict(jobs._JOBS, {}, clear=True)
+        jobs_patcher.start()
+        self.addCleanup(jobs_patcher.stop)
         library_dir = tempfile.TemporaryDirectory()
         self.addCleanup(library_dir.cleanup)
         self.library = Path(library_dir.name)
@@ -185,6 +194,37 @@ class ServiceTests(unittest.TestCase):
         status, result = self._package_of_file("damaged.epub", b"bad book")
         self.assertEqual(status["error_code"], "epub_failed")
         self.assertEqual(result["material"]["id"], "file:" + hashlib.sha256(b"bad book").hexdigest())
+
+    def test_file_submit_publishes_original_and_stub_immediately_before_ocr_finishes(self):
+        gate = threading.Event()
+        raw_pdf = b"%PDF-1.7 sample book bytes"
+        digest = hashlib.sha256(raw_pdf).hexdigest()
+        material_id = f"file:{digest}"
+
+        def slow_import(name, data, web, report):
+            gate.wait(timeout=5)
+            return Delivery({"material": {"id": material_id, "kind": "article", "title": "Finished Book"}}, {})
+
+        with patch("jobs.import_file", slow_import):
+            response = self.client.post("/files?name=Textbook.pdf", content=raw_pdf)
+            self.assertEqual(response.status_code, 202)
+            deliveries = list((self.library / "deliveries").glob("*.tar"))
+            originals = list((self.library / "originals").glob("*.pdf"))
+            self.assertEqual(len(deliveries), 1)
+            self.assertEqual(len(originals), 1)
+            self.assertEqual(originals[0].read_bytes(), raw_pdf)
+            with tarfile.open(deliveries[0]) as archive:
+                stub = json.loads(archive.extractfile("package.json").read())
+            self.assertEqual(stub["material"]["id"], material_id)
+            self.assertEqual(stub["material"]["kind"], "link")
+            gate.set()
+            job_id = response.json()["id"]
+            while self.client.get(f"/jobs/{job_id}").json()["phase"] != "done":
+                time.sleep(0.02)
+            with tarfile.open(deliveries[0]) as archive:
+                final_pkg = json.loads(archive.extractfile("package.json").read())
+            self.assertEqual(final_pkg["material"]["kind"], "article")
+            self.assertEqual(final_pkg["material"]["title"], "Finished Book")
 
     def test_shared_image_is_read_from_the_delivery(self):
         status, result = self._package_of_file("photo.png", PICTURE)
@@ -357,7 +397,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(len(self.client.get("/jobs").json()), 1)
 
     def test_job_files_persist_under_application_support_not_tmp(self):
-        self.assertEqual(jobs._FILES.parts[-3:], ("Application Support", "REED", "jobs"))
+        self.assertEqual(DEFAULT_JOB_FILES.parts[-3:], ("Application Support", "REED", "jobs"))
 
     def test_service_lifespan_restores_saved_jobs_on_startup(self):
         with patch("service.jobs.restore") as restore:

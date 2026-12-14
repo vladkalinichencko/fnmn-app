@@ -453,4 +453,40 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
     }
+
+    func testFirstTextBaselineHStacksDoNotContainSpinners() throws {
+        let marker = "HStack(alignment: .firstTextBaseline"
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            var cursor = source.startIndex
+            while let range = source.range(of: marker, range: cursor ..< source.endIndex) {
+                let blockEnd = source.index(
+                    range.upperBound,
+                    offsetBy: 400,
+                    limitedBy: source.endIndex
+                ) ?? source.endIndex
+                let snippet = String(source[range.lowerBound ..< blockEnd])
+                XCTAssertFalse(
+                    snippet.contains("ProgressView("),
+                    "\(file.lastPathComponent) puts ProgressView inside HStack(alignment: .firstTextBaseline); use .center"
+                )
+                cursor = range.upperBound
+            }
+        }
+    }
+
+    func testPopoverScrollViewsConstrainTheirSize() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let serverMenuURL = root.appending(path: "App/REEDServer/Sources/REEDServer/ServerMenuView.swift")
+        let serverMenu = try String(contentsOf: serverMenuURL, encoding: .utf8)
+        if serverMenu.contains("ScrollView") {
+            XCTAssertTrue(
+                serverMenu.contains(".frame(height:") || serverMenu.contains(".frame(minHeight:"),
+                "ServerMenuView.swift ScrollView must constrain explicit height so MenuBarExtra does not collapse it"
+            )
+        }
+    }
 }

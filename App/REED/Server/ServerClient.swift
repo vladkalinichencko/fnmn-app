@@ -246,7 +246,6 @@ struct ServerClient: ServerPort {
 
     func activeJobs(connection: ServerConnection) async throws -> [ServerJob] {
         var listRequest = authorizedRequest(path: "jobs", connection: connection)
-        listRequest.url?.append(queryItems: [URLQueryItem(name: "active", value: "true")])
         listRequest.timeoutInterval = 15
         return try await repeatingDrops {
             try await decoded([ServerJob].self, for: listRequest)
