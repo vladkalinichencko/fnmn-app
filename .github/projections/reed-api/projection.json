@@ -1,0 +1,19 @@
+{
+  "id": "reed-api",
+  "title": "REED · Swift client to FastAPI",
+  "execution": {"scope": ["App/REED/Server/ServerClient.swift","server/service.py"]},
+  "extractor": {
+    "sources": [
+      ".github/projections/reed-api/extract.py"
+    ],
+    "access": "files",
+    "command": [
+      "python3",
+      ".github/projections/reed-api/extract.py"
+    ]
+  },
+  "renderer": "dag",
+  "tokens": {
+    "estimator": "1"
+  }
+}

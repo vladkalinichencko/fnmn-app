@@ -1,0 +1,19 @@
+{
+  "id": "reed-server",
+  "title": "REED · Python imports",
+  "execution": {"scope": ["server"]},
+  "extractor": {
+    "sources": [
+      ".github/projections/reed-server/extract.py"
+    ],
+    "access": "files",
+    "command": [
+      "python3",
+      ".github/projections/reed-server/extract.py"
+    ]
+  },
+  "renderer": "dag",
+  "tokens": {
+    "estimator": "1"
+  }
+}

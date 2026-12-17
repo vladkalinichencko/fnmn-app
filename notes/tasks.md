@@ -1,5 +1,7 @@
 # REED: очередь работ
 
+- [x] Inspect Swift folder references, Python imports and Swift-to-FastAPI routes in Projections. Compare the design system extraction against its parent state using the [viewer commands](viz/projections.md).
+
 ### December 13 · Follow-up to the 20-point REED audit
 
 - [x] Refactor folder sync, delivery, media, import, reader and settings. Add regression coverage for both clients and the Python service.
@@ -977,3 +979,27 @@ One branch, one PR, a commit per step.
 - [x] **Улучшения Python-сервера и `pdf-book`:** некритичные предупреждения о субтитрах YouTube с отдельным повтором `POST /jobs/captions`, человекочитаемое отображение `FetchError` и починка OCR-склеек команд LaTeX в `server/pdf-book/assemble-book.py`.
 - [x] **Десктопное приложение сервера (`App/REEDServer`):** нативное SwiftUI menu-bar приложение `REED Server.app` (`./App/REEDServer/build-app.sh`) с чистым ядром `REEDServerCore` и тестами `REEDServerTests`.
 - [x] **Документация и графика продукта:** корневой `README.md`, три векторные схемы в `docs/` (`reed-hero.svg`, `reed-architecture.svg`, `reed-reading-modes.svg`), обновлённая архитектура в `APP_SPEC.md` и реестр гардов в `AGENTS.md`.
+
+### Сервер как приложение-компаньон: от скачивания до работы (2026-12-17)
+
+Повод: 16 декабря Tailscale сам переименовал узел, публичный адрес перестал резолвиться, приложение крутило «Sending to the server», а серверный значок оставался зелёным. Серверное приложение показывает токен только через скрытое «Copy Token», а адрес не показывает вообще; в клиенте оба поля редактируются. Цель: скачал, открыл, прошёл экран подключения, и всё работает без терминала.
+
+**Видимость подключения**
+- [ ] В `REED Server.app` показать строку «Connection» с адресом Funnel и кнопкой копирования рядом; токен вынести из «More» на тот же экран (скрыт точками, кнопки «Show» и «Copy»). Критерий приёмки: адрес и токен копируются в один клик без терминала.
+- [ ] Показывать в окне то, что видит клиент: проверка `/health` по публичному адресу, а не только по `127.0.0.1`. Состояния: «Works from outside», «Works only on this Mac», «Address does not resolve». Сегодня зелёный значок не отличает эти случаи.
+- [ ] Редактирование адреса и пересоздание токена на сервере («Regenerate Token») с предупреждением, что клиенты придётся спарить заново.
+
+**Адрес, который не ломается**
+- [ ] Клиент хранит адрес вместе с токеном в одной ссылке пары и при ошибке «не найден хост» предлагает «Scan new pairing code» вместо бесконечного таймаута.
+
+**Установка с нуля**
+- [ ] Первый запуск: мастер из шагов с галочками (сервер, Tailscale, Funnel, токен, озвучка). Каждый шаг проверяется и чинится кнопкой. Сегодня `reed-server.sh on` надо запускать вручную в репозитории.
+- [ ] Упаковать окружение: приложение само ставит или встраивает Python-среду, `tailscaled` и зависимости, а не ищет `~/VSCodeProjects/REED/server/reed-server.sh` и `/opt/homebrew/bin/tailscaled`. Критерий: чистый Mac без Homebrew проходит мастер.
+- [ ] Генерировать токен при первом запуске и хранить в Keychain; сегодня сервер падает с «Server token was not found in Keychain», если запись создана не вручную.
+- [ ] Шаг входа в Tailscale и включения Funnel прямо в приложении (ссылка на вход, ожидание, подсказка про включение Funnel в админке tailnet) вместо кнопки «Set Up Tailscale», которая лишь открывает сайт.
+- [ ] Автозапуск при входе в систему как галочка в настройках (сейчас launchd-агенты ставит только скрипт).
+- [ ] Проверка зависимостей с понятными сообщениями: Chrome для рендеринга страниц, место на диске, версия macOS, Apple Silicon для озвучки.
+
+**Диагностика и подпись**
+- [ ] Кнопка «Run Diagnostics»: DNS адреса, TLS, Funnel, `/health`, очередь, место на диске; результат копируется одним нажатием.
+- [ ] Клиент: ошибка «сервер недоступен» вместо бесконечного спиннера (таймаут на стадию отправки) и значок статуса, проверяющий внешний адрес.

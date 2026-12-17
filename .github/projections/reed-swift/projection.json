@@ -1,0 +1,19 @@
+{
+  "id": "reed-swift",
+  "title": "REED · Swift type references by folder",
+  "execution": {"scope": ["App/REED","Sources/REEDCore","Packages/REEDDesignSystem/Sources"]},
+  "extractor": {
+    "sources": [
+      ".github/projections/reed-swift/extract.py"
+    ],
+    "access": "files",
+    "command": [
+      "python3",
+      ".github/projections/reed-swift/extract.py"
+    ]
+  },
+  "renderer": "graph",
+  "tokens": {
+    "estimator": "1"
+  }
+}
