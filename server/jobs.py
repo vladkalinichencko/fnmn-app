@@ -14,9 +14,10 @@ import hashlib
 import json
 import logging
 import shutil
+import tarfile
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from net.web import LIVE
 from package import (
     Delivery,
     ImportFailure,
+    contains_article,
     delivery_name,
     describe_error,
     file_delivery,
@@ -64,12 +66,13 @@ class Job:
     payload: dict[str, Any] | None = None
     digest: str | None = None
     companion: bool = False
+    device: str | None = None
     gone: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @property
     def key(self) -> tuple:
-        return self.kind, self.url, tuple(self.folders), self.digest
+        return self.device, self.companion, self.kind, self.url, tuple(self.folders), self.digest
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -91,9 +94,17 @@ class Job:
             }
 
 
-def submit(url: str, folders: list[str], kind: str = "import", upload: bytes | None = None, *, companion: bool = False) -> Job:
+def submit(
+    url: str,
+    folders: list[str],
+    kind: str = "import",
+    upload: bytes | None = None,
+    *,
+    companion: bool = False,
+    device: str | None = None,
+) -> Job:
     digest = hashlib.sha256(upload).hexdigest() if upload is not None else None
-    return _submit(Job(uuid.uuid4().hex, url, folders, kind, upload=upload, digest=digest, companion=companion))
+    return _submit(Job(uuid.uuid4().hex, url, folders, kind, upload=upload, digest=digest, companion=companion, device=device))
 
 
 def submit_narration(item_id: str, title: str, blocks: list[dict[str, Any]], voice: str | None = None) -> Job:
@@ -108,21 +119,20 @@ def _submit(job: Job) -> Job:
         for known in _JOBS.values():
             if known.key != job.key or known.error is not None or known.phase == "failed":
                 continue
-            if known.phase != "done" or _result_exists(known):
+            if known.phase != "done" or _result_exists(known.file, known.kind):
                 return known
         _JOBS[job.id] = job
     _save(job)
-    _publish_pending(job)
+    if job.companion:
+        _publish_pending(job)
     _POOL.submit(_run, job)
     return job
 
 
-def _result_exists(job: Job) -> bool:
-    if job.file is None or not job.file.exists():
+def _result_exists(file: Path | None, kind: str) -> bool:
+    if file is None or not file.is_file():
         return False
-    if job.kind == "narration":
-        return (job.file.parent / "timeline.json").exists()
-    return True
+    return kind != "narration" or (file.parent / "timeline.json").is_file()
 
 
 def restore() -> None:
@@ -133,10 +143,7 @@ def restore() -> None:
             saved = json.loads(state.read_text(encoding="utf-8"))
             upload_path = state.with_suffix(".upload")
             file = Path(saved["file"]) if saved.get("file") else None
-            if file is not None and (
-                not file.exists()
-                or (saved["kind"] == "narration" and not (file.parent / "timeline.json").exists())
-            ):
+            if not _result_exists(file, saved["kind"]):
                 file = None
             phase = saved["phase"]
             if phase == "running" or (phase == "done" and file is None):
@@ -162,6 +169,7 @@ def restore() -> None:
                 payload=saved.get("payload"),
                 digest=saved["digest"],
                 companion=saved.get("companion", False),
+                device=saved.get("device"),
             )
         except (OSError, KeyError, TypeError, ValueError):
             _LOG.exception("job state %s could not be restored", state)
@@ -180,12 +188,24 @@ def find(job_id: str) -> Job | None:
         return _JOBS.get(job_id)
 
 
-def list_jobs(*, active_only: bool = False) -> list[Job]:
+def list_jobs(*, active_only: bool = False, device: str | None = None) -> list[Job]:
     with _LOCK:
-        items = list(_JOBS.values())
+        items = [job for job in _JOBS.values() if device is None or job.device == device]
     if active_only:
         return [job for job in items if job.phase in {"queued", "running"}]
-    return items
+    return [job for job in items if not _superseded_file_error(job)]
+
+
+def _superseded_file_error(job: Job) -> bool:
+    if job.kind != "file" or not job.digest or not job.error:
+        return False
+    material_id = f"file:{job.digest}"
+    path = _LIBRARY / "deliveries" / delivery_name(material_id)
+    try:
+        info = path.stat()
+        return info.st_mtime_ns > _state_file(job).stat().st_mtime_ns and contains_article(path, material_id, info.st_ctime_ns)
+    except (OSError, ValueError, tarfile.TarError):
+        return False
 
 
 def forget(job_id: str) -> Job | None:
@@ -219,6 +239,7 @@ def _save(job: Job) -> None:
         return
     saved = {
         **job.status(),
+        "device": job.device,
         "file": str(job.file) if job.file is not None else None,
         "payload": job.payload,
         "digest": job.digest,
@@ -245,50 +266,44 @@ def _publish_pending(job: Job) -> None:
             pending = link_delivery(job.url, None, job.folders)
         else:
             return
-        material = pending.package.get("material")
-        if not isinstance(material, dict):
-            return
-        material_id = material.get("id")
-        if not isinstance(material_id, str) or not material_id:
-            return
-        dest_name = delivery_name(material_id)
-        dest = _LIBRARY / "deliveries" / dest_name
-        if not dest.exists():
-            write_delivery(dest, pending)
-        if job.kind == "file" and job.upload is not None:
-            suffix = Path(job.url).suffix.lower()
-            original_dest = _LIBRARY / "originals" / f"{Path(dest_name).stem}{suffix}"
-            write_if_changed(original_dest, job.upload)
-    except OSError:
+        _publish_to_library(job, pending, job.upload, pending=True)
+    except (OSError, ImportFailure):
         _LOG.warning("could not publish pending stub for job %s (%s)", job.id, job.url)
 
 
-def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None) -> None:
+def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None, *, pending: bool = False) -> None:
     if not _LIBRARY.exists():
-        return
+        raise ImportFailure("saving", "The REED library folder is unavailable.")
     material = delivery.package.get("material")
-    if not isinstance(material, dict):
-        return
-    material_id = material.get("id")
+    material_id = material.get("id") if isinstance(material, dict) else None
     if not isinstance(material_id, str) or not material_id:
-        return
+        raise ImportFailure("saving", "The delivery has no material ID.")
     dest_name = delivery_name(material_id)
     dest = _LIBRARY / "deliveries" / dest_name
-    if job.error is not None and (not job.companion or dest.exists()):
+    if job.error is not None and dest.exists():
         return
-    write_delivery(dest, delivery)
+    if not pending or not dest.exists():
+        write_delivery(dest, delivery)
+    if not dest.is_file():
+        raise ImportFailure("saving", "The delivery was not saved in the REED library.")
     if job.kind == "file" and upload_bytes is not None:
         suffix = Path(job.url).suffix.lower()
         original_dest = _LIBRARY / "originals" / f"{Path(dest_name).stem}{suffix}"
         write_if_changed(original_dest, upload_bytes)
+        if not original_dest.is_file() or original_dest.stat().st_size != len(upload_bytes):
+            raise ImportFailure("saving", "The original file was not saved in the REED library.")
 
 
 def _run(job: Job) -> None:
+    if job.gone:
+        return
     with job._lock:
         job.phase = "running"
     _save(job)
 
     def report(stage: str, done: int | None, total: int | None) -> None:
+        if job.gone:
+            raise CancelledError()
         with job._lock:
             job.stage, job.done, job.total = stage, done, total
         _save(job)
@@ -324,14 +339,18 @@ def _run(job: Job) -> None:
             warnings = list(delivery.package.get("warnings") or [])
             archive = _FILES / f"{job.id}.tar"
             write_delivery(archive, delivery)
-            if not job.gone:
+            if job.companion and not job.gone:
                 _publish_to_library(job, delivery, upload_bytes)
             file = archive
         with job._lock:
+            if not _result_exists(file, job.kind):
+                raise ImportFailure("saving", "The prepared file is missing.")
             job.file = file
             job.warnings = warnings
             job.phase = "done"
         succeeded = True
+    except CancelledError:
+        return
     except (ImportFailure, OSError, ValueError, RuntimeError) as error:
         _LOG.exception("job %s (%s) failed", job.id, job.url)
         default_retry = (

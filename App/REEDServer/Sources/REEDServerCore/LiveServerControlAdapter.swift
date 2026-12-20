@@ -333,8 +333,8 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
     }
 
-    public func listDiskJobs() async -> [ServerJob] {
-        if let liveJobs = await fetchLiveJobs(), !liveJobs.isEmpty {
+    public func listDiskJobs() async -> [ServerJob]? {
+        if let liveJobs = await fetchLiveJobs() {
             return liveJobs
         }
         let directory = config.jobsStateDirectory
@@ -344,19 +344,20 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else {
-            return []
+            return nil
         }
         let jsonFiles = entries.filter { $0.pathExtension == "json" }
         var loaded: [ServerJob] = []
         for file in jsonFiles {
             guard let data = try? Data(contentsOf: file) else {
-                continue
+                return nil
             }
             let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
             let modifiedAt = values?.contentModificationDate ?? Date.distantPast
-            if let job = try? ServerWireDecoder.decodeJob(from: data, updatedAt: modifiedAt) {
-                loaded.append(job)
+            guard let job = try? ServerWireDecoder.decodeJob(from: data, updatedAt: modifiedAt) else {
+                return nil
             }
+            loaded.append(job)
         }
         return loaded
     }

@@ -246,6 +246,10 @@ def add_label(text, label):
     return (text.replace(r'\]', marker + r' \]', 1), True) if r'\]' in text else (text + ' ' + marker, True)
 
 
+CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+UNMAPPED_GLYPH = re.compile(r'[\ue000-\uf8ff\ufffd\U000f0000-\U000ffffd\U00100000-\U0010fffd]')
+
+
 def footnotes(pdf, body_size):
     groups, current = [], None
     for index, block in enumerate(pdf):
@@ -275,8 +279,7 @@ def footnotes(pdf, body_size):
         for (start, number), end in zip(positions, ends):
             value = text[start:end].strip()
             split_groups.append({'number': number, 'indices': group['indices'], 'text': value,
-                                 'needs_ocr': (bool(re.search(
-                                     r'[\x00-\x08\x0b\x0c\x0e-\x1f\uf8eb-\uf8ff]', value))
+                                 'needs_ocr': (bool(CONTROL.search(value) or UNMAPPED_GLYPH.search(value))
                                                or any(pdf[index]['math_ratio'] > .03
                                                       for index in group['indices']))})
     return split_groups
@@ -298,7 +301,9 @@ def extract_image(page, block, number, index, assets):
 
 def valid_override(overrides, key):
     value = overrides.get(key)
-    return value if isinstance(value, str) and value.strip() else None
+    if isinstance(value, str) and value.strip() and not (CONTROL.search(value) or UNMAPPED_GLYPH.search(value)):
+        return value
+    return None
 
 
 class PageBuild:
@@ -470,6 +475,16 @@ class PageBuild:
             {**pair, 'pdf_text': merged([self.prose[i] for i in pair['pdf']])['text'],
              'ocr_text': merged([self.textual[i] for i in pair['ocr']])['text']}
             for pair in self.pairs if pair['score'] < .60]
+        footnote_issues = []
+        for note in self.notes:
+            if note['number'] in self.defined_notes:
+                continue
+            bbox = merged([self.pdf[index] for index in note['indices']])['bbox']
+            image = extract_region(self.page, bbox, f'page-{self.number}-footnote-{note["number"]}.png', self.assets, padding=3)
+            self.content.append((999, f'![Footnote {note["number"]}](assets/{image})'))
+            if f'{self.number}:{note["number"]}' not in self.footnote_overrides:
+                footnote_issues.append({'type': 'footnote_needs_ocr', 'number': note['number'],
+                                        'text': note['text'], 'bbox': bbox, 'image': f'assets/{image}'})
         markdown = '\n\n'.join([*(text for _, text in self.content), *self.definitions])
         issues = syntax_issues(markdown)
         known_formulas = {issue['formula'] for issue in self.equation_issues}
@@ -479,15 +494,7 @@ class PageBuild:
                                  for formula in known_formulas))
         issues.extend({'type': 'footnote_reference_missing', 'number': missing}
                       for missing in self.missing_references)
-        for note in self.notes:
-            key = f'{self.number}:{note["number"]}'
-            if not note['needs_ocr'] or key in self.footnote_overrides:
-                continue
-            blocks = [self.pdf[index] for index in note['indices']]
-            bbox = merged(blocks)['bbox']
-            image = extract_region(self.page, bbox, f'page-{self.number}-footnote-{note["number"]}.png', self.assets, padding=3)
-            issues.append({'type': 'footnote_needs_ocr', 'number': note['number'],
-                           'text': note['text'], 'bbox': bbox, 'image': f'assets/{image}'})
+        issues.extend(footnote_issues)
         return (markdown,
                 {'page': self.number, 'alignment': self.pairs, 'weak_matches': weak, 'unmatched_pdf': self.unmatched,
                  'changes': self.changes, 'footnotes': self.notes, 'images': self.image_index, 'issues': issues}, self.level)
@@ -529,7 +536,9 @@ def validate(markdown, output, expected_pages, outline):
         errors.append('footnote_links')
     if any(not (output.parent / image).exists() for image in images):
         errors.append('missing_images')
-    if '<|ref|>' in markdown or any(ord(char) < 32 and char not in '\n\t\r' for char in markdown):
+    if UNMAPPED_GLYPH.search(markdown):
+        warnings.append('unmapped_glyph')
+    if '<|ref|>' in markdown or CONTROL.search(markdown):
         errors.append('raw_ocr_artifacts')
     headings_by_page = {}
     for chunk in re.split(r'(?=<!-- PDF page \d+ -->)', markdown):

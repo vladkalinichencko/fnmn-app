@@ -5,6 +5,24 @@ import REEDDesignSystem
 @testable import REED
 
 final class LibraryDialogsTests: XCTestCase {
+    @MainActor
+    func testSearchCoversTheUnderlyingLibraryInEveryPhase() {
+        for width in [320.0, 920.0] {
+            for searching in [true, false] {
+                for empty in [true, false] {
+                    let screen = SearchResultsList(query: "query", searching: searching, empty: empty) {
+                        if !empty {
+                            Text("Hit")
+                        }
+                    }
+                    let host = UIHostingController(rootView: screen)
+                    let measured = host.sizeThatFits(in: CGSize(width: width, height: 480))
+                    XCTAssertEqual(measured.width, width, accuracy: 1, "searching=\(searching) empty=\(empty)")
+                }
+            }
+        }
+    }
+
     func testANewCollectionStartsEmptyAndKeepsWhatIsTyped() {
         let dialog = dialogReduce(.none, .nameAlbum(adding: nil))
         XCTAssertEqual(dialog, .namingAlbum(adding: nil, draft: ""))

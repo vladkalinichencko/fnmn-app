@@ -240,16 +240,18 @@ private func mergeDiskJobs(
     into current: [ServerJob]
 ) -> [ServerJob] {
     var byID: [String: ServerJob] = [:]
+    let incomingIDs = Set(diskJobs.map(\.id))
     for job in current {
-        byID[job.id] = job
+        if case .retrying = job.phase {
+            byID[job.id] = job
+        } else if incomingIDs.contains(job.id) {
+            byID[job.id] = job
+        }
     }
     for diskJob in diskJobs {
         if let existing = byID[diskJob.id] {
-            switch existing.phase {
-            case .retrying, .succeeded:
+            if case .retrying = existing.phase {
                 continue
-            case .failed, .queued, .running:
-                break
             }
             byID[diskJob.id] = diskJob.mergingSource(from: existing)
         } else {

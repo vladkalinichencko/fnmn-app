@@ -80,6 +80,7 @@ struct SearchResultsList<Content: View>: View {
             .padding(.horizontal, REEDSpacing.gutter)
             .padding(.vertical, REEDSpacing.gap)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if empty {
                 if searching {

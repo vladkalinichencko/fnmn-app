@@ -33,7 +33,7 @@ Liquid Glass, только нативные предустановленные �
 возможность скрывать предложения выделением, выделять для закладок, sidenotes – комментарии к выделениям на полях
 
 Реализовать функцию «Send to ChatGPT/Claude/Gemini».
-Реализовать "Share to REED" из Twitter, YouTube, Substack, Safari, ChatGPT, ArXiv и т.д. (есть интеграция с ChatGPT Projects?)
+Реализовать "Share to REED" из Twitter, YouTube, Substack, Safari, ChatGPT, ArXiv и т.д.
 
 Провести оптимизацию SwiftUI
 Добавить поддержку App Intents

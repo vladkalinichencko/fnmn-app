@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ShelfScreen: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(AppLifecycleCoordinator.self) private var lifecycle
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
@@ -77,9 +78,7 @@ struct ShelfScreen: View {
                 Text("\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
             } actions: {
                 Button("Retry") {
-                    Task {
-                        await library.retryWaitingDownloads()
-                    }
+                    lifecycle.requestSync(for: library.cloudFolder)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(REEDColor.accent)

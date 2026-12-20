@@ -29,6 +29,7 @@ final class ImportJobTests: XCTestCase {
         var activeJobReplies: [ServerJob] = []
         var jobReplies: [Result<ServerJob, Error>] = []
         var deliveryURLToReturn: URL?
+        var beforeDelivery: (() async -> Void)?
 
         func check(connection: ServerConnection) async throws {
         }
@@ -64,6 +65,8 @@ final class ImportJobTests: XCTestCase {
             connection: ServerConnection,
             onStep: @escaping @MainActor (ImportStep) -> Void
         ) async throws -> URL {
+            await beforeDelivery?()
+            try Task.checkCancellation()
             let tempCopy = FileManager.default.temporaryDirectory.appending(path: "delivery-\(UUID().uuidString).tar")
             if let source = deliveryURLToReturn {
                 try FileManager.default.copyItem(at: source, to: tempCopy)
@@ -148,6 +151,28 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(jobs.first?.serverJobID, "srv-42")
     }
 
+    func testRetryOfAnAttachedPageCanRestartItsOriginalOperation() {
+        for kind in ["import", "captions"] {
+            let remote = ServerJob(
+                id: "failed",
+                phase: .failed,
+                stage: nil,
+                done: nil,
+                total: nil,
+                error: "Unavailable",
+                kind: kind,
+                url: url.absoluteString
+            )
+            let jobs = importReduce([], .attach(remote, itemID: "page", id: id))
+            let retry = importReduce(jobs, .retry(id)).first
+            let expected: ImportJob.Input = kind == "captions"
+                ? .retryCaptions(itemID: "page", url: url)
+                : .refresh(itemID: "page", url: url)
+            XCTAssertEqual(retry?.input, expected)
+            XCTAssertEqual(retry?.serverJobID, remote.id)
+        }
+    }
+
     func testStopWaitingPreservesServerJobIDAndCanResume() {
         var jobs = importReduce([], .submit(.link(url), id: id))
         jobs = importReduce(jobs, .placed(id, itemID: "link:x"))
@@ -219,6 +244,7 @@ final class ImportJobTests: XCTestCase {
         fakePort.startJobReply = ServerJob(id: "srv-resume", phase: .running, stage: "ocr", done: nil, total: nil, error: nil)
         fakePort.jobReplies = [
             .failure(ServerError.timedOut),
+            .failure(ServerError.timedOut),
             .success(
                 ServerJob(
                     id: "srv-resume",
@@ -262,11 +288,17 @@ final class ImportJobTests: XCTestCase {
 
         imports.send(.retry(jobID))
         try await waitUntil {
+            imports.jobs.first?.issue?.code == "timeout" || imports.jobs.isEmpty
+        }
+        XCTAssertEqual(fakePort.startJobCalls, 1)
+        XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
+        imports.send(.retry(jobID))
+        try await waitUntil {
             imports.jobs.isEmpty
         }
 
         XCTAssertEqual(fakePort.startJobCalls, 1)
-        XCTAssertEqual(fakePort.jobLookupIDs, ["srv-resume", "srv-resume"])
+        XCTAssertEqual(fakePort.jobLookupIDs, ["srv-resume", "srv-resume", "srv-resume"])
         XCTAssertEqual(fakePort.forgottenIDs, ["srv-resume"])
         XCTAssertEqual(imports.recentWarnings.count, 1)
         XCTAssertEqual(imports.recentWarnings.first?.itemID, articlePackage.material.id)
@@ -348,7 +380,7 @@ final class ImportJobTests: XCTestCase {
                     errorCode: "pdf_failed"
                 )
             ),
-            .success(ServerJob(id: "srv-degraded", phase: .done, stage: nil, done: nil, total: nil, error: nil))
+            .success(ServerJob(id: "srv-replacement", phase: .done, stage: nil, done: nil, total: nil, error: nil))
         ]
         fakePort.deliveryURLToReturn = archiveURL
 
@@ -373,15 +405,24 @@ final class ImportJobTests: XCTestCase {
             return false
         }
 
+        fakePort.startJobReply = ServerJob(id: "srv-replacement", phase: .running, stage: nil, done: nil, total: nil, error: nil)
         imports.send(.retry(jobID))
         try await waitUntil {
             imports.jobs.isEmpty
         }
 
         XCTAssertEqual(fakePort.startJobCalls, 2)
+        XCTAssertEqual(Set(fakePort.forgottenIDs), ["srv-degraded", "srv-replacement"])
     }
 
     func testReattachActiveJobsLinksRunningFileJobToCardAndCompletesWithoutReupload() async throws {
+        for phase in [ServerJob.Phase.running, .done] {
+            try await reattachFileJob(phase)
+        }
+        try await reattachFileJob(.running, deletedDuringTransfer: true)
+    }
+
+    private func reattachFileJob(_ phase: ServerJob.Phase, deletedDuringTransfer: Bool = false) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "import-reattach-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
@@ -404,6 +445,13 @@ final class ImportJobTests: XCTestCase {
         await library.load()
         let storedID = try await library.storeFile(pdfURL)
         let digest = String(storedID.dropFirst("file:".count))
+        let other = LibraryModel(
+            storageURL: root.appending(path: "other"),
+            cacheURL: root.appending(path: "other-cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await other.load()
+        XCTAssertEqual(other.queries.item(storedID)?.kind, .link)
 
         let fullBook = ImportPackage(
             material: Material(id: storedID, kind: .article, title: "Deep Learning", sourceURL: nil),
@@ -417,7 +465,7 @@ final class ImportJobTests: XCTestCase {
         fakePort.activeJobReplies = [
             ServerJob(
                 id: "srv-book",
-                phase: .running,
+                phase: phase,
                 stage: "ocr",
                 done: 10,
                 total: 800,
@@ -444,10 +492,32 @@ final class ImportJobTests: XCTestCase {
         ]
 
         let imports = ImportJobs(library: library, server: server)
+        fakePort.beforeDelivery = {
+            fakePort.activeJobReplies = [
+                ServerJob(id: "srv-book", phase: .done, stage: nil, done: nil, total: nil, error: nil)
+            ]
+            await imports.reattachActiveJobs()
+            XCTAssertTrue(imports.jobs.first?.isPreparing == true)
+            XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
+            fakePort.beforeDelivery = nil
+            if deletedDuringTransfer {
+                await library.apply(.delete(itemID: storedID))
+            }
+        }
         await imports.reattachActiveJobs()
 
         try await waitUntil {
-            imports.jobs.isEmpty && library.queries.item(storedID)?.kind == .article
+            imports.jobs.isEmpty && !fakePort.forgottenIDs.isEmpty
+        }
+        if deletedDuringTransfer {
+            XCTAssertNil(library.queries.item(storedID))
+            await library.syncWithOtherDevices()
+            XCTAssertNil(library.queries.item(storedID))
+        } else {
+            XCTAssertEqual(library.queries.item(storedID)?.kind, .article)
+            await other.syncWithOtherDevices()
+            XCTAssertEqual(other.queries.item(storedID)?.kind, .article)
+            XCTAssertEqual(other.snapshot.articles.count, 1)
         }
 
         XCTAssertEqual(fakePort.startJobCalls, 0)
@@ -500,7 +570,7 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 
-    func testReattachActiveJobsCreatesPendingStubInUnsortedForServerSubmittedFile() async throws {
+    func testServerHistoryCannotCreateACardAndDeletionCancelsItsWork() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "import-stub-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
@@ -519,7 +589,9 @@ final class ImportJobTests: XCTestCase {
         )
         await library.load()
 
-        let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let file = root.appending(path: "Basic Topology.pdf")
+        try Data("%PDF-test".utf8).write(to: file)
+        let digest = String(try ImportPackage.file(file).material.id.dropFirst("file:".count))
         fakePort.activeJobReplies = [
             ServerJob(
                 id: "srv-remote-pdf",
@@ -538,8 +610,21 @@ final class ImportJobTests: XCTestCase {
         await imports.reattachActiveJobs()
 
         let expectedID = "file:\(digest)"
-        XCTAssertTrue(library.queries.unsortedItems.contains(where: { $0.id == expectedID }))
+        XCTAssertNil(library.queries.item(expectedID))
+        XCTAssertTrue(imports.jobs.isEmpty)
+        XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
+
+        _ = try await library.storeFile(file)
+        await imports.reattachActiveJobs()
         XCTAssertEqual(imports.jobs.first?.itemID, expectedID)
+        imports.send(.deleted(itemID: expectedID))
+        await library.apply(.delete(itemID: expectedID))
+        try await waitUntil {
+            fakePort.forgottenIDs.contains("srv-remote-pdf")
+        }
+        await imports.reattachActiveJobs()
+        XCTAssertTrue(imports.jobs.isEmpty)
+        XCTAssertNil(library.queries.item(expectedID))
     }
 
     func testReattachSyncsFailedServerJobsAndPrunesForgottenJobs() async throws {
@@ -561,7 +646,9 @@ final class ImportJobTests: XCTestCase {
         )
         await library.load()
 
-        let failedDigest = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        let file = root.appending(path: "Broken.pdf")
+        try Data("%PDF-incomplete".utf8).write(to: file)
+        let failedDigest = String(try await library.storeFile(file).dropFirst("file:".count))
         fakePort.activeJobReplies = [
             ServerJob(
                 id: "srv-failed-pdf",
@@ -589,7 +676,8 @@ final class ImportJobTests: XCTestCase {
         ]
 
         let imports = ImportJobs(library: library, server: server)
-        await imports.reattachActiveJobs()
+        let lifecycle = AppLifecycleCoordinator(library: library, imports: imports)
+        await lifecycle.sync(for: cloud)
 
         XCTAssertEqual(imports.jobs.count, 1)
         XCTAssertEqual(imports.jobs.first?.serverJobID, "srv-failed-pdf")
@@ -597,7 +685,7 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(imports.jobs.first?.issue?.code, "pdf_failed")
 
         fakePort.activeJobReplies = []
-        await imports.reattachActiveJobs()
+        await lifecycle.sync(for: cloud)
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 

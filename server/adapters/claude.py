@@ -6,10 +6,10 @@ from html import unescape
 from urllib.parse import urlparse
 
 from adapters.chatgpt import normalize_copied_math
-from adapters.conversation import turn
+from adapters.conversation import interactive_page, turn
 from net.errors import FetchError
 from net.web import Web
-from package import Document, ImportFailure, Report, asset_path
+from package import Document, ImportFailure, Report
 
 _SHARE = re.compile(r"/share/([0-9A-Fa-f-]{36})")
 _SNAPSHOT = "https://claude.ai/api/chat_snapshots/{}?rendering_mode=messages&render_all_tools=true"
@@ -103,6 +103,11 @@ def _block(block: dict, artifacts: dict[str, dict], files: dict[str, bytes]) -> 
         return normalize_copied_math(block.get("text") or "")
     if block.get("type") == "tool_use" and block.get("name") == "artifacts":
         return _artifact(block.get("input") or {}, artifacts, files)
+    if block.get("type") == "tool_use" and block.get("name") in ("show_widget", "visualize:show_widget"):
+        spec = block.get("input")
+        widget = spec.get("widget_code") if isinstance(spec, dict) else None
+        if isinstance(widget, str) and widget.strip():
+            return interactive_page(widget, files, _PAGE)
     return None
 
 
@@ -122,16 +127,9 @@ def _artifact(spec: dict, artifacts: dict[str, dict], files: dict[str, bytes]) -
     if kind == "text/markdown":
         return "".join(part if part.startswith("```") else _HEADING.sub(r"##\1 ", part) for part in _FENCE.split(normalize_copied_math(content)))
     if kind in {"text/html", "image/svg+xml"}:
-        return _page(content, files)
+        return interactive_page(content, files, _PAGE)
     mapped = _LANGUAGES.get(kind) if isinstance(kind, str) else None
     return _fenced(content, mapped or artifact.get("language") or "")
-
-
-def _page(content: str, files: dict[str, bytes]) -> str:
-    whole = content.lstrip()[:15].lower().startswith(("<!doctype", "<html"))
-    path = asset_path(content, ".html", "interactive-")
-    files[path] = (content if whole else _PAGE.replace("{content}", content)).encode()
-    return f"```reed-interactive\n{path}\n```"
 
 
 def _fenced(content: str, language: str) -> str:

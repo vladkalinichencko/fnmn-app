@@ -1,6 +1,6 @@
 """Put books the PDF pipeline exported into the REED folder in iCloud Drive, as deliveries like any other material.
 
-    cd mac && ../.venv/bin/python -m collect.publish_books ../fixtures/books/principles-of-deep-learning-theory \
+    cd server && ../.venv/bin/python -m pdf-book.publish_books ../fixtures/books/principles-of-deep-learning-theory \
         ~/Library/Mobile\\ Documents/com~apple~CloudDocs/REED
 
 Each book becomes one archive in `deliveries/`, and its PDF, found by the name the book records in

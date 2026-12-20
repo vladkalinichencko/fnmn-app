@@ -17,6 +17,7 @@ import shutil
 import tarfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -333,6 +334,23 @@ def replace_if_changed(incoming: Path, path: Path) -> None:
         incoming.unlink()
     else:
         incoming.replace(path)
+
+
+@lru_cache(maxsize=128)
+def contains_article(path: Path, material_id: str, changed_ns: int) -> bool:
+    with tarfile.open(path, "r:") as archive:
+        member = archive.next()
+        if not member or member.name != PACKAGE_NAME or not member.isfile():
+            return False
+        source = archive.extractfile(member)
+        if source is None:
+            return False
+        data = json.load(source)
+    material = data.get("material") if isinstance(data, dict) else None
+    if not isinstance(material, dict) or material.get("id") != material_id or material.get("kind") != "article":
+        return False
+    body = data.get("body")
+    return bool((isinstance(body, str) and body.strip()) or data.get("blocks")) and path.stat().st_ctime_ns == changed_ns
 
 
 def read_delivery(path: Path) -> Delivery:

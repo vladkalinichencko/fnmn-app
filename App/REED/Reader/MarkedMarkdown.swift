@@ -82,7 +82,25 @@ struct MarkedMarkdown: MarkupParser {
 
     private static func parse(_ markdown: String, baseURL: URL?) throws -> AttributedString {
         try AttributedStringMarkdownParser.markdown(baseURL: baseURL, syntaxExtensions: [.math])
-            .attributedString(for: protectingMath(markdown))
+            .attributedString(for: protectingMath(preservingContentsLines(markdown)))
+    }
+
+    private static func preservingContentsLines(_ markdown: String) -> String {
+        guard markdown.contains("\n"), !markdown.contains("```") else {
+            return markdown
+        }
+        var lines = markdown.components(separatedBy: "\n")
+        var previousEntry = false
+        for index in lines.indices {
+            let line = lines[index]
+            let entry = line.wholeMatch(of: /^\s*(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+)\s+\S.*\s+\d+\s*$/) != nil
+                || line.wholeMatch(of: /^\s*\p{Lu}.*\s+[ivxlcdm]+\s*$/) != nil
+            if previousEntry && entry {
+                lines[index - 1] += "  "
+            }
+            previousEntry = entry
+        }
+        return lines.joined(separator: "\n")
     }
 
     static func protectingMath(_ markdown: String) -> String {

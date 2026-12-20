@@ -119,13 +119,12 @@ struct LibraryScreen: View {
 enum InProgressFilter {
     static func visibleJobs(from jobs: [ImportJob]) -> [ImportJob] {
         jobs.filter { job in
-            !(job.readsLibraryFolder && job.isPreparing)
+            job.duplicateItemID != nil || (job.itemID == nil && !(job.readsLibraryFolder && job.isPreparing))
         }
     }
 }
 
 private struct InProgressSection: View {
-    @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
@@ -136,21 +135,11 @@ private struct InProgressSection: View {
             LibrarySection("In Progress") {
                 if layout == .grid {
                     REEDCardColumns(items: activeJobs, idealWidth: 170) { importJob in
-                        PreparingTile(
-                            job: importJob,
-                            item: importJob.itemID.flatMap { itemID in
-                                library.queries.item(itemID)
-                            }
-                        )
+                        PreparingTile(job: importJob)
                     }
                 } else {
                     CardList(items: activeJobs) { importJob in
-                        PreparingRow(
-                            job: importJob,
-                            item: importJob.itemID.flatMap { itemID in
-                                library.queries.item(itemID)
-                            }
-                        )
+                        PreparingRow(job: importJob)
                     }
                 }
             }

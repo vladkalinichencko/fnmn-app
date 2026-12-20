@@ -45,12 +45,6 @@ final class LibraryImporter {
         }
     }
 
-    func storePending(_ pendingPackage: ImportPackage, write: Write) async throws {
-        try await write(false) { [file] snapshot in
-            try await file.storeMade(pendingPackage, into: snapshot)
-        }
-    }
-
     func storeFile(_ picked: URL, write: Write) async throws -> String {
         let importedPackage = try await file.package(ofFile: picked)
         try await write(false) { [file] snapshot in

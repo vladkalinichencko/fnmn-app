@@ -110,10 +110,18 @@ def _step(report: Report, stage: str, total: int | None, done: Callable[[], int]
         with out.open("w") as stdout, err.open("w") as stderr:
             process = subprocess.Popen([str(_PYTHON), str(_PIPELINE / script), *map(str, args)],
                                        stdout=stdout, stderr=stderr)
-            while process.poll() is None:
-                if done is not None:
-                    report(stage, done(), total)
-                time.sleep(2)
+            try:
+                while process.poll() is None:
+                    report(stage, done() if done else initial, total)
+                    time.sleep(2)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
         error = err.read_text(errors="replace")
     if process.returncode != 0:
         raise ImportFailure(stage, error.strip().splitlines()[-1] if error.strip() else f"{script} failed")

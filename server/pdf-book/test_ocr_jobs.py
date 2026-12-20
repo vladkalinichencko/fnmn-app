@@ -105,7 +105,7 @@ class EmptyRunTests(unittest.TestCase):
             )
             self.assertEqual(calls, 1)
 
-    def test_empty_footnote_is_rejected_and_ignored_during_assembly(self):
+    def test_unreadable_footnote_keeps_the_original_crop_during_assembly(self):
         overrides: dict = {}
         self.assertIsNone(run_footnote_ocr.record_footnote(overrides, 1, "1", "   \n  "))
         self.assertEqual(overrides["1:1"], {"status": "rejected", "reason": "empty"})
@@ -124,7 +124,7 @@ class EmptyRunTests(unittest.TestCase):
                 {"kind": "text", "bbox": [100, 130, 500, 170], "text": r"Body paragraph mentioning a footnote.\(^{1}\)"},
                 {"kind": "equation", "bbox": [100, 220, 400, 260], "text": r"\[x = y\]"},
             ]
-            for bad_footnote in ({"1:1": ""}, {"1:1": "   "}, {"1:1": {"status": "rejected", "reason": "empty"}}):
+            for bad_footnote in ({"1:1": ""}, {"1:1": "   "}, {"1:1": "\ue050"}, {"1:1": {"status": "rejected", "reason": "empty"}}):
                 with mock.patch.object(
                     assemble_book,
                     "footnotes",
@@ -146,6 +146,9 @@ class EmptyRunTests(unittest.TestCase):
                 self.assertEqual(validation["errors"], [])
                 self.assertIn("$$", markdown)
                 self.assertNotIn("[^p1-1]", markdown)
+                image = "assets/page-1-footnote-1.png"
+                self.assertIn(f"]({image})", markdown)
+                self.assertGreater((root / image).stat().st_size, 0)
 
                 with mock.patch.object(
                     assemble_book,

@@ -18,20 +18,6 @@ extension Math {
 
     private let cache = ReadWriteLockIsolated<Cache>(Cache())
 
-    func sizeThatFits(
-      proposedWidth width: CGFloat,
-      latex: String,
-      font: Font,
-      style: TypesettingStyle
-    ) -> CGSize {
-      display(
-        for: latex,
-        font: font,
-        style: style,
-        proposedWidth: width
-      )?.bounds.size ?? .zero
-    }
-
     func display(
       for latex: String,
       font: Font,

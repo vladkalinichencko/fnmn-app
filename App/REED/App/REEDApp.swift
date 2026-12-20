@@ -7,9 +7,14 @@ import REEDDesignSystem
 final class AppLifecycleCoordinator {
     private let library: LibraryModel
     private let imports: ImportJobs
+    private let importCheck = SyncPass()
     @ObservationIgnored private var hasStartedLoad = false
     @ObservationIgnored private var lastHandledScenePhase: ScenePhase?
     @ObservationIgnored private var widgetRefreshTask: Task<Void, Never>?
+
+    var isCheckingImports: Bool {
+        importCheck.isRunning
+    }
 
     init(library: LibraryModel, imports: ImportJobs) {
         self.library = library
@@ -48,14 +53,24 @@ final class AppLifecycleCoordinator {
     func handleLibraryReady() {
         takeSharedItems()
         Task {
-            await imports.reattachActiveJobs()
+            await checkImports()
         }
         scheduleWidgetRefresh()
     }
 
     func requestSync(for folderURL: URL?) {
         Task {
-            await library.syncWithOtherDevices(for: folderURL)
+            await sync(for: folderURL)
+        }
+    }
+
+    func sync(for folderURL: URL?) async {
+        await library.syncWithOtherDevices(for: folderURL)
+        await checkImports()
+    }
+
+    private func checkImports() async {
+        await importCheck.run { [imports] in
             await imports.reattachActiveJobs()
         }
     }
@@ -120,6 +135,7 @@ struct REEDApp: App {
 
 private struct WindowRoot: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
     @Environment(ServerLink.self) private var server
     @Environment(AppLifecycleCoordinator.self) private var lifecycle
     @Environment(\.scenePhase) private var scenePhase
@@ -178,6 +194,7 @@ private struct WindowRoot: View {
             }
         }
         .onChange(of: library.snapshot) {
+            imports.cancelDeletedCards()
             lifecycle.scheduleWidgetRefresh()
         }
         .onChange(of: library.progress) {

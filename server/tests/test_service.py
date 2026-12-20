@@ -99,8 +99,8 @@ class ServiceTests(unittest.TestCase):
                 time.sleep(0.05)
             after_done = self.client.post("/jobs", json={"url": "https://example.com/b.pdf"}).json()
         self.assertEqual(first["id"], again["id"])
-        self.assertEqual(first["id"], companion["id"])
-        self.assertEqual(file["id"], companion_file["id"])
+        self.assertNotEqual(first["id"], companion["id"])
+        self.assertNotEqual(file["id"], companion_file["id"])
         self.assertEqual(first["id"], after_done["id"])
         self.assertNotEqual(first["id"], other["id"])
         self.assertEqual(file["id"], file_again["id"])
@@ -206,7 +206,7 @@ class ServiceTests(unittest.TestCase):
             return Delivery({"material": {"id": material_id, "kind": "article", "title": "Finished Book"}}, {})
 
         with patch("jobs.import_file", slow_import):
-            response = self.client.post("/files?name=Textbook.pdf", content=raw_pdf)
+            response = self.client.post("/files?name=Textbook.pdf&companion=true", content=raw_pdf)
             self.assertEqual(response.status_code, 202)
             deliveries = list((self.library / "deliveries").glob("*.tar"))
             originals = list((self.library / "originals").glob("*.pdf"))
@@ -255,6 +255,18 @@ class ServiceTests(unittest.TestCase):
         with patch("adapters.file.pdf.transcribe", fake_transcribe):
             _, package = self._package_of_file("paper.pdf", b"%PDF")
         self.assertEqual((package["material"]["title"], package["material"]["byline"]), ("Paper", "A. Author"))
+
+    def test_deletion_stops_the_worker_at_the_next_progress_update(self):
+        def cancelled(url, folders, web, report):
+            jobs.forget(job.id)
+            report("fetchingPage", None, None)
+            self.fail("A deleted card continued processing")
+
+        with patch.object(jobs._POOL, "submit"), patch("jobs.import_link", cancelled):
+            job = jobs.submit("https://example.org/removed", [])
+            jobs._run(job)
+            self.assertIsNone(jobs.find(job.id))
+            self.assertFalse(jobs._state_file(job).exists())
 
     def test_forgetting_a_running_job_deletes_the_file_it_finishes_with(self):
         release = threading.Event()
@@ -327,7 +339,45 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(restored.phase, "done")
             imported.assert_called_once()
 
-    def test_finished_jobs_publish_to_library_and_cleanup_uploads_regardless_of_client(self):
+    def test_missing_library_cannot_confirm_a_companion_delivery(self):
+        with (
+            patch("jobs._LIBRARY", self.library / "missing"),
+            patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
+        ):
+            job = jobs.submit("notes.md", [], kind="file", upload=b"# Notes", companion=True)
+            self.assertEqual(job.phase, "failed")
+            self.assertTrue(job.error)
+
+    def test_a_result_must_exist_before_completion(self):
+        with (
+            patch("jobs.download_video", return_value=self.library / "missing.mp4"),
+            patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
+        ):
+            job = jobs.submit("https://example.org/video", [], kind="videoFile")
+            self.assertEqual(job.phase, "failed")
+
+    def test_only_the_client_that_started_the_import_receives_the_archive(self):
+        phone = {"X-REED-Device": "phone"}
+        tablet = {"X-REED-Device": "tablet"}
+        url = "https://example.org/card"
+        with (
+            patch("jobs.import_link", return_value=package(url, Document("# Title\n\nBody.", "Title"), [])),
+            patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
+        ):
+            job = self.client.post("/jobs", json={"url": url}, headers=phone).json()
+            self.assertEqual(job["phase"], "done")
+            self.assertEqual(list(self.library.iterdir()), [])
+            self.assertEqual(self.client.get(f"/jobs/{job['id']}/package", headers=phone).status_code, 200)
+            jobs._JOBS.clear()
+            jobs.restore()
+            self.assertEqual(self.client.get("/jobs", headers=tablet).json(), [])
+            self.assertEqual(self.client.get("/jobs", headers=phone).json()[0]["id"], job["id"])
+            other = self.client.post("/jobs", json={"url": url}, headers=tablet).json()
+            self.assertNotEqual(job["id"], other["id"])
+            self.client.delete(f"/jobs/{job['id']}", headers=phone)
+            self.assertEqual(self.client.get("/jobs", headers=tablet).json()[0]["id"], other["id"])
+
+    def test_only_companion_jobs_publish_to_library_and_all_clean_up_uploads(self):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch("jobs._FILES", Path(folder)),
@@ -341,8 +391,9 @@ class ServiceTests(unittest.TestCase):
 
             job = jobs.submit("notes.md", [], kind="file", upload=payload, companion=False)
             self.assertEqual(job.phase, "done")
-            self.assertTrue(expected_tar.exists())
-            self.assertEqual(expected_original.read_bytes(), payload)
+            self.assertFalse(expected_tar.exists())
+            self.assertFalse(expected_original.exists())
+            self.assertTrue(job.file.is_file())
             self.assertFalse((Path(folder) / "state" / f"{job.id}.upload").exists())
 
             fallback = jobs.submit("damaged.epub", [], kind="file", upload=b"bad book", companion=True)
@@ -351,6 +402,19 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(fallback.phase, "done")
             self.assertTrue(fallback_tar.exists())
             self.assertFalse((Path(folder) / "state" / f"{fallback.id}.upload").exists())
+
+    def test_only_a_newer_matching_readable_book_supersedes_a_failed_attempt(self):
+        with patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)):
+            job = jobs.submit("damaged.epub", [], kind="file", upload=b"bad book")
+        self.assertTrue(job.error)
+        material_id = f"file:{job.digest}"
+        archive = self.library / "deliveries" / jobs.delivery_name(material_id)
+        for identity, body, offset in [(material_id, "", 1), ("another", "Text", 1), (material_id, "Text", -1), (material_id, "Text", 1)]:
+            jobs.write_delivery(archive, Delivery({"material": {"id": identity, "kind": "article"}, "body": body}, {}))
+            stamp = jobs._state_file(job).stat().st_mtime + offset
+            os.utime(archive, (stamp, stamp))
+            visible = [item["id"] for item in self.client.get("/jobs").json()]
+            self.assertEqual(job.id in visible, not (identity == material_id and body and offset > 0))
 
     def test_library_publish_failure_marks_job_failed_instead_of_done(self):
         delivery = package("https://example.com/publish-fail", Document("# Title\n\nBody.", "Title"), [])
@@ -361,7 +425,7 @@ class ServiceTests(unittest.TestCase):
             patch("jobs.import_link", return_value=delivery),
             patch("jobs._publish_to_library", side_effect=OSError("disk full")),
         ):
-            job = self.client.post("/jobs", json={"url": "https://example.com/publish-fail"}).json()
+            job = self.client.post("/jobs?companion=true", json={"url": "https://example.com/publish-fail"}).json()
             while (status := self.client.get(f"/jobs/{job['id']}").json())["phase"] in ("queued", "running"):
                 time.sleep(0.02)
         self.assertEqual(status["phase"], "failed")

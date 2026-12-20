@@ -230,6 +230,16 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertTrue(itemTile.contains("REEDTile("), "ItemTile must render through REEDTile with its Liquid Glass caption pill")
     }
 
+    func testPullToRefreshUsesTheSameSyncAsForegroundActivation() throws {
+        for file in try AppSources.files() {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for action in source.components(separatedBy: ".refreshable").dropFirst() {
+                let refresh = try XCTUnwrap(body(of: "refreshable", in: "refreshable" + action))
+                XCTAssertTrue(refresh.contains("await lifecycle.sync("), file.lastPathComponent)
+            }
+        }
+    }
+
     func testMacCatalystAppRefreshPairsTitleAndSyncIndicator() throws {
         let source = try contents(of: "AppRefresh.swift")
         XCTAssertFalse(
@@ -241,7 +251,7 @@ final class ArchitectureGuardTests: XCTestCase {
             "AppRefresh.swift must pair the Mac Catalyst title and sync indicator in .title"
         )
         XCTAssertTrue(
-            source.contains("retryWaitingDownloads()"),
+            try XCTUnwrap(body(of: "var syncIndicator:", in: source)).contains("lifecycle.requestSync("),
             "AppRefresh.swift must let the user tap the waiting iCloud icon to retry downloads"
         )
     }

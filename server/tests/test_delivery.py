@@ -1,14 +1,13 @@
-import base64
 import hashlib
 import json
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
-from package import Delivery, delivery_name, read_delivery, stable_id, write_delivery, write_delivery_from
-from collect.prepare_browser_library import repackage
-from collect.publish_books import publish
+from package import Delivery, read_delivery, write_delivery, write_delivery_from
 
 
 class DeliveryTests(unittest.TestCase):
@@ -73,7 +72,11 @@ class DeliveryTests(unittest.TestCase):
         pdfs = self.folder / "pdfs"
         pdfs.mkdir()
         (pdfs / "notes one.pdf").write_bytes(b"%PDF")
-        publish([book], self.folder / "REED", pdfs)
+        subprocess.run(
+            [sys.executable, "-m", "pdf-book.publish_books", book, self.folder / "REED", "--originals", pdfs],
+            cwd=Path(__file__).resolve().parents[1],
+            check=True,
+        )
         stem = hashlib.sha256(b"book:notes one.pdf").hexdigest()
         delivery = read_delivery(self.folder / "REED" / "deliveries" / f"{stem}.tar")
         self.assertEqual(delivery.package["material"]["kind"], "book")
@@ -81,26 +84,6 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(delivery.package["material"]["byline"], "Ada, Bob")
         self.assertEqual(delivery.files, {"assets/p.png": b"png"})
         self.assertEqual((self.folder / "REED" / "originals" / f"{stem}.pdf").read_bytes(), b"%PDF")
-
-    def test_repackage_turns_an_old_json_delivery_into_an_archive(self):
-        url = "https://example.com/a"
-        deliveries = self.folder / "deliveries"
-        deliveries.mkdir()
-        old = deliveries / (hashlib.sha256(url.encode()).hexdigest() + ".json")
-        body = "# A\n\nText ![p](assets/p.png)"
-        old.write_text(json.dumps({
-            "material": {"title": "A", "sourceURL": url},
-            "folders": [],
-            "body": body,
-            "files": {"assets/p.png": base64.b64encode(b"png").decode()},
-        }))
-        self.assertEqual(repackage([{"url": url, "title": "Other", "folders": ["Web"]}], self.folder), 1)
-        self.assertFalse(old.exists())
-        prepared = deliveries / delivery_name(stable_id("article", url))
-        delivery = read_delivery(prepared)
-        self.assertEqual(delivery.files, {"assets/p.png": b"png"})
-        self.assertEqual(delivery.package["folders"], ["Web"])
-        self.assertNotIn("files", delivery.package)
 
 
 if __name__ == "__main__":

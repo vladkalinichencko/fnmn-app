@@ -300,7 +300,13 @@ final class LibraryModelTests: XCTestCase {
         )
 
         model.apply(.savePosition(.piece(12), itemID: "article:live", progress: 0.75))
+        let first = Task.immediate {
+            await model.syncWithOtherDevices()
+        }
+        XCTAssertEqual(model.syncState, .syncing)
         await model.syncWithOtherDevices()
+        XCTAssertNotEqual(model.syncState, .syncing)
+        await first.value
 
         XCTAssertEqual(model.progress.positions["article:live"], .piece(12))
         XCTAssertEqual(model.progress.readings["article:other"]?.isRead, true)

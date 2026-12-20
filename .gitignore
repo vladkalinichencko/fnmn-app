@@ -7,8 +7,10 @@ __pycache__/
 cookies.txt
 watchlater.txt
 playlists.csv
+browser-library.json
+youtube-playlist-videos.csv
+youtube-unavailable.txt
 .swiftpm/
-prepared-browser-library/
 xcuserdata/
 App/REED.xcodeproj/project.xcworkspace/
 .venv-ocr/

@@ -10,10 +10,10 @@ import json
 import re
 from urllib.parse import urlparse
 
-from adapters.conversation import turn
+from adapters.conversation import interactive_page, turn
 from net.errors import DnsError, FetchError
 from net.web import Web
-from package import Document, ImportFailure, Report, asset_path
+from package import Document, ImportFailure, Report
 
 _SHARE = re.compile(r"/share/([A-Za-z0-9-]+)")
 _BACKEND_SHARE = "https://chatgpt.com/backend-api/share/{}"
@@ -149,12 +149,12 @@ def _visible(message, files: dict[str, bytes]) -> str | None:
     if metadata.get("is_visually_hidden_from_conversation"):
         return None
     content = message.get("content") or {}
+    if content.get("content_type") == "genui":
+        return _app(content, files)
     if content.get("content_type") not in {None, "text", "multimodal_text"}:
         return None
-    texts = [part.strip() for part in content.get("parts") or [] if isinstance(part, str) and part.strip()]
-    if not texts:
-        return None
-    body = normalize_copied_math(_entities("\n\n".join(texts), files)).strip()
+    texts = (part.strip() if isinstance(part, str) else _app(part, files) for part in content.get("parts") or [])
+    body = normalize_copied_math(_entities("\n\n".join(filter(None, texts)), files)).strip()
     if not body:
         return None
     return turn(author, body)
@@ -168,7 +168,11 @@ def _entities(text: str, files: dict[str, bytes]) -> str:
     def replace(match: re.Match[str]) -> str:
         kind, payload = match.groups()
         if kind == "genui":
-            return _app(payload, files)
+            try:
+                page = _app(json.loads(payload), files)
+            except json.JSONDecodeError:
+                return ""
+            return f"\n\n{page}\n\n" if page else ""
         if kind == "entity":
             return _entity_name(payload)
         return ""
@@ -184,17 +188,14 @@ def _entity_name(payload: str) -> str:
     return str(value[1]) if isinstance(value, list) and len(value) > 1 else ""
 
 
-def _app(payload: str, files: dict[str, bytes]) -> str:
-    try:
-        block = json.loads(payload).get("app_block") or {}
-    except (json.JSONDecodeError, AttributeError):
+def _app(payload: object, files: dict[str, bytes]) -> str:
+    block = payload.get("app_block") if isinstance(payload, dict) else None
+    if not isinstance(block, dict):
         return ""
     content = block.get("content")
-    if block.get("language") != "html" or not isinstance(content, str) or not content.strip():
+    if block.get("language") not in ("html", "svg") or not isinstance(content, str) or not content.strip():
         return ""
-    path = asset_path(content, ".html", "interactive-")
-    files[path] = _APP_PAGE.replace("{content}", content).encode()
-    return f"\n\n```reed-interactive\n{path}\n```\n\n"
+    return interactive_page(content, files, _APP_PAGE)
 
 
 def _normalize_chunk(text: str) -> str:

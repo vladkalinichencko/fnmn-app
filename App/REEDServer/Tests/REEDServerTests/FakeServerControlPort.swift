@@ -10,7 +10,7 @@ actor FakeServerControlPort: ServerControlPort {
     var submitWebsiteHandler: @Sendable (URL, [String]) async throws -> ServerJob
     var importFileHandler: @Sendable (URL) async throws -> ServerJob
     var pollJobHandler: @Sendable (String) async throws -> ServerJob
-    var diskJobsHandler: @Sendable () async -> [ServerJob]
+    var diskJobsHandler: @Sendable () async -> [ServerJob]?
     var openCloudFolderHandler: @Sendable () async throws -> Void
     var openServerLogsHandler: @Sendable () async throws -> Void
 
@@ -65,7 +65,7 @@ actor FakeServerControlPort: ServerControlPort {
             )
         }
         self.diskJobsHandler = {
-            []
+            nil
         }
         self.openCloudFolderHandler = {}
         self.openServerLogsHandler = {}
@@ -103,7 +103,7 @@ actor FakeServerControlPort: ServerControlPort {
         pollJobHandler = handler
     }
 
-    func setDiskJobsHandler(_ handler: @escaping @Sendable () async -> [ServerJob]) {
+    func setDiskJobsHandler(_ handler: @escaping @Sendable () async -> [ServerJob]?) {
         diskJobsHandler = handler
     }
 
@@ -156,7 +156,7 @@ actor FakeServerControlPort: ServerControlPort {
         return try await pollJobHandler(id)
     }
 
-    func listDiskJobs() async -> [ServerJob] {
+    func listDiskJobs() async -> [ServerJob]? {
         await diskJobsHandler()
     }
 

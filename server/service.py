@@ -82,18 +82,18 @@ def health() -> dict[str, str]:
 
 
 @app.get("/jobs")
-def list_all_jobs(active: bool = False) -> list[dict[str, Any]]:
-    return [job.status() for job in jobs.list_jobs(active_only=active)]
+def list_all_jobs(active: bool = False, x_reed_device: str | None = Header(None)) -> list[dict[str, Any]]:
+    return [job.status() for job in jobs.list_jobs(active_only=active, device=x_reed_device)]
 
 
 @app.post("/jobs", status_code=202)
-def start_job(request: ImportRequest, companion: bool = False) -> dict[str, Any]:
-    return jobs.submit(request.url, request.folders, companion=companion).status()
+def start_job(request: ImportRequest, companion: bool = False, x_reed_device: str | None = Header(None)) -> dict[str, Any]:
+    return jobs.submit(request.url, request.folders, companion=companion, device=x_reed_device).status()
 
 
 @app.post("/jobs/captions", status_code=202)
-def start_captions(request: CaptionsRequest) -> dict[str, Any]:
-    job = jobs.submit(request.url, request.folders, kind="captions")
+def start_captions(request: CaptionsRequest, x_reed_device: str | None = Header(None)) -> dict[str, Any]:
+    job = jobs.submit(request.url, request.folders, kind="captions", device=x_reed_device)
     return {**job.status(), "job_id": job.id}
 
 
@@ -106,7 +106,9 @@ async def start_file(request: Request, name: str, companion: bool = False) -> di
         if size > MAX_UPLOAD:
             raise HTTPException(413, "the file is larger than the importer accepts")
         chunks.append(chunk)
-    return jobs.submit(name, [], kind="file", upload=b"".join(chunks), companion=companion).status()
+    return jobs.submit(
+        name, [], kind="file", upload=b"".join(chunks), companion=companion, device=request.headers.get("X-REED-Device")
+    ).status()
 
 
 @app.get("/jobs/{job_id}")
@@ -129,8 +131,8 @@ def forget_job(job_id: str) -> None:
 
 
 @app.post("/videos", status_code=202)
-def start_video(request: VideoRequest) -> dict[str, Any]:
-    return jobs.submit(request.url, [], kind="videoFile").status()
+def start_video(request: VideoRequest, x_reed_device: str | None = Header(None)) -> dict[str, Any]:
+    return jobs.submit(request.url, [], kind="videoFile", device=x_reed_device).status()
 
 
 @app.get("/jobs/{job_id}/file")

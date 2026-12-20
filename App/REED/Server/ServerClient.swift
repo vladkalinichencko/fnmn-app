@@ -422,6 +422,7 @@ struct ServerClient: ServerPort {
 
     private func authorizedRequest(path: String, connection: ServerConnection) -> URLRequest {
         var urlRequest = URLRequest(url: connection.endpoint.appending(path: path))
+        urlRequest.setValue(JournalSync.deviceID, forHTTPHeaderField: "X-REED-Device")
         urlRequest.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         return urlRequest
     }
@@ -434,6 +435,13 @@ struct ServerClient: ServerPort {
         guard 200 ..< 300 ~= httpResponse.statusCode else {
             let serverDetail = (try? JSONDecoder().decode(FailureBody.self, from: data))?.detail
             let errorMessage = serverDetail ?? "The server returned HTTP \(httpResponse.statusCode)."
+            if httpResponse.statusCode == 404, httpResponse.url?.deletingLastPathComponent().lastPathComponent == "jobs" {
+                throw ServerError.failed(UserFacingIssue(
+                    code: "job_missing",
+                    summary: "This import is no longer on the server.",
+                    detail: errorMessage
+                ))
+            }
             if [408, 429, 500, 502, 503, 504].contains(httpResponse.statusCode) {
                 throw ServerError.unavailable(errorMessage)
             }
@@ -545,15 +553,6 @@ enum ServerError: Error, LocalizedError, Equatable {
             return "The server took too long to finish this job."
         case let .failed(issue):
             return issue.summary
-        }
-    }
-
-    var isRecoverableByPolling: Bool {
-        switch self {
-        case .timedOut, .unavailable:
-            return true
-        case .rejected, .failed:
-            return false
         }
     }
 

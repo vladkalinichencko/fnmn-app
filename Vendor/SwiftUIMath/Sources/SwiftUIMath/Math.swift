@@ -116,8 +116,8 @@ extension Math {
         TypographicBounds(
           origin: $0.position,
           width: $0.width,
-          ascent: $0.ascent,
-          descent: $0.descent
+          ascent: $0.ascent.rounded(.up) + 1,
+          descent: $0.canvasDescent
         )
       } ?? .zero
   }
@@ -130,16 +130,12 @@ extension Math {
     let style: TypesettingStyle
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-      if let width = proposal.width, width <= 0 {
-        return .zero
-      }
-
-      return DisplayProvider.shared.sizeThatFits(
-        proposedWidth: proposal.width ?? 0,
-        latex: latex,
+      Math.typographicBounds(
+        for: latex,
+        fitting: proposal,
         font: font,
         style: style
-      )
+      ).size
     }
 
     func placeSubviews(

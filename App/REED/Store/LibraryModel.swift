@@ -3,6 +3,34 @@ import Foundation
 import Observation
 import os
 
+@MainActor @Observable
+final class SyncPass {
+    private var task: Task<Void, Never>?
+    @ObservationIgnored private var pending: (@MainActor () async -> Void)?
+
+    var isRunning: Bool {
+        task != nil
+    }
+
+    func run(_ operation: @escaping @MainActor () async -> Void) async {
+        if let task {
+            pending = operation
+            await task.value
+            return
+        }
+        let task = Task {
+            await operation()
+            while let next = pending {
+                pending = nil
+                await next()
+            }
+            self.task = nil
+        }
+        self.task = task
+        await task.value
+    }
+}
+
 enum Signposts {
     static let library = OSSignposter(subsystem: "local.reed.reader", category: .pointsOfInterest)
 }
@@ -31,7 +59,14 @@ final class LibraryModel {
     private(set) var progress = ReadingProgress()
     private(set) var queries = LibraryQueries(LibrarySnapshot())
     private(set) var loadState = LoadState.idle
-    private(set) var syncState = LibrarySyncState.idle
+    private var pendingFileCount = 0
+
+    var syncState: LibrarySyncState {
+        if folderSync.isRunning {
+            return .syncing
+        }
+        return pendingFileCount > 0 ? .waiting(pendingFileCount) : .idle
+    }
 
     var requiresUserFolderSelection: Bool {
         importer.requiresUserFolderSelection
@@ -72,7 +107,7 @@ final class LibraryModel {
     @ObservationIgnored private var dirtyProgressChanges: [String: [(ProgressChange, Date)]] = [:]
     @ObservationIgnored private var reindex: Task<Void, Never>?
     @ObservationIgnored private var previewGeneration = 0
-    @ObservationIgnored private var pendingSyncFolderURL: URL?
+    private let folderSync = SyncPass()
     @ObservationIgnored private var folderObservation: StorageObservation?
     @ObservationIgnored private var folderChangeTask: Task<Void, Never>?
 
@@ -248,74 +283,61 @@ final class LibraryModel {
 
     func syncWithOtherDevices(for requestedFolder: URL? = nil) async {
         let targetFolder = requestedFolder ?? cloudFolder
-        if syncState == .syncing {
-            pendingSyncFolderURL = targetFolder
-            return
+        await folderSync.run {
+            await self.runSync(for: targetFolder)
         }
+    }
 
-        syncState = .syncing
-        var activeFolder = targetFolder
-        var latestOutcome = SyncState.idle
+    private func runSync(for activeFolder: URL?) async {
+        SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
+        logLocalState()
+        journal.logState()
 
-        while true {
-            pendingSyncFolderURL = nil
-            SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
-            logLocalState()
-            journal.logState()
-
-            let syncHost = LibrarySync.Host(
-                cloudFolder: activeFolder,
-                write: self.write,
-                mergeProgress: { [weak self] transform in
-                    guard let self else {
-                        return
-                    }
-                    self.foldPlaces()
-                    var merged = transform(self.progress)
-                    for changes in self.dirtyProgressChanges.values {
-                        for (change, date) in changes {
-                            merged = merged.applying(change, at: date)
-                        }
-                    }
-                    if merged != self.progress {
-                        self.progress = merged
-                    }
-                },
-                saveProgress: { [weak self] in
-                    await self?.saveProgress()
-                },
-                currentSnapshotAndProgress: { [weak self] in
-                    guard let self else {
-                        return (LibrarySnapshot(), ReadingProgress())
-                    }
-                    return (self.snapshot, self.progress)
+        let syncHost = LibrarySync.Host(
+            cloudFolder: activeFolder,
+            write: self.write,
+            mergeProgress: { [weak self] transform in
+                guard let self else {
+                    return
                 }
-            )
-            latestOutcome = await sync.run(host: syncHost)
-            await readOriginals()
-
-            if let queuedFolder = pendingSyncFolderURL {
-                activeFolder = queuedFolder
-                continue
+                self.foldPlaces()
+                var merged = transform(self.progress)
+                for changes in self.dirtyProgressChanges.values {
+                    for (change, date) in changes {
+                        merged = merged.applying(change, at: date)
+                    }
+                }
+                if merged != self.progress {
+                    self.progress = merged
+                }
+            },
+            saveProgress: { [weak self] in
+                await self?.saveProgress()
+            },
+            currentSnapshotAndProgress: { [weak self] in
+                guard let self else {
+                    return (LibrarySnapshot(), ReadingProgress())
+                }
+                return (self.snapshot, self.progress)
             }
-            break
-        }
+        )
+        let latestOutcome = await sync.run(host: syncHost)
+        await readOriginals()
 
+        pendingFileCount = 0
         switch latestOutcome {
-        case let .finished(pendingFileCount) where pendingFileCount > 0:
-            syncState = .waiting(pendingFileCount)
+        case let .finished(count) where count > 0:
+            pendingFileCount = count
             startFolderObservation()
-            SyncLog.library.log("Sync finished with \(pendingFileCount, privacy: .public) files still in iCloud")
+            SyncLog.library.log("Sync finished with \(count, privacy: .public) files still in iCloud")
         case .finished:
-            syncState = .idle
             SyncLog.library.log("Sync finished")
         case let .failed(errorMessage):
-            syncState = .idle
             let issue = UserFacingIssue.from(code: nil, message: errorMessage, detail: errorMessage, retryAction: .sync)
             reportFailure(title: "Sync failed", message: issue.summary, issue: issue)
             SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
         default:
-            syncState = .idle
+            break
         }
 
         logLocalState()
@@ -323,10 +345,6 @@ final class LibraryModel {
         reindex = Task {
             await reindexSearch()
         }
-    }
-
-    func retryWaitingDownloads() async {
-        await syncWithOtherDevices()
     }
 
     func handleObservedFolderChange() {
@@ -414,10 +432,6 @@ final class LibraryModel {
 
     func storeLink(_ url: URL) async throws {
         try await importer.storeLink(url, write: self.write)
-    }
-
-    func storePending(_ pendingPackage: ImportPackage) async throws {
-        try await importer.storePending(pendingPackage, write: self.write)
     }
 
     func storeFile(_ picked: URL) async throws -> String {

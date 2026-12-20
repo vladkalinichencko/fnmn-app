@@ -115,21 +115,6 @@ extension ImportPackage {
         )
     }
 
-    public static func pendingFile(digest: String, title: String) -> ImportPackage {
-        let baseName = URL(fileURLWithPath: title).deletingPathExtension().lastPathComponent
-        let cleanTitle = baseName.isEmpty ? title : baseName
-        return ImportPackage(
-            material: Material(
-                id: "file:\(digest)",
-                kind: .link,
-                title: cleanTitle,
-                sourceURL: nil
-            ),
-            sections: [],
-            blocks: []
-        )
-    }
-
     static func fileID(_ file: URL) throws -> String {
         let fileHandle = try FileHandle(forReadingFrom: file)
         defer { try? fileHandle.close() }

@@ -171,9 +171,7 @@ struct ItemRow: View {
 
 struct PreparingRow: View {
     let job: ImportJob
-    var item: LibraryItem?
     @Environment(ImportJobs.self) private var imports
-    @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
@@ -186,7 +184,7 @@ struct PreparingRow: View {
                 .frame(width: 48, height: 48)
                 .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
-                Text(item?.title ?? job.title)
+                Text(job.title)
                     .font(.headline)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -215,12 +213,6 @@ struct PreparingRow: View {
         .padding(.vertical, 10)
         .contentShape(.rect)
         .contextMenu {
-            if let item {
-                Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
-                    dialogs.send(.pickAlbum(itemIDs: [item.id]))
-                }
-                Divider()
-            }
             JobActions(job: job)
         }
     }

@@ -9,12 +9,13 @@ extension View {
 
 private struct AppRefresh: ViewModifier {
     @Environment(LibraryModel.self) private var library
+    @Environment(AppLifecycleCoordinator.self) private var lifecycle
     let title: String
 
     func body(content: Content) -> some View {
         content
             .refreshable {
-                await library.syncWithOtherDevices()
+                await lifecycle.sync(for: library.cloudFolder)
             }
             #if targetEnvironment(macCatalyst)
             .toolbarTitleDisplayMode(.inline)
@@ -47,7 +48,7 @@ private struct AppRefresh: ViewModifier {
 
     @ViewBuilder
     private var syncIndicator: some View {
-        if library.syncState == .syncing {
+        if library.syncState == .syncing || lifecycle.isCheckingImports {
             ProgressView()
                 #if targetEnvironment(macCatalyst)
                 .controlSize(.small)
@@ -57,9 +58,7 @@ private struct AppRefresh: ViewModifier {
                 .progressViewStyle(REEDGraySpinner())
         } else if case let .waiting(pending) = library.syncState {
             Button {
-                Task {
-                    await library.retryWaitingDownloads()
-                }
+                lifecycle.requestSync(for: library.cloudFolder)
             } label: {
                 CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
             }

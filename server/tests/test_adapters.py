@@ -4,6 +4,7 @@ import io
 import json
 import tarfile
 import unittest
+from concurrent.futures import CancelledError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -410,6 +411,21 @@ class AdapterTests(unittest.TestCase):
         self.assertIn(f"```reed-interactive\n{path}\n```", body)
         self.assertIn('<div id="d" class="p-2">1 < 2</div>', delivery.files[path].decode())
 
+    def test_chatgpt_keeps_structured_visuals_in_message_order(self):
+        chart = {"app_block": {"language": "svg", "content": "<svg><title>Trend</title></svg>"}}
+        app = {"app_block": {"language": "html", "content": '<input type="range">'}}
+        parts = ["Before", chart, "Between", {"content_type": "genui", **app}, "After"]
+        message = {"author": {"role": "assistant"}, "content": {"content_type": "multimodal_text", "parts": parts}}
+        payload = {"title": "Plots", "linear_conversation": [{"message": message}]}
+        delivery = import_link("https://chatgpt.com/share/abc-2", [], fakes.web(lambda url: json.dumps(payload), lambda url: b""))
+        body = delivery.package["body"]
+        self.assertEqual(len(delivery.files), 2)
+        first, second = delivery.files
+        positions = [body.index(piece) for piece in ("Before", first, "Between", second, "After")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(b"<svg>", delivery.files[first])
+        self.assertIn(b"<input", delivery.files[second])
+
     def test_chatgpt_share_uses_backend_api_when_html_page_returns_503(self):
         payload = {
             "title": "From backend api",
@@ -534,6 +550,7 @@ class AdapterTests(unittest.TestCase):
                         {"type": "tool_use", "name": "artifacts", "input": {"id": "f", "type": "application/vnd.ant.code", "language": "python", "command": "create", "content": "def f():\n    return 1\n"}},
                         {"type": "tool_use", "name": "artifacts", "input": {"id": "f", "command": "update", "old_str": "return 1", "new_str": "return 2"}},
                         {"type": "tool_use", "name": "artifacts", "input": {"id": "app", "type": "text/html", "command": "create", "content": page}},
+                        {"type": "tool_use", "name": "visualize:show_widget", "input": {"widget_code": "<svg id='chart'></svg>"}},
                         {"type": "tool_use", "name": "artifacts", "input": {"id": "pic", "type": "image/svg+xml", "command": "create", "content": "<svg><circle r='4'/></svg>"}},
                         {"type": "tool_use", "name": "artifacts", "input": {"id": "ui", "type": "application/vnd.ant.react", "command": "create", "content": "export default () => <p>```</p>;"}},
                     ],
@@ -545,7 +562,8 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("```python\ndef f():\n    return 1\n```", body)
         self.assertIn("```python\ndef f():\n    return 2\n```", body)
         self.assertIn("````jsx\nexport default () => <p>```</p>;\n````", body)
-        self.assertEqual(len(delivery.files), 2)
+        self.assertEqual(len(delivery.files), 3)
+        self.assertTrue(any(b"id='chart'" in blob for blob in delivery.files.values()))
         for path, blob in delivery.files.items():
             self.assertRegex(path, r"^assets/interactive-[0-9a-f]{16}\.html$")
             self.assertIn(f"```reed-interactive\n{path}\n```", body)
@@ -766,6 +784,15 @@ deforestation in the Amazon rainforest.
         article_pkg = import_link("https://essay.example/", [], fakes.web(lambda url: essay_html, lambda url: b""))
         self.assertEqual(article_pkg.package["material"]["kind"], "article")
         self.assertIn("full-length essay", article_pkg.package["body"])
+
+    def test_cancelled_pdf_stops_the_child_process(self):
+        with patch("adapters.pdf.subprocess.Popen") as spawn:
+            process = spawn.return_value
+            process.poll.return_value = None
+            with self.assertRaises(CancelledError):
+                pdf_adapter._step(unittest.mock.Mock(side_effect=[None, CancelledError()]), "ocr", 3, lambda: 1, "run-ocr2.py")
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once()
 
     def test_pdf_transcribe_preserves_cache_on_failure_and_cleans_up_on_success(self):
         raw_pdf = _one_page_pdf("Deep Learning", "Foundations of deep learning.")

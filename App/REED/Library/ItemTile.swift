@@ -463,9 +463,7 @@ struct JobActionPlan: Equatable {
 
 struct PreparingTile: View {
     let job: ImportJob
-    var item: LibraryItem?
     @Environment(ImportJobs.self) private var imports
-    @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
 
     private var actionButtonRadius: CGFloat {
@@ -481,7 +479,7 @@ struct PreparingTile: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(REEDColor.metaText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                Text(item?.title ?? job.title)
+                Text(job.title)
                     .font(.title3.weight(.black))
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -506,12 +504,6 @@ struct PreparingTile: View {
             }
         }
         .contextMenu {
-            if let item {
-                Button("Add to Collection…", systemImage: "rectangle.stack.badge.plus") {
-                    dialogs.send(.pickAlbum(itemIDs: [item.id]))
-                }
-                Divider()
-            }
             JobActions(job: job)
         }
     }

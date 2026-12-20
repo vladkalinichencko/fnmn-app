@@ -29,6 +29,22 @@ repair_ocr_math = assemble_book.repair_ocr_math
 
 
 class MathDelimiterTests(unittest.TestCase):
+    def test_unmapped_glyphs_request_ocr_without_blocking_the_book(self):
+        for glyph in ("\ue050", "\ufffd", "\U000f0001", "\U00100010"):
+            with self.subTest(glyph=repr(glyph)):
+                block = {
+                    "spans": [{"text": "3", "size": 7}, {"text": "In", "size": 9, "font": "Roman"}],
+                    "text": "3In this equation " + glyph,
+                    "bbox": [20, 510, 600, 532],
+                    "math_ratio": 0,
+                }
+                note = assemble_book.footnotes([block], 10)[0]
+                self.assertTrue(note["needs_ocr"])
+                report = validate_book(note["text"], Path("book.md"), 0, [])
+                self.assertEqual(report["errors"], [])
+                self.assertIn("unmapped_glyph", report["warnings"])
+        self.assertEqual(validate_book("Ω ≤ ∑ α\n◇", Path("book.md"), 0, [])["errors"], [])
+
     def test_balanced_environment_is_accepted(self):
         text = r"\[\begin{aligned}a &= \left(b\right)\end{aligned}\]"
         self.assertEqual(math_delimiter_errors(text), [])

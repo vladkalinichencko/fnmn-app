@@ -226,6 +226,21 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-20 | Client imports wrote the shared folder twice and other devices adopted the work | ServiceTests found a server-written archive before the fix. Two device headers isolate discovery and submission through a restart. ImportJobTests reads the pending file and completed book from a second library. |
+| 2026-12-20 | Server history recreated missing cards and late results undid deletion | ImportJobTests failed when a poll created an absent file, deletion left the job alive and a delayed archive replaced a deleted card. |
+| 2026-12-20 | PDF processing continued after cancellation | ServiceTests reached the next operation after deletion. AdapterTests observed zero child terminations before cleanup in the PDF runner. |
+| 2026-12-20 | Failed attempts remained after success | ServiceTests saw an obsolete failure beside a newer matching article. ImportJobTests saw only the replacement acknowledged after retry. |
+| 2026-12-20 | The same job appeared on its material and in a separate progress tile | LibraryUITests found both attached jobs in the temporary section before filtering by place. |
+| 2026-12-20 | An unmapped PDF character stopped book assembly and a rejected footnote disappeared | MathDelimiterTests saw four validation errors before warnings. EmptyRunTests found no original crop when recognition failed. |
+| 2026-12-20 | Retry kept polling a failed remote page | ImportJobTests exercised attached pages and captions. Both kept the failed operation before the reducer restored their source. |
+| 2026-12-20 | Concurrent sync returned before the active write and cloud retry bypassed the server | LibraryModelTests saw syncing after the second await. ArchitectureGuardTests failed on the folder-only retry. |
+| 2026-12-20 | A server snapshot cancelled local delivery, skipped a finished pending book or caused a duplicate submission after timeout | ImportJobTests interrupts delivery with a poll, resumes a known ID and opens a pending file in both arrival orders. The old paths lost the transfer, skipped the completed file or submitted twice. |
+| 2026-12-20 | Missing output or unavailable companion library reported success | ServiceTests submitted with a missing file and a missing root. Both reported done before the checks. |
+| 2026-12-20 | Chat exports dropped visual blocks | AdapterTests lost both structured pages and the Claude widget before extraction. |
+| 2026-12-20 | Search took the width of its spinner | LibraryDialogsTests measured 32 points in a 320 point host and checks all loading and result combinations at two widths. |
+| 2026-12-20 | Contents entries collapsed and formula ink reached the canvas edge | MarkedMarkdownTests measured one line for three entries and nonblank edge pixels before the layout fixes. |
+| 2026-12-20 | The companion retained obsolete jobs after a shorter or empty response | ServerStateTests polls successive snapshots and read failures. Both shrinking cases failed with the old merge. |
+| 2026-12-20 | Pull-to-refresh skipped server imports | ArchitectureGuardTests checks refresh actions across the app and failed on the folder-only action. ImportJobTests exercises discovery and removal through the lifecycle coordinator. |
 | 2026-11-02 | Russian text in the agent rules, lint config, and PR description | `guards.py`: `cyrillic` on added lines |
 | 2026-11-02 | One-line block bodies in new code, against the expanded style | `guards.py`: `one-line block` on added lines |
 | 2026-11-02 | Doc comments added in long blocks (43 added comment lines in one PR) | `guards.py`: `comment`, any comment on an added line |

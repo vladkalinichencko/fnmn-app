@@ -2,7 +2,7 @@
 
 ## Задача
 
-Mac отдаёт подготовленную статью одним JSON: поля `ImportPackage` и `files`, где каждая картинка лежит строкой base64. Этот формат идёт в трёх местах: ответ `GET /jobs/{id}/package`, файлы `deliveries/<hash>.json` из `prepare_browser_library.py` (около 1,8 ГБ на 1471 поставку, почти всё картинки) и папка REED в iCloud, куда их копирует `publish_library.py`. Приложение читает поставку целиком в память (`MacServiceClient.package`, `LibraryFile.BrowserDelivery`) и декодирует каждую картинку, а base64 раздувает картинки на треть. Решено: одна поставка — один несжатый tar, внутри первым `package.json`, за ним файлы по их относительным путям; готовые поставки один раз перегоняются на Mac, приложение читает только новый формат. Выбранный вручную `.json` остаётся пакетом без файлов.
+Mac передаёт статью и вложения в одном несжатом tar. Первым идёт `package.json`, за ним файлы по относительным путям. Приложение читает текст и метаданные до распаковки изображений.
 
 ## Использование
 
@@ -31,7 +31,7 @@ write_delivery(job_folder / "delivery.tar", delivery)
 Mac, перегон уже готовых поставок:
 
 ```python
-package, files = read_delivery(path)          # и старый <hash>.json с base64 — только в repackage
+delivery = read_delivery(path)
 package["folders"] = row["folders"]
 write_delivery(path.with_suffix(".tar"), Delivery(package, files))
 ```
@@ -71,7 +71,7 @@ def write_delivery(path: Path, delivery: Delivery) -> None   # USTAR, package.js
 def read_delivery(path: Path) -> Delivery                    # tar; старый .json с base64 понимает только он
 ```
 
-`jobs.Job.package: dict` становится `Job.delivery: Path` во временной папке сервиса, `GET /jobs/{id}/package` отдаёт `FileResponse(media_type="application/x-tar")`. `prepare_browser_library.py` пишет `<hash>.tar`, `--repackage` переводит каждый `<hash>.json` в `<hash>.tar` и удаляет JSON. `publish_library.py` не меняется: копирует папку `deliveries` целиком.
+`GET /jobs/{id}/package` возвращает архив с типом `application/x-tar`. В общей папке архивы лежат в `deliveries/`.
 
 Архив знает только `DeliveryArchive` на одной стороне и `write_delivery`/`read_delivery` на другой. Каталог библиотеки видит `ImportPackage` и пути файлов; как они уложены в поставке, он не знает. Пути проверяет `LibraryFile.articleFile`, как сейчас: запись за пределы папки статьи — ошибка.
 

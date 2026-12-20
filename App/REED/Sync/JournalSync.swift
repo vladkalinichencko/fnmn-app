@@ -5,18 +5,20 @@ import Foundation
 final class JournalSync {
     private var pending: [JournalEvent] = []
     private let file: LibraryFile
-    let device: String
+    let device = JournalSync.deviceID
 
     init(file: LibraryFile) {
         self.file = file
+    }
+
+    static var deviceID: String {
         if let storedDeviceID = UserDefaults.standard.string(forKey: "deviceID") {
-            device = storedDeviceID
-            return
+            return storedDeviceID
         }
 
         let generatedDeviceID = UUID().uuidString
         UserDefaults.standard.set(generatedDeviceID, forKey: "deviceID")
-        device = generatedDeviceID
+        return generatedDeviceID
     }
 
     func record(_ change: JournalEvent.Change) {

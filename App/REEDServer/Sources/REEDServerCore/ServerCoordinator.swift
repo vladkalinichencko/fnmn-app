@@ -318,14 +318,16 @@ public final class ServerCoordinator {
         apply(.noticeDismissed(id: nil))
     }
 
-    public func pollActiveJobsOnce() async {
-        let liveJobs = await port.listDiskJobs()
-        if Task.isCancelled {
+    private func refreshJobList() async {
+        let previous = state.jobs
+        guard let jobs = await port.listDiskJobs(), !Task.isCancelled, state.jobs == previous else {
             return
         }
-        if !liveJobs.isEmpty {
-            apply(.diskJobsLoaded(liveJobs))
-        }
+        apply(.diskJobsLoaded(jobs))
+    }
+
+    public func pollActiveJobsOnce() async {
+        await refreshJobList()
         let activeIDs = ServerSelectors.pollingJobIDs(in: state)
         for jobID in activeIDs {
             if Task.isCancelled {
@@ -477,12 +479,9 @@ public final class ServerCoordinator {
     }
 
     private func performRefresh(requestID: UUID) async {
-        let diskJobs = await port.listDiskJobs()
+        await refreshJobList()
         if Task.isCancelled {
             return
-        }
-        if !diskJobs.isEmpty {
-            apply(.diskJobsLoaded(diskJobs))
         }
         do {
             let snapshot = try await port.fetchSnapshot()

@@ -512,6 +512,33 @@ final class ServerStateTests: XCTestCase {
         XCTAssertEqual(coordinator.state.jobs.first { $0.id == phone.id }?.phase, .succeeded(warnings: []))
     }
 
+    @MainActor
+    func testPollingRemovesJobsMissingFromEachCompleteSnapshot() async throws {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let coordinator = ServerCoordinator(port: port)
+        defer {
+            coordinator.stopAllTasks()
+        }
+        let failed = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"failed","kind":"file","url":"a.pdf","phase":"failed","error":"Unreadable"}"#.utf8
+        ))
+        let ready = try ServerWireDecoder.decodeJob(from: Data(
+            #"{"id":"ready","kind":"import","url":"example.com","phase":"done"}"#.utf8
+        ))
+        for snapshot in [[failed, ready], [ready], []] {
+            await port.setDiskJobsHandler {
+                snapshot
+            }
+            await coordinator.pollActiveJobsOnce()
+            XCTAssertEqual(Set(coordinator.state.jobs.map(\.id)), Set(snapshot.map(\.id)))
+            await port.setDiskJobsHandler {
+                nil
+            }
+            await coordinator.pollActiveJobsOnce()
+            XCTAssertEqual(Set(coordinator.state.jobs.map(\.id)), Set(snapshot.map(\.id)))
+        }
+    }
+
     func testWireDecodersParseServerAndTailscalePayloads() throws {
         let runningJobJSON = Data(
             """

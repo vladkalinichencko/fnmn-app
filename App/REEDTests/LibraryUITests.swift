@@ -46,7 +46,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertEqual(entries[1].matchCount, 1)
     }
 
-    func testInProgressFilterShowsSortedJobsAndAvoidsDuplicatingActiveUnsortedStubs() {
+    func testInProgressOnlyDrawsJobsWithoutAMaterialCard() {
         let folderPreparing = ImportJob(
             id: UUID(),
             input: .libraryFolder(URL(fileURLWithPath: "/tmp/REED")),
@@ -71,7 +71,7 @@ final class LibraryUITests: XCTestCase {
         let visible = InProgressFilter.visibleJobs(
             from: [folderPreparing, folderFailed, sortedVideoJob, unsortedStubJob]
         )
-        XCTAssertEqual(visible.map(\.id), [folderFailed.id, sortedVideoJob.id, unsortedStubJob.id])
+        XCTAssertEqual(visible.map(\.id), [folderFailed.id])
     }
 
     func testJobActionPlanProducesTargetedRetryAndDeveloperReport() {

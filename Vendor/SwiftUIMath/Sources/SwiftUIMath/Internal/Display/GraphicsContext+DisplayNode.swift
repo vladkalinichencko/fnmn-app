@@ -1,12 +1,18 @@
 import SwiftUI
 
+extension Math.DisplayNode {
+  var canvasDescent: CGFloat {
+    descent.rounded(.up) + 1
+  }
+}
+
 extension GraphicsContext {
   func draw(_ displayNode: Math.DisplayNode, size: CGSize, foregroundColor: Color) {
     var context = self
 
     context.translateBy(x: 0, y: size.height)
     context.scaleBy(x: 1, y: -1)
-    context.translateBy(x: 0, y: displayNode.descent)
+    context.translateBy(x: 0, y: displayNode.canvasDescent)
 
     let foregroundColor = foregroundColor.resolve(in: environment).cgColor
 
