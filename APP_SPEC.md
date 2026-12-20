@@ -134,6 +134,8 @@ The [card lifecycle](notes/viz/system.md) starts with a shared link or original.
 
 `App/REEDServer` compiles to `REED Server.app` (`./App/REEDServer/build-app.sh`) with a pure SwiftUI core (`REEDServerCore`) managing server and Tailscale Funnel lifecycle via `server/reed-server.sh`, health polling with stale-response dropping, URL and file submission, job status polling with targeted retry, and address or Bearer token copying.
 
+The companion reads the queue once per poll. Only the latest request can replace the list, provided no local job changed during the read. Counts and rows include every active job and the list retains all unresolved failures. Only successful history is limited to 20 entries.
+
 The Python backend under `server/` enforces a strict 4-layer AST dependency DAG (`test_architecture.py`), `ruff` linting, and `pyright` type checking:
 
 1. **Layer 1 (`net/`).** `errors.py`, `retry.py` (single retry abstraction), `http.py` (sole `httpx` owner), `chrome.py` (thread-safe flat CDP session manager), and `web.py`.

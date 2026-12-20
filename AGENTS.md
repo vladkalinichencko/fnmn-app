@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-20 | The companion dropped active jobs beyond the history limit and accepted an older list after an empty response | ServerStateTests lost 12 of 32 active jobs and a retryable failure, then restored an obsolete row when two reads finished in reverse order. |
 | 2026-12-20 | Client imports wrote the shared folder twice and other devices adopted the work | ServiceTests found a server-written archive before the fix. Two device headers isolate discovery and submission through a restart. ImportJobTests reads the pending file and completed book from a second library. |
 | 2026-12-20 | Server history recreated missing cards and late results undid deletion | ImportJobTests failed when a poll created an absent file, deletion left the job alive and a delayed archive replaced a deleted card. |
 | 2026-12-20 | PDF processing continued after cancellation | ServiceTests reached the next operation after deletion. AdapterTests observed zero child terminations before cleanup in the PDF runner. |

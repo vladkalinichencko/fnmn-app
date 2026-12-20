@@ -147,22 +147,6 @@ public func serverReduce(
     case let .diskJobsLoaded(loaded):
         next.jobs = mergeDiskJobs(loaded, into: state.jobs)
 
-    case let .jobPolled(updated):
-        guard state.jobs.first(where: { $0.id == updated.id })?.phase.needsPolling == true else {
-            return state
-        }
-        next.jobs = upsertJob(updated, into: state.jobs)
-
-    case let .jobPollFailed(jobID, error):
-        if let index = state.jobs.firstIndex(where: { $0.id == jobID }) {
-            let existing = state.jobs[index]
-            if existing.phase.needsPolling {
-                next.jobs[index] = existing.withPhase(
-                    .failed(error, warnings: existing.phase.warnings)
-                )
-            }
-        }
-
     case let .retryJobRequested(jobID, requestID):
         if let index = state.jobs.firstIndex(where: { $0.id == jobID }) {
             let existing = state.jobs[index]
@@ -273,7 +257,14 @@ private func sortedJobs(_ jobs: [ServerJob]) -> [ServerJob] {
         }
         return lhs.id < rhs.id
     }
-    return Array(sorted.prefix(20))
+    var remainingHistory = 20
+    return sorted.filter { job in
+        if case .succeeded = job.phase {
+            remainingHistory -= 1
+            return remainingHistory >= 0
+        }
+        return true
+    }
 }
 
 private func phaseSortRank(_ phase: JobPhase) -> Int {

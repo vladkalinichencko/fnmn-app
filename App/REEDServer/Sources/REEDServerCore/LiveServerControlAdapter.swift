@@ -309,30 +309,6 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
     }
 
-    public func pollJob(id: String) async throws -> ServerJob {
-        let token = try await readToken()
-        let endpoint = config.localBaseURL
-            .appendingPathComponent("jobs")
-            .appendingPathComponent(id)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        let data = try await performAuthorizedRequest(
-            request,
-            failureSummary: "Could not check job progress."
-        )
-        do {
-            return try ServerWireDecoder.decodeJob(from: data)
-        } catch {
-            throw ServerControlError(
-                summary: "REED server returned unreadable job status.",
-                code: "invalid_response",
-                technicalDetail: "GET /jobs/\(id) decode failed: \(error)"
-            )
-        }
-    }
-
     public func listDiskJobs() async -> [ServerJob]? {
         if let liveJobs = await fetchLiveJobs() {
             return liveJobs

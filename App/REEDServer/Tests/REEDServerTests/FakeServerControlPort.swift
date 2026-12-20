@@ -9,7 +9,6 @@ actor FakeServerControlPort: ServerControlPort {
     var tokenHandler: @Sendable () async throws -> String
     var submitWebsiteHandler: @Sendable (URL, [String]) async throws -> ServerJob
     var importFileHandler: @Sendable (URL) async throws -> ServerJob
-    var pollJobHandler: @Sendable (String) async throws -> ServerJob
     var diskJobsHandler: @Sendable () async -> [ServerJob]?
     var openCloudFolderHandler: @Sendable () async throws -> Void
     var openServerLogsHandler: @Sendable () async throws -> Void
@@ -20,7 +19,6 @@ actor FakeServerControlPort: ServerControlPort {
     private(set) var restartCalls = 0
     private(set) var submittedWebsites: [(url: URL, folders: [String])] = []
     private(set) var importedFiles: [URL] = []
-    private(set) var polledJobIDs: [String] = []
     private(set) var openCloudFolderCalls = 0
     private(set) var openServerLogsCalls = 0
 
@@ -57,13 +55,6 @@ actor FakeServerControlPort: ServerControlPort {
                 phase: .queued
             )
         }
-        self.pollJobHandler = { id in
-            ServerJob(
-                id: id,
-                source: .website(url: "https://example.com", folders: []),
-                phase: .succeeded(warnings: [])
-            )
-        }
         self.diskJobsHandler = {
             nil
         }
@@ -97,10 +88,6 @@ actor FakeServerControlPort: ServerControlPort {
 
     func setImportFileHandler(_ handler: @escaping @Sendable (URL) async throws -> ServerJob) {
         importFileHandler = handler
-    }
-
-    func setPollJobHandler(_ handler: @escaping @Sendable (String) async throws -> ServerJob) {
-        pollJobHandler = handler
     }
 
     func setDiskJobsHandler(_ handler: @escaping @Sendable () async -> [ServerJob]?) {
@@ -149,11 +136,6 @@ actor FakeServerControlPort: ServerControlPort {
     func importFile(at fileURL: URL) async throws -> ServerJob {
         importedFiles.append(fileURL)
         return try await importFileHandler(fileURL)
-    }
-
-    func pollJob(id: String) async throws -> ServerJob {
-        polledJobIDs.append(id)
-        return try await pollJobHandler(id)
     }
 
     func listDiskJobs() async -> [ServerJob]? {

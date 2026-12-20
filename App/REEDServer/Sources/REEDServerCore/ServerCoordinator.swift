@@ -20,6 +20,7 @@ public final class ServerCoordinator {
     @ObservationIgnored private var importFileTask: Task<Void, Never>?
     @ObservationIgnored private var retryJobTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
+    @ObservationIgnored private var latestJobRequest: UUID?
     @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
     @ObservationIgnored private var isPopoverOpen = false
 
@@ -318,34 +319,15 @@ public final class ServerCoordinator {
         apply(.noticeDismissed(id: nil))
     }
 
-    private func refreshJobList() async {
+    public func pollActiveJobsOnce() async {
+        let requestID = makeID()
+        latestJobRequest = requestID
         let previous = state.jobs
-        guard let jobs = await port.listDiskJobs(), !Task.isCancelled, state.jobs == previous else {
+        guard let jobs = await port.listDiskJobs(),
+              !Task.isCancelled, latestJobRequest == requestID, state.jobs == previous else {
             return
         }
         apply(.diskJobsLoaded(jobs))
-    }
-
-    public func pollActiveJobsOnce() async {
-        await refreshJobList()
-        let activeIDs = ServerSelectors.pollingJobIDs(in: state)
-        for jobID in activeIDs {
-            if Task.isCancelled {
-                return
-            }
-            do {
-                let updated = try await port.pollJob(id: jobID)
-                apply(.jobPolled(updated))
-            } catch is CancellationError {
-                return
-            } catch {
-                let diagnostic = ServerControlError.from(
-                    error,
-                    fallbackSummary: "Lost contact while checking job status."
-                )
-                apply(.jobPollFailed(jobID: jobID, error: diagnostic))
-            }
-        }
     }
 
     public func cancelJob(id: String) {
@@ -479,7 +461,7 @@ public final class ServerCoordinator {
     }
 
     private func performRefresh(requestID: UUID) async {
-        await refreshJobList()
+        await pollActiveJobsOnce()
         if Task.isCancelled {
             return
         }
@@ -489,9 +471,6 @@ public final class ServerCoordinator {
                 return
             }
             apply(.refreshSucceeded(requestID: requestID, snapshot: snapshot))
-            if snapshot.isLocalHealthy {
-                await pollActiveJobsOnce()
-            }
         } catch is CancellationError {
             return
         } catch {

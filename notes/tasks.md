@@ -23,7 +23,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Check repeated refreshes during folder replacement and server polling. An old folder or late response must never replace the active library.
 - [ ] Rebind file observation after directory creation, replacement and folder changes. Verify a second write inside items, deliveries and originals, including nested state edits.
 - [ ] Reject late results from a previous library. Switch roots during indexing, package download and sync. No old result may write into the new root.
-- [ ] Derive queue counts and rows from the same snapshot before limiting history. Exercise over 20 active jobs, unavailable snapshots, retry and an older response arriving last.
 - [ ] Verify convergence after conflicting offline edits on two devices. Include explicit Unsorted, renamed and deleted collections, an edited note and an older delivery arriving last.
 - [ ] Keep rebuildable caches disposable. Compare a cold rebuild with warm refresh after one edit. Count archive headers, journal bytes, index writes and time to first usable item.
 - [ ] Keep one catalog lookup per question. Measure annotation-only changes, grouping, sorting, source lookup and original-file lookup. Avoid rebuilding unrelated derived lists.

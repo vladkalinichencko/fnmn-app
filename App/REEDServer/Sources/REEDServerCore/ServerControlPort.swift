@@ -36,7 +36,6 @@ public protocol ServerControlPort: Sendable {
     func readToken() async throws -> String
     func submitWebsite(url: URL, folders: [String]) async throws -> ServerJob
     func importFile(at fileURL: URL) async throws -> ServerJob
-    func pollJob(id: String) async throws -> ServerJob
     func listDiskJobs() async -> [ServerJob]?
     func cancelJob(id: String) async throws
     func installNarration() async throws

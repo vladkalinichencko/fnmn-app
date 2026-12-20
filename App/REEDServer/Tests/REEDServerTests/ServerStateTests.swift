@@ -300,41 +300,31 @@ final class ServerStateTests: XCTestCase {
             )
         }
 
-        await port.setPollJobHandler { jobID in
-            let count = await pollCounter.increment()
-            if jobID == "web-job-1" {
-                let error = UserFacingIssue(
-                    code: "rate_limited",
-                    summary: "Site temporarily rate-limited requests",
-                    detail: "HTTP 429 from https://example.com/deep-dive"
-                )
-                return ServerJob(
-                    id: jobID,
-                    source: .website(url: websiteURL, folders: ["AI"]),
-                    phase: .failed(error, warnings: []),
-                    updatedAt: Date(timeIntervalSince1970: 1_700_000_060)
-                )
-            }
-            if jobID == "file-job-1" {
-                let warning = UserFacingIssue(
-                    code: "ocr_fallback",
-                    summary: "Two scanned pages had low contrast.",
-                    detail: "Pages 7 and 12 fell back to text layer.",
-                    severity: .warning
-                )
-                return ServerJob(
-                    id: jobID,
-                    source: .remoteFile(fileName: "research-paper.pdf"),
-                    phase: .succeeded(warnings: [warning]),
-                    updatedAt: Date(timeIntervalSince1970: 1_700_000_070)
-                )
-            }
-            return ServerJob(
-                id: jobID,
-                source: .website(url: websiteURL, folders: ["AI"]),
-                phase: count > 2 ? .succeeded(warnings: []) : .running(stage: "fetchingPage", done: 1, total: 2),
-                updatedAt: Date(timeIntervalSince1970: 1_700_000_080)
+        await port.setDiskJobsHandler {
+            let error = UserFacingIssue(
+                code: "rate_limited",
+                summary: "Site temporarily rate-limited requests",
+                detail: "HTTP 429 from https://example.com/deep-dive"
             )
+            let warning = UserFacingIssue(
+                code: "ocr_fallback",
+                summary: "Two scanned pages had low contrast.",
+                detail: "Pages 7 and 12 fell back to text layer.",
+                severity: .warning
+            )
+            let retry = await pollCounter.increment() > 1
+            return [
+                ServerJob(
+                    id: retry ? "web-job-2" : "web-job-1",
+                    source: .website(url: websiteURL, folders: ["AI"]),
+                    phase: retry ? .succeeded(warnings: []) : .failed(error, warnings: [])
+                ),
+                ServerJob(
+                    id: "file-job-1",
+                    source: .remoteFile(fileName: "research-paper.pdf"),
+                    phase: .succeeded(warnings: [warning])
+                )
+            ]
         }
 
         let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
@@ -768,6 +758,71 @@ final class ServerStateTests: XCTestCase {
 
         let idleState = ServerState(serverPhase: .running(healthySnapshot), jobs: [])
         XCTAssertNil(ServerSelectors.jobsSummary(in: idleState))
+    }
+
+    @MainActor
+    func testLateListCannotUndoANewerEmptyList() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let coordinator = ServerCoordinator(port: port)
+        defer {
+            coordinator.stopAllTasks()
+        }
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (response, release) = AsyncStream<[ServerJob]>.makeStream()
+        await port.setDiskJobsHandler {
+            signal.yield(())
+            return await response.first { _ in true }
+        }
+        let older = Task {
+            await coordinator.pollActiveJobsOnce()
+        }
+        for await _ in started {
+            break
+        }
+        await port.setDiskJobsHandler {
+            []
+        }
+        await coordinator.pollActiveJobsOnce()
+        let old = ServerJob(
+            id: "old",
+            source: .remoteFile(fileName: "Old.pdf"),
+            phase: .succeeded(warnings: [])
+        )
+        release.yield([old])
+        release.finish()
+        await older.value
+        XCTAssertTrue(coordinator.state.jobs.isEmpty)
+    }
+
+    func testHistoryLimitNeverHidesActiveJobsOrUnresolvedFailures() throws {
+        let issue = UserFacingIssue(code: "unreadable", summary: "Unreadable", detail: "Bad file")
+        let failure = ServerJob(
+            id: "failed",
+            source: .localFile(fileURL: URL(fileURLWithPath: "/tmp/book.pdf")),
+            phase: .failed(issue, warnings: [])
+        )
+        let active = (0..<32).map { index in
+            ServerJob(
+                id: "active-\(index)",
+                source: .remoteFile(fileName: "Book.pdf"),
+                phase: index.isMultiple(of: 2) ? .queued : .running(stage: "ocr", done: 1, total: 3)
+            )
+        }
+        let history = (0..<40).map { index in
+            ServerJob(
+                id: "done-\(index)",
+                source: .remoteFile(fileName: "Book.pdf"),
+                phase: .succeeded(warnings: [])
+            )
+        }
+        let state = serverReduce(ServerState(), .diskJobsLoaded(history + active + [failure]))
+        XCTAssertEqual(ServerSelectors.jobsSummary(in: state), "16 active, 16 queued")
+        XCTAssertEqual(Set(ServerSelectors.pollingJobIDs(in: state)), Set(active.map(\.id)))
+        XCTAssertEqual(Set(ServerSelectors.visibleJobs(in: state).map(\.id)), Set((active + [failure]).map(\.id)))
+        XCTAssertEqual(state.jobs.count, active.count + 1 + 20)
+        let retry = serverReduce(state, .retryJobRequested(jobID: failure.id, requestID: UUID()))
+        let refreshed = serverReduce(retry, .diskJobsLoaded(history + active))
+        XCTAssertEqual(ServerSelectors.jobsSummary(in: refreshed), "17 active, 16 queued")
     }
 
     func testSortedJobsPlacesRunningBeforeQueuedBeforeRecent() {
