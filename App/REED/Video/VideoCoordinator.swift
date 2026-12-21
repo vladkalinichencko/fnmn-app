@@ -88,7 +88,7 @@ enum VideoAction {
 private extension VideoAction {
     var movesTheLine: Bool {
         switch self {
-        case .played, .jumped: true
+        case .played, .seekCompleted: true
         default: false
         }
     }
@@ -111,16 +111,15 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         guard cues.indices.contains(cueIndex) else {
             return state
         }
-        nextState.activeIndex = cueIndex
         nextState.pendingSeek = VideoSeek(id: nextState.nextSeekID, seconds: cues[cueIndex].startSeconds)
         nextState.nextSeekID += 1
         nextState.seekError = nil
-        nextState.followsCaptions = true
-        nextState.pinnedCue = cues[cueIndex].id
     case let .seekCompleted(seekID):
-        if nextState.pendingSeek?.id == seekID {
+        if let seek = state.pendingSeek, seek.id == seekID {
             nextState.pendingSeek = nil
-            nextState.seekError = nil
+            nextState.activeIndex = activeCue(in: cues, at: seek.seconds)
+            nextState.followsCaptions = true
+            nextState.pinnedCue = cues[nextState.activeIndex].id
         }
     case let .seekFailed(seekID, message):
         if nextState.pendingSeek?.id == seekID {
@@ -144,6 +143,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
             nextState.pendingSeek = nil
         }
     case .retryEmbed:
+        nextState.pendingSeek = nil
         nextState.embed = .loading
         nextState.seekError = nil
         nextState.embedRetryToken += 1
@@ -242,6 +242,7 @@ final class VideoCoordinator {
     }
 
     func send(_ action: VideoAction) {
+        let previousSeek = state.pendingSeek
         let nextState = videoReduce(state, action, cues: cues)
         if nextState != state {
             if action.movesTheLine {
@@ -252,7 +253,7 @@ final class VideoCoordinator {
                 state = nextState
             }
         }
-        perform(action)
+        perform(action, previousSeek: previousSeek)
     }
 
     func binding<Value>(
@@ -265,16 +266,16 @@ final class VideoCoordinator {
         )
     }
 
-    private func perform(_ action: VideoAction) {
+    private func perform(_ action: VideoAction, previousSeek: VideoSeek?) {
         switch action {
         case let .played(playbackSeconds):
             currentSeconds = playbackSeconds
             save(force: false)
-        case let .jumped(cueIndex):
-            guard cues.indices.contains(cueIndex) else {
+        case .seekCompleted:
+            guard let previousSeek, state.pendingSeek == nil else {
                 return
             }
-            currentSeconds = cues[cueIndex].startSeconds
+            currentSeconds = previousSeek.seconds
             save(force: true)
         case .paused:
             save(force: true)
@@ -293,7 +294,7 @@ final class VideoCoordinator {
             Task {
                 await library.saveProgress()
             }
-        case .seekCompleted, .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
+        case .jumped, .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
             break
         }
     }

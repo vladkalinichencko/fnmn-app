@@ -1,3 +1,4 @@
+import REEDCore
 import XCTest
 @testable import REED
 
@@ -39,11 +40,54 @@ final class VideoStateTests: XCTestCase {
         let first = videoReduce(state, .jumped(toCue: 1), cues: cues)
         XCTAssertEqual(first.seekTo, 30)
         XCTAssertEqual(first.pendingSeek?.id, 1)
-        XCTAssertEqual(first.activeIndex, 1)
+        XCTAssertEqual(first.activeIndex, state.activeIndex)
 
         let second = videoReduce(first, .jumped(toCue: 2), cues: cues)
         XCTAssertEqual(second.seekTo, 60)
         XCTAssertEqual(second.pendingSeek?.id, 2)
+    }
+
+    @MainActor
+    func testReopeningUsesOnlyConfirmedSeeks() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let package = ImportPackage(
+            material: Material(id: "clip", kind: .article, title: "Clip", sourceURL: nil),
+            sections: [],
+            blocks: cues.map {
+                Block(
+                    id: $0.id,
+                    sectionID: nil,
+                    kind: .transcript,
+                    html: $0.text,
+                    startSeconds: $0.startSeconds
+                )
+            }
+        )
+        let video = VideoCoordinator(package: package, library: library)
+        video.send(.played(10))
+        video.send(.jumped(toCue: 2))
+        let rejected = try XCTUnwrap(video.state.pendingSeek)
+        video.send(.seekFailed(id: rejected.id, message: "Interrupted"))
+        video.send(.paused)
+        XCTAssertEqual(video.state.pinnedCue, "one")
+        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 10)
+
+        video.send(.jumped(toCue: 1))
+        let accepted = try XCTUnwrap(video.state.pendingSeek)
+        video.send(.seekCompleted(id: rejected.id))
+        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 10)
+        video.send(.seekCompleted(id: accepted.id))
+        XCTAssertEqual(video.state.pinnedCue, "two")
+        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 30)
+        video.send(.jumped(toCue: 2))
+        let oldPage = try XCTUnwrap(video.state.pendingSeek)
+        video.send(.retryEmbed)
+        video.send(.seekCompleted(id: oldPage.id))
+        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 30)
     }
 
     func testAPlayerThatTookTheSeekLeavesNonePending() throws {

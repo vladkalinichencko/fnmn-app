@@ -117,7 +117,7 @@ Every interactive flow uses an explicit `State`, `Action`, and pure `reduce`:
 - **`SpeedPlayer` (RSVP)** tracks `loading`, `paused`, `playing` and `ended`.
 - **`AudioNarration` (`NarrationState` + `AudioNarrationPlayer`).** Request-keyed phases `idle`, `preparing(stage, done, total, jobID)`, `downloading`, `playing(piece, currentTime, duration, rate)`, `paused(...)`, and `failed(issue)`. Supports playback speeds `0.8x`, `1.0x`, `1.25x`, `1.5x`, and `2.0x`, caches generated WAV audio and `timeline.json` locally by material digest, maps audio timestamps to exact reader block indices (`activePiece`, next and previous segment lookup), drops stale jobs after stop, and recovers cleanly on targeted retry.
 - **`ImportActivity`.** Phases `idle`, `requested(id, title, step)`, `running(task, step)`, `ended(id, success)`. Explicitly transitions `requested` to `ended(id, success: false)` if `BGContinuedProcessingTask` submission fails so the activity never stalls.
-- **`VideoCoordinator`.** Monotonic seek IDs with keyed ACKs so late ACKs from earlier seeks never clear newer seeks, precomputed transcript cues, embed phase (`loading`, `ready`, `failed`), retry token reset, and automatic follow-resume timer cancelled on disappear.
+- **`VideoCoordinator`.** Monotonic seek IDs with keyed ACKs so late ACKs from earlier seeks never clear newer seeks, precomputed transcript cues, embed phase (`loading`, `ready`, `failed`), retry token reset, and automatic follow-resume timer cancelled on disappear. The player confirms the requested timestamp before the reader moves the transcript and saves the position. Embedded playback confirms through the current page’s reported time.
 
 ## Document rendering and AI handoff
 

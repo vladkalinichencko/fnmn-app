@@ -600,6 +600,8 @@ struct YouTubeEmbedView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onSeconds = onSeconds
         context.coordinator.onPhase = onPhase
+        context.coordinator.onSeekDone = onSeekDone
+        context.coordinator.onSeekFailed = onSeekFailed
         context.coordinator.onPause = onPause
 
         if context.coordinator.loadedVideoID != videoID || context.coordinator.loadedRetryToken != retryToken {
@@ -607,17 +609,18 @@ struct YouTubeEmbedView: UIViewRepresentable {
         }
 
         if phase == .ready {
-            if let seek = pendingSeek, context.coordinator.lastDispatchedSeekID != seek.id {
+            if let seek = pendingSeek {
+                guard context.coordinator.lastDispatchedSeekID != seek.id else {
+                    return
+                }
+                context.coordinator.resumeAt = nil
                 context.coordinator.lastDispatchedSeekID = seek.id
-                let completionHandler = onSeekDone
                 let failureHandler = onSeekFailed
                 let seekID = seek.id
-                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds));") { _, error in
+                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID));") { _, error in
                     Task { @MainActor in
                         if let error {
                             failureHandler(seekID, error.localizedDescription)
-                        } else {
-                            completionHandler(seekID)
                         }
                     }
                 }
@@ -639,6 +642,8 @@ struct YouTubeEmbedView: UIViewRepresentable {
         var resumeAt: Double?
         var onSeconds: (@MainActor (Double) -> Void)?
         var onPhase: (@MainActor (EmbedPhase) -> Void)?
+        var onSeekDone: (@MainActor (Int) -> Void)?
+        var onSeekFailed: (@MainActor (Int, String) -> Void)?
         var onPause: (@MainActor () -> Void)?
         private var generation = WebGeneration()
         private var activeNavigation: WKNavigation?
@@ -674,6 +679,14 @@ struct YouTubeEmbedView: UIViewRepresentable {
             switch messageKind {
             case "ready":
                 onPhase?(.ready)
+            case "seek":
+                if let seekID = messageBody["id"] as? Int {
+                    if messageBody["reached"] as? Bool == true {
+                        onSeekDone?(seekID)
+                    } else {
+                        onSeekFailed?(seekID, "Player did not reach that timestamp.")
+                    }
+                }
             case "time":
                 if let playbackSeconds = messageBody["seconds"] as? Double {
                     onSeconds?(playbackSeconds)
@@ -731,12 +744,22 @@ struct YouTubeEmbedView: UIViewRepresentable {
           player = new YT.Player('player', {
             events: {
               onReady: function(){
-                window.reedSeek = function(seconds){ player.seekTo(seconds, true); };
+                var seek;
+                window.reedSeek = function(seconds, id){
+                  player.seekTo(seconds, true);
+                  seek = {seconds, id, deadline: Date.now() + 10000};
+                };
                 window.reedCue = function(seconds){ player.cueVideoById({videoId: "\(videoID)", startSeconds: seconds}); };
                 post({kind:"ready"});
                 var last = -1;
                 setInterval(function(){
                   var seconds = player.getCurrentTime();
+                  if (seek) {
+                    var reached = Math.abs(seconds - seek.seconds) < 1;
+                    if (!reached && Date.now() < seek.deadline) return;
+                    post({kind:"seek", id:seek.id, reached});
+                    seek = null;
+                  }
                   if (seconds === last) return;
                   last = seconds;
                   post({kind:"time", seconds: seconds});

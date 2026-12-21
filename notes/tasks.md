@@ -77,7 +77,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Evaluate two or three OFL families with native Cyrillic, Latin, numerals, bold and italic. Check large sizes and mixed inline math without substituted glyphs.
 - [ ] Verify adaptive pacing and replay on difficult sentences. Preserve the chosen base speed and position across RSVP, single-passage and column modes. Test both word boundaries.
 - [ ] Open a transcript search hit, a timestamped note and a deep link at the same second. Offer on-device speech transcription for missing captions where available.
-- [ ] Save a video seek only after confirmation. Seek from 10 to 60 seconds, reject it and reopen at 10. Ignore a late callback from a previous seek or page and reject invalid cue indices.
 - [ ] Distinguish interrupted audio, failed playback and natural completion. Interrupt at 35 seconds, resume there and verify a genuine finish still supports replay.
 - [ ] Follow narration with highlighted text over an interactive figure or video. Keep the figure responsive and synchronize text after seek, pause and switching passages.
 - [ ] Measure memory across repeated interactive figures, video pages and image-heavy chapters. Verify bounded caches and release of offscreen web views.
