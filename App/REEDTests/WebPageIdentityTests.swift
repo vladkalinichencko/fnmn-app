@@ -1,7 +1,54 @@
+import WebKit
 import XCTest
 @testable import REED
 
 final class WebPageIdentityTests: XCTestCase {
+    @MainActor
+    func testLocalFigureOpensOfflineAndReportsAMissingSelection() throws {
+        try checkFigure(header: "<html>")
+        try checkFigure(header: #"<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">"#)
+    }
+
+    @MainActor
+    private func checkFigure(header: String) throws {
+        let html = """
+        \(header)
+        <body style="margin:0">
+        <svg style="display:block" width="100%" height="145"><circle r="20" cx="50" cy="50"/></svg>
+        </body>
+        """
+        let url = FileManager.default.temporaryDirectory.appending(path: "offline-figure.html")
+        try html.write(to: url, atomically: true, encoding: .utf8)
+        let browser = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let coordinator = LiveCropWebView.Coordinator()
+        browser.configuration.userContentController.add(coordinator, name: "crop")
+        browser.navigationDelegate = coordinator
+        defer {
+            LiveCropWebView.dismantleUIView(browser, coordinator: coordinator)
+        }
+        for selector in [nil, "#missing"] {
+            let received = expectation(description: selector ?? "local chart")
+            received.assertForOverFulfill = false
+            let expected: CropPhase = selector == nil ? .shown(145) : .failed("The figure is not on this page.", source: nil)
+            coordinator.onPhase = { phase in
+                XCTAssertEqual(phase, expected)
+                received.fulfill()
+            }
+            coordinator.start(url, selector: selector, in: browser)
+            wait(for: [received], timeout: 5)
+            coordinator.onPhase = nil
+        }
+    }
+
+    @MainActor
+    func testFailedFigureOffersOnlyAnOriginalWebPage() throws {
+        for address in ["https://distill.pub/2017/momentum/", "http://example.org/chart", "file:///assets/chart.html"] {
+            let url = try XCTUnwrap(URL(string: address))
+            let target = LiveCropWebView.LoadedTarget(url: url, selector: ".fig-1")
+            XCTAssertEqual(target.failure("Offline"), .failed("Offline", source: url.isFileURL ? nil : url))
+        }
+    }
+
     func testEveryCropMessageReportsItsGeneration() {
         let script = LiveCropWebView.Coordinator.script(selector: ".figure", generation: 7)
         XCTAssertTrue(script.contains("const generation = 7;"), script)

@@ -50,7 +50,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Retry only missing X media or thread replies while keeping saved text. [TeksEdge](https://x.com/TeksEdge/status/2118390726367256986) returned HTTP 403 from syndication on 2026-12-21. Recheck access before replacing the link.
 - [ ] Distinguish an intentionally saved YouTube playlist or private link from a video that should have a player. Identify the missing Yandex Education lecture URLs before changing extraction.
 - [ ] Retry only videos still missing transcripts. Stop on rate limits, checkpoint each result and preserve manually corrected text.
-- [ ] Open HEIF, WebP and AVIF originals on iPhone. For interactive essays, check the offline reader and offer the source link when an embed needs a connection.
+- [ ] Open HEIF, WebP and AVIF originals on iPhone. Check the Distill Momentum and GNN essays on device offline, including the source link after reconnecting.
 - [ ] Verify arXiv source and PDF routes with equations and figures. Check DjVu text and scanned samples separately before listing support.
 
 ## PDF and agent review

@@ -6,7 +6,27 @@ import REEDDesignSystem
 enum CropPhase: Equatable {
     case loading
     case shown(CGFloat)
-    case failed(String)
+    case failed(String, source: URL?)
+
+    @ViewBuilder var notice: some View {
+        switch self {
+        case .loading:
+            REEDLoadingView()
+        case .shown:
+            EmptyView()
+        case let .failed(message, source):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(message)
+                    .foregroundStyle(.secondary)
+                if let source {
+                    Link("Open Original", destination: source)
+                }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(REEDMetrics.cardPadding)
+        }
+    }
 }
 
 struct LiveCropView: View {
@@ -43,17 +63,7 @@ struct LiveCropView: View {
                 .frame(height: height ?? 0)
                 .opacity(isShown ? 1 : 0)
 
-            if case .loading = phase {
-                REEDLoadingView()
-            }
-
-            if case let .failed(message) = phase {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(REEDMetrics.cardPadding)
-            }
+            phase.notice
         }
         .frame(height: height)
         .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
@@ -92,6 +102,10 @@ struct LiveCropWebView: UIViewRepresentable {
     struct LoadedTarget: Equatable {
         let url: URL
         let selector: String?
+
+        func failure(_ message: String) -> CropPhase {
+            .failed(message, source: url.isFileURL ? nil : url)
+        }
     }
 
     let url: URL
@@ -173,10 +187,10 @@ struct LiveCropWebView: UIViewRepresentable {
         }
 
         private func failed(_ failedNavigation: WKNavigation?, _ error: Error) {
-            guard let activeNavigation, failedNavigation === activeNavigation else {
+            guard let loaded, let activeNavigation, failedNavigation === activeNavigation else {
                 return
             }
-            onPhase?(.failed(error.localizedDescription))
+            onPhase?(loaded.failure(error.localizedDescription))
         }
 
         func webView(
@@ -190,11 +204,11 @@ struct LiveCropWebView: UIViewRepresentable {
             guard let messageBody = message.body as? [String: Any] else {
                 return
             }
-            guard generation.accepts(messageBody["generation"] as? Int) else {
+            guard let loaded, generation.accepts(messageBody["generation"] as? Int) else {
                 return
             }
             if messageBody["kind"] as? String == "missing" {
-                onPhase?(.failed("The figure is not on this page."))
+                onPhase?(loaded.failure("The figure is not on this page."))
                 return
             }
             let measuredHeight = messageBody["height"] as? Double
@@ -215,6 +229,15 @@ struct LiveCropWebView: UIViewRepresentable {
                 window.webkit.messageHandlers.crop.postMessage({kind: "height", height: height, generation: generation});
               }
               if (!selector) {
+                if (location.protocol === "file:" && !document.querySelector('meta[name="viewport"]')) {
+                  const viewport = document.createElement("meta");
+                  viewport.name = "viewport";
+                  viewport.content = "width=device-width, initial-scale=1";
+                  document.head.append(viewport);
+                }
+                if (location.protocol === "file:" && document.compatMode === "BackCompat") {
+                  document.body.style.height = "fit-content";
+                }
                 const page = () => report(Math.ceil(document.body.getBoundingClientRect().height));
                 page();
                 if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);

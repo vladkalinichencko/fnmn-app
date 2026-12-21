@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Failed interactive figures offered no way to open the source | WebPageIdentityTests observed missing source URLs for HTTP and HTTPS. WebKit measured the same 145-point local chart at 613 and 200 points before viewport and body sizing. A missing selector produces no file link. |
 | 2026-12-21 | Image cards had no cover for four accepted extensions | CloudLibraryTests found no local path for HEIF, TIF, TIFF and AVIF and no thumbnail after a TIFF import. The file test compares originals byte for byte. |
 | 2026-12-21 | A late link left a second archive and replacing a link in place removed the article | CloudLibraryTests found two files for article first and zero for in-place replacement. All three orders reopen the text and saved metadata. |
 | 2026-12-21 | The card discarded a second failed image address when both warnings shared a summary | ImportJobTests resumed a server job with two matching warnings. Only the first address survived before warnings were stored per card. |
