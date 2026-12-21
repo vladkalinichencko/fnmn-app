@@ -92,6 +92,67 @@ final class HotPathGuardTests: XCTestCase {
         )
     }
 
+    func testAppDoesNotDecodeUIImagesSynchronouslyFromDataOrFiles() throws {
+        var hits: [String] = []
+        for file in try AppSources.files() {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated()
+            where line.contains("UIImage(data:") || line.contains("UIImage(contentsOfFile:") {
+                hits.append("\(file.lastPathComponent):\(index + 1) — \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        XCTAssertTrue(
+            hits.isEmpty,
+            "Decode images eagerly off-main with CGImageSource instead of UIImage(data:/contentsOfFile:):\n\(hits.joined(separator: "\n"))"
+        )
+    }
+
+    func testReusableScrollItemsAvoidGeometryReaderAndAnyHashableIDs() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let root = try XCTUnwrap(
+            sequence(first: testFile.deletingLastPathComponent(), next: { $0.deletingLastPathComponent() })
+                .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("App").path) }
+        )
+        let scrollItemFiles = [
+            try AppSources.file(named: "BlockView.swift"),
+            try AppSources.file(named: "ItemTile.swift"),
+            try AppSources.file(named: "ItemList.swift"),
+            try AppSources.file(named: "Collections.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+        ]
+        var hits: [String] = []
+        for file in scrollItemFiles {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated() where line.contains("GeometryReader") {
+                hits.append("\(file.lastPathComponent):\(index + 1) — \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        for file in try AppSources.files() {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated() where line.contains(".id([AnyHashable(") {
+                hits.append("\(file.lastPathComponent):\(index + 1) — \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        XCTAssertTrue(
+            hits.isEmpty,
+            "Reusable scroll items must avoid GeometryReader and .id([AnyHashable(...)]):\n\(hits.joined(separator: "\n"))"
+        )
+    }
+
+    func testBlockViewTakesPerRowNotingFlagInsteadOfWholePlateMode() throws {
+        let source = try String(contentsOf: AppSources.file(named: "BlockView.swift"), encoding: .utf8)
+        let blockView = try XCTUnwrap(declarationBody("struct BlockView:", in: source))
+        XCTAssertFalse(blockView.contains("PlateMode"), "BlockView must receive isNoting: Bool instead of PlateMode")
+        XCTAssertTrue(blockView.contains("let isNoting: Bool"), "BlockView must store let isNoting: Bool")
+    }
+
+    func testLayoutPickerHidesInlineSectionLabel() throws {
+        let source = try String(contentsOf: AppSources.file(named: "ItemList.swift"), encoding: .utf8)
+        let layoutPicker = try XCTUnwrap(declarationBody("struct LayoutPicker:", in: source))
+        XCTAssertTrue(layoutPicker.contains(".pickerStyle(.inline)"))
+        XCTAssertTrue(layoutPicker.contains(".labelsHidden()"))
+    }
+
     private func declarationBody(_ declaration: String, in source: String) -> String? {
         guard let start = source.range(of: declaration),
               let open = source[start.upperBound...].firstIndex(of: "{") else {

@@ -18,23 +18,54 @@ public struct REEDProgressLine: View {
     }
 
     public var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
+        let clampedProgress = min(max(progress ?? 0, 0), 1)
+        ProgressFillLayout(progress: clampedProgress, minWidth: REEDMetrics.progressThickness) {
+            Capsule()
+                .fill(.quaternary)
+            if clampedProgress > 0 {
                 Capsule()
-                    .fill(.quaternary)
-                if let progress, progress > 0 {
-                    Capsule()
-                        .fill(color)
-                        .frame(
-                            width: max(
-                                geometry.size.width * min(max(progress, 0), 1),
-                                REEDMetrics.progressThickness
-                            )
-                        )
-                }
+                    .fill(color)
             }
         }
         .frame(height: REEDMetrics.progressThickness)
+    }
+}
+
+private struct ProgressFillLayout: Layout {
+    let progress: Double
+    let minWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? minWidth)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let background = subviews.first else {
+            return
+        }
+        background.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(bounds.size)
+        )
+        guard subviews.count > 1 else {
+            return
+        }
+        let fillWidth = min(max(bounds.width * progress, minWidth), bounds.width)
+        subviews[1].place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: fillWidth, height: bounds.height)
+        )
     }
 }
 

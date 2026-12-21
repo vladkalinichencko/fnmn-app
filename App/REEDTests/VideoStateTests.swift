@@ -36,32 +36,20 @@ final class VideoStateTests: XCTestCase {
         VideoState(activeIndex: 0)
     }
 
-    func testNotingPausesAndSyncsVideoWithTheSelectedPlate() throws {
-        let notingCurrent = videoReduce(state, .plate(.note(0)), cues: cues)
-        XCTAssertEqual(notingCurrent.pauseToken, 1)
-        XCTAssertNil(notingCurrent.pendingSeek)
-        XCTAssertEqual(notingCurrent.transcript, .noting(0))
-        XCTAssertEqual(notingCurrent.pinnedCue(in: cues), "one")
+    func testNotingKeepsThePlateInViewWhilePlaybackContinues() {
+        let noting = videoReduce(state, .plate(.note(0)), cues: cues)
+        XCTAssertNil(noting.pendingSeek)
+        XCTAssertEqual(noting.transcript, .noting(0))
+        XCTAssertEqual(noting.pinnedCue(in: cues), "one")
 
-        let strayTick = videoReduce(notingCurrent, .played(30), cues: cues)
-        XCTAssertEqual(strayTick.activeIndex, 0)
-        XCTAssertEqual(strayTick.pinnedCue(in: cues), "one")
+        let advanced = videoReduce(noting, .played(30), cues: cues)
+        XCTAssertEqual(advanced.activeIndex, 1)
+        XCTAssertEqual(advanced.transcript, .noting(0))
+        XCTAssertEqual(advanced.pinnedCue(in: cues), "one")
 
-        let resumed = videoReduce(strayTick, .resumed, cues: cues)
-        XCTAssertEqual(resumed.transcript, .synced)
-        let advanced = videoReduce(resumed, .played(60), cues: cues)
-        XCTAssertEqual(advanced.activeIndex, 2)
-        XCTAssertEqual(advanced.pinnedCue(in: cues), "three")
-
-        let notingOther = videoReduce(state, .plate(.note(2)), cues: cues)
-        XCTAssertEqual(notingOther.pauseToken, 1)
-        let seek = try XCTUnwrap(notingOther.pendingSeek)
-        XCTAssertEqual(seek.seconds, 60)
-        XCTAssertTrue(seek.pause)
-        let aligned = videoReduce(notingOther, .seekCompleted(id: seek.id), cues: cues)
-        XCTAssertEqual(aligned.activeIndex, 2)
-        XCTAssertEqual(aligned.transcript, .noting(2))
-        XCTAssertEqual(aligned.pinnedCue(in: cues), "three")
+        let closed = videoReduce(advanced, .plate(.done), cues: cues)
+        XCTAssertEqual(closed.transcript, .synced)
+        XCTAssertEqual(closed.pinnedCue(in: cues), "two")
     }
 
     func testResumingAfterHandScrollSnapsBackToTheVideoPosition() {

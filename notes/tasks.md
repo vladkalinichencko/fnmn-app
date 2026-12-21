@@ -45,7 +45,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 ## Sources and files
 
-- [ ] Retry only missing X media or thread replies while keeping saved text. [TeksEdge](https://x.com/TeksEdge/status/2118390726367256986) returned HTTP 403 from syndication on 2026-12-21. Recheck access before replacing the link.
+- [ ] Retry only missing X media or thread replies while keeping saved text. Recheck access before replacing the link.
 - [ ] Distinguish an intentionally saved YouTube playlist or private link from a video that should have a player. Identify the missing Yandex Education lecture URLs before changing extraction.
 - [ ] Retry only videos still missing transcripts. Stop on rate limits, checkpoint each result and preserve manually corrected text.
 - [ ] Open HEIF, WebP and AVIF originals on iPhone. Check the Distill Momentum and GNN essays on device offline, including the source link after reconnecting.
@@ -67,7 +67,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Check the jump to contents, folded sections, margin notes and position after a font or width change. Returning to a passage should preserve the original anchor.
 - [ ] Evaluate two or three OFL families with native Cyrillic, Latin, numerals, bold and italic. Check large sizes and mixed inline math without substituted glyphs.
 - [ ] Verify adaptive pauses on difficult sentences and position when switching between single-passage and column modes on device.
-- [ ] Offer on-device speech transcription for missing captions where available.
 - [ ] Follow narration with highlighted text over an interactive figure or video. Keep the figure responsive and synchronize text after seek, pause and switching passages.
 - [ ] Measure memory across repeated interactive figures, video pages and image-heavy chapters. Verify bounded caches and release of offscreen web views.
 

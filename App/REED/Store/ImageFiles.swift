@@ -38,6 +38,11 @@ enum ImageFiles {
             }
         }
 
+        func cachedPicture(at url: URL, covering pixels: CGSize?) -> UIImage? {
+            let keyString = key(for: url, covering: pixels)
+            return cache.object(forKey: keyString as NSString)
+        }
+
         func picture(
             at url: URL,
             covering pixels: CGSize? = nil,
@@ -156,10 +161,17 @@ enum ImageFiles {
         }
 
         private func diskImage(key: NSString) -> UIImage? {
-            guard let cachedData = try? Data(contentsOf: diskURL(key)) else {
+            guard let cachedData = try? Data(contentsOf: diskURL(key)),
+                  let source = CGImageSourceCreateWithData(cachedData as CFData, nil) else {
                 return nil
             }
-            return UIImage(data: cachedData)
+            let decodeOptions: [CFString: Any] = [
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
+                return nil
+            }
+            return UIImage(cgImage: cgImage)
         }
 
         private func writeDisk(_ image: UIImage, key: NSString) {
@@ -302,6 +314,10 @@ enum ImageFiles {
             : CGSize(width: pixelWidth, height: pixelHeight)
     }
 
+    nonisolated static func cachedPicture(at url: URL, covering pixels: CGSize?) -> UIImage? {
+        shared.cachedPicture(at: url, covering: pixels)
+    }
+
     @concurrent
     static func picture(at url: URL, covering pixels: CGSize? = nil) async -> UIImage? {
         await shared.picture(at: url, covering: pixels)
@@ -356,7 +372,14 @@ struct FileImage<Fallback: View>: View {
 
     @ViewBuilder
     private var picture: some View {
-        if let result, result.url == url, let image = result.image {
+        let displayedImage: UIImage? = if let result, result.url == url {
+            result.image
+        } else if viewSize.width > 0, contentMode == .fit || viewSize.height > 0 {
+            ImageFiles.cachedPicture(at: thumbnailRequest.url, covering: thumbnailRequest.pixels)
+        } else {
+            nil
+        }
+        if let image = displayedImage {
             Image(uiImage: image)
                 .resizable()
                 .aspectRatio(contentMode: contentMode)

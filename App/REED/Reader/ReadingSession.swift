@@ -96,7 +96,7 @@ struct ReadingSession: View {
                             block: document.blocks[pieceIndex],
                             index: pieceIndex,
                             baseURL: reader.baseURL,
-                            mode: reader.state.mode,
+                            isNoting: reader.state.mode == .noting(pieceIndex),
                             readShare: readShare,
                             markedReadThrough: markedReadThroughPiece == pieceIndex,
                             annotations: annotationsByPiece[pieceIndex] ?? [],

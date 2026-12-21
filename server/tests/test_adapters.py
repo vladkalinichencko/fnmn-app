@@ -325,7 +325,7 @@ class AdapterTests(unittest.TestCase):
         payload = (Path(__file__).parent / "fixtures" / "x-thread-root.json").read_text(encoding="utf-8")
 
         def fetch_text(url):
-            self.assertIn("cdn.syndication.twimg.com/tweet-result?id=2117642301442752692", url)
+            self.assertIn("api.fxtwitter.com/i/status/2117642301442752692", url)
             return payload
 
         delivery = import_link("https://x.com/ravfogel/status/2117642301442752692", [], fakes.web(fetch_text, lambda url: b"jpg-bytes"))
@@ -397,6 +397,57 @@ class AdapterTests(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(ImportFailure) as caught:
                 import_link(url, [], fakes.web(MagicMock(side_effect=[result])))
             self.assertEqual(describe_error(caught.exception).code, code)
+
+    def test_fxtwitter_payload_normalizes_photos_video_facets_and_quotes(self):
+        payload = {
+            "code": 200,
+            "tweet": {
+                "id": "2118390726367256986",
+                "url": "https://x.com/TeksEdge/status/2118390726367256986",
+                "text": "New post https://t.co/abc123",
+                "raw_text": {
+                    "text": "New post https://t.co/abc123",
+                    "facets": [{"type": "url", "original": "https://t.co/abc123", "replacement": "https://example.org/paper"}],
+                },
+                "author": {"name": "David Hendrickson", "screen_name": "TeksEdge"},
+                "media": {
+                    "all": [
+                        {"type": "photo", "url": "https://pbs.twimg.com/media/abc.jpg?name=orig"},
+                        {
+                            "type": "video",
+                            "thumbnail_url": "https://pbs.twimg.com/thumb.jpg",
+                            "formats": [
+                                {"container": "m3u8", "url": "https://video.twimg.com/stream.m3u8"},
+                                {"container": "mp4", "url": "https://video.twimg.com/high.mp4", "bitrate": 800000},
+                            ],
+                        },
+                    ]
+                },
+                "quote": {
+                    "id": "99",
+                    "author": {"name": "Quoted Author", "screen_name": "quoted"},
+                    "raw_text": {"text": "Quoted claim", "facets": []},
+                },
+            },
+        }
+        fetched_urls = []
+
+        def fetch_bytes(asset_url):
+            fetched_urls.append(asset_url)
+            return b"img"
+
+        delivery = import_link(
+            "https://x.com/TeksEdge/status/2118390726367256986",
+            [],
+            fakes.web(lambda url: json.dumps(payload), fetch_bytes),
+        )
+        body = delivery.package["body"]
+        self.assertEqual(delivery.package["material"]["byline"], "David Hendrickson")
+        self.assertIn("https://example.org/paper", body)
+        self.assertNotIn("t.co/abc123", body)
+        self.assertIn("> Quoted claim", body)
+        self.assertIn("https://video.twimg.com/stream.m3u8", body)
+        self.assertIn("https://pbs.twimg.com/media/abc.jpg?name=large", fetched_urls)
 
     def test_x_missing_media_keeps_the_post_and_stream(self):
         payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text()

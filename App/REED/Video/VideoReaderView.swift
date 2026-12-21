@@ -247,7 +247,6 @@ struct VideoReaderView: View {
                 url: file,
                 start: video.start,
                 pendingSeek: video.state.pendingSeek,
-                pauseToken: video.state.pauseToken,
                 onSeekDone: { seekID in
                     video.send(.seekCompleted(id: seekID))
                 },
@@ -256,9 +255,6 @@ struct VideoReaderView: View {
                 },
                 onSeconds: { seconds in
                     video.send(.played(seconds))
-                },
-                onPlay: {
-                    video.send(.resumed)
                 },
                 onPause: {
                     video.send(.paused)
@@ -276,7 +272,6 @@ struct VideoReaderView: View {
                             start: video.start,
                             retryToken: video.state.embedRetryToken,
                             pendingSeek: video.state.pendingSeek,
-                            pauseToken: video.state.pauseToken,
                             phase: video.state.embed,
                             onSeekDone: { seekID in
                                 video.send(.seekCompleted(id: seekID))
@@ -290,9 +285,6 @@ struct VideoReaderView: View {
                             onSeconds: { seconds in
                                 video.send(.played(seconds))
                             },
-                            onPlay: {
-                                video.send(.resumed)
-                            },
                             onPause: {
                                 video.send(.paused)
                             }
@@ -305,7 +297,6 @@ struct VideoReaderView: View {
                         url: url,
                         start: video.start,
                         pendingSeek: video.state.pendingSeek,
-                        pauseToken: video.state.pauseToken,
                         onSeekDone: { seekID in
                             video.send(.seekCompleted(id: seekID))
                         },
@@ -314,9 +305,6 @@ struct VideoReaderView: View {
                         },
                         onSeconds: { seconds in
                             video.send(.played(seconds))
-                        },
-                        onPlay: {
-                            video.send(.resumed)
                         },
                         onPause: {
                             video.send(.paused)
@@ -394,7 +382,7 @@ struct VideoReaderView: View {
                 ForEach(video.cues) { cue in
                     PlateView(
                         blockIndex: cue.index,
-                        mode: video.plateMode,
+                        isNoting: video.plateMode == .noting(cue.index),
                         annotations: annotations[cue.index] ?? [],
                         target: { cue.target(in: itemID) },
                         send: { video.send(.plate($0)) },
@@ -468,11 +456,9 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let url: URL
     let start: Double
     let pendingSeek: VideoSeek?
-    let pauseToken: Int
     let onSeekDone: @MainActor (Int) -> Void
     let onSeekFailed: @MainActor (Int, String) -> Void
     let onSeconds: @MainActor (Double) -> Void
-    let onPlay: @MainActor () -> Void
     let onPause: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -492,27 +478,17 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
-        context.coordinator.lastPauseToken = pauseToken
-        context.coordinator.observe(player, seconds: onSeconds, played: onPlay, paused: onPause)
+        context.coordinator.observe(player, seconds: onSeconds, paused: onPause)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        guard let player = controller.player else {
-            return
-        }
-        if context.coordinator.lastPauseToken != pauseToken {
-            context.coordinator.lastPauseToken = pauseToken
-            player.pause()
-        }
         guard let seek = pendingSeek,
-              context.coordinator.lastDispatchedSeekID != seek.id else {
+              context.coordinator.lastDispatchedSeekID != seek.id,
+              let player = controller.player else {
             return
         }
         context.coordinator.lastDispatchedSeekID = seek.id
-        if seek.pause {
-            player.pause()
-        }
         let completionHandler = onSeekDone
         let failureHandler = onSeekFailed
         let seekID = seek.id
@@ -538,15 +514,12 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     @MainActor
     final class Coordinator {
         var lastDispatchedSeekID: Int?
-        var lastPauseToken = 0
-        private var lastControlStatus: AVPlayer.TimeControlStatus?
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
 
         func observe(
             _ player: AVPlayer,
             seconds: @escaping @MainActor (Double) -> Void,
-            played: @escaping @MainActor () -> Void,
             paused: @escaping @MainActor () -> Void
         ) {
             timeObserver = player.addPeriodicTimeObserver(
@@ -557,18 +530,12 @@ private struct SystemPlayer: UIViewControllerRepresentable {
                     seconds(time.seconds)
                 }
             }
-            statusObserver = player.observe(\.timeControlStatus) { [weak self] observedPlayer, _ in
-                let status = observedPlayer.timeControlStatus
+            statusObserver = player.observe(\.timeControlStatus) { observedPlayer, _ in
+                guard observedPlayer.timeControlStatus == .paused else {
+                    return
+                }
                 Task { @MainActor in
-                    guard let self, self.lastControlStatus != status else {
-                        return
-                    }
-                    self.lastControlStatus = status
-                    if status == .paused {
-                        paused()
-                    } else if status == .playing {
-                        played()
-                    }
+                    paused()
                 }
             }
         }
@@ -589,13 +556,11 @@ struct YouTubeEmbedView: UIViewRepresentable {
     let start: Double
     let retryToken: Int
     let pendingSeek: VideoSeek?
-    let pauseToken: Int
     let phase: EmbedPhase
     let onSeekDone: @MainActor (Int) -> Void
     let onSeekFailed: @MainActor (Int, String) -> Void
     let onPhase: @MainActor (EmbedPhase) -> Void
     let onSeconds: @MainActor (Double) -> Void
-    let onPlay: @MainActor () -> Void
     let onPause: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -621,25 +586,13 @@ struct YouTubeEmbedView: UIViewRepresentable {
         context.coordinator.onPhase = onPhase
         context.coordinator.onSeekDone = onSeekDone
         context.coordinator.onSeekFailed = onSeekFailed
-        context.coordinator.onPlay = onPlay
         context.coordinator.onPause = onPause
 
         if context.coordinator.loadedVideoID != videoID || context.coordinator.loadedRetryToken != retryToken {
-            context.coordinator.start(
-                videoID,
-                retryToken: retryToken,
-                origin: origin,
-                start: start,
-                pauseToken: pauseToken,
-                in: webView
-            )
+            context.coordinator.start(videoID, retryToken: retryToken, origin: origin, start: start, in: webView)
         }
 
         if phase == .ready {
-            if context.coordinator.lastPauseToken != pauseToken {
-                context.coordinator.lastPauseToken = pauseToken
-                webView.evaluateJavaScript("window.reedPause();")
-            }
             if let seek = pendingSeek {
                 guard context.coordinator.lastDispatchedSeekID != seek.id else {
                     return
@@ -648,8 +601,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
                 context.coordinator.lastDispatchedSeekID = seek.id
                 let failureHandler = onSeekFailed
                 let seekID = seek.id
-                let pauseFlag = seek.pause ? "true" : "false"
-                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID), \(pauseFlag));") { _, error in
+                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID));") { _, error in
                     Task { @MainActor in
                         if let error {
                             failureHandler(seekID, error.localizedDescription)
@@ -671,29 +623,19 @@ struct YouTubeEmbedView: UIViewRepresentable {
         var loadedVideoID: String?
         var loadedRetryToken = -1
         var lastDispatchedSeekID: Int?
-        var lastPauseToken = 0
         var resumeAt: Double?
         var onSeconds: (@MainActor (Double) -> Void)?
         var onPhase: (@MainActor (EmbedPhase) -> Void)?
         var onSeekDone: (@MainActor (Int) -> Void)?
         var onSeekFailed: (@MainActor (Int, String) -> Void)?
-        var onPlay: (@MainActor () -> Void)?
         var onPause: (@MainActor () -> Void)?
         private var generation = WebGeneration()
         private var activeNavigation: WKNavigation?
 
-        func start(
-            _ videoID: String,
-            retryToken: Int,
-            origin: URL,
-            start: Double,
-            pauseToken: Int,
-            in webView: WKWebView
-        ) {
+        func start(_ videoID: String, retryToken: Int, origin: URL, start: Double, in webView: WKWebView) {
             loadedVideoID = videoID
             loadedRetryToken = retryToken
             lastDispatchedSeekID = nil
-            lastPauseToken = pauseToken
             resumeAt = start
             let nextGeneration = generation.next()
             activeNavigation = webView.loadHTMLString(
@@ -733,8 +675,6 @@ struct YouTubeEmbedView: UIViewRepresentable {
                 if let playbackSeconds = messageBody["seconds"] as? Double {
                     onSeconds?(playbackSeconds)
                 }
-            case "playing":
-                onPlay?()
             case "paused":
                 onPause?()
             case "failed":
@@ -777,7 +717,6 @@ struct YouTubeEmbedView: UIViewRepresentable {
           src="https://www.youtube.com/embed/\(videoID)?enablejsapi=1&playsinline=1&rel=0&start=\(startAt)&origin=\(host)"></iframe>
         <script>
         function post(payload){ payload.generation = \(generation); window.webkit.messageHandlers.reed.postMessage(payload); }
-        window.reedPause = function(){};
         window.reedSeek = function(){ throw new Error("Player not ready"); };
         window.reedCue = function(){};
         var tag = document.createElement('script');
@@ -786,15 +725,13 @@ struct YouTubeEmbedView: UIViewRepresentable {
         document.head.appendChild(tag);
         var player;
         function onYouTubeIframeAPIReady(){
-          var seek;
           player = new YT.Player('player', {
             events: {
               onReady: function(){
-                window.reedPause = function(){ player.pauseVideo(); };
-                window.reedSeek = function(seconds, id, pause){
+                var seek;
+                window.reedSeek = function(seconds, id){
                   player.seekTo(seconds, true);
-                  if (pause) player.pauseVideo();
-                  seek = {seconds, id, pause, deadline: Date.now() + 10000};
+                  seek = {seconds, id, deadline: Date.now() + 10000};
                 };
                 window.reedCue = function(seconds){ player.cueVideoById({videoId: "\(videoID)", startSeconds: seconds}); };
                 post({kind:"ready"});
@@ -812,16 +749,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
                   post({kind:"time", seconds: seconds});
                 }, 500);
               },
-              onStateChange: function(event){
-                if (event.data === YT.PlayerState.PAUSED) post({kind:"paused"});
-                if (event.data === YT.PlayerState.PLAYING) {
-                  if (seek && seek.pause) {
-                    player.pauseVideo();
-                    return;
-                  }
-                  post({kind:"playing"});
-                }
-              },
+              onStateChange: function(event){ if (event.data === YT.PlayerState.PAUSED) post({kind:"paused"}); },
               onError: function(event){ post({kind:"failed", code: String(event.data)}); }
             }
           });

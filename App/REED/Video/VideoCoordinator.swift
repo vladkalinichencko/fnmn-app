@@ -27,7 +27,6 @@ struct VideoCue: Identifiable, Equatable {
 struct VideoSeek: Equatable {
     let id: Int
     let seconds: Double
-    var pause = false
 }
 
 enum TranscriptPosition: Equatable {
@@ -82,7 +81,6 @@ struct VideoState: Equatable {
     var transcript = TranscriptPosition.synced
     var pendingSeek: VideoSeek?
     var nextSeekID = 1
-    var pauseToken = 0
     var embed = EmbedPhase.loading
     var embedRetryToken = 0
     var seekError: UserFacingIssue?
@@ -107,7 +105,6 @@ struct VideoState: Equatable {
 enum VideoAction {
     case plate(PlateAction)
     case played(Double)
-    case resumed
     case paused
     case jumped(toCue: Int)
     case seekCompleted(id: Int)
@@ -124,7 +121,7 @@ enum VideoAction {
 private extension VideoAction {
     var movesTheLine: Bool {
         switch self {
-        case .played, .seekCompleted, .resumeFollowing, .resumed:
+        case .played, .seekCompleted, .resumeFollowing:
             true
         default:
             false
@@ -137,16 +134,11 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
 
     switch action {
     case let .played(playbackSeconds):
-        if case .noting = nextState.transcript {
-            return nextState
-        }
         let cueIndex = activeCue(in: cues, at: playbackSeconds)
         guard cueIndex != nextState.activeIndex else {
             return nextState
         }
         nextState.activeIndex = cueIndex
-    case .resumed:
-        nextState.transcript = .synced
     case let .plate(action):
         switch action {
         case let .note(cueIndex):
@@ -154,16 +146,6 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
                 return state
             }
             nextState.transcript = .noting(cueIndex)
-            nextState.pauseToken += 1
-            if cueIndex != state.activeIndex || state.pendingSeek != nil {
-                nextState.pendingSeek = VideoSeek(
-                    id: nextState.nextSeekID,
-                    seconds: cues[cueIndex].startSeconds,
-                    pause: true
-                )
-                nextState.nextSeekID += 1
-                nextState.seekError = nil
-            }
         case .done:
             if case .noting = nextState.transcript {
                 nextState.transcript = .synced
@@ -181,9 +163,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         if let seek = state.pendingSeek, seek.id == seekID {
             nextState.pendingSeek = nil
             nextState.activeIndex = activeCue(in: cues, at: seek.seconds)
-            if !seek.pause {
-                nextState.transcript = .synced
-            }
+            nextState.transcript = .synced
         }
     case let .seekFailed(seekID, message):
         if nextState.pendingSeek?.id == seekID {
@@ -347,9 +327,6 @@ final class VideoCoordinator {
     private func perform(_ action: VideoAction, previousSeek: VideoSeek?) {
         switch action {
         case let .played(playbackSeconds):
-            if case .noting = state.transcript {
-                return
-            }
             currentSeconds = playbackSeconds
             save(force: false)
         case .seekCompleted:
@@ -362,8 +339,7 @@ final class VideoCoordinator {
             save(force: true)
         case .plate(.note):
             resumeFollowingTask?.cancel()
-            save(force: true)
-        case .resumed, .jumped:
+        case .jumped:
             resumeFollowingTask?.cancel()
         case .scrolledByHand:
             guard case .browsing = state.transcript else {

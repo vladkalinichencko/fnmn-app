@@ -26,6 +26,7 @@ struct LayoutPicker: View {
             }
         }
         .pickerStyle(.inline)
+        .labelsHidden()
     }
 }
 

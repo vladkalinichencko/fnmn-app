@@ -19,6 +19,7 @@ from net.web import Web
 from package import Document, Hub, ImportFailure, Report, UserIssue, asset_path
 
 SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
+FXTWITTER = "https://api.fxtwitter.com/i/status"
 HOME = "https://x.com"
 _STATUS = re.compile(r"/status(?:es)?/(\d+)")
 _ARTICLE = re.compile(r"/i/article/(\d+)")
@@ -28,9 +29,70 @@ _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 THREAD_LIMIT = 25
 
 
+def _normalize_tweet(payload: object) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("__typename") == "Tweet":
+        return payload
+    tweet = payload.get("tweet")
+    if isinstance(tweet, dict) and tweet.get("id"):
+        return _from_fxtwitter(tweet)
+    return None
+
+
+def _from_fxtwitter(tweet: dict) -> dict:
+    raw = tweet.get("raw_text") or {}
+    author = tweet.get("author") or {}
+    urls = [
+        {
+            "url": facet.get("original") or "",
+            "expanded_url": facet.get("replacement") or facet.get("original") or "",
+        }
+        for facet in (raw.get("facets") or [])
+        if facet.get("type") == "url" and facet.get("original")
+    ]
+    article = tweet.get("article")
+    if isinstance(article, dict) and article.get("id"):
+        urls.append({"url": "", "expanded_url": f"{HOME}/i/article/{article['id']}"})
+    media_details = []
+    for item in ((tweet.get("media") or {}).get("all") or []):
+        kind = item.get("type")
+        if kind == "photo" and item.get("url"):
+            media_details.append({"type": "photo", "media_url_https": item["url"].split("?", 1)[0]})
+        elif kind in ("video", "gif"):
+            variants = []
+            for fmt in item.get("formats") or []:
+                container = fmt.get("container")
+                content_type = "application/x-mpegURL" if container == "m3u8" else "video/mp4" if container == "mp4" else ""
+                if content_type and fmt.get("url"):
+                    variants.append({"content_type": content_type, "url": fmt["url"], "bitrate": fmt.get("bitrate") or 0})
+            if not variants and item.get("url"):
+                variants.append({"content_type": "video/mp4", "url": item["url"], "bitrate": 0})
+            media_details.append(
+                {
+                    "type": "animated_gif" if kind == "gif" else "video",
+                    "media_url_https": item.get("thumbnail_url"),
+                    "expanded_url": tweet.get("url"),
+                    "video_info": {"variants": variants},
+                }
+            )
+    result = {
+        "__typename": "Tweet",
+        "id_str": str(tweet["id"]),
+        "text": raw.get("text") or tweet.get("text") or "",
+        "created_at": tweet.get("created_at"),
+        "user": {"name": author.get("name") or "", "screen_name": author.get("screen_name") or ""},
+        "entities": {"urls": urls},
+        "mediaDetails": media_details,
+    }
+    if isinstance(tweet.get("quote"), dict) and tweet["quote"].get("id"):
+        result["quoted_tweet"] = _from_fxtwitter(tweet["quote"])
+    return result
+
+
 def fetch_tweet(web: Web, status_id: str) -> dict | None:
-    payload = json.loads(web.text(f"{SYNDICATION}?id={status_id}&token=a&lang=en"))
-    return payload if isinstance(payload, dict) and payload.get("__typename") == "Tweet" else None
+    payload = json.loads(web.text(f"{FXTWITTER}/{status_id}"))
+    return _normalize_tweet(payload)
 
 
 def permalink(post: dict) -> str:

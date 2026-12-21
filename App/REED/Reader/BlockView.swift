@@ -8,7 +8,7 @@ struct BlockView: View, Equatable {
     let block: DocumentBlock
     let index: Int
     let baseURL: URL
-    let mode: PlateMode
+    let isNoting: Bool
     let readShare: Double
     let markedReadThrough: Bool
     let annotations: [Annotation]
@@ -32,7 +32,7 @@ struct BlockView: View, Equatable {
                 blockMarkdown: markdown,
                 blockIndex: index,
                 articleFolderURL: baseURL,
-                mode: mode,
+                isNoting: isNoting,
                 readShare: readShare,
                 markedReadThrough: markedReadThrough,
                 blockAnnotations: annotations,
@@ -65,15 +65,19 @@ extension View {
         } else if readShare >= 1 {
             opacity(REEDColor.readOpacity)
         } else {
+            let clamped = min(max(readShare, 0), 1)
             mask {
-                GeometryReader { geometry in
-                    VStack(spacing: 0) {
-                        Color.black.opacity(REEDColor.readOpacity)
-                            .frame(height: geometry.size.height * min(max(readShare, 0), 1))
-                        Color.black
-                    }
-                    .transaction(value: readShare) { $0.animation = nil }
-                }
+                LinearGradient(
+                    stops: [
+                        Gradient.Stop(color: .black.opacity(REEDColor.readOpacity), location: 0),
+                        Gradient.Stop(color: .black.opacity(REEDColor.readOpacity), location: clamped),
+                        Gradient.Stop(color: .black, location: clamped),
+                        Gradient.Stop(color: .black, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .transaction(value: clamped) { $0.animation = nil }
             }
         }
     }
@@ -161,12 +165,20 @@ extension EnvironmentValues {
     @Entry var plateTextWidth: CGFloat?
 }
 
+private struct ParagraphRenderKey: Hashable {
+    let marks: [QuoteMark]
+    let width: CGFloat?
+    let boldsWordStarts: Bool
+    let finds: [TextSpan]
+    let activeFind: TextSpan?
+}
+
 private struct ArticleParagraph: View {
     @Environment(ReaderCoordinator.self) private var reader
     let blockMarkdown: String
     let blockIndex: Int
     let articleFolderURL: URL
-    let mode: PlateMode
+    let isNoting: Bool
     let readShare: Double
     let markedReadThrough: Bool
     let blockAnnotations: [Annotation]
@@ -180,7 +192,7 @@ private struct ArticleParagraph: View {
     var body: some View {
         PlateView(
             blockIndex: blockIndex,
-            mode: mode,
+            isNoting: isNoting,
             annotations: blockAnnotations,
             target: { reader.target(blockIndex, text: MarkedMarkdown.plainText(blockMarkdown, baseURL: articleFolderURL)) },
             send: { reader.send(.plate($0)) },
@@ -200,13 +212,15 @@ private struct ArticleParagraph: View {
                     activeFind: activeFind
                 )
             )
-            .id([
-                AnyHashable(marks),
-                AnyHashable(textWidth),
-                AnyHashable(boldsWordStarts),
-                AnyHashable(finds),
-                AnyHashable(activeFind),
-            ])
+            .id(
+                ParagraphRenderKey(
+                    marks: marks,
+                    width: textWidth,
+                    boldsWordStarts: boldsWordStarts,
+                    finds: finds,
+                    activeFind: activeFind
+                )
+            )
             .plateText()
             .environment(\.textualSelectionMenu, selectionMenu)
             .sensoryFeedback(.impact(weight: .light), trigger: marks)
@@ -279,7 +293,7 @@ private struct ArticleParagraph: View {
 
 struct PlateView<Content: View>: View {
     let blockIndex: Int
-    let mode: PlateMode
+    let isNoting: Bool
     let annotations: [Annotation]
     let target: () -> AnnotationTarget
     let send: (PlateAction) -> Void
@@ -294,7 +308,7 @@ struct PlateView<Content: View>: View {
     @State private var side: Bool?
 
     private var noting: Bool {
-        mode == .noting(blockIndex)
+        isNoting
     }
 
     private var open: Bool {
