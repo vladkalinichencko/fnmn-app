@@ -298,7 +298,7 @@ private struct AnnotationEntry: Identifiable {
 private struct AnnotationCard: View {
     let entry: AnnotationEntry
     var showsTitle = true
-    @Environment(LibraryModel.self) private var library
+    @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
     @State private var quoteHeight: CGFloat = 0
 
@@ -325,9 +325,7 @@ private struct AnnotationCard: View {
                     .joined(separator: "\n\n")
             }
             Button("Delete", systemImage: "trash", role: .destructive) {
-                Task {
-                    await library.apply(.removeAnnotation(annotation.id))
-                }
+                dialogs.sendAfterMenu(.confirmAnnotationDelete(annotation.id))
             }
         }
     }

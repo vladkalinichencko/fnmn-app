@@ -3,6 +3,37 @@ import REEDCore
 import XCTest
 
 final class AIHandoffTests: XCTestCase {
+    func testProviderTemplatesStartWithTheSharedPromptAndResetIndependently() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+        }
+        defaults.set("Translate", forKey: AIHandoff.promptKey)
+        for provider in AIProvider.allCases {
+            XCTAssertEqual(provider.template(in: defaults), "Translate")
+            defaults.set(provider.displayName, forKey: provider.promptKey)
+        }
+        for provider in AIProvider.allCases {
+            XCTAssertEqual(provider.template(in: defaults), provider.displayName)
+            defaults.set(AIHandoff.defaultPrompt, forKey: provider.promptKey)
+            XCTAssertEqual(provider.template(in: defaults), AIHandoff.defaultPrompt)
+        }
+    }
+
+    func testContextStaysInTheSelectedSectionAndPreservesMath() {
+        let document = ReaderDocument(
+            markdown: "# Book\n\nIntro\n\n## Loss\n\nDefine $x$.\n\nMinimize $x^2$.\n\nNext step.\n\n## Appendix\n\nOther.",
+            title: "Book"
+        )
+        let context = document.promptContext(at: 4)
+        XCTAssertEqual(context, "Loss\n\nDefine $x$.\n\nMinimize $x^2$.\n\nNext step.")
+        XCTAssertFalse(document.promptContext(at: 3).contains("Intro"))
+        XCTAssertFalse(document.promptContext(at: 5).contains("Appendix"))
+        XCTAssertFalse(AIHandoff.prompt(template: "Translate", title: "Book", passage: "x", context: context).contains("Loss"))
+        XCTAssertTrue(AIHandoff.prompt(title: "Book", passage: "x", context: context).contains(context))
+    }
+
     func testEveryProviderBuildsAValidDestinationURLAndDisplayName() throws {
         XCTAssertEqual(AIProvider.allCases.count, 5)
 

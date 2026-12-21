@@ -1,3 +1,4 @@
+import REEDCore
 import SwiftUI
 import UIKit
 import XCTest
@@ -42,6 +43,16 @@ final class LibraryDialogsTests: XCTestCase {
     func testTypingOutsideAnAlbumDialogChangesNothing() {
         XCTAssertEqual(dialogReduce(.none, .typeAlbumName("X")), .none)
         XCTAssertEqual(dialogReduce(.pickingFile, .typeAlbumName("X")), .pickingFile)
+    }
+
+    func testRemovalFollowsTheCurrentConfirmationAndDismissalClearsIt() {
+        let id = UUID()
+        let annotation = dialogReduce(.none, .confirmAnnotationDelete(id))
+        XCTAssertEqual(annotation.removal?.change, .removeAnnotation(id))
+        XCTAssertNil(dialogReduce(annotation, .dismiss).removal)
+        let collection = dialogReduce(annotation, .confirmAlbumDelete("Reading"))
+        XCTAssertEqual(collection.removal?.change, .deleteCollection("Reading"))
+        XCTAssertNil(dialogReduce(collection, .dismiss).removal)
     }
 
     func testBatchActionsCarryEverySelectedItem() {

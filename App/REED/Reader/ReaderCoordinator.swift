@@ -82,8 +82,8 @@ enum ReaderAction {
     case showLine(Bool)
     case moveLine(ReadingLine)
     case settleLine
-    case ask(String)
-    case copyPrompt(String)
+    case ask(String, piece: Int)
+    case copyPrompt(String, piece: Int)
     case speedReading(Bool)
     case speedRead(ReadingLine)
     case narratedPiece(Int)
@@ -715,11 +715,11 @@ final class ReaderCoordinator {
             library.apply(.line(nextState.line, itemID: materialID))
             savePlace(nextState.place)
 
-        case let .ask(passage):
-            ChatGPTHandoff.copyAndOpen(title: title, passage: passage)
+        case let .ask(passage, piece):
+            ChatGPTHandoff.copyAndOpen(title: title, passage: passage, context: document.promptContext(at: piece))
 
-        case let .copyPrompt(passage):
-            _ = ChatGPTHandoff.remember(title: title, passage: passage)
+        case let .copyPrompt(passage, piece):
+            ChatGPTHandoff.remember(title: title, passage: passage, context: document.promptContext(at: piece))
 
         case .opened:
             guard nextState != previousState, let scrollTarget = nextState.scrollID else {

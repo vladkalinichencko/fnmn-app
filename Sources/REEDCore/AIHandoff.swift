@@ -11,6 +11,14 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         rawValue
     }
 
+    public var promptKey: String {
+        "\(AIHandoff.promptKey).\(rawValue)"
+    }
+
+    public func template(in defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: promptKey) ?? defaults.string(forKey: AIHandoff.promptKey) ?? AIHandoff.defaultPrompt
+    }
+
     public var displayName: String {
         switch self {
         case .chatgpt:
@@ -75,16 +83,7 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         guard let encodedQuery = prompt.addingPercentEncoding(withAllowedCharacters: allowedQueryCharacters) else {
             return URL(string: baseURLString)
         }
-        switch self {
-        case .chatgpt:
-            return URL(string: "https://chatgpt.com/?q=\(encodedQuery)")
-        case .claude:
-            return URL(string: "https://claude.ai/new?q=\(encodedQuery)")
-        case .grok:
-            return URL(string: "https://grok.com/?q=\(encodedQuery)")
-        case .gemini, .deepseek:
-            return URL(string: baseURLString)
-        }
+        return URL(string: "\(baseURLString)?q=\(encodedQuery)")
     }
 }
 
@@ -104,9 +103,41 @@ public enum AIHandoff {
     public static func prompt(
         template: String? = nil,
         title: String,
-        passage: String
+        passage: String,
+        context: String = ""
     ) -> String {
         let instruction = normalizedTemplate(template)
+        if instruction == defaultPrompt, !context.isEmpty {
+            return """
+            \(instruction) Use the author's definitions. Explain when the idea applies and why any formula is used.
+
+            \(title)
+
+            Selected passage:
+            \(passage)
+
+            Context:
+            \(context)
+            """
+        }
         return "\(instruction)\n\n\(title)\n\n\(passage)"
+    }
+}
+
+extension ReaderDocument {
+    public func promptContext(at piece: Int) -> String {
+        let section = headings(holding: piece).sorted().compactMap { index -> String? in
+            guard index != repeatedTitle, case let .heading(_, title) = blocks[index] else {
+                return nil
+            }
+            return title
+        }
+        let paragraphs = (piece - 1 ... piece + 1).compactMap { index -> String? in
+            guard blocks.indices.contains(index), case let .text(text) = blocks[index] else {
+                return nil
+            }
+            return text
+        }
+        return (section + paragraphs).joined(separator: "\n\n")
     }
 }

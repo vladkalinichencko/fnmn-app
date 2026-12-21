@@ -181,7 +181,18 @@ struct SettingsScreen: View {
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
-    @AppStorage(AIHandoff.promptKey) private var aiPromptTemplate = AIHandoff.defaultPrompt
+    @State private var templates = Dictionary(uniqueKeysWithValues: AIProvider.allCases.map { ($0, $0.template()) })
+
+    private var prompt: Binding<String> {
+        let provider = aiProvider
+        return Binding(
+            get: { templates[provider] ?? AIHandoff.defaultPrompt },
+            set: { text in
+                templates[provider] = text
+                UserDefaults.standard.set(text, forKey: provider.promptKey)
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -249,13 +260,13 @@ struct SettingsScreen: View {
                 }
             }
 
-            TextField("Prompt Template", text: $aiPromptTemplate, axis: .vertical)
+            TextField("Prompt Template", text: prompt, axis: .vertical)
                 .lineLimit(2 ... 5)
 
             Button("Reset Prompt") {
-                aiPromptTemplate = AIHandoff.defaultPrompt
+                prompt.wrappedValue = AIHandoff.defaultPrompt
             }
-            .disabled(aiPromptTemplate == AIHandoff.defaultPrompt)
+            .disabled(prompt.wrappedValue == AIHandoff.defaultPrompt)
         } header: {
             Text("AI Assistant")
         } footer: {

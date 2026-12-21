@@ -53,10 +53,10 @@ struct AskAboutSelectionIntent: AppIntent {
         if let selection = defaults.dictionary(forKey: ChatGPTHandoff.passageKey),
            let title = selection["title"] as? String,
            let passage = selection["passage"] as? String, !passage.isEmpty {
-            ChatGPTHandoff.copyAndOpen(title: title, passage: passage)
+            ChatGPTHandoff.copyAndOpen(title: title, passage: passage, context: selection["context"] as? String ?? "")
         } else if let legacy = defaults.string(forKey: ChatGPTHandoff.passageKey), !legacy.isEmpty {
             UIPasteboard.general.string = legacy
-            if let destination = ChatGPTHandoff.destination(for: legacy) {
+            if let destination = ChatGPTHandoff.currentProvider.destinationURL(for: legacy) {
                 await UIApplication.shared.open(destination)
             }
         } else {

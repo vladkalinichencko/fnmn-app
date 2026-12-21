@@ -375,12 +375,12 @@ struct PlateView: View {
                         title: "Ask \(provider.displayName)",
                         image: UIImage(systemName: "bubble.left.and.text.bubble.right")
                     ) { _ in
-                        coordinator.send(.ask(selected.text))
+                        coordinator.send(.ask(selected.text, piece: pieceIndex))
                     }
                 )
                 menuItems.append(
                     UIAction(title: "Copy as Prompt", image: UIImage(systemName: "text.quote")) { _ in
-                        coordinator.send(.copyPrompt(selected.text))
+                        coordinator.send(.copyPrompt(selected.text, piece: pieceIndex))
                     }
                 )
             }

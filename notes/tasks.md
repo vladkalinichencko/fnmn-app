@@ -34,7 +34,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Profile opening Add to Collection and sustained scrolling on device. Separate first image decode, repeated layout and catalog work. Check frame times and heating.
 - [ ] Reopen a collection during dismissal. The tap must not reach the article underneath.
 - [ ] Offer a useful action for a link without a ready package, a failed item and Continue with no target. Exercise each entry from the app, a widget and Shortcuts.
-- [ ] Verify Continue, Up Next, starred items and hidden passages across devices. Make annotation deletion recoverable or confirm it before removing the note.
+- [ ] Verify Continue, Up Next, starred items and hidden passages across devices.
 
 ## Conversations and sharing
 
@@ -43,7 +43,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Verify revoked Gemini shares and short links.
 - [ ] Check Grok and DeepSeek attachments, code and equations in the reader.
 - [ ] For each chat source check an actual share URL before promising support. Keep private or unsupported links as links with a reason. Never save a login page as an article.
-- [ ] Verify the same passage, provider, prompt and long-text behavior from the reader and Ask About This Passage. Save a separate template per provider and keep keys in Keychain.
+- [ ] Verify the reader and Ask About This Passage on device with all five providers, including clipboard handoff for long passages. Verify API keys remain in Keychain.
 
 ## Sources and files
 
@@ -75,7 +75,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 ## Text tools
 
-- [ ] Explain a selection using its section, adjacent passages and author-defined terms. Include a short account of where the idea applies and why the formula was chosen.
+- [ ] Use author-defined terms from elsewhere in the document when explaining a passage.
 - [ ] Build a document glossary for symbols, abbreviations and local definitions. Flag a term used before definition and preserve the author's meaning.
 - [ ] Represent the [editing rules](design/editing-ontology.md) as testable operations. Use source spans for copy, split, merge, trim, delete and reorder. Test each independently.
 - [ ] Check paraphrase, definition, explanation and example separately. Protect literal equations, numbers, links, negations and quantifiers. Reject failed F01–F10 checks and retain the original.

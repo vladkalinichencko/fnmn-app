@@ -226,6 +226,8 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Shelf deleted a note directly from its menu | LibraryDialogsTests checks that switching targets replaces the pending deletion and dismissal clears it for annotations and collections. |
+| 2026-12-21 | Providers overwrote one prompt and explanations lacked the surrounding passage | AIHandoffTests observed shared edits across five providers and empty context. They check independent reset, section boundaries, math and selection-only custom prompts. |
 | 2026-12-21 | Writes replaced unreadable or cloud-only state and skipped unreadable conflicts | FolderFirstStorageTests observed an overwritten collection index and two fresh files beside placeholders. A damaged last conflict must leave the current file unchanged. |
 | 2026-12-21 | Failed interactive figures offered no way to open the source | WebPageIdentityTests observed missing source URLs for HTTP and HTTPS. WebKit measured the same 145-point local chart at 613 and 200 points before viewport and body sizing. A missing selector produces no file link. |
 | 2026-12-21 | Image cards had no cover for four accepted extensions | CloudLibraryTests found no local path for HEIF, TIF, TIFF and AVIF and no thumbnail after a TIFF import. The file test compares originals byte for byte. |

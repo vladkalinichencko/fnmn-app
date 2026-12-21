@@ -12,7 +12,19 @@ enum LibraryDialog: Equatable {
     case pickingAlbum(itemIDs: [String])
     case confirmingDelete(itemIDs: [String])
     case confirmingAlbumDelete(String)
+    case confirmingAnnotationDelete(UUID)
     case settings
+
+    var removal: (title: String, button: String, message: String, change: LibraryChange)? {
+        switch self {
+        case let .confirmingAlbumDelete(name):
+            ("Delete this collection?", "Delete Collection", "Items stay in the library.", .deleteCollection(name))
+        case let .confirmingAnnotationDelete(id):
+            ("Delete this annotation?", "Delete Annotation", "This removes the note and highlights from this passage.", .removeAnnotation(id))
+        default:
+            nil
+        }
+    }
 }
 
 enum DialogAction {
@@ -26,6 +38,7 @@ enum DialogAction {
     case pickAlbum(itemIDs: [String])
     case confirmDelete(itemIDs: [String])
     case confirmAlbumDelete(String)
+    case confirmAnnotationDelete(UUID)
     case openSettings
     case dismiss
 }
@@ -64,6 +77,8 @@ func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDia
         .confirmingDelete(itemIDs: itemIDs)
     case let .confirmAlbumDelete(name):
         .confirmingAlbumDelete(name)
+    case let .confirmAnnotationDelete(id):
+        .confirmingAnnotationDelete(id)
     case .openSettings:
         .settings
     case .dismiss:
@@ -215,18 +230,18 @@ private struct LibraryDialogsModifier: ViewModifier {
                 )
             }
             .confirmationDialog(
-                "Delete this collection?",
-                isPresented: dialogs.isShowing(\.isConfirmingAlbumDelete),
+                dialogs.dialog.removal?.title ?? "",
+                isPresented: dialogs.isShowing(\.isConfirmingRemoval),
                 titleVisibility: .visible,
-                presenting: dialogs.dialog.deletedAlbum
-            ) { collectionName in
-                Button("Delete Collection", role: .destructive) {
+                presenting: dialogs.dialog.removal
+            ) { removal in
+                Button(removal.button, role: .destructive) {
                     Task {
-                        await library.apply(.deleteCollection(collectionName))
+                        await library.apply(removal.change)
                     }
                 }
-            } message: { _ in
-                Text("Items stay in the library.")
+            } message: { removal in
+                Text(removal.message)
             }
     }
 
@@ -336,11 +351,8 @@ private extension LibraryDialog {
         return false
     }
 
-    var isConfirmingAlbumDelete: Bool {
-        if case .confirmingAlbumDelete = self {
-            return true
-        }
-        return false
+    var isConfirmingRemoval: Bool {
+        removal != nil
     }
 
     var draft: String {
@@ -378,13 +390,6 @@ private extension LibraryDialog {
     var deletedItems: [String]? {
         if case let .confirmingDelete(targetItemIDs) = self {
             return targetItemIDs
-        }
-        return nil
-    }
-
-    var deletedAlbum: String? {
-        if case let .confirmingAlbumDelete(collectionName) = self {
-            return collectionName
         }
         return nil
     }
