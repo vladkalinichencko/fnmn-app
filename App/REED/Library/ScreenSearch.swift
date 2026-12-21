@@ -64,12 +64,17 @@ struct SearchResultsList<Content: View>: View {
     let query: String
     let searching: Bool
     let empty: Bool
+    var incomplete = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: REEDSpacing.section) {
                 content()
+                if incomplete, !searching, !empty {
+                    Text("Some texts couldn’t be searched.")
+                        .foregroundStyle(.secondary)
+                }
                 if searching, !empty {
                     ProgressView()
                         .progressViewStyle(REEDGraySpinner())
@@ -86,6 +91,8 @@ struct SearchResultsList<Content: View>: View {
                 if searching {
                     ProgressView()
                         .progressViewStyle(REEDGraySpinner())
+                } else if incomplete {
+                    ContentUnavailableView("Search incomplete", systemImage: "exclamationmark.triangle")
                 } else {
                     ContentUnavailableView.search(text: query)
                 }

@@ -57,7 +57,8 @@ struct SearchResults: View {
         SearchResultsList(
             query: query,
             searching: state.isSearching,
-            empty: groupedSections.allSatisfy(\.hits.isEmpty)
+            empty: groupedSections.allSatisfy(\.hits.isEmpty),
+            incomplete: library.searchIncomplete
         ) {
             ForEach(Array(groupedSections.enumerated()), id: \.offset) { sectionIndex, resultSection in
                 VStack(alignment: .leading, spacing: REEDSpacing.gap) {
@@ -95,7 +96,7 @@ struct SearchResults: View {
                 }
             }
         }
-        .task(id: query) {
+        .task(id: "\(library.searchRevision):\(query)") {
             await search()
         }
     }
@@ -141,14 +142,12 @@ struct SearchResults: View {
         }
 
         state = .searching(activeQuery, [])
+        let revision = library.searchRevision
         let searchHits = await library.search(activeQuery) { incomingHits in
-            guard !Task.isCancelled else {
-                return
-            }
             state.absorb(incomingHits, needle: activeQuery)
         }
 
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, revision == library.searchRevision else {
             return
         }
         state = .ready(searchHits)

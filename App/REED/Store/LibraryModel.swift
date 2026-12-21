@@ -381,6 +381,13 @@ final class LibraryModel {
             return
         }
 
+        var indexed = false
+        defer {
+            if indexed {
+                searchIndex = nil
+                searchRevision += 1
+            }
+        }
         for materialEntry in snapshot.articles {
             guard !Task.isCancelled else {
                 return
@@ -393,13 +400,10 @@ final class LibraryModel {
                !CloudFolder.isLocal(archiveURL) {
                 continue
             }
-            try? await file.indexSearchBody(of: materialEntry)
+            if (try? await file.indexSearchBody(of: materialEntry)) != nil {
+                indexed = true
+            }
         }
-
-        guard !Task.isCancelled else {
-            return
-        }
-        searchIndex = nil
     }
 
     private func scheduleSave() {
@@ -548,33 +552,48 @@ final class LibraryModel {
         return try await file.openCloudArticle(materialEntry)
     }
 
-    @ObservationIgnored private var searchIndex: SearchIndex?
+    private(set) var searchRevision = 0
+    private var searchIndex: (index: SearchIndex, incomplete: Bool)?
+
+    var searchIncomplete: Bool {
+        searchIndex?.incomplete == true
+    }
 
     func search(_ query: String, yield: @MainActor @escaping ([SearchHit]) -> Void = { _ in }) async -> [SearchHit] {
         guard query.contains(where: { !$0.isWhitespace }) else {
             return []
         }
 
-        if searchIndex == nil {
-            searchIndex = await SearchIndex.load(
-                bodies: (try? await file.searchBodies()) ?? [:],
+        let revision = searchRevision
+        if searchIndex == nil || searchIncomplete {
+            let loaded = await file.searchBodies(in: queries)
+            let index = await SearchIndex.load(
+                bodies: loaded.bodies,
                 plainText: { markdownText in
                     MarkedMarkdown.plainText(markdownText, baseURL: nil)
                 }
             )
+            guard revision == searchRevision, !Task.isCancelled else {
+                return []
+            }
+            searchIndex = (index, loaded.incomplete)
         }
 
         guard let searchIndex else {
             return []
         }
 
-        return await searchIndex.hits(
+        let hits = await searchIndex.index.hits(
             query: query,
             articles: snapshot.articles,
             annotations: snapshot.annotations,
-            addedAt: snapshot.addedAt,
-            yield: yield
-        )
+            addedAt: snapshot.addedAt
+        ) { batch in
+            if revision == self.searchRevision, !Task.isCancelled {
+                yield(batch)
+            }
+        }
+        return revision == searchRevision ? hits : []
     }
 
     func recordReadingMode(_ event: ReadingModeEvent) async {
@@ -659,6 +678,10 @@ final class LibraryModel {
                 try await file.save(updatedSnapshot, previous: currentSnapshot)
             }
             snapshot = updatedSnapshot
+            if updatedSnapshot.articles != currentSnapshot.articles || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions {
+                searchIndex = nil
+            }
+            searchRevision += 1
             if annotationsOnly {
                 queries = queries.updatingAnnotations(from: updatedSnapshot)
             } else {

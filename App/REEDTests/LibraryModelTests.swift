@@ -73,6 +73,84 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertTrue(nothing.isEmpty)
     }
 
+    func testUnreadableSearchFilesKeepUsableHitsAndRetryAfterRepair() async throws {
+        let (model, root) = makeModel()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        await model.load()
+        try await model.linkLibraryFolder(cloud) { _ in }
+        let package = ImportPackage(
+            material: Material(id: "article:drinks", kind: .article, title: "Drinks", sourceURL: nil),
+            sections: [],
+            blocks: [],
+            body: "Green tea."
+        )
+        let archive = root.appending(path: "drinks.tar")
+        try writeDelivery(package, to: archive)
+        try await model.store(archive: archive)
+        let folder = model.storageURL.appending(path: "search")
+        let damaged = folder.appending(path: "broken.json")
+        try Data("broken".utf8).write(to: damaged)
+        let usable = await model.search("tea")
+        XCTAssertTrue(usable.contains { $0.source == .text })
+        XCTAssertTrue(model.searchIncomplete)
+        let missing = await model.search("coffee")
+        XCTAssertTrue(missing.isEmpty)
+        XCTAssertTrue(model.searchIncomplete)
+        try FileManager.default.moveItem(at: damaged, to: root.appending(path: "broken"))
+        let retry = await model.search("coffee")
+        XCTAssertTrue(retry.isEmpty)
+        XCTAssertFalse(model.searchIncomplete)
+    }
+
+    func testWarmSearchTracksImportsReplacementsAndRemoval() async throws {
+        let (model, root) = makeModel()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        await model.load()
+        try await model.linkLibraryFolder(cloud) { _ in }
+        let material = Material(id: "article:warm", kind: .article, title: "Cooking", sourceURL: nil)
+        let archive = root.appending(path: "recipe.tar")
+        var previous = "unused"
+        for word in ["nutmeg", "ginger", "cloves"] {
+            let before = await model.search(word)
+            XCTAssertTrue(before.isEmpty)
+            let package = ImportPackage(
+                material: material,
+                sections: [],
+                blocks: [],
+                body: "Mix in some \(word)."
+            )
+            try writeDelivery(package, to: archive)
+            let revision = model.searchRevision
+            try await model.store(archive: archive)
+            XCTAssertNotEqual(model.searchRevision, revision)
+            let current = await model.search(word)
+            XCTAssertEqual(current.filter { $0.source == .text }.map(\.itemID), [material.id])
+            let stale = await model.search(previous)
+            XCTAssertTrue(stale.isEmpty)
+            previous = word
+        }
+        let searchFolder = model.storageURL.appending(path: "search")
+        let files = try FileManager.default.contentsOfDirectory(at: searchFolder, includingPropertiesForKeys: nil)
+        let cached = try XCTUnwrap(files.first { $0.pathExtension == "json" })
+        let oldBody = try Data(contentsOf: cached)
+        let revision = model.searchRevision
+        await model.apply(.delete(itemID: material.id))
+        try oldBody.write(to: cached)
+        XCTAssertNotEqual(model.searchRevision, revision)
+        let removed = await model.search(previous)
+        XCTAssertTrue(removed.isEmpty)
+    }
+
     func testAReindexGivesAnOldMaterialItsSearchBodyBack() async throws {
         UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
         let (model, root) = makeModel()

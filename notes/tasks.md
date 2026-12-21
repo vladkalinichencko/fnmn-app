@@ -31,7 +31,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 - [ ] Verify the Mac Catalyst search overlay during live window resizing over a populated grid. Compare with the automated narrow and wide loading checks.
 - [ ] Test actual layout on Library, Shelf, collection and search screens after resize, navigation, larger text and empty-to-populated changes. Assert nonzero content bounds and no overlap at each width.
-- [ ] Refresh an open search when a material arrives or disappears without editing the query. Finish the older index build last. Distinguish an unreadable index from no matches.
+- [ ] Finish an older search index build last during a folder switch. Verify the open query shows only the new library.
 - [ ] Check that search preserves grouping, sorting and card or list layout. Measure time to first hit on a large catalog across Library, Shelf, Archive, sources and collections.
 - [ ] From a search hit show all selected collections in the picker. Adding an existing URL should reveal its location without duplicating it.
 - [ ] Evaluate automatic categories with manual corrections. Compare full-text and semantic search on the same saved queries before choosing an index.

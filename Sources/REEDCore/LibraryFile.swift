@@ -703,21 +703,27 @@ public actor LibraryFile {
         return package
     }
 
-    public func searchBodies() throws -> [String: SearchBody] {
-        guard let searchFiles = try? FileManager.default.contentsOfDirectory(
-            at: searchFolder,
-            includingPropertiesForKeys: nil
-        ) else {
-            return [:]
+    public func searchBodies(in library: LibraryQueries) -> (bodies: [String: SearchBody], incomplete: Bool) {
+        let searchFiles: [URL]
+        do {
+            searchFiles = try FileManager.default.contentsOfDirectory(at: searchFolder, includingPropertiesForKeys: nil)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([:], false)
+        } catch {
+            return ([:], true)
         }
+        var incomplete = false
         var bodiesByMaterialID: [String: SearchBody] = [:]
         for searchFileURL in searchFiles where searchFileURL.pathExtension == "json" {
             guard let searchBody = try? decoder.decode(SearchBody.self, from: Data(contentsOf: searchFileURL)) else {
+                incomplete = true
                 continue
             }
-            bodiesByMaterialID[searchBody.materialID] = searchBody
+            if library.item(searchBody.materialID) != nil {
+                bodiesByMaterialID[searchBody.materialID] = searchBody
+            }
         }
-        return bodiesByMaterialID
+        return (bodiesByMaterialID, incomplete)
     }
 
     public func removeSearchBody(_ materialID: String) {
