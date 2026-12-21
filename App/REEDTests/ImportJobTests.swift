@@ -320,7 +320,10 @@ final class ImportJobTests: XCTestCase {
                     done: nil,
                     total: nil,
                     error: nil,
-                    warnings: [ServerWarning(code: "captions_unavailable", message: "No captions", detail: "yt-dlp 429")]
+                    warnings: [
+                        ServerWarning(code: "x_media_unavailable", message: "Missing image", detail: "first.jpg"),
+                        ServerWarning(code: "x_media_unavailable", message: "Missing image", detail: "second.jpg")
+                    ]
                 )
             )
         ]
@@ -367,10 +370,9 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(fakePort.startJobCalls, 1)
         XCTAssertEqual(fakePort.jobLookupIDs, ["srv-resume", "srv-resume", "srv-resume"])
         XCTAssertEqual(fakePort.forgottenIDs, ["srv-resume"])
-        XCTAssertEqual(imports.recentWarnings.count, 1)
-        XCTAssertEqual(imports.recentWarnings.first?.itemID, articlePackage.material.id)
-        XCTAssertEqual(imports.recentWarnings.first?.issue.code, "captions_unavailable")
-        XCTAssertEqual(imports.recentWarnings.first?.issue.retryAction, .captions)
+        let warnings = try XCTUnwrap(imports.recentWarnings[articlePackage.material.id])
+        XCTAssertEqual(warnings.map(\.detail), ["first.jpg", "second.jpg"])
+        XCTAssertEqual(Set(warnings.map(\.summary)), ["Missing image"])
     }
 
     func testDuplicateURLSurfacesDuplicateNoticeWithoutSubmittingToServer() async throws {

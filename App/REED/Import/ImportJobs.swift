@@ -260,16 +260,7 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
 @MainActor @Observable
 final class ImportJobs {
     private(set) var jobs: [ImportJob] = []
-    struct Warning: Identifiable, Equatable {
-        let itemID: String
-        let issue: UserFacingIssue
-
-        var id: String {
-            itemID + ":" + issue.id
-        }
-    }
-
-    private(set) var recentWarnings: [Warning] = []
+    private(set) var recentWarnings: [String: [UserFacingIssue]] = [:]
     private let library: LibraryModel
     private let server: ServerLink
     private var shownJobID: UUID?
@@ -279,10 +270,6 @@ final class ImportJobs {
     init(library: LibraryModel, server: ServerLink) {
         self.library = library
         self.server = server
-    }
-
-    func dismissWarning(_ warning: Warning) {
-        recentWarnings.removeAll { $0.id == warning.id }
     }
 
     func send(_ action: ImportAction) {
@@ -552,13 +539,7 @@ final class ImportJobs {
             try await library.storeOriginal(download, of: itemID)
         } else {
             let itemID = try await library.store(archive: download)
-            recentWarnings.removeAll { $0.itemID == itemID }
-            for issue in result.warningIssues {
-                let warning = Warning(itemID: itemID, issue: issue)
-                if !recentWarnings.contains(where: { $0.id == warning.id }) {
-                    recentWarnings.append(warning)
-                }
-            }
+            recentWarnings[itemID] = result.warnings.isEmpty ? nil : result.warningIssues
         }
         if let previousID = job.serverJobID, previousID != result.id {
             try? await server.port.forget(previousID, connection: connection)

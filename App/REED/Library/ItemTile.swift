@@ -282,16 +282,20 @@ struct ItemActions: View {
         }
 
         if let singleEntry = menuPlan.single,
-           singleEntry.kind == .video,
-           let videoURL = singleEntry.originalURL,
-           let captionWarning = imports.recentWarnings.first(where: { warning in
-               warning.itemID == singleEntry.id && warning.issue.retryAction == .captions
-           }) {
-            Button("Retry Captions", systemImage: "captions.bubble") {
-                imports.dismissWarning(captionWarning)
-                imports.send(.submit(.retryCaptions(itemID: singleEntry.id, url: videoURL), id: UUID()))
+           menuPlan.jobs.isEmpty,
+           let warnings = imports.recentWarnings[singleEntry.id] {
+            Section(Set(warnings.map(\.summary)).sorted().joined(separator: " ")) {
+                if singleEntry.kind == .video,
+                   let videoURL = singleEntry.originalURL,
+                   warnings.contains(where: { $0.retryAction == .captions }) {
+                    Button("Retry Captions", systemImage: "captions.bubble") {
+                        imports.send(.submit(.retryCaptions(itemID: singleEntry.id, url: videoURL), id: UUID()))
+                    }
+                }
+                Button("Copy Warning Details", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = warnings.map(\.developerReport).joined(separator: "\n\n")
+                }
             }
-            Divider()
         }
 
         if !menuPlan.formattable.isEmpty {
