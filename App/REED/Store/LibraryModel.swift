@@ -440,7 +440,7 @@ final class LibraryModel {
 
     func storeFile(_ picked: URL) async throws -> String {
         let materialID = try await importer.storeFile(picked, write: self.write)
-        try await storeOriginal(picked, of: materialID)
+        await readOriginals()
         return materialID
     }
 

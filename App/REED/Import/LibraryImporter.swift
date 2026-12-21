@@ -48,7 +48,7 @@ final class LibraryImporter {
     func storeFile(_ picked: URL, write: Write) async throws -> String {
         let importedPackage = try await file.package(ofFile: picked)
         try await write(false) { [file] snapshot in
-            try await file.storeMade(importedPackage, into: snapshot)
+            try await file.storeMade(importedPackage, into: snapshot, original: picked)
         }
         return importedPackage.material.id
     }

@@ -223,6 +223,62 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(importReduce(jobs, .deleted(itemID: "link:x")).isEmpty)
     }
 
+    func testFailedPlaceholderWritesLeaveOneRetryAndNoServerWork() async throws {
+        for blockedDirectory in ["deliveries", "originals"] {
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            let cloud = root.appending(path: "REED")
+            try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.removeItem(at: root)
+            }
+            let port = FakeServerPort()
+            let storage = FakeConnectionStorage()
+            storage.stored = try ServerConnection(address: url.absoluteString, token: "token")
+            let library = LibraryModel(
+                storageURL: root.appending(path: "app"),
+                cacheURL: root.appending(path: "cache"),
+                storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+            )
+            await library.load()
+            let imports = ImportJobs(library: library, server: ServerLink(port: port, storage: storage))
+            let file = root.appending(path: "book.pdf")
+            try Data("%PDF-test".utf8).write(to: file)
+            let materialID = try ImportPackage.file(file).material.id
+            let package = ImportPackage(
+                material: Material(id: materialID, kind: .article, title: "Book", sourceURL: nil),
+                sections: [],
+                blocks: [],
+                body: "Ready to read."
+            )
+            let archive = root.appending(path: "book.tar")
+            try DeliveryArchive.write(package, files: [], to: archive)
+            port.deliveryURLToReturn = archive
+            let blocked = cloud.appending(component: blockedDirectory, directoryHint: .notDirectory)
+            if FileManager.default.fileExists(atPath: blocked.path) {
+                try FileManager.default.moveItem(at: blocked, to: root.appending(path: "previous"))
+            }
+            try Data().write(to: blocked)
+            imports.send(.submit(.file(file), id: id))
+            try await waitUntil {
+                imports.jobs.first?.issue != nil
+            }
+            XCTAssertEqual(port.startJobCalls, 0)
+            XCTAssertEqual(InProgressFilter.visibleJobs(from: imports.jobs).map(\.id), [id])
+            XCTAssertNil(library.queries.item(materialID))
+            try FileManager.default.moveItem(at: blocked, to: root.appending(path: "obstacle"))
+            imports.send(.retry(id))
+            try await waitUntil {
+                imports.jobs.isEmpty
+            }
+            XCTAssertEqual(port.startJobCalls, 1)
+            XCTAssertEqual(library.snapshot.articles.count, 1)
+            let opened = try await library.article(materialID)
+            XCTAssertEqual(opened.body, package.body)
+            let original = try XCTUnwrap(library.originalFile(materialID))
+            XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: file))
+        }
+    }
+
     func testRetryResumesKnownServerJobInsteadOfResubmittingAndCapturesWarnings() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "import-resume-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")

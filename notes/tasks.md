@@ -13,7 +13,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Replace a URL stub with its article in either arrival order. Check both the physical files and the catalog after restart. Preserve title, notes, progress, archive and explicit collection choices.
 - [ ] Reproduce the Dec 19 external edit. Move 21 items into groups of 8 and 13, remove 11 duplicate links and delete obsolete collections. Test same-name archive replacements separately from edits to item state. Rebuild the index and compare.
 - [ ] Reconcile the Dec 17 example of three failed sites in the companion and a fourth item downloading in Library. Distinguish unresolved failures, successful retries, client transfers and forgotten attempts by identity.
-- [ ] Keep a job visible if saving its placeholder fails. Simulate a full disk, retry and verify the resulting tile opens.
+- [ ] Exercise a disk filling mid-copy on a size-limited volume. Verify retry after freeing space, including cleanup of partial copies.
 - [ ] Resume a large PDF upload after disconnection. Cancel during retry and verify no orphaned transfer remains.
 - [ ] Reproduce “Fetching assets” on Alan Kay’s Programming and Scaling. Keep playable content open, retry the failed asset alone and offer a copyable diagnostic without credentials.
 - [ ] Cold-start offline after preparation. Verify downloaded text, illustrations, notes and local video. Distinguish cloud-only assets from lost files.

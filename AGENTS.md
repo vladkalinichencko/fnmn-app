@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | A failed original copy left a library card beside the failed import | ImportJobTests blocked each destination in turn. The original failure left an extra card before publication was reordered. Retry opens both the text and the original after one submission. |
 | 2026-12-20 | An open search missed new text and kept an obsolete index | LibraryModelTests missed three successive versions and found a deleted article after its cache file returned. They also exercise unreadable files and recovery. ArchitectureGuardTests failed when the search task watched only the query. |
 | 2026-12-20 | The companion dropped active jobs beyond the history limit and accepted an older list after an empty response | ServerStateTests lost 12 of 32 active jobs and a retryable failure, then restored an obsolete row when two reads finished in reverse order. |
 | 2026-12-20 | Client imports wrote the shared folder twice and other devices adopted the work | ServiceTests found a server-written archive before the fix. Two device headers isolate discovery and submission through a restart. ImportJobTests reads the pending file and completed book from a second library. |

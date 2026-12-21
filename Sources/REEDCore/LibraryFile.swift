@@ -275,16 +275,28 @@ public actor LibraryFile {
         }
     }
 
-    public func storeMade(_ package: ImportPackage, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
+    public func storeMade(
+        _ package: ImportPackage,
+        into snapshot: LibrarySnapshot,
+        original: URL? = nil
+    ) throws -> LibrarySnapshot {
         let archiveURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".tar")
         defer { try? FileManager.default.removeItem(at: archiveURL) }
 
         try DeliveryArchive.write(package, files: [], to: archiveURL)
-        return try storeArticle(archive: archiveURL, into: snapshot).snapshot
+        return try storeArticle(archive: archiveURL, into: snapshot, original: original).snapshot
     }
 
-    public func storeArticle(archive: URL, into snapshot: LibrarySnapshot) throws -> (snapshot: LibrarySnapshot, itemID: String) {
-        let destinationURL = try Self.publishDelivery(archive, in: requireCloudFolder())
+    public func storeArticle(
+        archive: URL,
+        into snapshot: LibrarySnapshot,
+        original: URL? = nil
+    ) throws -> (snapshot: LibrarySnapshot, itemID: String) {
+        let destinationURL = try Self.publishDelivery(
+            archive,
+            in: requireCloudFolder(),
+            original: original.map { ($0, $0.pathExtension) }
+        )
         let prepared = try prepareCloudDelivery(destinationURL)
         let updatedSnapshot = try applyPreparedDelivery(prepared, into: snapshot)
         try save(updatedSnapshot, previous: snapshot)
