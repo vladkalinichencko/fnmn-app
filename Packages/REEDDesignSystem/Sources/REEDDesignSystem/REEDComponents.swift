@@ -396,8 +396,12 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
             }
             .overlay {
                 if showsFade {
-                    LinearGradient(stops: REEDTileGradient.fade, startPoint: .center, endPoint: .bottom)
-                        .allowsHitTesting(false)
+                    LinearGradient(
+                        stops: REEDTileGradient.fade,
+                        startPoint: UnitPoint(x: 0.5, y: 0.35),
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -457,6 +461,97 @@ public struct REEDTileCard<Content: View>: View {
         } else {
             card
         }
+    }
+}
+
+public struct REEDCollectionStack<Front: View>: View {
+    public var aspectRatio: CGFloat
+    public var showsBackingSheets: Bool
+    private let front: Front
+
+    public init(
+        aspectRatio: CGFloat = REEDMetrics.cardAspect,
+        showsBackingSheets: Bool = true,
+        @ViewBuilder front: () -> Front
+    ) {
+        self.aspectRatio = aspectRatio
+        self.showsBackingSheets = showsBackingSheets
+        self.front = front()
+    }
+
+    public var body: some View {
+        let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
+
+        Color.clear
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    if showsBackingSheets {
+                        backingSheet(shape: tileShape)
+                            .scaleEffect(0.95)
+                            .rotationEffect(.degrees(3.5))
+                            .offset(x: 4, y: -5)
+                        backingSheet(shape: tileShape)
+                            .scaleEffect(0.975)
+                            .rotationEffect(.degrees(-2.5))
+                            .offset(x: -3, y: -2)
+                    }
+                    front
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(tileShape)
+                        .reedPlate(in: tileShape)
+                        .contentShape(tileShape)
+                }
+            }
+    }
+
+    private func backingSheet(shape: RoundedRectangle) -> some View {
+        shape
+            .fill(REEDColor.plateTint)
+            .overlay {
+                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+            }
+    }
+}
+
+public struct REEDStatusLine: View {
+    public let text: String
+    public var symbolName: String?
+    public var isSpinning: Bool
+    public var tone: REEDJobTone
+    public var lineLimit: Int
+
+    public init(
+        text: String,
+        symbolName: String? = nil,
+        isSpinning: Bool = false,
+        tone: REEDJobTone = .neutral,
+        lineLimit: Int = 2
+    ) {
+        self.text = text
+        self.symbolName = symbolName
+        self.isSpinning = isSpinning
+        self.tone = tone
+        self.lineLimit = lineLimit
+    }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.xs) {
+            if isSpinning {
+                ProgressView()
+                    .controlSize(.mini)
+                    .progressViewStyle(REEDGraySpinner())
+            } else if let symbolName {
+                Image(systemName: symbolName)
+                    .foregroundStyle(tone == .failed ? REEDColor.accent : REEDColor.metaText)
+            }
+            Text(text)
+                .foregroundStyle(REEDColor.metaText)
+                .lineLimit(lineLimit)
+                .multilineTextAlignment(.leading)
+        }
+        .font(.subheadline.weight(.medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

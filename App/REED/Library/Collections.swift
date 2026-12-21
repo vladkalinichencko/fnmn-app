@@ -56,20 +56,19 @@ struct AlbumTile: View {
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
             AlbumFan(front: album.front)
-                .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
                     if let membership {
                         CollectionMembershipBadge(state: membership)
                             .padding(8)
                     }
                 }
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
                 Text(album.name)
                     .lineLimit(1)
-                Spacer(minLength: 4)
                 Text(album.count, format: .number)
+                    .monospacedDigit()
                     .foregroundStyle(REEDColor.metaText)
             }
             .font(.title3.weight(.black))
@@ -170,82 +169,43 @@ private struct AlbumFan: View {
     let front: [LibraryItem]
 
     var body: some View {
-        Color.clear
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
-                if front.isEmpty {
-                    Image(systemName: "rectangle.stack")
-                        .font(.largeTitle)
-                        .foregroundStyle(REEDColor.metaText)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .reedSurface(.plate(cornerRadius: REEDRadius.tile))
-                } else {
-                    ZStack {
-                        ForEach(Array(front.prefix(3).enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
-                            card(materialItem, place: place(cardIndex))
-                        }
+        REEDCollectionStack(showsBackingSheets: !front.isEmpty) {
+            if let firstItem = front.first {
+                if let itemCover = firstItem.cover {
+                    CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile) {
+                        titleFace(firstItem)
                     }
-                    .padding(2)
-                }
-            }
-    }
-
-    private struct Place {
-        let degrees: Double
-        let scale: CGFloat
-        let offset: CGSize
-    }
-
-    private func place(_ index: Int) -> Place {
-        Place(
-            degrees: front.count == 1 ? -3 : Self.angles[index],
-            scale: 0.80,
-            offset: CGSize(width: Self.shifts[index], height: index == 0 ? 3 : -3)
-        )
-    }
-
-    private func card(_ item: LibraryItem, place: Place) -> some View {
-        let cardShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
-
-        return Group {
-            if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile) {
-                    titleFace(item)
+                } else {
+                    titleFace(firstItem)
                 }
             } else {
-                titleFace(item)
+                Image(systemName: "rectangle.stack")
+                    .font(.largeTitle)
+                    .foregroundStyle(REEDColor.metaText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(cardShape.fill(REEDColor.plateTint))
-        .clipShape(cardShape)
-        .overlay {
-            cardShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
-        }
-        .shadow(
-            color: .black.opacity(REEDMetrics.cardShadowOpacity),
-            radius: REEDMetrics.cardShadowRadius,
-            y: 1
-        )
-        .scaleEffect(place.scale)
-        .rotationEffect(.degrees(place.degrees))
-        .offset(place.offset)
     }
 
     private func titleFace(_ item: LibraryItem) -> some View {
-        Text(item.title)
-            .font(.headline.weight(.black))
-            .foregroundStyle(.primary)
-            .lineLimit(5)
-            .multilineTextAlignment(.leading)
-            .padding(REEDMetrics.cardPadding)
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(REEDColor.plateTint)
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            itemTitle(item.title)
+                .font(.headline.weight(.black))
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+            if let excerpt = item.excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(.callout)
+                    .foregroundStyle(REEDColor.metaText)
+                    .lineSpacing(2)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(REEDMetrics.cardPadding)
+        .padding(.top, REEDSpacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
-
-    private static let angles: [Double] = [-4, 0, 5]
-    private static let shifts: [CGFloat] = [-6, 0, 6]
 }
 
 private struct AlbumRowStack: View {
@@ -254,13 +214,19 @@ private struct AlbumRowStack: View {
     private static let cardWidth: CGFloat = 32
     private static let cardHeight: CGFloat = 44
     private static let cornerRadius: CGFloat = min(cardWidth, cardHeight) * 0.18
-    private static let angles: [Double] = [-4, 1, 5]
-    private static let horizontalStep: CGFloat = 14
-    private static let verticalShifts: [CGFloat] = [-1, 0, 1]
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if front.isEmpty {
+            if let firstItem = front.first {
+                blankBackingCard
+                    .rotationEffect(.degrees(5))
+                    .offset(x: 20, y: -1)
+                blankBackingCard
+                    .rotationEffect(.degrees(-3))
+                    .offset(x: 12, y: 1)
+                rowCard(firstItem)
+                    .offset(x: 5)
+            } else {
                 RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                     .fill(REEDColor.plateTint)
                     .overlay {
@@ -275,19 +241,19 @@ private struct AlbumRowStack: View {
                     .frame(width: Self.cardWidth, height: Self.cardHeight)
                     .rotationEffect(.degrees(-4))
                     .offset(x: 5)
-            } else {
-                let visibleCards = Array(front.prefix(3))
-                ForEach(Array(visibleCards.enumerated().reversed()), id: \.element.id) { cardIndex, materialItem in
-                    rowCard(materialItem)
-                        .rotationEffect(.degrees(Self.angles[cardIndex]))
-                        .offset(
-                            x: 5 + CGFloat(cardIndex) * Self.horizontalStep,
-                            y: Self.verticalShifts[cardIndex]
-                        )
-                }
             }
         }
-        .frame(width: 72, height: 54, alignment: .leading)
+        .frame(width: 60, height: 50, alignment: .leading)
+    }
+
+    private var blankBackingCard: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        return shape
+            .fill(REEDColor.plateTint)
+            .overlay {
+                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+            }
+            .frame(width: Self.cardWidth, height: Self.cardHeight)
     }
 
     private func rowCard(_ item: LibraryItem) -> some View {
@@ -307,11 +273,6 @@ private struct AlbumRowStack: View {
         .overlay {
             shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
-        .shadow(
-            color: .black.opacity(REEDMetrics.cardShadowOpacity),
-            radius: REEDMetrics.cardShadowRadius,
-            y: 1
-        )
     }
 
     private func rowTitleFace(_ item: LibraryItem) -> some View {

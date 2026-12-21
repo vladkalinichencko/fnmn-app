@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Explicit card shadows stood out on gray, collection stacks differed in size/gradient from article cards, and status icons duplicated above preparing titles | `REEDMetrics` sets `cardShadowOpacity = 0` and `cardShadowRadius = 0` (asserted in `LibraryUITests`). `REEDCollectionStack` and `REEDStatusLine` unify collection geometry and status rows in `REEDDesignSystem` with updated Light/Dark snapshots. |
 | 2026-12-21 | Reusable scroll rows used lazy `UIImage(data:)`, `GeometryReader`, `.id([AnyHashable(...)])`, and whole-screen `PlateMode` invalidation | `HotPathGuardTests` forbids `UIImage(data:`/`UIImage(contentsOfFile:` across `App/REED`, forbids `GeometryReader` in reusable scroll items and `.id([AnyHashable(`, and enforces `isNoting: Bool` on `BlockView`. `ImageFiles` eagerly decodes disk thumbnails off-main and reads RAM cache synchronously on scroll return; `REEDProgressLine` uses `ProgressFillLayout`. |
 | 2026-12-21 | X syndication endpoint returned HTTP 403 for public tweets | `server/adapters/x.py` fetches `api.fxtwitter.com/i/status/{id}` and normalizes into the existing tweet contract. `test_adapters.py` verifies photos, video variants, URL facets, and quotes. |
 | 2026-12-21 | Mac Catalyst Settings rendered a duplicate "Layout" row inside the Layout section | `LayoutPicker` applies `.labelsHidden()` on its inline `Picker`. `HotPathGuardTests` checks `LayoutPicker` hides its inline label. |

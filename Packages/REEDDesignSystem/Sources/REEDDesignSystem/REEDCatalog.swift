@@ -127,24 +127,45 @@ public enum REEDCatalog {
 
     static var tileSheet: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.md) {
-            REEDTile(progress: 0.62) {
-                ZStack(alignment: .topLeading) {
-                    REEDColor.plateTint
-                    Text("The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.")
-                        .font(.callout)
-                        .foregroundStyle(REEDColor.metaText)
-                        .padding(REEDMetrics.cardPadding)
+            HStack(spacing: REEDSpacing.md) {
+                REEDTile(progress: 0.62) {
+                    ZStack(alignment: .topLeading) {
+                        REEDColor.plateTint
+                        Text("The dominant sequence transduction models are based on complex recurrent or convolutional neural networks. Attention mechanisms connect different positions cleanly without sequential recurrence.")
+                            .font(.callout)
+                            .foregroundStyle(REEDColor.metaText)
+                            .padding(REEDMetrics.cardPadding)
+                    }
+                } caption: {
+                    VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                        Text("arXiv")
+                            .font(REEDTypography.meta)
+                            .foregroundStyle(REEDColor.metaText)
+                        Text("Attention Is All You Need")
+                            .font(REEDTypography.cardTitle)
+                    }
                 }
-            } caption: {
-                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                    Text("arXiv")
-                        .font(REEDTypography.meta)
-                        .foregroundStyle(REEDColor.metaText)
-                    Text("Attention Is All You Need")
-                        .font(REEDTypography.cardTitle)
+
+                REEDCollectionStack {
+                    VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                        Text("Why Momentum Really Works")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(.primary)
+                            .lineLimit(3)
+                        Text("We begin with gradient descent on a convex quadratic and trace how momentum damps oscillations.")
+                            .font(.callout)
+                            .foregroundStyle(REEDColor.metaText)
+                    }
+                    .padding(REEDMetrics.cardPadding)
+                    .padding(.top, REEDSpacing.md)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
-            .frame(width: 220)
+
+            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                REEDStatusLine(text: "Fetching page", isSpinning: true, tone: .active, lineLimit: 1)
+                REEDStatusLine(text: "Timed out", symbolName: "exclamationmark.triangle", tone: .failed, lineLimit: 2)
+            }
 
             HStack(spacing: REEDSpacing.md) {
                 REEDProgressLine(progress: 0.45)

@@ -110,8 +110,8 @@ final class LibraryUITests: XCTestCase {
     func testProgressLineAndShadowTokensStaySubtle() {
         XCTAssertEqual(ProgressLine.thickness, 3)
         XCTAssertLessThanOrEqual(ProgressLine.rowMaxWidth, 180)
-        XCTAssertLessThanOrEqual(REEDMetrics.cardShadowOpacity, 0.05)
-        XCTAssertLessThanOrEqual(REEDMetrics.cardShadowRadius, 2)
+        XCTAssertEqual(REEDMetrics.cardShadowOpacity, 0)
+        XCTAssertEqual(REEDMetrics.cardShadowRadius, 0)
     }
 
     func testDomainTitlesBreakAtDotsAndSlashesWhilePreservingProseAndSearchHighlights() {

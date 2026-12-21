@@ -174,6 +174,14 @@ private let paperLink = ImportPackage(
     #expect(ArticleBody.excerpt(body) == "A long enough opening paragraph that becomes the excerpt of this article.")
 }
 
+@Test func excerptCombinesConsecutiveParagraphsUpToLimit() {
+    let first = "First paragraph has enough words to qualify as the opening prose of an article."
+    let second = "Second paragraph continues right below it on the card."
+    let excerpt = ArticleBody.excerpt("# Title\n\n\(first)\n\n\(second)")
+    #expect(excerpt == "\(first)\n\n\(second)")
+    #expect(ArticleBody.excerpt("# Title\n\n\(first)\n\n\(second)", limit: 90)?.count == 90)
+}
+
 @Test func positionAndNoteSurviveDiskRoundTrip() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let file = LibraryFile(url: directory.appending(path: "library.json"))

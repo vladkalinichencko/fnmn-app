@@ -100,8 +100,8 @@ public enum REEDMetrics {
     public static let cardPadding: CGFloat = 16
     public static let captionInset: CGFloat = 8
     public static let listRowSpacing: CGFloat = 6
-    public static let cardShadowOpacity: Double = 0.04
-    public static let cardShadowRadius: CGFloat = 1.5
+    public static let cardShadowOpacity: Double = 0
+    public static let cardShadowRadius: CGFloat = 0
     public static let embedHeight: CGFloat = 180
     public static let readingFraction: CGFloat = 0.6
     public static let minReadingWidth: CGFloat = 560

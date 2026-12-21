@@ -98,7 +98,6 @@ struct ItemTile: View {
                     .font(.callout)
                     .foregroundStyle(REEDColor.metaText)
                     .lineSpacing(2)
-                    .lineLimit(8)
                     .multilineTextAlignment(.leading)
                     .padding(REEDMetrics.cardPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -107,7 +106,6 @@ struct ItemTile: View {
                     .font(.callout)
                     .foregroundStyle(REEDColor.metaText)
                     .lineSpacing(2)
-                    .lineLimit(8)
                     .multilineTextAlignment(.leading)
                     .padding(REEDMetrics.cardPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -136,10 +134,6 @@ struct ItemTile: View {
             } else if let materialSource = item.source {
                 Text(materialSource.name)
                     .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let badgeSymbol = job?.symbol ?? item.kind.badge {
-                Image(systemName: badgeSymbol)
             }
         }
         .font(.subheadline.weight(.semibold))
@@ -463,10 +457,6 @@ struct PreparingTile: View {
     var body: some View {
         TileCard(progress: job.fraction, color: .secondary) {
             VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: job.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(REEDColor.metaText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 itemTitle(job.title)
                     .font(.title3.weight(.black))
                     .lineLimit(3)
@@ -504,35 +494,35 @@ struct JobStatus: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            switch phase {
-            case let .preparing(importStep, _, _):
-                if importStep.fraction == nil {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .progressViewStyle(REEDGraySpinner())
-                }
-                Text(importStep.text)
-                    .foregroundStyle(REEDColor.metaText)
-                    .lineLimit(1)
-            case let .failed(issue, _, _):
-                Text(issue.summary)
-                    .foregroundStyle(REEDColor.metaText)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-            case .stopped:
-                Text("Stopped waiting")
-                    .foregroundStyle(REEDColor.metaText)
-                    .lineLimit(1)
-            case let .duplicate(itemID):
-                Text("Already in \(library.snapshot.location(of: itemID))")
-                    .foregroundStyle(REEDColor.metaText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
+        switch phase {
+        case let .preparing(importStep, _, _):
+            REEDStatusLine(
+                text: importStep.text,
+                symbolName: importStep.symbol,
+                isSpinning: importStep.fraction == nil,
+                tone: .active,
+                lineLimit: 1
+            )
+        case let .failed(issue, _, _):
+            REEDStatusLine(
+                text: issue.summary,
+                symbolName: "exclamationmark.triangle",
+                tone: .failed,
+                lineLimit: 3
+            )
+        case .stopped:
+            REEDStatusLine(
+                text: "Stopped waiting",
+                symbolName: "pause.circle",
+                lineLimit: 1
+            )
+        case let .duplicate(itemID):
+            REEDStatusLine(
+                text: "Already in \(library.snapshot.location(of: itemID))",
+                symbolName: "checkmark.circle",
+                lineLimit: 2
+            )
         }
-        .font(.subheadline.weight(.medium))
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

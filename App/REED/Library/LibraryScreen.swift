@@ -80,16 +80,6 @@ struct LibraryScreen: View {
 
             UnsortedSection()
 
-            if !hubItems.isEmpty {
-                LibrarySection("Sources") {
-                    if layout == .grid {
-                        ItemGrid(items: hubItems)
-                    } else {
-                        ItemList(items: hubItems)
-                    }
-                }
-            }
-
             LibrarySection("Collections") {
                 CollectionOptions(grouping: $grouping, sort: $sort)
             } content: {
@@ -99,6 +89,12 @@ struct LibraryScreen: View {
                     }
                 } else {
                     AlbumList(albums: collectionGroups)
+                }
+            }
+
+            if !hubItems.isEmpty {
+                LibrarySection("Sources") {
+                    SourceTextList(items: hubItems)
                 }
             }
         }
@@ -141,6 +137,37 @@ private struct InProgressSection: View {
                     CardList(items: activeJobs) { importJob in
                         PreparingRow(job: importJob)
                     }
+                }
+            }
+        }
+    }
+}
+
+private struct SourceTextList: View {
+    let items: [LibraryItem]
+    @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
+    @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            ForEach(items) { item in
+                Button {
+                    ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
+                } label: {
+                    itemTitle(item.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .padding(.vertical, REEDSpacing.xs)
+                        .padding(.horizontal, REEDSpacing.xs)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .reedHoverRow()
+                .contextMenu {
+                    ItemActions(items: [item])
                 }
             }
         }
