@@ -488,22 +488,26 @@ public struct REEDCollectionStack<Front: View>: View {
                 ZStack {
                     if showsBackingSheets {
                         backingSheet(shape: tileShape)
-                            .scaleEffect(0.84)
+                            .scaleEffect(0.80)
                             .rotationEffect(.degrees(5))
-                            .offset(x: 7, y: -3)
+                            .offset(x: 6, y: -3)
                         backingSheet(shape: tileShape)
-                            .scaleEffect(0.84)
+                            .scaleEffect(0.80)
                             .offset(x: 0, y: -3)
                     }
                     front
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(tileShape.fill(REEDColor.plateTint))
                         .clipShape(tileShape)
-                        .reedPlate(in: tileShape)
+                        .overlay {
+                            tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+                        }
                         .contentShape(tileShape)
-                        .scaleEffect(0.84)
+                        .scaleEffect(0.80)
                         .rotationEffect(.degrees(showsBackingSheets ? -4 : -3))
-                        .offset(x: showsBackingSheets ? -7 : 0, y: showsBackingSheets ? 3 : 0)
+                        .offset(x: showsBackingSheets ? -6 : 0, y: showsBackingSheets ? 3 : 0)
                 }
+                .padding(2)
             }
     }
 

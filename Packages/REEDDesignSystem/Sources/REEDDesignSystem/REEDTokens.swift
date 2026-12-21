@@ -9,7 +9,7 @@ import AppKit
 public enum REEDColor {
     public static let accent = Color.red
     public static let metaText = Color.primary.opacity(0.72)
-    public static let subtleCardFill = Color.primary.opacity(0.045)
+    public static let subtleCardFill = Color.primary.opacity(0.03)
     public static let hoverFill = Color.primary.opacity(0.06)
     public static let expandedFill = Color.primary.opacity(0.05)
     public static let readOpacity = 0.6
@@ -20,7 +20,7 @@ public enum REEDColor {
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
                     ? UIColor(white: 0.05, alpha: 1)
-                    : UIColor(white: 0.985, alpha: 1)
+                    : UIColor(white: 0.996, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
@@ -28,7 +28,7 @@ public enum REEDColor {
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                     ? NSColor(white: 0.05, alpha: 1)
-                    : NSColor(white: 0.985, alpha: 1)
+                    : NSColor(white: 0.996, alpha: 1)
             }
         )
         #else

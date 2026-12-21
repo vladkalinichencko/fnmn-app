@@ -4,6 +4,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
     public let items: [Item]
     public var idealWidth: CGFloat
     public var spacing: CGFloat
+    public var rowSpacing: CGFloat?
     public var height: ((Item, CGFloat) -> Double)?
     public var limit: ((Int) -> Int)?
     public var separates: Bool
@@ -15,6 +16,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         items: [Item],
         idealWidth: CGFloat,
         spacing: CGFloat = REEDSpacing.gap,
+        rowSpacing: CGFloat? = nil,
         height: ((Item, CGFloat) -> Double)? = nil,
         limit: ((Int) -> Int)? = nil,
         separates: Bool = false,
@@ -23,6 +25,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         self.items = items
         self.idealWidth = idealWidth
         self.spacing = spacing
+        self.rowSpacing = rowSpacing
         self.height = height
         self.limit = limit
         self.separates = separates
@@ -41,7 +44,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: idealWidth), spacing: spacing, alignment: .top)],
                 alignment: .leading,
-                spacing: spacing
+                spacing: rowSpacing ?? spacing
             ) {
                 ForEach(items) { item in
                     content(item)

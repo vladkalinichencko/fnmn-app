@@ -186,7 +186,18 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertTrue(source.contains("library.queries.sources"))
         let sourceGrid = try XCTUnwrap(declarationBody("private struct SourceGrid:", in: source))
         XCTAssertTrue(sourceGrid.contains("REEDCardColumns("))
+        XCTAssertTrue(sourceGrid.contains("idealWidth: 420"))
+        XCTAssertTrue(sourceGrid.contains("chevron.forward"))
         XCTAssertFalse(sourceGrid.contains(".reedHoverRow()"))
+    }
+
+    func testCollectionStackSkipsGlassEffectOnScaledCards() throws {
+        let root = try repoRoot()
+        let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+        let source = try String(contentsOf: componentsURL, encoding: .utf8)
+        let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: source))
+        XCTAssertFalse(stack.contains(".reedPlate("))
+        XCTAssertFalse(stack.contains(".glassEffect("))
     }
 
     func testFormatAgainRefreshesExistingCardDirectly() throws {

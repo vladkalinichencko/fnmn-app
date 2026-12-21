@@ -148,17 +148,31 @@ private struct SourceGrid: View {
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        REEDCardColumns(items: sources, idealWidth: 280, spacing: REEDSpacing.gap) { summary in
+        REEDCardColumns(
+            items: sources,
+            idealWidth: 420,
+            spacing: REEDSpacing.section,
+            rowSpacing: REEDSpacing.sm
+        ) { summary in
             Button {
                 navigation.open(.source(summary.id))
             } label: {
-                Text(summary.name)
-                    .font(.title3.weight(.black))
-                    .foregroundStyle(REEDColor.metaText)
-                    .lineLimit(1)
-                    .padding(.vertical, REEDSpacing.xs)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
+                HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
+                    Text(summary.name)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(summary.count, format: .number)
+                        .monospacedDigit()
+                        .foregroundStyle(REEDColor.metaText)
+                    Spacer(minLength: REEDSpacing.xs)
+                    Image(systemName: "chevron.forward")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(REEDColor.metaText.opacity(0.6))
+                }
+                .font(REEDTypography.cardTitle)
+                .padding(.vertical, REEDSpacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .contextMenu {
