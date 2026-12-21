@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Typing rapidly moved the book to intermediate results | ReaderStateTests recorded three jumps instead of one with the text already prepared. |
 | 2026-12-21 | An interrupted acknowledgement left a delivered job on the server and a failed refresh disappeared | ServiceTests found no ID in the package. ImportJobTests reopened the library and observed a missing acknowledgement and a lost timeout. |
 | 2026-12-21 | Public chat visuals vanished or depended on a live page | AdapterTests failed on the Grok transcript endpoint, both Gemini payloads, a missing Claude widget, DeepSeek chart and canvas, two script URLs and chart data without a renderer. Tests inspect the packaged pages, original links and table. |
 | 2026-12-21 | Shared chats lost embedded apps and data charts or imported the surrounding page | AdapterTests got zero of four marked visuals and sent Grok and DeepSeek to the article reader. Gemini failed to read both transcript formats. The tests check delivered pages, visible turns, hosted previews and unavailable shares. |

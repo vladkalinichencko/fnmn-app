@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import REEDCore
 
-@Test func everyMatchIsFoundInTheOrderOfItsParagraphs() {
-    let matches = ReadingSearch.matches(of: "model", in: [
+@Test func everyMatchIsFoundInTheOrderOfItsParagraphs() async {
+    let matches = await ReadingSearch.matches(of: "model", in: [
         4: "A model of the model.",
         1: "No match here.",
         7: "Model at the top.",
@@ -19,9 +19,9 @@ import Testing
     #expect((("Le Café, CAFÉ and ＣＡＦＥ." as NSString).substring(with: NSRange(location: spans[0].start, length: spans[0].length))) == "Café")
 }
 
-@Test func aQuerySurroundingSpaceIsNotPartOfIt() {
-    #expect(ReadingSearch.matches(of: "  model \n", in: [0: "the model"]).count == 1)
-    #expect(ReadingSearch.matches(of: "   ", in: [0: "the model"]).isEmpty)
+@Test func aQuerySurroundingSpaceIsNotPartOfIt() async {
+    #expect(await ReadingSearch.matches(of: "  model \n", in: [0: "the model"]).count == 1)
+    #expect(await ReadingSearch.matches(of: "   ", in: [0: "the model"]).isEmpty)
 }
 
 @Test func neighbouringMatchesDoNotOverlap() {
@@ -30,7 +30,7 @@ import Testing
     #expect(spans.map(\.start) == [0, 2])
 }
 
-@Test func anEmptyParagraphAndAnEmptyDocumentFindNothing() {
-    #expect(ReadingSearch.matches(of: "model", in: [:]).isEmpty)
-    #expect(ReadingSearch.matches(of: "model", in: [0: ""]).isEmpty)
+@Test func anEmptyParagraphAndAnEmptyDocumentFindNothing() async {
+    #expect(await ReadingSearch.matches(of: "model", in: [:]).isEmpty)
+    #expect(await ReadingSearch.matches(of: "model", in: [0: ""]).isEmpty)
 }

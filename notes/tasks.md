@@ -72,7 +72,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 ## Reader and narration
 
 - [ ] Resolve long-press selection, horizontal gestures, pull-to-turn and interactive dismissal. Test selection handles, system menus and a finger lifted before the hold timer.
-- [ ] Keep only the latest in-book search active. Type two queries, close before the text is ready and verify no delayed scroll or main-thread scan.
 - [ ] Profile backward scrolling, partial read masks, red-line dragging, glass composition and per-paragraph gestures in a long illustrated book. Preserve Liquid Glass and the two-second save delay.
 - [ ] Check the jump to contents, folded sections, margin notes and position after a font or width change. Returning to a passage should preserve the original anchor.
 - [ ] Evaluate two or three OFL families with native Cyrillic, Latin, numerals, bold and italic. Check large sizes and mixed inline math without substituted glyphs.

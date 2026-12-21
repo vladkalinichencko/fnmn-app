@@ -13,14 +13,20 @@ public struct TextMatch: Equatable, Sendable {
 public enum ReadingSearch {
     private static let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
 
-    public static func matches(of query: String, in texts: [Int: String]) -> [TextMatch] {
+    @concurrent
+    public static func matches(of query: String, in texts: [Int: String]) async -> [TextMatch] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty else {
             return []
         }
-        return texts.keys.sorted().flatMap { piece in
-            spans(of: trimmedQuery, in: texts[piece] ?? "").map { TextMatch(piece: piece, span: $0) }
+        var matches: [TextMatch] = []
+        for piece in texts.keys.sorted() {
+            if Task.isCancelled {
+                return []
+            }
+            matches += spans(of: trimmedQuery, in: texts[piece] ?? "").map { TextMatch(piece: piece, span: $0) }
         }
+        return matches
     }
 
     public static func spans(of needle: String, in text: String) -> [TextSpan] {

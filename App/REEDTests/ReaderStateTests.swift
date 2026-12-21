@@ -341,6 +341,8 @@ final class ReaderStateTests: XCTestCase {
         coordinator.send(.find(true))
         coordinator.send(.findQuery("t"))
         coordinator.send(.findQuery("te"))
+        coordinator.send(.find(false))
+        coordinator.send(.find(true))
         coordinator.send(.findQuery("text"))
 
         for _ in 0 ..< 40 {
@@ -359,6 +361,22 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertEqual(counter.count - initialCount, expectedTextBlocks)
         XCTAssertEqual(coordinator.state.find?.query, "text")
         XCTAssertEqual(coordinator.state.find?.matches.count, 2)
+
+        var jumps: [Int] = []
+        coordinator.scroll = { jumps.append($0) }
+        coordinator.send(.findQuery("one"))
+        coordinator.send(.findQuery("two"))
+        XCTAssertEqual(coordinator.state.find?.result, .searching)
+        coordinator.send(.find(false))
+        coordinator.send(.find(true))
+        coordinator.send(.findQuery("intro"))
+        for _ in 0 ..< 40 {
+            if !jumps.isEmpty {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(jumps, [1])
     }
 
     @MainActor

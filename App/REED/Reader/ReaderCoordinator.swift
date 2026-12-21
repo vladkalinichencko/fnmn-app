@@ -277,8 +277,16 @@ final class ReaderCoordinator {
     @ObservationIgnored private var textLinesByPiece: [Int: [ClosedRange<Double>]] = [:]
     @ObservationIgnored private var stopsByPiece: [Int: BlockStops] = [:]
     @ObservationIgnored private let library: LibraryModel
-    @ObservationIgnored private var cachedTexts: [Int: String]?
-    @ObservationIgnored private var plainTextPreparationTask: Task<[Int: String], Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private lazy var searchableText = Task.detached(priority: .userInitiated) { [document, plainText] in
+        var texts: [Int: String] = [:]
+        for (piece, block) in document.blocks.enumerated() {
+            if case let .text(markdown) = block {
+                texts[piece] = plainText(markdown)
+            }
+        }
+        return texts
+    }
     @ObservationIgnored private let plainText: @Sendable (String) -> String
     @ObservationIgnored private let headingTitles: [Int: String]
 
@@ -750,20 +758,23 @@ final class ReaderCoordinator {
         case .speedReading:
             break
 
-        case let .findQuery(query):
-            guard nextState.find?.result == .searching else {
+        case .find, .findQuery:
+            searchTask?.cancel()
+            guard let find = nextState.find, find.result == .searching else {
                 return
             }
-            search(query)
+            searchTask = Task { [weak self, searchableText] in
+                let matches = await ReadingSearch.matches(of: find.query, in: searchableText.value)
+                if !Task.isCancelled {
+                    self?.send(.found(matches, query: find.query))
+                }
+            }
 
         case .findStep, .found:
             guard let findState = nextState.find, let currentMatchIndex = findState.current else {
                 return
             }
             scroll(findState.matches[currentMatchIndex].piece)
-
-        case .find:
-            break
 
         case .speedRead:
             guard nextState != previousState else {
@@ -812,38 +823,5 @@ final class ReaderCoordinator {
         let position = place.map(ReadingPosition.piece) ?? library.position(of: materialID) ?? .piece(0)
         let progress = Double(furthestReadPiece + 1) / Double(max(document.blocks.count, 1))
         library.apply(.savePosition(position, itemID: materialID, progress: progress))
-    }
-
-    private func search(_ query: String) {
-        if let cachedTexts {
-            send(.found(ReadingSearch.matches(of: query, in: cachedTexts), query: query))
-            return
-        }
-
-        let preparationTask: Task<[Int: String], Never>
-        if let existingTask = plainTextPreparationTask {
-            preparationTask = existingTask
-        } else {
-            let searchDocument = document
-            let plainTextRenderer = plainText
-            let newTask = Task.detached(priority: .userInitiated) {
-                var textsByPiece: [Int: String] = [:]
-                for (pieceIndex, block) in searchDocument.blocks.enumerated() {
-                    if case let .text(markdown) = block {
-                        textsByPiece[pieceIndex] = plainTextRenderer(markdown)
-                    }
-                }
-                return textsByPiece
-            }
-            plainTextPreparationTask = newTask
-            preparationTask = newTask
-        }
-
-        Task {
-            let extractedTexts = await preparationTask.value
-            cachedTexts = extractedTexts
-            plainTextPreparationTask = nil
-            send(.found(ReadingSearch.matches(of: query, in: extractedTexts), query: query))
-        }
     }
 }
