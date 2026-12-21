@@ -227,6 +227,16 @@ class Tab:
     def html(self) -> str:
         return self.eval_str("document.documentElement.outerHTML")
 
+    def response_text(self, prefix: str) -> str:
+        for event in reversed(self.connection.snapshot_events(self.session)):
+            if event.get("method") != "Network.responseReceived":
+                continue
+            params = event.get("params")
+            if isinstance(params, dict) and params["response"]["url"].startswith(prefix):
+                response = self.call("Network.getResponseBody", {"requestId": params["requestId"]})
+                return str(response["body"])
+        return ""
+
     def render(self, url: str) -> str:
         """The page's HTML once its script-built text stands still, waiting out a bot-challenge interstitial."""
         self.goto(url)

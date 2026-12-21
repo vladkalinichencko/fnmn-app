@@ -40,8 +40,8 @@ def read(url: str, web: Web, report: Report) -> Document:
     payload = _conversation(_SNAPSHOT.format(share_id(url, "Claude")), web)
     files: dict[str, bytes] = {}
     artifacts: dict[str, dict] = {}
-    parts = [text for message in payload["chat_messages"] if (text := _visible(message, artifacts, files))]
-    return conversation("Claude", payload.get("snapshot_name"), parts, files)
+    parts = [text for message in payload["chat_messages"] if (text := _visible(message, artifacts, files, url))]
+    return conversation("Claude", payload.get("snapshot_name"), parts, files, web)
 
 
 def _conversation(url: str, web: Web) -> dict:
@@ -74,12 +74,12 @@ def _snapshot(raw: str) -> dict | None:
     return None
 
 
-def _visible(message, artifacts: dict[str, dict], files: dict[str, bytes]) -> str | None:
+def _visible(message, artifacts: dict[str, dict], files: dict[str, bytes], url: str) -> str | None:
     if not isinstance(message, dict) or message.get("sender") not in _SENDERS:
         return None
     blocks = message.get("content")
     if isinstance(blocks, list) and blocks:
-        pieces = [_block(block, artifacts, files) for block in blocks if isinstance(block, dict)]
+        pieces = [_block(block, artifacts, files, url) for block in blocks if isinstance(block, dict)]
     else:
         pieces = [normalize_copied_math(message.get("text") or "")]
     body = "\n\n".join(piece.strip() for piece in pieces if piece and piece.strip())
@@ -88,7 +88,7 @@ def _visible(message, artifacts: dict[str, dict], files: dict[str, bytes]) -> st
     return turn(message["sender"], body)
 
 
-def _block(block: dict, artifacts: dict[str, dict], files: dict[str, bytes]) -> str | None:
+def _block(block: dict, artifacts: dict[str, dict], files: dict[str, bytes], url: str) -> str | None:
     """Text and artifacts are what the reader sees in Claude; thinking, tool calls and their results are plumbing."""
     if block.get("type") == "text":
         return normalize_copied_math(block.get("text") or "")
@@ -99,6 +99,7 @@ def _block(block: dict, artifacts: dict[str, dict], files: dict[str, bytes]) -> 
         widget = spec.get("widget_code") if isinstance(spec, dict) else None
         if isinstance(widget, str) and widget.strip():
             return interactive_page(widget, files, _PAGE)
+        return f"[Open widget in Claude]({url})"
     return None
 
 

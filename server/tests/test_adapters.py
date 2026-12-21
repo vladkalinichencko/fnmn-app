@@ -7,7 +7,7 @@ import unittest
 from concurrent.futures import CancelledError
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pymupdf
 
@@ -93,23 +93,70 @@ class SourceTests(unittest.TestCase):
 
 
 class AdapterTests(unittest.TestCase):
-    def test_grok_reads_the_shared_transcript_without_reasoning_headers(self):
-        share = "c2hhcmQtMw_29000e5a-8f5a-4b8f-ab5a-3116db861ec4"
+    def test_shared_pages_embed_known_scripts_once_per_download(self):
+        widget = """<script src="https://cdn.tailwindcss.com"></script>
+        <script type="module">import pako from 'https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.esm.min.js'</script>"""
+        blocks = [{"type": "tool_use", "name": "show_widget", "input": {"widget_code": page}}
+                  for page in (widget, widget.replace("esm.min.js", "esm.mjs"))]
+        payload = {"chat_messages": [{"sender": "assistant", "content": blocks}]}
+        url = "https://claude.ai/share/fab985b4-bde0-4f98-be0e-45d675b606ce"
+        fetch = MagicMock(return_value=b"export default {}")
+        result = import_link(url, [], fakes.web(lambda url: json.dumps(payload), fetch))
+        self.assertEqual(fetch.call_count, 2)
+        for page in result.files.values():
+            self.assertEqual(page.count(b"data:text/javascript;base64,"), 2)
+        fetch.side_effect = OSError("offline")
+        result = import_link(url, [], fakes.web(lambda url: json.dumps(payload), fetch))
+        self.assertIn("reed-interactive", result.package["body"])
+        self.assertIn("warnings", result.package)
+
+    def test_grok_resolves_chart_cards_from_the_full_transcript(self):
+        share = "bGVnYWN5_e5fa4740-3ddc-4840-9a3a-c18102d6c761"
+        config = {"type": "line", "data": {"labels": ["2025", "2026"], "datasets": [
+            {"label": "Exposure", "data": [83, 92]}, {"label": "Total", "data": [91, 93]},
+        ]}}
+        marker = '<grok:render card_id="d4b77a" card_type="chart_card" type="render_chart"></grok:render>'
+        card = {"id": "d4b77a", "cardType": "chart_card"}
         responses = [
-            {"sender": "human", "inputChunks": [{"text": {"text": "Question"}}]},
-            {"sender": "assistant", "outputChunks": [
-                {"text": {"text": "notes", "channel": "CHANNEL_ASSISTANT_NOTETAKER_HEADER"}},
-                {"text": {"text": "Answer", "channel": "CHANNEL_ASSISTANT_RESPONSE"}},
+            {"sender": "human", "message": "Question"},
+            {"sender": "assistant", "message": f"Before{marker}After", "cardAttachmentsJson": [
+                json.dumps(dict(card, isLoading=True, config="")), json.dumps(dict(card, config=json.dumps(config))),
             ]},
         ]
 
         def fetch(url):
-            self.assertEqual(url, f"https://grok.com/rest/app-chat/share_links/{share}?useChunk=true")
+            self.assertEqual(url, f"https://grok.com/rest/app-chat/share_links/{share}")
             return json.dumps({"conversation": {"title": "Chat"}, "responses": responses})
 
-        body = import_link(f"https://grok.com/share/{share}", [], fakes.web(fetch)).package["body"]
-        self.assertIn("> Question\n\nAnswer", body)
-        self.assertNotIn("notes", body)
+        result = import_link(f"https://grok.com/share/{share}", [], fakes.web(fetch))
+        body = result.package["body"]
+        (path,) = result.files
+        self.assertIn("> Question\n\nBefore\n\n```reed-interactive\n" + path + "\n```\n\nAfter", body)
+        for label in ("2025", "2026", "Total", "Exposure", "93"):
+            self.assertIn(label, result.files[path].decode())
+
+    def test_deepseek_packages_vega_data_and_visualizers_without_running_html_examples(self):
+        spec = {
+            "mark": {"type": "bar"},
+            "encoding": {"x": {"field": "day"}, "y": {"field": "min", "stack": "zero"}, "color": {"field": "type"}},
+            "data": {"values": [{"day": "Mon", "type": "A", "min": 25}, {"day": "Mon", "type": "B", "min": 20}]},
+        }
+        widget = '<BDS:VISUALIZER><input type="range"><canvas></canvas><script>draw()</script></BDS:VISUALIZER>'
+        code = "```html\n<html><canvas></canvas></html>\n```"
+        response = f"<BDS:chart>{json.dumps(spec)}</BDS:chart>\n\n{code}\n\n{widget}"
+        messages = [
+            {"role": "USER", "fragments": [{"type": "REQUEST", "content": widget}]},
+            {"role": "ASSISTANT", "fragments": [{"type": "RESPONSE", "content": response}]},
+        ]
+        payload = {"data": {"biz_data": {"messages": messages}}}
+        result = import_link("https://chat.deepseek.com/share/jdfb93ey784ce4956y", [], fakes.web(lambda url: json.dumps(payload)))
+        body = result.package["body"]
+        self.assertEqual(body.count("reed-interactive"), 2)
+        self.assertIn(code, body)
+        chart, visual = result.files.values()
+        self.assertIn(b'"stacked": true', chart)
+        self.assertIn(b"Mon", chart)
+        self.assertIn(b"draw()", visual)
 
     def test_gemini_reads_both_transcripts_and_links_hosted_visuals(self):
         url = "https://gemini.google.com/share/b46c488b3399"
@@ -119,14 +166,45 @@ class AdapterTests(unittest.TestCase):
         <section data-test-id="user-query"><div data-testid="user-prompt-content"><p>Plot</p></div></section>
         <section data-test-id="model-response"><p>Result</p><iframe title="Interactive preview" src="shim.html"></iframe>
         <button>content_copy</button></section>"""
-        body = import_link(url, [], fakes.web(rendered=lambda url: page)).package["body"]
+        browser = MagicMock()
+        tab = browser.return_value.__enter__.return_value
+        tab.render.return_value = page
+        tab.response_text.return_value = ""
+        web = fakes.web(browser=browser)
+        body = import_link(url, [], web).package["body"]
         self.assertIn("> Calculate\n\n```\nprint(1)", body)
         self.assertIn("> Plot\n\nResult", body)
         self.assertIn(f"[Open interactive preview in Gemini]({url})", body)
         self.assertNotIn("content_copy", body)
         self.assertNotIn("shim.html", body)
+        widget = '<!DOCTYPE html><html><body><script class="injected-abc">bridge()</script><button>Plot</button></body></html>'
+        answer = [None] * 42 + [[widget]]
+        data = [[None, [[None, None, None, [[[]]]], [None, None, None, [[answer]]]]]]
+        tab.response_text.return_value = ")]}'\n\n123\n" + json.dumps([["wrb.fr", "ujx1Bf", json.dumps(data)]])
+        delivery = import_link(url, [], web)
+        (path,) = delivery.files
+        self.assertIn(path, delivery.package["body"])
+        self.assertIn(b"<button>Plot</button>", delivery.files[path])
+        self.assertNotIn(b"bridge()", delivery.files[path])
+        answer_data = {"constrainedChildren": [{"assistedUiContent": {"htmlCode": widget}}]}
+        turns = [{"response": {"selectedParsedResponse": {"constrainedChildren": []}}}, {"response": {"selectedParsedResponse": answer_data}}]
+        shared = {"content": {"conversation": {"turns": turns}}}
+        chunk = {"data": {"viewer": {"rpcs": {"getSharedConversation": {"sharedConversation": shared}}}}}
+        preload = {"events": [{"id": "sharedConversation:0", "kind": "chunk", "chunk": "[" + json.dumps(chunk).replace("<", "\\u003c")}]}
+        tab.response_text.return_value = ""
+        tab.render.return_value = page + f'<script data-bg3-relay-preload>{json.dumps(preload)}</script>'
+        self.assertEqual(import_link(url, [], web).files, delivery.files)
+        tab.render.return_value = "<h1>Sign in</h1>"
         with self.assertRaises(ImportFailure):
-            import_link(url, [], fakes.web(rendered=lambda url: "<h1>Sign in</h1>"))
+            import_link(url, [], web)
+
+    def test_data_remains_readable_without_a_chart_renderer(self):
+        chart = {"xKey": "chip", "series": [{"dataKey": "speed", "label": "Decode", "valueSuffix": " tok/s"}],
+                 "data": [{"chip": "M1 Pro", "speed": 28}, {"chip": "M4 Max", "speed": 116}]}
+        content = {"content_type": "genui", "charts_widget_v2": {"content": chart}}
+        payload = {"linear_conversation": [{"author": {"role": "assistant"}, "content": content}]}
+        result = import_link("https://chatgpt.com/share/abc", [], fakes.web(lambda url: json.dumps(payload)))
+        self.assertIn("| M4 Max | 116 tok/s |", result.package["body"])
 
     def test_chatgpt_imports_generated_markdown_with_charts_apps_and_links(self):
         chart = {"xKey": "chip", "series": [{"dataKey": "speed", "label": "Decode", "valueSuffix": " tok/s"}],
@@ -624,6 +702,13 @@ class AdapterTests(unittest.TestCase):
         delivered = import_link(f"https://claude.ai/share/{share}", [], fakes.web(challenge, rendered=chrome)).package
         self.assertEqual(delivered["material"]["title"], "Chrome")
         self.assertIn("a < b & c", delivered["body"])
+
+    def test_claude_keeps_a_link_when_the_public_snapshot_omits_widget_code(self):
+        url = "https://claude.ai/share/b92f96fd-4679-40c3-91ca-59ab0e7ce76f"
+        blocks = [{"type": "tool_use", "name": "visualize:show_widget", "input": {}}]
+        payload = {"chat_messages": [{"sender": "assistant", "content": blocks}]}
+        result = import_link(url, [], fakes.web(lambda url: json.dumps(payload)))
+        self.assertIn(f"[Open widget in Claude]({url})", result.package["body"])
 
     def test_claude_share_turns_artifacts_into_code_and_pages(self):
         page = "<!DOCTYPE html><html><body><canvas></canvas></body></html>"

@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Public chat visuals vanished or depended on a live page | AdapterTests failed on the Grok transcript endpoint, both Gemini payloads, a missing Claude widget, DeepSeek chart and canvas, two script URLs and chart data without a renderer. Tests inspect the packaged pages, original links and table. |
 | 2026-12-21 | Shared chats lost embedded apps and data charts or imported the surrounding page | AdapterTests got zero of four marked visuals and sent Grok and DeepSeek to the article reader. Gemini failed to read both transcript formats. The tests check delivered pages, visible turns, hosted previews and unavailable shares. |
 | 2026-12-21 | Repeated links stacked notices and picking an existing PDF overwrote readable text | ImportJobTests observed two notices for one link and a second submission for identical bytes. They verify collection changes and reopen the saved text. |
 | 2026-12-21 | The context menu looked up each item repeatedly | ItemSelectionTests recorded repeated lookups for a mixed selection before the menu shared a single read per item. |

@@ -8,16 +8,14 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
-from adapters.conversation import conversation, interactive_page, normalize_copied_math, share_id, turn
+from adapters.conversation import chart_page, conversation, interactive_page, normalize_copied_math, share_id, turn
 from net.errors import DnsError, FetchError
 from net.web import Web
 from package import Document, ImportFailure, Report
 
 _BACKEND_SHARE = "https://chatgpt.com/backend-api/share/{}"
 _ENTITY = re.compile("\ue200([a-z_]+)\ue202(.*?)\ue201", re.DOTALL)
-_CHART = Path(__file__).with_name("chart.html").read_text(encoding="utf-8")
 _APP_SOURCE = re.compile(r"^App source \(HTML and JavaScript\)\s+```html\n(.*?)\n```$", re.MULTILINE | re.DOTALL)
 _APP_PAGE = """<!doctype html>
 <html>
@@ -54,7 +52,7 @@ def read(url: str, web: Web, report: Report) -> Document:
     payload = _fetch_conversation(url, share_id(url, "ChatGPT"), web)
     files: dict[str, bytes] = {}
     parts = [text for message in _messages(payload) if (text := _visible(message, files))]
-    return conversation("ChatGPT", payload.get("title"), parts, files)
+    return conversation("ChatGPT", payload.get("title"), parts, files, web)
 
 
 def _fetch_conversation(url: str, share_id: str, web: Web) -> dict:
@@ -188,7 +186,7 @@ def _app(payload: object, files: dict[str, bytes]) -> str:
         return ""
     widget = payload.get("charts_widget_v2")
     if isinstance(widget, dict):
-        return _chart(widget.get("content"), files)
+        return chart_page(widget.get("content"), files)
     block = payload.get("app_block")
     if not isinstance(block, dict):
         return ""
@@ -196,14 +194,6 @@ def _app(payload: object, files: dict[str, bytes]) -> str:
     if block.get("language") not in ("html", "svg") or not isinstance(content, str) or not content.strip():
         return ""
     return interactive_page(content, files, _APP_PAGE)
-
-
-def _chart(chart, files: dict[str, bytes]) -> str:
-    if not isinstance(chart, dict) or chart.get("chartType") not in ("line", "bar", "scatter"):
-        return ""
-    if not chart.get("data") or not chart.get("series") or not chart.get("xKey"):
-        return ""
-    return interactive_page(json.dumps(chart).replace("<", "\\u003c"), files, _CHART)
 
 
 def _enqueue_values(raw: str) -> list | None:

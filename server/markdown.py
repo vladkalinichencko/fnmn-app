@@ -151,6 +151,16 @@ def _format_sub(text: str) -> str:
     return f"_{stripped}" if stripped else ""
 
 
+def pipe_table(rows: list[list[str]]) -> str:
+    if not rows:
+        return ""
+    width = max(len(row) for row in rows)
+    padded = [row + [""] * (width - len(row)) for row in rows]
+    lines = ["| " + " | ".join(row) + " |" for row in padded]
+    lines.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
+    return "\n".join(lines)
+
+
 def html_tables(markdown: str) -> str:
     """Turns raw HTML tables (such as OCR output from DeepSeek-OCR-2) into GFM pipe tables."""
 
@@ -158,13 +168,7 @@ def html_tables(markdown: str) -> str:
         parser = _TableParser()
         parser.feed(match.group(0))
         parser.close()
-        if not parser.rows:
-            return ""
-        width = max(len(row) for row in parser.rows)
-        padded = [row + [""] * (width - len(row)) for row in parser.rows]
-        lines = ["| " + " | ".join(row) + " |" for row in padded]
-        lines.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
-        return "\n\n" + "\n".join(lines) + "\n\n"
+        return "\n\n" + pipe_table(parser.rows) + "\n\n" if parser.rows else ""
 
     converted = HTML_TABLE.sub(convert, markdown)
     return re.sub(r"\n{3,}", "\n\n", converted).strip("\n") if converted != markdown else markdown

@@ -25,7 +25,7 @@ from adapters.page_article import (
     selector,
     widget,
 )
-from markdown import CLOSING_PUNCTUATION, OPENING_PUNCTUATION, punctuation
+from markdown import CLOSING_PUNCTUATION, OPENING_PUNCTUATION, pipe_table, punctuation
 from package import asset_path
 
 _ASSET_EXTENSIONS = {".gif", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp4", ".webm", ".mov"}
@@ -161,13 +161,7 @@ def _list(node, ordered: bool, page_url: str, downloads: dict[str, str]) -> str:
 
 
 def _table(node, page_url: str, downloads: dict[str, str]) -> str:
-    rows = [child for child in node.iter("tr")]
-    if not rows:
-        return ""
-    rendered = ["| " + " | ".join(_cells(row, page_url, downloads)) + " |" for row in rows]
-    width = rendered[0].count("|") - 1
-    rendered.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
-    return "\n".join(rendered)
+    return pipe_table([_cells(row, page_url, downloads) for row in node.iter("tr")])
 
 
 def _cells(row, page_url: str, downloads: dict[str, str]) -> list[str]:

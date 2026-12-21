@@ -28,7 +28,12 @@ function draw(tag, attributes, label = '') {
   svg.append(el)
   return el
 }
-const values = series.flatMap(s => data.map(row => row[s.dataKey]))
+const stacked = chartType === 'bar' && chart.stacked
+const totals = data.map(() => 0)
+const values = series.flatMap(s => data.map((row, i) => {
+  const value = row[s.dataKey] ?? 0
+  return stacked ? totals[i] += value : value
+}))
 const low = chart.yAxisMin ?? Math.min(0, ...values)
 const high = chart.yAxisMax ?? Math.max(0, ...values)
 const y = v => 174 - 160 * (v - low) / (high - low || 1)
@@ -43,14 +48,15 @@ for (const v of [low, (low + high) / 2, high]) {
 }
 draw('text', {x: 52, y: 196}, chartType === 'scatter' ? Math.min(...keys) : keys[0])
 draw('text', {x: 348, y: 196, 'text-anchor': 'end'}, chartType === 'scatter' ? Math.max(...keys) : keys.at(-1))
+const colors = series.map((s, i) => s.color || ['#3986ee','#e78b18','#28ac86','#ae63de','#df4759'][i % 5])
 series.forEach(({dataKey}, j) => {
-  const fill = ['#3986ee','#e78b18','#28ac86','#ae63de'][j % 4]
-  const points = data.map((row,i) => [x(i), y(row[dataKey])])
+  const fill = colors[j]
+  const points = data.map((row,i) => [x(i), y(values[j * data.length + i])])
   if (chartType === 'line') draw('polyline', {points: points.join(' '), fill: 'none', stroke: fill, 'stroke-width': 2})
-  const width = step * .75 / series.length
-  const base = y(Math.max(low, Math.min(high, 0)))
-  for (const [cx, cy] of points) {
-    if (chartType === 'bar') draw('rect', {x: cx + width * (j - series.length / 2), y: Math.min(base,cy), width, height: Math.abs(base-cy), fill})
+  const width = step * .75 / (stacked ? 1 : series.length)
+  for (const [i, [cx, cy]] of points.entries()) {
+    const base = y(stacked && j ? values[(j - 1) * data.length + i] : Math.max(low, Math.min(high, 0)))
+    if (chartType === 'bar') draw('rect', {x: cx - step * .375 + (stacked ? 0 : j * width), y: Math.min(base,cy), width, height: Math.abs(base-cy), fill})
     else draw('circle', {cx, cy, r: 4, fill})
   }
 })
@@ -61,8 +67,15 @@ slider.oninput = () => {
   const i = slider.valueAsNumber
   cursor.setAttribute('x1', x(i))
   cursor.setAttribute('x2', x(i))
-  const labels = series.map(s => (s.label || s.dataKey) + ' ' + data[i][s.dataKey] + (s.valueSuffix || ''))
-  document.querySelector('output').value = [chart.xAxisLabel || xKey, keys[i], ...labels].join(' · ')
+  const output = document.querySelector('output')
+  output.textContent = (chart.xAxisLabel || xKey) + ' · ' + keys[i]
+  series.forEach((s, j) => {
+    const label = document.createElement('div')
+    label.style.borderLeft = '4px solid ' + colors[j]
+    label.style.paddingLeft = '8px'
+    label.textContent = (s.label || s.dataKey) + ' ' + (data[i][s.dataKey] ?? '–') + (s.valueSuffix || '')
+    output.append(label)
+  })
 }
 slider.oninput()
 </script>
