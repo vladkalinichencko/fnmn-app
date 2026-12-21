@@ -35,6 +35,7 @@ struct ChooseLibraryFolderButton: View {
         Button(title, systemImage: "folder") {
             isPickingFolder = true
         }
+        .disabled(imports.jobs.contains(where: \.isPreparing))
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { pickerResult in
             if case let .success(folderURL) = pickerResult {
                 imports.send(.submit(.libraryFolder(folderURL), id: UUID()))

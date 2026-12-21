@@ -39,18 +39,28 @@ final class LibraryImporter {
         return itemID
     }
 
-    func storeLink(_ url: URL, write: Write) async throws {
-        try await write(false) { [file] snapshot in
-            try await file.storeMade(.link(url), into: snapshot)
+    @discardableResult
+    func storePlaceholder(for source: Original, write: Write) async throws -> String {
+        let package: ImportPackage
+        let original: URL?
+        switch source {
+        case let .web(url):
+            package = .link(url)
+            original = nil
+        case let .file(url):
+            package = try await file.package(ofFile: url)
+            original = url
         }
-    }
 
-    func storeFile(_ picked: URL, write: Write) async throws -> String {
-        let importedPackage = try await file.package(ofFile: picked)
+        var itemID = package.material.id
         try await write(false) { [file] snapshot in
-            try await file.storeMade(importedPackage, into: snapshot, original: picked)
+            if let existing = snapshot.existingID(for: package.material) {
+                itemID = existing
+                return snapshot
+            }
+            return try await file.storeMade(package, into: snapshot, original: original)
         }
-        return importedPackage.material.id
+        return itemID
     }
 
     func adopt(_ folder: URL) async throws {

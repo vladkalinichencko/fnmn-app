@@ -74,7 +74,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertEqual(visible.map(\.id), [folderFailed.id])
     }
 
-    func testJobActionPlanProducesTargetedRetryAndDeveloperReport() {
+    func testImportActionsMatchTheCard() {
         let captionsIssue = UserFacingIssue.from(
             code: "captions_unavailable",
             message: "No captions",
@@ -86,32 +86,25 @@ final class LibraryUITests: XCTestCase {
             input: .retryCaptions(itemID: "v1", url: URL(string: "https://youtube.com/watch?v=1")!),
             phase: .failed(captionsIssue, on: .card("v1"), serverJobID: "srv-1")
         )
-        let captionsPlan = JobActionPlan(job: captionsJob)
-        XCTAssertEqual(captionsPlan.retryTitle, "Retry Captions")
-        XCTAssertEqual(captionsPlan.retrySymbol, "captions.bubble")
-        XCTAssertEqual(captionsPlan.developerReport, captionsIssue.developerReport)
-        XCTAssertTrue(captionsPlan.canCancelOnServer)
-        XCTAssertTrue(captionsPlan.canDismiss)
+        XCTAssertEqual(captionsJob.primaryAction?.title, "Retry Captions")
+        XCTAssertEqual(captionsJob.primaryAction?.symbol, "captions.bubble")
+        XCTAssertEqual(captionsJob.issue?.developerReport, captionsIssue.developerReport)
+        XCTAssertNotNil(captionsJob.serverJobID)
 
         let stoppedJob = ImportJob(
             id: UUID(),
             input: .link(URL(string: "https://example.com")!),
             phase: .stopped(on: .tile, serverJobID: nil)
         )
-        let stoppedPlan = JobActionPlan(job: stoppedJob)
-        XCTAssertEqual(stoppedPlan.retryTitle, "Resume")
-        XCTAssertNil(stoppedPlan.developerReport)
-        XCTAssertTrue(stoppedPlan.canDismiss)
+        XCTAssertEqual(stoppedJob.primaryAction?.title, "Resume")
+        XCTAssertNil(stoppedJob.issue?.developerReport)
 
         let duplicateJob = ImportJob(
             id: UUID(),
             input: .link(URL(string: "https://example.com")!),
-            phase: .duplicate(itemID: "existing-1", notice: "Already in your library.")
+            phase: .duplicate(itemID: "existing-1")
         )
-        let duplicatePlan = JobActionPlan(job: duplicateJob)
-        XCTAssertEqual(duplicatePlan.duplicateItemID, "existing-1")
-        XCTAssertNil(duplicatePlan.retryTitle)
-        XCTAssertTrue(duplicatePlan.canDismiss)
+        XCTAssertEqual(duplicateJob.primaryAction?.title, "Open Existing")
     }
 
     func testProgressLineAndShadowTokensStaySubtle() {

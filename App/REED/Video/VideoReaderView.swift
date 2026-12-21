@@ -167,8 +167,8 @@ struct VideoReaderView: View {
                 Button("Resume Download", systemImage: "arrow.clockwise") {
                     imports.send(.retry(downloadJob.id))
                 }
-            case let .duplicate(_, notice):
-                Text(notice)
+            case .duplicate:
+                JobStatus(phase: downloadJob.phase)
             }
         } else if let sourceURL = package.material.sourceURL {
             Button("Download", systemImage: "arrow.down.circle") {
@@ -198,8 +198,8 @@ struct VideoReaderView: View {
                 Button("Resume Captions", systemImage: "arrow.clockwise") {
                     imports.send(.retry(captionsJob.id))
                 }
-            case let .duplicate(_, notice):
-                Text(notice)
+            case .duplicate:
+                JobStatus(phase: captionsJob.phase)
             }
         } else {
             Button("Reload Subtitles", systemImage: "captions.bubble") {

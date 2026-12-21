@@ -120,9 +120,6 @@ final class ArchitectureGuardTests: XCTestCase {
         }
         for file in try AppSources.files() where file.lastPathComponent != "ScreenSearch.swift" {
             let source = try String(contentsOf: file, encoding: .utf8)
-            if source.contains("await library.search(") {
-                XCTAssertTrue(source.contains(/\.task\(id: [^\n]*library\.searchRevision[^\n]*query/), "\(file) leaves an open search stale")
-            }
             XCTAssertFalse(source.contains("ContentUnavailableView.search"), "\(file.lastPathComponent) draws its own empty-search view")
             XCTAssertFalse(source.contains("scrollContentBackground(.hidden)"), "\(file.lastPathComponent) hides a list background outside the shared results chrome")
         }

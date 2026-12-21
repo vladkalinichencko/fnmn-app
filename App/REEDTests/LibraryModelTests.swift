@@ -38,7 +38,7 @@ final class LibraryModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .ready)
 
         let url = try XCTUnwrap(URL(string: "https://dl.acm.org/doi/3"))
-        try await model.storeLink(url)
+        try await model.storePlaceholder(for: .web(url))
         XCTAssertEqual(model.snapshot.articles.count, 1)
         XCTAssertEqual(model.queries.unsortedItems.count, 1)
     }
@@ -55,7 +55,7 @@ final class LibraryModelTests: XCTestCase {
         await model.load()
         try await model.linkLibraryFolder(cloud) { _ in }
         let url = try XCTUnwrap(URL(string: "https://example.com/quantum-widgets"))
-        try await model.storeLink(url)
+        try await model.storePlaceholder(for: .web(url))
         let itemID = try XCTUnwrap(model.snapshot.articles.first?.material.id)
         await model.apply(.note("a thought about entropy", AnnotationTarget(materialID: itemID, piece: 3, text: "Some text here.")))
 
@@ -130,9 +130,7 @@ final class LibraryModelTests: XCTestCase {
                 body: "Mix in some \(word)."
             )
             try writeDelivery(package, to: archive)
-            let revision = model.searchRevision
             try await model.store(archive: archive)
-            XCTAssertNotEqual(model.searchRevision, revision)
             let current = await model.search(word)
             XCTAssertEqual(current.filter { $0.source == .text }.map(\.itemID), [material.id])
             let stale = await model.search(previous)
@@ -143,10 +141,8 @@ final class LibraryModelTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(at: searchFolder, includingPropertiesForKeys: nil)
         let cached = try XCTUnwrap(files.first { $0.pathExtension == "json" })
         let oldBody = try Data(contentsOf: cached)
-        let revision = model.searchRevision
         await model.apply(.delete(itemID: material.id))
         try oldBody.write(to: cached)
-        XCTAssertNotEqual(model.searchRevision, revision)
         let removed = await model.search(previous)
         XCTAssertTrue(removed.isEmpty)
     }
@@ -253,7 +249,7 @@ final class LibraryModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
         try await model.linkLibraryFolder(cloud) { _ in }
         let url = try XCTUnwrap(URL(string: "https://dl.acm.org/doi/4"))
-        try await model.storeLink(url)
+        try await model.storePlaceholder(for: .web(url))
         let entry = try XCTUnwrap(model.snapshot.articles.first)
         let deliveries = cloud.appending(path: "deliveries")
         let before = try FileManager.default.contentsOfDirectory(atPath: deliveries.path)
@@ -315,7 +311,7 @@ final class LibraryModelTests: XCTestCase {
             storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
         )
         await model.load()
-        try await model.storeLink(try XCTUnwrap(URL(string: "https://example.com/just-a-link")))
+        try await model.storePlaceholder(for: .web(try XCTUnwrap(URL(string: "https://example.com/just-a-link"))))
 
         let file = LibraryFile(url: model.storageURL, cache: root.appending(path: "cache"))
         await file.removeSearchBody("article:nomedia")

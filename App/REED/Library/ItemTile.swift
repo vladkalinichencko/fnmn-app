@@ -217,42 +217,31 @@ struct ItemMenuFacts: Equatable {
 }
 
 struct ItemMenuPlan: Equatable {
-    var jobs: [ImportJob] = []
-    var formattable: [MenuEntry] = []
-    var readable: [MenuEntry] = []
-    var started: [MenuEntry] = []
-    var markRead = false
-    var removable: [MenuEntry] = []
-    var archive = false
-    var single: MenuEntry?
+    let jobs: [ImportJob]
+    let formattable: [MenuEntry]
+    let readable: [MenuEntry]
+    let started: [MenuEntry]
+    let markRead: Bool
+    let removable: [MenuEntry]
+    let archive: Bool
+    let single: MenuEntry?
 }
 
 func itemMenuPlan(items: [MenuEntry], facts: (MenuEntry) -> ItemMenuFacts) -> ItemMenuPlan {
-    var menuPlan = ItemMenuPlan()
-    menuPlan.jobs = items.compactMap { menuEntry in
-        facts(menuEntry).job
-    }
-    menuPlan.formattable = items.filter { menuEntry in
-        let entryFacts = facts(menuEntry)
-        return menuEntry.kind == .link && entryFacts.hasOriginal && entryFacts.job == nil
-    }
-    menuPlan.readable = items.filter { menuEntry in
-        menuEntry.kind != .link && menuEntry.kind != .hub
-    }
-    menuPlan.started = menuPlan.readable.filter { menuEntry in
-        facts(menuEntry).status.isStarted
-    }
-    menuPlan.markRead = !menuPlan.readable.isEmpty && !menuPlan.readable.allSatisfy { menuEntry in
-        facts(menuEntry).status.isRead
-    }
-    menuPlan.removable = items.filter { menuEntry in
-        facts(menuEntry).removable
-    }
-    menuPlan.archive = !items.isEmpty && !items.allSatisfy { menuEntry in
-        facts(menuEntry).archived
-    }
-    menuPlan.single = items.count == 1 ? items[0] : nil
-    return menuPlan
+    let entries = items.map { (item: $0, facts: facts($0)) }
+    let readable = entries.filter { $0.item.kind != .link && $0.item.kind != .hub }
+    return ItemMenuPlan(
+        jobs: entries.compactMap { $0.facts.job },
+        formattable: entries.compactMap { item, facts in
+            item.kind == .link && facts.hasOriginal && facts.job == nil ? item : nil
+        },
+        readable: readable.map(\.item),
+        started: readable.filter { $0.facts.status.isStarted }.map(\.item),
+        markRead: readable.contains { !$0.facts.status.isRead },
+        removable: entries.filter { $0.facts.removable }.map(\.item),
+        archive: entries.contains { !$0.facts.archived },
+        single: items.count == 1 ? items.first : nil
+    )
 }
 
 struct ItemActions: View {
@@ -401,62 +390,30 @@ struct ItemActions: View {
     }
 }
 
-struct JobActionPlan: Equatable {
-    let retryTitle: String?
-    let retrySymbol: String?
-    let developerReport: String?
-    let duplicateItemID: String?
-    let canStopWaiting: Bool
-    let canCancelOnServer: Bool
-    let canDismiss: Bool
+extension ImportJob {
+    var primaryAction: (title: String, symbol: String)? {
+        switch phase {
+        case let .failed(issue, _, _):
+            if issue.retryAction == .captions || input.retryKind == .captions {
+                return ("Retry Captions", "captions.bubble")
+            }
+            return ("Try Again", "arrow.clockwise")
+        case .stopped:
+            return ("Resume", "arrow.clockwise")
+        case .duplicate:
+            return ("Open Existing", "arrow.up.right")
+        case .preparing:
+            return nil
+        }
+    }
 
-    init(job: ImportJob) {
-        switch job.phase {
-        case let .failed(issue, _, serverJobID):
-            let isCaptionsRetry: Bool
-            if issue.retryAction == .captions {
-                isCaptionsRetry = true
-            } else if case .retryCaptions = job.input {
-                isCaptionsRetry = true
-            } else {
-                isCaptionsRetry = false
-            }
-            if isCaptionsRetry {
-                retryTitle = "Retry Captions"
-                retrySymbol = "captions.bubble"
-            } else {
-                retryTitle = "Try Again"
-                retrySymbol = "arrow.clockwise"
-            }
-            developerReport = issue.developerReport
-            duplicateItemID = nil
-            canStopWaiting = false
-            canCancelOnServer = serverJobID != nil
-            canDismiss = true
-        case let .stopped(_, serverJobID):
-            retryTitle = "Resume"
-            retrySymbol = "arrow.clockwise"
-            developerReport = nil
-            duplicateItemID = nil
-            canStopWaiting = false
-            canCancelOnServer = serverJobID != nil
-            canDismiss = true
-        case let .duplicate(itemID, _):
-            retryTitle = nil
-            retrySymbol = nil
-            developerReport = nil
-            duplicateItemID = itemID
-            canStopWaiting = false
-            canCancelOnServer = false
-            canDismiss = true
-        case let .preparing(_, _, serverJobID):
-            retryTitle = nil
-            retrySymbol = nil
-            developerReport = nil
-            duplicateItemID = nil
-            canStopWaiting = true
-            canCancelOnServer = serverJobID != nil
-            canDismiss = false
+    @MainActor
+    func performPrimaryAction(imports: ImportJobs, navigation: WindowNavigation) {
+        if let duplicateItemID {
+            navigation.open(.item(duplicateItemID))
+            imports.send(.dismiss(id))
+        } else {
+            imports.send(.retry(id))
         }
     }
 }
@@ -471,8 +428,6 @@ struct PreparingTile: View {
     }
 
     var body: some View {
-        let plan = JobActionPlan(job: job)
-
         TileCard(progress: job.fraction, color: .secondary) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: job.symbol)
@@ -485,9 +440,11 @@ struct PreparingTile: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 JobStatus(phase: job.phase)
-                if let actionTitle = primaryActionTitle(for: plan) {
-                    Button(action: performPrimaryAction) {
-                        Text(actionTitle)
+                if let action = job.primaryAction {
+                    Button {
+                        job.performPrimaryAction(imports: imports, navigation: navigation)
+                    } label: {
+                        Text(action.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
@@ -507,30 +464,11 @@ struct PreparingTile: View {
             JobActions(job: job)
         }
     }
-
-    private func performPrimaryAction() {
-        let plan = JobActionPlan(job: job)
-        if plan.retryTitle != nil {
-            imports.send(.retry(job.id))
-        } else if let duplicateItemID = plan.duplicateItemID {
-            navigation.open(.item(duplicateItemID))
-            imports.send(.dismiss(job.id))
-        }
-    }
-
-    private func primaryActionTitle(for plan: JobActionPlan) -> String? {
-        if let retryTitle = plan.retryTitle {
-            return retryTitle
-        }
-        if plan.duplicateItemID != nil {
-            return "Open Existing"
-        }
-        return nil
-    }
 }
 
 struct JobStatus: View {
     let phase: ImportJob.Phase
+    @Environment(LibraryModel.self) private var library
 
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
@@ -553,8 +491,8 @@ struct JobStatus: View {
                 Text("Stopped waiting")
                     .foregroundStyle(REEDColor.metaText)
                     .lineLimit(1)
-            case let .duplicate(_, notice):
-                Text(notice)
+            case let .duplicate(itemID):
+                Text("Already in \(library.snapshot.location(of: itemID))")
                     .foregroundStyle(REEDColor.metaText)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -571,35 +509,27 @@ struct JobActions: View {
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        let plan = JobActionPlan(job: job)
-
-        if let retryTitle = plan.retryTitle, let retrySymbol = plan.retrySymbol {
-            Button(retryTitle, systemImage: retrySymbol) {
-                imports.send(.retry(job.id))
+        if let action = job.primaryAction {
+            Button(action.title, systemImage: action.symbol) {
+                job.performPrimaryAction(imports: imports, navigation: navigation)
             }
         }
-        if let duplicateItemID = plan.duplicateItemID {
-            Button("Open Existing", systemImage: "arrow.up.right") {
-                navigation.open(.item(duplicateItemID))
-                imports.send(.dismiss(job.id))
-            }
-        }
-        if let report = plan.developerReport {
+        if let report = job.issue?.developerReport {
             Button("Copy Error Details", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = report
             }
         }
-        if plan.canStopWaiting {
+        if job.isPreparing {
             Button("Stop Waiting", systemImage: "stop.circle") {
                 imports.send(.stopWaiting(job.id))
             }
         }
-        if plan.canCancelOnServer {
+        if job.serverJobID != nil {
             Button("Cancel on Server", systemImage: "xmark.circle", role: .destructive) {
                 imports.send(.cancelOnServer(job.id))
             }
         }
-        if plan.canDismiss {
+        if !job.isPreparing {
             Button("Dismiss", systemImage: "xmark") {
                 imports.send(.dismiss(job.id))
             }

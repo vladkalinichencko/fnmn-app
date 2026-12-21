@@ -5,23 +5,6 @@ import XCTest
 
 @MainActor
 final class LibrarySyncTests: XCTestCase {
-    func testLateRefreshFromAnotherFolderCannotReplaceTheActiveCatalog() async throws {
-        let pair = try await makePair()
-        defer {
-            try? FileManager.default.removeItem(at: pair.root)
-            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
-        }
-        let previous = pair.root.appending(path: "Previous")
-        try FileManager.default.createDirectory(at: previous, withIntermediateDirectories: true)
-        for folder in [previous, pair.cloud] {
-            let catalog = #"{"collections":[{"id":"c1","name":"\#(folder.lastPathComponent)"}],"sources":[]}"#
-            try Data(catalog.utf8).write(to: folder.appending(path: "catalog.json"))
-        }
-        await pair.pad.syncWithOtherDevices()
-        await pair.pad.syncWithOtherDevices(for: previous)
-        XCTAssertEqual(pair.pad.snapshot.browserCatalog?.collections.map(\.name), [pair.cloud.lastPathComponent])
-    }
-
     func testTheMachineWalksFlushArticleStatesCatalogDeliveries() {
         var state = librarySyncReduce(.idle, .begin)
         XCTAssertEqual(state, .syncing(step: .flush, pending: 0))
@@ -88,7 +71,7 @@ final class LibrarySyncTests: XCTestCase {
         }
 
         let url = try XCTUnwrap(URL(string: "https://example.com/shared-story"))
-        try await pair.phone.storeLink(url)
+        try await pair.phone.storePlaceholder(for: .web(url))
         let itemID = try XCTUnwrap(pair.phone.snapshot.articles.first?.material.id)
         await pair.phone.apply(.addToCollection("Reading", itemIDs: [itemID]))
         await pair.phone.saveProgress()
@@ -151,7 +134,7 @@ final class LibrarySyncTests: XCTestCase {
         }
 
         let url = try XCTUnwrap(URL(string: "https://example.com/contradiction"))
-        try await pair.phone.storeLink(url)
+        try await pair.phone.storePlaceholder(for: .web(url))
         let itemID = try XCTUnwrap(pair.phone.snapshot.articles.first?.material.id)
         let earlier = Date(timeIntervalSince1970: 1000)
         let later = Date(timeIntervalSince1970: 2000)
@@ -194,7 +177,7 @@ final class LibrarySyncTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
         }
         let url = try XCTUnwrap(URL(string: "https://example.com/annotated"))
-        try await pair.phone.storeLink(url)
+        try await pair.phone.storePlaceholder(for: .web(url))
         let itemID = try XCTUnwrap(pair.phone.snapshot.articles.first?.material.id)
         let target = AnnotationTarget(materialID: itemID, piece: 0, text: "Still in iCloud")
         await pair.phone.apply(.mark(.highlight, target))

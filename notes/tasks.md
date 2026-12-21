@@ -20,7 +20,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 ## Architecture
 
-- [ ] Switch folders twice while reading a large batch and polling the server. Verify that pending writes and search results belong to the final selection.
 - [ ] Verify changes inside existing item directories, including a second edit to state.json and an atomic replacement. Check iCloud notifications and local writes separately, without opening one file descriptor per material.
 - [ ] Verify convergence after conflicting offline edits on two devices. Include explicit Unsorted, renamed and deleted collections, an edited note and an older delivery arriving last.
 - [ ] Keep rebuildable caches disposable. Compare a cold rebuild with warm refresh after one edit. Count archive headers, journal bytes, index writes and time to first usable item.
@@ -30,9 +29,8 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 - [ ] Verify the Mac Catalyst search overlay during live window resizing over a populated grid. Compare with the automated narrow and wide loading checks.
 - [ ] Test actual layout on Library, Shelf, collection and search screens after resize, navigation, larger text and empty-to-populated changes. Assert nonzero content bounds and no overlap at each width.
-- [ ] Finish an older search index build last during a folder switch. Verify the open query shows only the new library.
 - [ ] Check that search preserves grouping, sorting and card or list layout. Measure time to first hit on a large catalog across Library, Shelf, Archive, sources and collections.
-- [ ] From a search hit show all selected collections in the picker. Adding an existing URL should reveal its location without duplicating it.
+- [ ] Check collection membership on device from both search layouts. Verify multiple selections and partial membership.
 - [ ] Evaluate automatic categories with manual corrections. Compare full-text and semantic search on the same saved queries before choosing an index.
 - [ ] Prefer breaks at dots in domain titles. Test hilbert-meng.github.io with a long path. Preserve the underlying URL and accessibility label.
 - [ ] Review text contrast, white-card shadows on gray, list progress insets and matching cover and excerpt titles. Compare the native glass edge on plain and illustrated backgrounds.

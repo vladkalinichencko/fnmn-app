@@ -175,8 +175,6 @@ struct PreparingRow: View {
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
-        let plan = JobActionPlan(job: job)
-
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: job.symbol)
                 .font(.title3)
@@ -196,9 +194,11 @@ struct PreparingRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let actionTitle = primaryActionTitle(for: plan) {
-                Button(action: performPrimaryAction) {
-                    Text(actionTitle)
+            if let action = job.primaryAction {
+                Button {
+                    job.performPrimaryAction(imports: imports, navigation: navigation)
+                } label: {
+                    Text(action.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -215,26 +215,6 @@ struct PreparingRow: View {
         .contextMenu {
             JobActions(job: job)
         }
-    }
-
-    private func performPrimaryAction() {
-        let plan = JobActionPlan(job: job)
-        if plan.retryTitle != nil {
-            imports.send(.retry(job.id))
-        } else if let duplicateItemID = plan.duplicateItemID {
-            navigation.open(.item(duplicateItemID))
-            imports.send(.dismiss(job.id))
-        }
-    }
-
-    private func primaryActionTitle(for plan: JobActionPlan) -> String? {
-        if let retryTitle = plan.retryTitle {
-            return retryTitle
-        }
-        if plan.duplicateItemID != nil {
-            return "Open Existing"
-        }
-        return nil
     }
 }
 

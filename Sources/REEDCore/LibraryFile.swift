@@ -677,10 +677,6 @@ public actor LibraryFile {
         FileManager.default.fileExists(atPath: cachedFolder(of: entry).appending(path: Self.textName).path)
     }
 
-    public func containsDelivery(of entry: ArticleEntry) -> Bool {
-        deliveryURL(of: entry).map(CloudFolder.contains) == true
-    }
-
     public func deliveryURL(of entry: ArticleEntry) -> URL? {
         guard let cloudFolder, let deliveryFilename = entry.delivery else {
             return nil

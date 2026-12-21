@@ -15,7 +15,7 @@ private struct AppRefresh: ViewModifier {
     func body(content: Content) -> some View {
         content
             .refreshable {
-                await lifecycle.sync(for: library.cloudFolder)
+                await lifecycle.sync()
             }
             #if targetEnvironment(macCatalyst)
             .toolbarTitleDisplayMode(.inline)
@@ -58,7 +58,7 @@ private struct AppRefresh: ViewModifier {
                 .progressViewStyle(REEDGraySpinner())
         } else if case let .waiting(pending) = library.syncState {
             Button {
-                lifecycle.requestSync(for: library.cloudFolder)
+                lifecycle.requestSync()
             } label: {
                 CloudStatusIcon(label: "Waiting for \(pending) iCloud files")
             }

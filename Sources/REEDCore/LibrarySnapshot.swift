@@ -37,6 +37,21 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         placements[materialID] ?? []
     }
 
+    public func location(of materialID: String) -> String {
+        if isArchived(materialID) {
+            return "Archive"
+        }
+        let collections = albums(of: materialID)
+        return collections.isEmpty ? "Unsorted" : collections.joined(separator: " · ")
+    }
+
+    public func existingID(for placeholder: Material) -> String? {
+        if let page = placeholder.sourceURL {
+            return materialID(forPage: page)
+        }
+        return articles.first { $0.material.id == placeholder.id && $0.material.kind != .link }?.material.id
+    }
+
     public func materialID(forPage url: URL) -> String? {
         let pageKey = SourceIndex.key(url)
         let matchingArticles = articles.filter { $0.material.sourceURL.map(SourceIndex.key) == pageKey }

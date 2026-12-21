@@ -78,6 +78,16 @@ final class ItemSelectionTests: XCTestCase {
         XCTAssertNil(plan.single)
     }
 
+    func testMenuReadsEachSelectedItemOnce() {
+        let selected = items(.article, .link, .video)
+        var reads: [String] = []
+        _ = itemMenuPlan(items: selected) { item in
+            reads.append(item.id)
+            return ItemMenuFacts()
+        }
+        XCTAssertEqual(reads, selected.map(\.id))
+    }
+
     func testAJobbedLinkLosesFormatAgainToItsJob() {
         let items = items(.link)
         let job = ImportJob(id: UUID(), input: .link(URL(string: "https://example.com/x")!), phase: .failed("no", on: .tile))

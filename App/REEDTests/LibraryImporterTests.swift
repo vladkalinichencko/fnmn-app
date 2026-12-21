@@ -36,7 +36,7 @@ final class LibraryImporterTests: XCTestCase {
 
         let published = Published()
         let importer = LibraryImporter(file: fixture.file)
-        try await importer.storeLink(try link("https://dl.acm.org/doi/1"), write: published.write)
+        try await importer.storePlaceholder(for: .web(try link("https://dl.acm.org/doi/1")), write: published.write)
 
         XCTAssertEqual(published.snapshot.articles.count, 1)
         XCTAssertNotNil(published.snapshot.articles.first?.delivery)
@@ -50,7 +50,7 @@ final class LibraryImporterTests: XCTestCase {
 
         let written = Published()
         let first = LibraryImporter(file: fixture.file)
-        try await first.storeLink(try link("https://dl.acm.org/doi/2"), write: written.write)
+        try await first.storePlaceholder(for: .web(try link("https://dl.acm.org/doi/2")), write: written.write)
         XCTAssertEqual(written.snapshot.articles.count, 1)
 
         let read = Published()
@@ -69,7 +69,7 @@ final class LibraryImporterTests: XCTestCase {
         try Data("# Title\n\nA paragraph.".utf8).write(to: picked)
         let published = Published()
         let importer = LibraryImporter(file: fixture.file)
-        let materialID = try await importer.storeFile(picked, write: published.write)
+        let materialID = try await importer.storePlaceholder(for: .file(picked), write: published.write)
         XCTAssertEqual(published.snapshot.articles.count, 1)
         XCTAssertEqual(published.snapshot.articles.first?.material.id, materialID)
     }

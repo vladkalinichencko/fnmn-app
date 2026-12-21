@@ -44,7 +44,7 @@ final class AppLifecycleCoordinator {
             }
         case .active where library.phase == .ready:
             takeSharedItems()
-            requestSync(for: library.cloudFolder)
+            requestSync()
         default:
             break
         }
@@ -58,14 +58,14 @@ final class AppLifecycleCoordinator {
         scheduleWidgetRefresh()
     }
 
-    func requestSync(for folderURL: URL?) {
+    func requestSync() {
         Task {
-            await sync(for: folderURL)
+            await sync()
         }
     }
 
-    func sync(for folderURL: URL?) async {
-        await library.syncWithOtherDevices(for: folderURL)
+    func sync() async {
+        await library.syncWithOtherDevices()
         await checkImports()
     }
 
@@ -215,7 +215,7 @@ private struct WindowRoot: View {
             if let issue = library.lastIssue {
                 if issue.retryAction == .sync {
                     Button("Retry Sync") {
-                        lifecycle.requestSync(for: library.cloudFolder)
+                        lifecycle.requestSync()
                     }
                 }
                 Button("Copy Error Details") {

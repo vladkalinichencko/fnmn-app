@@ -78,7 +78,7 @@ struct ShelfScreen: View {
                 Text("\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
             } actions: {
                 Button("Retry") {
-                    lifecycle.requestSync(for: library.cloudFolder)
+                    lifecycle.requestSync()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(REEDColor.accent)

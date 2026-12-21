@@ -23,7 +23,7 @@ struct ImportJob: Identifiable, Equatable {
         case preparing(ImportStep, on: Place, serverJobID: String? = nil)
         case failed(UserFacingIssue, on: Place, serverJobID: String? = nil)
         case stopped(on: Place, serverJobID: String? = nil)
-        case duplicate(itemID: String, notice: String)
+        case duplicate(itemID: String)
 
         static func failed(_ message: String, on place: Place, serverJobID: String? = nil) -> Phase {
             .failed(
@@ -43,7 +43,7 @@ struct ImportJob: Identifiable, Equatable {
         case let .preparing(_, on: .card(itemID), _),
              let .failed(_, on: .card(itemID), _),
              let .stopped(on: .card(itemID), _),
-             let .duplicate(itemID, _):
+             let .duplicate(itemID):
             itemID
         case .preparing(_, on: .tile, _),
              .failed(_, on: .tile, _),
@@ -64,7 +64,7 @@ struct ImportJob: Identifiable, Equatable {
     }
 
     var duplicateItemID: String? {
-        if case let .duplicate(itemID, _) = phase {
+        if case let .duplicate(itemID) = phase {
             return itemID
         }
         return nil
@@ -115,7 +115,7 @@ enum ImportAction {
     case placed(UUID, itemID: String)
     case assignedServerJob(UUID, serverJobID: String)
     case progressed(UUID, ImportStep)
-    case duplicated(UUID, itemID: String, notice: String)
+    case duplicated(UUID, itemID: String)
     case finished(UUID)
     case failed(UUID, UserFacingIssue)
     case stopWaiting(UUID)
@@ -195,13 +195,14 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
             }
             job.phase = .preparing(nextStep, on: place, serverJobID: serverJobID)
         }
-    case let .duplicated(jobID, itemID, notice):
+    case let .duplicated(jobID, itemID):
         update(jobID) { job in
             guard job.isPreparing else {
                 return
             }
-            job.phase = .duplicate(itemID: itemID, notice: notice)
+            job.phase = .duplicate(itemID: itemID)
         }
+        updatedJobs.removeAll { $0.id != jobID && $0.duplicateItemID == itemID }
     case let .finished(jobID):
         updatedJobs.removeAll { job in
             job.id == jobID && job.isPreparing
@@ -334,7 +335,6 @@ final class ImportJobs {
     }
 
     func reattachActiveJobs() async {
-        let folder = library.cloudFolder
         cancelDeletedCards()
         for staleJob in jobs where !staleJob.isPreparing {
             if let itemID = staleJob.itemID,
@@ -347,8 +347,7 @@ final class ImportJobs {
         guard let connection = try? server.configured() else {
             return
         }
-        guard let remoteJobs = try? await server.port.activeJobs(connection: connection),
-              folder == library.cloudFolder, !Task.isCancelled else {
+        guard let remoteJobs = try? await server.port.activeJobs(connection: connection) else {
             return
         }
 
@@ -361,9 +360,6 @@ final class ImportJobs {
         }
 
         for remote in remoteJobs where !remote.companion && remote.kind != "narration" && remote.kind != "videoFile" {
-            guard folder == library.cloudFolder, !Task.isCancelled else {
-                return
-            }
             guard let itemID = cardID(for: remote) else {
                 continue
             }
@@ -372,7 +368,7 @@ final class ImportJobs {
                 continue
             }
             guard let item = library.queries.item(itemID),
-                  !jobs.contains(where: { $0.serverJobID == remote.id }) else {
+                  !jobs.contains(where: { $0.serverJobID == remote.id || ($0.itemID == itemID && $0.isPreparing) }) else {
                 continue
             }
             let failed = remote.phase == .failed || remote.error != nil
@@ -380,12 +376,6 @@ final class ImportJobs {
                 continue
             }
             if failed && job(of: itemID) != nil {
-                continue
-            }
-            guard await library.hasCardFile(itemID),
-                  library.cloudFolder == folder,
-                  library.queries.item(itemID) == item,
-                  !jobs.contains(where: { $0.itemID == itemID && $0.isPreparing }) else {
                 continue
             }
             for stale in jobs where stale.itemID == itemID && !stale.isPreparing {
@@ -409,9 +399,14 @@ final class ImportJobs {
         do {
             switch job.input {
             case let .link(sourceURL):
-                let wasDuplicate = try await addLink(sourceURL, job: job)
-                if wasDuplicate {
-                    return
+                guard CaptureRoute.source(for: sourceURL) != nil else {
+                    throw CaptureError.notAWebLink
+                }
+                let page = sourceURL.withoutFragment
+                if try await place(job, from: .web(page)) {
+                    try await transfer(job) { connection in
+                        try await self.server.port.startJob(url: page, connection: connection)
+                    }
                 }
             case let .file(fileURL):
                 try await addFile(fileURL, job: job)
@@ -462,30 +457,16 @@ final class ImportJobs {
         return UserFacingIssue.from(error: error, retryAction: retryKind)
     }
 
-    private func addLink(_ link: URL, job: ImportJob) async throws -> Bool {
-        guard CaptureRoute.source(for: link) != nil else {
-            throw CaptureError.notAWebLink
-        }
-
-        let normalizedURL = link.withoutFragment
-        if job.itemID == nil,
-           let existingID = library.snapshot.materialID(forPage: normalizedURL),
-           let existingItem = library.queries.item(existingID),
-           existingItem.kind != .link {
-            send(.duplicated(job.id, itemID: existingID, notice: "Already in your library."))
+    private func place(_ job: ImportJob, from source: Original) async throws -> Bool {
+        if job.itemID != nil {
             return true
         }
-
-        if job.itemID == nil {
-            try await library.storeLink(normalizedURL)
-            let materialID = library.snapshot.materialID(forPage: normalizedURL)
-                ?? ImportPackage.link(normalizedURL).material.id
-            send(.placed(job.id, itemID: materialID))
+        let itemID = try await library.storePlaceholder(for: source)
+        if library.queries.item(itemID)?.kind == .link {
+            send(.placed(job.id, itemID: itemID))
+            return true
         }
-
-        try await transfer(job) { connection in
-            try await self.server.port.startJob(url: normalizedURL, connection: connection)
-        }
+        send(.duplicated(job.id, itemID: itemID))
         return false
     }
 
@@ -500,7 +481,9 @@ final class ImportJobs {
         if job.itemID == nil {
             try await CloudFolder.download(url)
             send(.progressed(job.id, .saving))
-            send(.placed(job.id, itemID: try await library.storeFile(url)))
+            guard try await place(job, from: .file(url)) else {
+                return
+            }
         }
 
         send(.progressed(job.id, .sending))
@@ -516,7 +499,6 @@ final class ImportJobs {
         start: (ServerConnection) async throws -> ServerJob
     ) async throws {
         try Task.checkCancellation()
-        let folder = library.cloudFolder
         let connection = try server.configured()
         let current: ServerJob
         if case .serverJob = job.input {
@@ -561,10 +543,6 @@ final class ImportJobs {
             try? FileManager.default.removeItem(at: download)
         }
 
-        guard folder == library.cloudFolder else {
-            send(.dismiss(job.id))
-            return
-        }
         cancelDeletedCards()
         try Task.checkCancellation()
         progress(.saving)

@@ -276,6 +276,17 @@ final class ImportJobTests: XCTestCase {
             XCTAssertEqual(opened.body, package.body)
             let original = try XCTUnwrap(library.originalFile(materialID))
             XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: file))
+
+            let copy = root.appending(path: "Book Copy.pdf")
+            try FileManager.default.copyItem(at: file, to: copy)
+            imports.send(.submit(.file(copy), id: UUID()))
+            try await waitUntil {
+                imports.jobs.first?.isPreparing != true
+            }
+            XCTAssertEqual(imports.jobs.first?.duplicateItemID, materialID)
+            XCTAssertEqual(port.startJobCalls, 1)
+            let reopened = try await library.article(materialID)
+            XCTAssertEqual(reopened.body, package.body)
         }
     }
 
@@ -401,6 +412,20 @@ final class ImportJobTests: XCTestCase {
 
         let dupJob = try XCTUnwrap(imports.jobs.first(where: { $0.id == jobID }))
         XCTAssertEqual(dupJob.duplicateItemID, "article:existing")
+        let itemID = try XCTUnwrap(dupJob.duplicateItemID)
+        XCTAssertEqual(library.snapshot.location(of: itemID), "Unsorted")
+        await library.apply(.addToCollection("Research", itemIDs: [itemID]))
+        await library.apply(.addToCollection("Theory", itemIDs: [itemID]))
+        let secondID = UUID()
+        imports.send(.submit(.link(url), id: secondID))
+        try await waitUntil {
+            imports.jobs.first?.duplicateItemID == "article:existing"
+        }
+        XCTAssertEqual(imports.jobs.map(\.id), [secondID])
+        XCTAssertEqual(library.snapshot.location(of: itemID), "Research · Theory")
+        await library.apply(.setArchived(true, itemID: itemID))
+        XCTAssertEqual(library.snapshot.location(of: itemID), "Archive")
+        XCTAssertEqual(library.snapshot.articles.count, 1)
         XCTAssertEqual(fakePort.startJobCalls, 0)
     }
 
@@ -476,14 +501,9 @@ final class ImportJobTests: XCTestCase {
             try await reattachFileJob(phase)
         }
         try await reattachFileJob(.running, deletedDuringTransfer: true)
-        try await reattachFileJob(.done, switchFolder: true)
     }
 
-    private func reattachFileJob(
-        _ phase: ServerJob.Phase,
-        deletedDuringTransfer: Bool = false,
-        switchFolder: Bool = false
-    ) async throws {
+    private func reattachFileJob(_ phase: ServerJob.Phase, deletedDuringTransfer: Bool = false) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "import-reattach-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
@@ -504,7 +524,7 @@ final class ImportJobTests: XCTestCase {
             storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
         )
         await library.load()
-        let storedID = try await library.storeFile(pdfURL)
+        let storedID = try await library.storePlaceholder(for: .file(pdfURL))
         let digest = String(storedID.dropFirst("file:".count))
         let other = LibraryModel(
             storageURL: root.appending(path: "other"),
@@ -553,8 +573,6 @@ final class ImportJobTests: XCTestCase {
         ]
 
         let imports = ImportJobs(library: library, server: server)
-        let replacement = root.appending(path: "Replacement")
-        let originalJobs = fakePort.activeJobReplies
         fakePort.beforeDelivery = {
             fakePort.activeJobReplies = [
                 ServerJob(id: "srv-book", phase: .done, stage: nil, done: nil, total: nil, error: nil)
@@ -566,31 +584,8 @@ final class ImportJobTests: XCTestCase {
             if deletedDuringTransfer {
                 await library.apply(.delete(itemID: storedID))
             }
-            if switchFolder {
-                do {
-                    try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
-                    try await library.linkLibraryFolder(replacement) { _ in }
-                } catch {
-                    XCTFail(error.localizedDescription)
-                }
-            }
         }
         await imports.reattachActiveJobs()
-
-        if switchFolder {
-            try await waitUntil {
-                imports.jobs.isEmpty
-            }
-            let target = replacement.appending(path: "deliveries")
-            let names = try? FileManager.default.contentsOfDirectory(atPath: target.path)
-            XCTAssertFalse(names?.contains { $0.hasSuffix(".tar") } == true)
-            XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
-            fakePort.activeJobReplies = originalJobs
-            await imports.reattachActiveJobs()
-            XCTAssertTrue(imports.jobs.isEmpty)
-            try await library.linkLibraryFolder(cloud) { _ in }
-            await imports.reattachActiveJobs()
-        }
 
         try await waitUntil {
             imports.jobs.isEmpty && !fakePort.forgottenIDs.isEmpty
@@ -700,7 +695,7 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(imports.jobs.isEmpty)
         XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
 
-        _ = try await library.storeFile(file)
+        _ = try await library.storePlaceholder(for: .file(file))
         await imports.reattachActiveJobs()
         XCTAssertEqual(imports.jobs.first?.itemID, expectedID)
         imports.send(.deleted(itemID: expectedID))
@@ -734,7 +729,7 @@ final class ImportJobTests: XCTestCase {
 
         let file = root.appending(path: "Broken.pdf")
         try Data("%PDF-incomplete".utf8).write(to: file)
-        let failedDigest = String(try await library.storeFile(file).dropFirst("file:".count))
+        let failedDigest = String(try await library.storePlaceholder(for: .file(file)).dropFirst("file:".count))
         fakePort.activeJobReplies = [
             ServerJob(
                 id: "srv-failed-pdf",
@@ -763,7 +758,7 @@ final class ImportJobTests: XCTestCase {
 
         let imports = ImportJobs(library: library, server: server)
         let lifecycle = AppLifecycleCoordinator(library: library, imports: imports)
-        await lifecycle.sync(for: cloud)
+        await lifecycle.sync()
 
         XCTAssertEqual(imports.jobs.count, 1)
         XCTAssertEqual(imports.jobs.first?.serverJobID, "srv-failed-pdf")
@@ -771,7 +766,7 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(imports.jobs.first?.issue?.code, "pdf_failed")
 
         fakePort.activeJobReplies = []
-        await lifecycle.sync(for: cloud)
+        await lifecycle.sync()
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 

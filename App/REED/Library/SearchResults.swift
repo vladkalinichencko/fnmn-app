@@ -90,6 +90,11 @@ struct SearchResults: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    if let item = library.queries.item(searchHit.itemID) {
+                                        ItemActions(items: [item])
+                                    }
+                                }
                             }
                         }
                     }
@@ -135,19 +140,14 @@ struct SearchResults: View {
     }
 
     private func search() async {
-        let activeQuery = query
-        guard activeQuery.contains(where: { !$0.isWhitespace }) else {
-            state = .idle
-            return
+        state = .searching(query, [])
+        let searchHits = await library.search(query) { incomingHits in
+            if !Task.isCancelled {
+                state.absorb(incomingHits, needle: query)
+            }
         }
 
-        state = .searching(activeQuery, [])
-        let revision = library.searchRevision
-        let searchHits = await library.search(activeQuery) { incomingHits in
-            state.absorb(incomingHits, needle: activeQuery)
-        }
-
-        guard !Task.isCancelled, revision == library.searchRevision else {
+        guard !Task.isCancelled else {
             return
         }
         state = .ready(searchHits)
