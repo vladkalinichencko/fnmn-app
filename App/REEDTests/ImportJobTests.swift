@@ -617,7 +617,8 @@ final class ImportJobTests: XCTestCase {
             material: Material(id: "link:https://example.com/a", kind: .article, title: "Done", sourceURL: url),
             sections: [],
             blocks: [],
-            body: "Delivered overnight via iCloud."
+            body: "Delivered overnight via iCloud.",
+            serverJobID: "srv-1"
         )
         let archiveURL = root.appending(path: "done.tar")
         try DeliveryArchive.write(delivered, files: [], to: archiveURL)
@@ -649,6 +650,39 @@ final class ImportJobTests: XCTestCase {
         try await library.store(archive: archiveURL)
         await imports.reattachActiveJobs()
         XCTAssertTrue(imports.jobs.isEmpty)
+
+        let reopened = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await reopened.load()
+        fakePort.activeJobReplies = ["srv-1", "other"].map {
+            ServerJob(
+                id: $0,
+                phase: .done,
+                stage: nil,
+                done: nil,
+                total: nil,
+                error: nil,
+                kind: "import",
+                url: url.absoluteString
+            )
+        }
+        let restored = ImportJobs(library: reopened, server: server)
+        await restored.reattachActiveJobs()
+        XCTAssertEqual(fakePort.forgottenIDs, ["srv-1"])
+        XCTAssertTrue(restored.jobs.isEmpty)
+
+        fakePort.activeJobReplies = []
+        fakePort.startJobReply = ServerJob(id: "srv-2", phase: .running, stage: nil, done: nil, total: nil, error: nil)
+        fakePort.jobReplies = [.failure(ServerError.timedOut)]
+        imports.send(.submit(.refresh(itemID: delivered.material.id, url: url), id: UUID()))
+        try await waitUntil {
+            imports.jobs.first?.issue != nil
+        }
+        await imports.reattachActiveJobs()
+        XCTAssertNotNil(imports.job(of: delivered.material.id)?.issue)
     }
 
     func testServerHistoryCannotCreateACardAndDeletionCancelsItsWork() async throws {

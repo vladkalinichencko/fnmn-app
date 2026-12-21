@@ -10,9 +10,11 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
     public let textDigest: String
     public let delivery: String?
     public let deliveredAt: Date?
+    public let serverJobID: String?
 
     public init(_ package: ImportPackage, delivery: String? = nil, deliveredAt: Date? = nil) {
         material = package.material
+        serverJobID = package.serverJobID
         originalTitle = nil
         self.deliveredAt = deliveredAt
         excerpt = switch package.material.kind {
@@ -43,9 +45,11 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
         searchText: String,
         textDigest: String,
         delivery: String?,
-        deliveredAt: Date?
+        deliveredAt: Date?,
+        serverJobID: String?
     ) {
         self.material = material
+        self.serverJobID = serverJobID
         self.originalTitle = originalTitle
         self.excerpt = excerpt
         self.cover = cover
@@ -82,7 +86,8 @@ public struct ArticleEntry: Codable, Equatable, Sendable {
             searchText: updatedSearchText,
             textDigest: textDigest,
             delivery: delivery,
-            deliveredAt: deliveredAt
+            deliveredAt: deliveredAt,
+            serverJobID: serverJobID
         )
     }
 

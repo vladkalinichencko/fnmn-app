@@ -336,11 +336,10 @@ final class ImportJobs {
 
     func reattachActiveJobs() async {
         cancelDeletedCards()
-        for staleJob in jobs where !staleJob.isPreparing {
-            if let itemID = staleJob.itemID,
-               let item = library.queries.item(itemID),
-               item.kind != .link {
-                send(.dismiss(staleJob.id))
+        let stored = Set(library.snapshot.articles.compactMap(\.serverJobID))
+        for job in jobs where !job.isPreparing {
+            if let id = job.serverJobID, stored.contains(id) {
+                send(.dismiss(job.id))
             }
         }
 
@@ -360,6 +359,10 @@ final class ImportJobs {
         }
 
         for remote in remoteJobs where !remote.companion && remote.kind != "narration" && remote.kind != "videoFile" {
+            if stored.contains(remote.id) {
+                try? await server.port.forget(remote.id, connection: connection)
+                continue
+            }
             guard let itemID = cardID(for: remote) else {
                 continue
             }

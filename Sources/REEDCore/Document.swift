@@ -61,6 +61,7 @@ public struct BrowserCatalog: Codable, Equatable, Sendable {
 }
 
 public struct ImportPackage: Codable, Equatable, Sendable {
+    public let serverJobID: String?
     public let version: Int
     public let material: Material
     public let sections: [Section]
@@ -74,8 +75,10 @@ public struct ImportPackage: Codable, Equatable, Sendable {
         sections: [Section],
         blocks: [Block],
         folders: [String] = [],
-        body: String? = nil
+        body: String? = nil,
+        serverJobID: String? = nil
     ) {
+        self.serverJobID = serverJobID
         self.version = version
         self.material = material
         self.sections = sections

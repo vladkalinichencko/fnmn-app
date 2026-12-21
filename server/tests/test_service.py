@@ -74,6 +74,7 @@ class ServiceTests(unittest.TestCase):
             names = archive.getnames()
             package = json.loads(archive.extractfile("package.json").read())
         self.assertEqual(names, ["package.json", "assets/a.png"])
+        self.assertEqual(package.pop("serverJobID"), job["id"])
         self.assertEqual(package, {"material": {"sourceURL": "https://example.com/a.pdf"}, "folders": ["Books"]})
         self.assertEqual(self.client.get(f"/jobs/{job['id']}/package").status_code, 200)
         file = jobs.find(job["id"]).file

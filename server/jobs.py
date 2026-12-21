@@ -337,6 +337,7 @@ def _run(job: Job) -> None:
                 upload_bytes = _upload_file(job).read_bytes()
             delivery = import_captions(job.url, job.folders, report) if job.kind == "captions" else _delivery(job, report)
             warnings = list(delivery.package.get("warnings") or [])
+            delivery.package["serverJobID"] = job.id
             archive = _FILES / f"{job.id}.tar"
             write_delivery(archive, delivery)
             if job.companion and not job.gone:
