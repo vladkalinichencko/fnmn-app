@@ -114,6 +114,64 @@ final class LibraryUITests: XCTestCase {
         XCTAssertLessThanOrEqual(REEDMetrics.cardShadowRadius, 2)
     }
 
+    func testDomainTitlesBreakAtDotsAndSlashesWhilePreservingProseAndSearchHighlights() {
+        let domainTitle = "hilbert-meng.github.io/posts/a-very-long-article-slug"
+        XCTAssertEqual(
+            DisplayTitle.breakable(domainTitle),
+            "hilbert-meng.\u{200B}github.\u{200B}io/\u{200B}posts/\u{200B}a-very-long-article-slug"
+        )
+        XCTAssertEqual(DisplayTitle.breakable("Why Momentum Really Works."), "Why Momentum Really Works.")
+        XCTAssertEqual(DisplayTitle.breakable("Release v2.0"), "Release v2.0")
+
+        let spans = ReadingSearch.spans(of: "github.io", in: domainTitle)
+        XCTAssertEqual(spans.count, 1)
+        let highlighted = AttributedString.highlighted(domainTitle, spans: spans, breakDomains: true)
+        let matched = highlighted.runs
+            .filter { $0.backgroundColor == .find }
+            .map { String(highlighted[$0.range].characters) }
+            .joined()
+        XCTAssertEqual(matched, "github.\u{200B}io")
+    }
+
+    func testItemOpenerRoutesFailedAndMissingLinksToLinkScreen() throws {
+        let pageURL = try XCTUnwrap(URL(string: "https://hilbert-meng.github.io/post"))
+        let linkItem = REEDCore.LibraryItem(
+            id: "link:1",
+            kind: .link,
+            title: "hilbert-meng.github.io/post",
+            byline: nil,
+            source: nil,
+            originalURL: pageURL,
+            addedAt: nil,
+            excerpt: nil,
+            cover: nil,
+            textDigest: ""
+        )
+        let failedJob = ImportJob(
+            id: UUID(),
+            input: .link(pageURL),
+            phase: .failed("Timed out", on: .card(linkItem.id))
+        )
+
+        XCTAssertEqual(
+            ItemOpener.target(for: linkItem, original: .web(pageURL), job: nil),
+            .web(pageURL)
+        )
+        XCTAssertEqual(
+            ItemOpener.target(for: linkItem, original: .web(pageURL), job: failedJob),
+            .screen(.item(linkItem.id))
+        )
+        XCTAssertEqual(
+            ItemOpener.target(for: linkItem, original: nil, job: nil),
+            .screen(.item(linkItem.id))
+        )
+        let article = makeItem(id: "article:1", kind: .article, title: "Essay")
+        XCTAssertEqual(
+            ItemOpener.target(for: article, original: .web(pageURL), job: nil),
+            .screen(.item(article.id))
+        )
+    }
+
     private func makeItem(
         id: String,
         kind: REEDCore.LibraryItem.Kind,

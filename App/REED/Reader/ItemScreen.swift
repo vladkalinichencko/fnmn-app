@@ -28,30 +28,80 @@ struct ItemScreen: View {
 private struct LinkScreen: View {
     let itemID: String
     @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
+    @Environment(LibraryDialogs.self) private var dialogs
+    @Environment(WindowNavigation.self) private var navigation
     @Environment(\.openURL) private var openURL
     @State private var hasAutoOpened = false
 
+    private var item: LibraryItem? {
+        library.queries.item(itemID)
+    }
+
+    private var original: Original? {
+        item.flatMap { library.original(of: itemID, page: $0.originalURL) }
+    }
+
+    private var job: ImportJob? {
+        imports.job(of: itemID)
+    }
+
     var body: some View {
         ContentUnavailableView {
-            Label("Link", systemImage: "link")
+            Label(
+                job?.primaryAction != nil ? "Couldn’t Prepare Link" : "Link",
+                systemImage: job?.symbol ?? "link"
+            )
         } description: {
-            Text("This item is a link to the web.")
+            if let job {
+                JobStatus(phase: job.phase)
+            } else if original != nil {
+                Text("This link is not formatted for reading yet.")
+            } else {
+                Text("This link has no saved address or file.")
+            }
         } actions: {
-            if let item = library.queries.item(itemID),
-               let original = library.original(of: itemID, page: item.originalURL) {
-                Button("Open Original") {
+            if let job, let action = job.primaryAction {
+                Button(action.title, systemImage: action.symbol) {
+                    job.performPrimaryAction(imports: imports, navigation: navigation)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(REEDColor.accent)
+            } else if job == nil, item?.kind == .link, let original {
+                Button("Format for Reading", systemImage: "doc.text") {
+                    format(original)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(REEDColor.accent)
+            }
+
+            if let original {
+                Button("Open Original", systemImage: "arrow.up.right") {
                     open(original)
                 }
+                .buttonStyle(.bordered)
+            } else if job == nil {
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    dialogs.send(.confirmDelete(itemIDs: [itemID]))
+                }
+                .buttonStyle(.bordered)
             }
         }
         .task {
-            guard !hasAutoOpened,
-                  let item = library.queries.item(itemID),
-                  let original = library.original(of: itemID, page: item.originalURL) else {
+            guard !hasAutoOpened, job == nil, let original else {
                 return
             }
             hasAutoOpened = true
             open(original)
+        }
+    }
+
+    private func format(_ original: Original) {
+        switch original {
+        case let .web(destinationURL):
+            imports.send(.submit(.link(destinationURL), id: UUID()))
+        case let .file(fileURL):
+            imports.send(.submit(.file(fileURL), id: UUID()))
         }
     }
 
@@ -60,7 +110,9 @@ private struct LinkScreen: View {
         case let .web(destinationURL):
             openURL(destinationURL)
         case let .file(fileURL):
-            Task { await library.preview(fileURL) }
+            Task {
+                await library.preview(fileURL)
+            }
         }
     }
 }

@@ -78,7 +78,7 @@ struct ItemRow: View {
                 thumb
             } content: {
                 VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                    itemText(item.title, matching: query)
+                    itemTitle(item.title, matching: query)
                         .font(.headline)
                         .foregroundStyle(dimmed ? REEDColor.metaText : .primary)
                         .lineLimit(2)
@@ -157,7 +157,7 @@ struct ItemRow: View {
     }
 
     private func open() {
-        ItemOpener(library: library, navigation: navigation, openURL: openURL).open(item)
+        ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
     }
 
     private func tap() {
@@ -182,7 +182,7 @@ struct PreparingRow: View {
                 .frame(width: 48, height: 48)
                 .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.title)
+                itemTitle(job.title)
                     .font(.headline)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -218,10 +218,15 @@ struct PreparingRow: View {
     }
 }
 
-func itemText(_ text: String, matching query: String) -> Text {
+func itemText(_ text: String, matching query: String, breakDomains: Bool = false) -> Text {
     guard !query.isEmpty else {
-        return Text(text)
+        return Text(breakDomains ? DisplayTitle.breakable(text) : text)
     }
     let matchedSpans = ReadingSearch.spans(of: query, in: text)
-    return Text(AttributedString.highlighted(text, spans: matchedSpans))
+    return Text(AttributedString.highlighted(text, spans: matchedSpans, breakDomains: breakDomains))
+}
+
+func itemTitle(_ title: String, matching query: String = "") -> some View {
+    itemText(title, matching: query, breakDomains: true)
+        .accessibilityLabel(title)
 }

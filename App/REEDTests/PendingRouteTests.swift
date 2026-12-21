@@ -70,4 +70,22 @@ final class PendingRouteTests: XCTestCase {
         XCTAssertEqual(navigation.library, [.item("continued")])
         XCTAssertEqual(navigation.pending, .none)
     }
+
+    @MainActor
+    func testPendingContinueWithNoTargetReturnsToLibraryRoot() {
+        let navigation = WindowNavigation()
+        navigation.tab = .shelf
+        navigation.library = [.archive]
+        navigation.enqueueContinue(phase: .loading) {
+            nil
+        }
+
+        navigation.resolvePending(phase: .ready) {
+            nil
+        }
+
+        XCTAssertEqual(navigation.tab, .library)
+        XCTAssertTrue(navigation.library.isEmpty)
+        XCTAssertEqual(navigation.pending, .none)
+    }
 }

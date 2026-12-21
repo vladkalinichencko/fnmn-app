@@ -29,11 +29,9 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Check that search preserves grouping, sorting and card or list layout. Measure time to first hit on a large catalog across Library, Shelf, Archive, sources and collections.
 - [ ] Check collection membership on device from both search layouts. Verify multiple selections and partial membership.
 - [ ] Evaluate automatic categories with manual corrections. Compare full-text and semantic search on the same saved queries before choosing an index.
-- [ ] Prefer breaks at dots in domain titles. Test hilbert-meng.github.io with a long path. Preserve the underlying URL and accessibility label.
 - [ ] Review text contrast, white-card shadows on gray, list progress insets and matching cover and excerpt titles. Compare the native glass edge on plain and illustrated backgrounds.
 - [ ] Profile opening Add to Collection and sustained scrolling on device. Separate first image decode, repeated layout and catalog work. Check frame times and heating.
 - [ ] Reopen a collection during dismissal. The tap must not reach the article underneath.
-- [ ] Offer a useful action for a link without a ready package, a failed item and Continue with no target. Exercise each entry from the app, a widget and Shortcuts.
 - [ ] Verify Continue, Up Next, starred items and hidden passages across devices.
 
 ## Conversations and sharing

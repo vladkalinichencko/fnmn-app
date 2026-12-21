@@ -77,6 +77,7 @@ private struct ContinueContent: View {
             if items.isEmpty {
                 REEDWidgetEmptyState(title: "Everything read", systemImage: "checkmark.circle")
                     .widgetAccentable()
+                    .widgetURL(URL(string: "reed://continue"))
             } else if plan.columns > 1 {
                 ContinueColumns(items: items, othersStart: othersStart, size: size)
             } else {

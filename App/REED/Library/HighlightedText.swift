@@ -1,8 +1,84 @@
 import REEDCore
 import SwiftUI
 
+enum DisplayTitle {
+    static func breakable(_ text: String) -> String {
+        let indices = breakIndices(in: text)
+        guard !indices.isEmpty else {
+            return text
+        }
+        var result = text
+        for index in indices.sorted().reversed() {
+            result.insert("\u{200B}", at: index)
+        }
+        return result
+    }
+
+    static func breakIndices(in text: String) -> [String.Index] {
+        var result: [String.Index] = []
+        var tokenStart = text.startIndex
+        while tokenStart < text.endIndex {
+            while tokenStart < text.endIndex, text[tokenStart].isWhitespace {
+                tokenStart = text.index(after: tokenStart)
+            }
+            var tokenEnd = tokenStart
+            while tokenEnd < text.endIndex, !text[tokenEnd].isWhitespace {
+                tokenEnd = text.index(after: tokenEnd)
+            }
+            if tokenStart < tokenEnd {
+                let token = text[tokenStart..<tokenEnd]
+                if looksLikeDomain(token) {
+                    var current = tokenStart
+                    while current < tokenEnd {
+                        let next = text.index(after: current)
+                        let character = text[current]
+                        if next < tokenEnd {
+                            let following = text[next]
+                            if character == ".", following.isASCII, following.isLetter || following.isNumber {
+                                result.append(next)
+                            } else if character == "/", following != "/" {
+                                result.append(next)
+                            }
+                        }
+                        current = next
+                    }
+                }
+            }
+            tokenStart = tokenEnd
+        }
+        return result
+    }
+
+    private static func looksLikeDomain(_ token: Substring) -> Bool {
+        var current = token.startIndex
+        while current < token.endIndex {
+            if token[current] == ".",
+               current > token.startIndex {
+                let previous = token[token.index(before: current)]
+                let nextIndex = token.index(after: current)
+                if nextIndex < token.endIndex {
+                    let next = token[nextIndex]
+                    if previous.isASCII,
+                       previous.isLetter || previous.isNumber,
+                       next.isASCII,
+                       next.isLetter {
+                        return true
+                    }
+                }
+            }
+            current = token.index(after: current)
+        }
+        return false
+    }
+}
+
 extension AttributedString {
-    static func highlighted(_ text: String, spans: [TextSpan], color: Color = .find) -> AttributedString {
+    static func highlighted(
+        _ text: String,
+        spans: [TextSpan],
+        color: Color = .find,
+        breakDomains: Bool = false
+    ) -> AttributedString {
         var highlightedText = AttributedString(text)
         for span in spans {
             guard let matchedRange = span.range(in: text) else {
@@ -14,6 +90,22 @@ extension AttributedString {
             let attributedStart = highlightedText.characters.index(highlightedText.startIndex, offsetBy: startOffset)
             let attributedEnd = highlightedText.characters.index(highlightedText.startIndex, offsetBy: endOffset)
             highlightedText[attributedStart..<attributedEnd].backgroundColor = color
+        }
+        if breakDomains {
+            let indices = DisplayTitle.breakIndices(in: text)
+            for breakIndex in indices.sorted().reversed() {
+                let offset = text.distance(from: text.startIndex, to: breakIndex)
+                let insertionIndex = highlightedText.characters.index(highlightedText.startIndex, offsetBy: offset)
+                var breakSpace = AttributedString("\u{200B}")
+                if offset > 0, insertionIndex < highlightedText.endIndex {
+                    let beforeIndex = highlightedText.characters.index(before: insertionIndex)
+                    if highlightedText[beforeIndex..<insertionIndex].backgroundColor == color,
+                       highlightedText[insertionIndex..<highlightedText.characters.index(after: insertionIndex)].backgroundColor == color {
+                        breakSpace.backgroundColor = color
+                    }
+                }
+                highlightedText.insert(breakSpace, at: insertionIndex)
+            }
         }
         return highlightedText
     }

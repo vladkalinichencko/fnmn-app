@@ -104,10 +104,14 @@ final class WindowNavigation {
     }
 
     func showPending(phase: LibraryPhase, continued: () -> Route?) {
+        let wasContinue = pending == .continueReading
         let (rest, route) = pending.consume(phase, continued: continued)
         pending = rest
         if let route {
             show(route)
+        } else if wasContinue, phase == .ready {
+            tab = .library
+            library = []
         }
     }
 }

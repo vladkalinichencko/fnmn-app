@@ -122,7 +122,7 @@ struct ItemTile: View {
     }
 
     private var title: some View {
-        itemText(item.title, matching: query)
+        itemTitle(item.title, matching: query)
             .font(.title3.weight(.black))
             .foregroundStyle(dimmed ? REEDColor.metaText : .primary)
             .lineLimit(4)
@@ -151,7 +151,7 @@ struct ItemTile: View {
             onOpen()
             return
         }
-        ItemOpener(library: library, navigation: navigation, openURL: openURL).open(item)
+        ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
     }
 
     private func tap() {
@@ -163,26 +163,55 @@ struct ItemTile: View {
     }
 }
 
+enum ItemOpenTarget: Equatable {
+    case screen(Route)
+    case web(URL)
+    case file(URL)
+}
+
 @MainActor
 struct ItemOpener {
     let library: LibraryModel
+    let imports: ImportJobs
     let navigation: WindowNavigation
     let openURL: OpenURLAction
 
+    static func target(
+        for item: LibraryItem,
+        original: Original?,
+        job: ImportJob?
+    ) -> ItemOpenTarget {
+        guard item.kind == .link || item.kind == .hub else {
+            return .screen(.item(item.id))
+        }
+        if job?.primaryAction != nil {
+            return .screen(.item(item.id))
+        }
+        switch original {
+        case let .web(webURL)?:
+            return .web(webURL)
+        case let .file(fileURL)?:
+            return .file(fileURL)
+        case nil:
+            return .screen(.item(item.id))
+        }
+    }
+
     func open(_ item: LibraryItem) {
-        if item.kind == .link || item.kind == .hub {
-            switch library.original(of: item.id, page: item.originalURL) {
-            case let .web(webURL)?:
-                openURL(webURL)
-            case let .file(fileURL)?:
-                Task {
-                    await library.preview(fileURL)
-                }
-            case nil:
-                break
+        let destination = Self.target(
+            for: item,
+            original: library.original(of: item.id, page: item.originalURL),
+            job: imports.job(of: item.id)
+        )
+        switch destination {
+        case let .screen(route):
+            navigation.open(route)
+        case let .web(webURL):
+            openURL(webURL)
+        case let .file(fileURL):
+            Task {
+                await library.preview(fileURL)
             }
-        } else {
-            navigation.open(.item(item.id))
         }
     }
 }
@@ -438,7 +467,7 @@ struct PreparingTile: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(REEDColor.metaText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                Text(job.title)
+                itemTitle(job.title)
                     .font(.title3.weight(.black))
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
