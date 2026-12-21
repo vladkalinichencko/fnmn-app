@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Image cards had no cover for four accepted extensions | CloudLibraryTests found no local path for HEIF, TIF, TIFF and AVIF and no thumbnail after a TIFF import. The file test compares originals byte for byte. |
 | 2026-12-21 | A late link left a second archive and replacing a link in place removed the article | CloudLibraryTests found two files for article first and zero for in-place replacement. All three orders reopen the text and saved metadata. |
 | 2026-12-21 | The card discarded a second failed image address when both warnings shared a summary | ImportJobTests resumed a server job with two matching warnings. Only the first address survived before warnings were stored per card. |
 | 2026-12-21 | X lost image and thread failures and treated an unavailable post as a parsing failure | AdapterTests observed two missing warnings and an extraction error, then checked the surviving video stream, text and distinct 403 and 429 responses. |

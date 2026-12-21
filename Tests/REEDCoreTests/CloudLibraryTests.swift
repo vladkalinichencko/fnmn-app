@@ -5,7 +5,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-private func png(side: Int = 8) throws -> Data {
+private func picture(_ type: UTType, side: Int = 32) throws -> Data {
     let context = try #require(CGContext(
         data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -14,10 +14,44 @@ private func png(side: Int = 8) throws -> Data {
     context.fill(CGRect(x: 0, y: 0, width: side, height: side))
     let image = try #require(context.makeImage())
     let data = NSMutableData()
-    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
     CGImageDestinationAddImage(destination, image, nil)
     #expect(CGImageDestinationFinalize(destination))
     return data as Data
+}
+
+@Test(arguments: ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "tif", "tiff", "avif"])
+func standaloneImageDeliveryKeepsItsLocalCover(suffix: String) {
+    let path = "assets/picture.\(suffix)"
+    let body = "![](https://example.org/banner.png)\n\n![](//example.org/promo.jpg)\n\n![](\(path))"
+    #expect(ArticleBody.firstImagePath(body) == path)
+}
+
+@Test(arguments: [UTType.tiff, .png, .jpeg, .gif, .heic])
+func standaloneImageCreatesAThumbnailWithoutChangingTheOriginal(type: UTType) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let original = root.appending(path: "picture").appendingPathExtension(for: type)
+    let bytes = try picture(type)
+    try bytes.write(to: original)
+    let path = "assets/" + original.lastPathComponent
+    let package = ImportPackage(
+        material: Material(id: "file:picture", kind: .article, title: "Picture", sourceURL: nil),
+        sections: [],
+        blocks: [],
+        body: "![](\(path))"
+    )
+    let archive = root.appending(path: "picture.tar")
+    try writeDelivery(package, files: [(path, bytes)], to: archive)
+    let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
+    let cloud = root.appending(path: "cloud")
+    await file.useCloudFolder(cloud)
+    let result = try await file.storeArticle(archive: archive, into: LibrarySnapshot(), original: original)
+    let entry = try #require(result.snapshot.articles.first)
+    let name = try #require(entry.originalName(pathExtension: original.pathExtension))
+    #expect(try Data(contentsOf: cloud.appending(path: "originals").appending(path: name)) == bytes)
+    let cover = LibraryFile.coverFile(root: file.root, materialID: result.itemID)
+    #expect(CGImageSourceCreateWithURL(cover as CFURL, nil) != nil)
 }
 
 private let illustrated = ImportPackage(
@@ -32,7 +66,7 @@ private let illustrated = ImportPackage(
     let cloud = root.appending(path: "REED")
     try FileManager.default.createDirectory(at: cloud.appending(path: "deliveries"), withIntermediateDirectories: true)
     let archive = cloud.appending(path: "deliveries/a.tar")
-    try writeDelivery(illustrated, files: [("assets/cover.png", try png()), ("assets/diagram.png", try png())], to: archive)
+    try writeDelivery(illustrated, files: [("assets/cover.png", try picture(.png)), ("assets/diagram.png", try picture(.png))], to: archive)
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(cloud)
 
@@ -61,7 +95,7 @@ private let illustrated = ImportPackage(
     let cloud = root.appending(path: "REED")
     try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
     let download = root.appending(path: "download.tar")
-    try writeDelivery(illustrated, files: [("assets/cover.png", try png())], to: download)
+    try writeDelivery(illustrated, files: [("assets/cover.png", try picture(.png))], to: download)
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(cloud)
 
@@ -347,7 +381,7 @@ func onlyTheArticleSurvivesBothDeliveryOrders(linkFirst: Bool, samePath: Bool) a
     let cloud = root.appending(path: "REED")
     try FileManager.default.createDirectory(at: cloud.appending(path: "deliveries"), withIntermediateDirectories: true)
     let archive = cloud.appending(path: "deliveries/a.tar")
-    try writeDelivery(illustrated, files: [("assets/cover.png", try png()), ("assets/diagram.png", try png())], to: archive)
+    try writeDelivery(illustrated, files: [("assets/cover.png", try picture(.png)), ("assets/diagram.png", try picture(.png))], to: archive)
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(cloud)
     let library = try await file.addCloudDelivery(archive, into: LibrarySnapshot())

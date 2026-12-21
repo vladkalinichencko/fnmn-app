@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public enum DocumentBlock: Equatable, Sendable {
     case heading(level: Int, title: String)
@@ -179,7 +180,9 @@ public enum ArticleBody {
 
     private static func isLocalImagePath(_ path: String) -> Bool {
         let pathExtension = (path as NSString).pathExtension.lowercased()
-        return !path.hasPrefix("http") && ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains(pathExtension)
+        return PackagePath.isSafe(path)
+            && URL(string: path)?.scheme == nil
+            && UTType(filenameExtension: pathExtension)?.conforms(to: .image) == true
     }
 
     private static func block(_ text: String) -> DocumentBlock {
