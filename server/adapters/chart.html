@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: light dark; font: 15px system-ui }
+  body { margin: 0; padding: 12px }
+  svg, input, output { display: block; width: 100%; margin: 8px 0 }
+  text { fill: currentColor; font-size: 12px }
+  output { font-variant-numeric: tabular-nums }
+</style>
+<strong></strong>
+<div></div>
+<svg viewBox="0 0 360 202"></svg>
+<input type="range" min="0" value="0">
+<output></output>
+<script type="application/json">{content}</script>
+<script>
+const chart = JSON.parse(document.querySelector('[type="application/json"]').textContent)
+const {data, series, xKey, chartType, meta} = chart
+const svg = document.querySelector('svg')
+const slider = document.querySelector('input')
+document.querySelector('strong').textContent = meta?.title || series.map(s => s.label || s.dataKey).join(', ')
+document.querySelector('div').textContent = meta?.description || ''
+function draw(tag, attributes, label = '') {
+  const el = document.createElementNS(svg.namespaceURI, tag)
+  for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value)
+  el.textContent = label
+  svg.append(el)
+  return el
+}
+const values = series.flatMap(s => data.map(row => row[s.dataKey]))
+const low = chart.yAxisMin ?? Math.min(0, ...values)
+const high = chart.yAxisMax ?? Math.max(0, ...values)
+const y = v => 174 - 160 * (v - low) / (high - low || 1)
+const keys = data.map(row => row[xKey])
+const step = 288 / data.length
+const x = i => chartType === 'scatter'
+  ? 54 + 288 * (keys[i] - Math.min(...keys)) / (Math.max(...keys) - Math.min(...keys) || 1)
+  : 54 + (i + .5) * step
+for (const v of [low, (low + high) / 2, high]) {
+  draw('line', {x1: 52, x2: 348, y1: y(v), y2: y(v), stroke: 'currentColor', opacity: .2})
+  draw('text', {x: 46, y: y(v) + 4, 'text-anchor': 'end'}, +v.toPrecision(4))
+}
+draw('text', {x: 52, y: 196}, chartType === 'scatter' ? Math.min(...keys) : keys[0])
+draw('text', {x: 348, y: 196, 'text-anchor': 'end'}, chartType === 'scatter' ? Math.max(...keys) : keys.at(-1))
+series.forEach(({dataKey}, j) => {
+  const fill = ['#3986ee','#e78b18','#28ac86','#ae63de'][j % 4]
+  const points = data.map((row,i) => [x(i), y(row[dataKey])])
+  if (chartType === 'line') draw('polyline', {points: points.join(' '), fill: 'none', stroke: fill, 'stroke-width': 2})
+  const width = step * .75 / series.length
+  const base = y(Math.max(low, Math.min(high, 0)))
+  for (const [cx, cy] of points) {
+    if (chartType === 'bar') draw('rect', {x: cx + width * (j - series.length / 2), y: Math.min(base,cy), width, height: Math.abs(base-cy), fill})
+    else draw('circle', {cx, cy, r: 4, fill})
+  }
+})
+const cursor = draw('line', {y1: 10, y2: 178, stroke: 'currentColor', 'stroke-dasharray': '3 3'})
+slider.max = data.length - 1
+slider.setAttribute('aria-label', chart.xAxisLabel || xKey)
+slider.oninput = () => {
+  const i = slider.valueAsNumber
+  cursor.setAttribute('x1', x(i))
+  cursor.setAttribute('x2', x(i))
+  const labels = series.map(s => (s.label || s.dataKey) + ' ' + data[i][s.dataKey] + (s.valueSuffix || ''))
+  document.querySelector('output').value = [chart.xAxisLabel || xKey, keys[i], ...labels].join(' · ')
+}
+slider.oninput()
+</script>

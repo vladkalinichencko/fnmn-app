@@ -3,15 +3,12 @@ from __future__ import annotations
 import json
 import re
 from html import unescape
-from urllib.parse import urlparse
 
-from adapters.chatgpt import normalize_copied_math
-from adapters.conversation import interactive_page, turn
+from adapters.conversation import conversation, interactive_page, normalize_copied_math, share_id, turn
 from net.errors import FetchError
 from net.web import Web
 from package import Document, ImportFailure, Report
 
-_SHARE = re.compile(r"/share/([0-9A-Fa-f-]{36})")
 _SNAPSHOT = "https://claude.ai/api/chat_snapshots/{}?rendering_mode=messages&render_all_tools=true"
 _PRE = re.compile(r"<pre[^>]*>([\s\S]*?)</pre>", re.IGNORECASE)
 _SENDERS = {"human", "assistant"}
@@ -40,17 +37,11 @@ svg { max-width: 100%; height: auto; }
 
 def read(url: str, web: Web, report: Report) -> Document:
     report("fetchingPage", None, None)
-    match = _SHARE.search(urlparse(url).path)
-    if match is None:
-        raise ValueError("Claude link is not a public share")
-    payload = _conversation(_SNAPSHOT.format(match.group(1)), web)
-    title = (payload.get("snapshot_name") or "").strip() or "Claude"
+    payload = _conversation(_SNAPSHOT.format(share_id(url, "Claude")), web)
     files: dict[str, bytes] = {}
     artifacts: dict[str, dict] = {}
     parts = [text for message in payload["chat_messages"] if (text := _visible(message, artifacts, files))]
-    if not parts:
-        raise ValueError("Claude share has no messages")
-    return Document(f"# {title}\n\n" + "\n\n".join(parts) + "\n", title, "Claude", files=files)
+    return conversation("Claude", payload.get("snapshot_name"), parts, files)
 
 
 def _conversation(url: str, web: Web) -> dict:

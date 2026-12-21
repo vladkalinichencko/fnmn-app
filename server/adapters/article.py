@@ -92,24 +92,26 @@ def title(url: str, web: Web) -> str | None:
 def document(source: str, markdown: str, assets: dict[str, str], web: Web, report: Report) -> Document:
     """A page already turned into Markdown, with the pictures and videos it names; one the web no longer
     serves leaves the text and records a structured warning."""
+    parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
+    page_heading = parsed.xpath("string(//title)").strip() or None
+    author = next(iter(parsed.xpath("//meta[@name='author']/@content")), None)
+    return with_assets(Document(markdown, page_heading, author), assets, web, report)
+
+
+def with_assets(content: Document, assets: dict[str, str], web: Web, report: Report) -> Document:
     report("fetchingAssets", 0, len(assets))
-    files: dict[str, bytes] = {}
     failed_assets: list[str] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         fetched = {path: pool.submit(web.bytes, asset_url) for path, asset_url in assets.items()}
         for done, (path, future) in enumerate(fetched.items(), 1):
             try:
-                files[path] = future.result()
+                content.files[path] = future.result()
             except (OSError, ValueError) as error:
-                markdown = _without_asset(markdown, path, error)
+                content.markdown = _without_asset(content.markdown, path, error)
                 failed_assets.append(f"{assets[path]}: {error}")
             report("fetchingAssets", done, len(assets))
-    parsed = html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", source, count=1))
-    page_heading = parsed.xpath("string(//title)").strip() or None
-    author = next(iter(parsed.xpath("//meta[@name='author']/@content")), None)
-    warnings: tuple[UserIssue, ...] = ()
     if failed_assets:
-        warnings = (
+        content.warnings += (
             UserIssue(
                 code="assets_unavailable",
                 summary="Some images could not be loaded",
@@ -117,7 +119,7 @@ def document(source: str, markdown: str, assets: dict[str, str], web: Web, repor
                 retry_action="retry_import",
             ),
         )
-    return Document(markdown, page_heading, author, files, warnings=warnings)
+    return content
 
 
 def _readable_page(url: str, web: Web, depth: int = 0) -> tuple[str, str, dict[str, str]]:

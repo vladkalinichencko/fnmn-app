@@ -43,9 +43,8 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 - [ ] Verify public ChatGPT and Claude imports through Share and paste. Preserve prompt and answer order, code blocks, math, citations and supported attachments. Exclude interface controls.
 - [ ] Test real shared ChatGPT GenUI and Claude widget pages on device. Compare chart order, controls and missing external dependencies offline. Check each new provider for embedded charts, data-only plots and unavailable widgets.
-- [ ] Add Gemini conversation import. Verify a public share, a revoked link and a sign-in page.
-- [ ] Add Grok conversation import. Route shared conversations separately from ordinary X posts and threads.
-- [ ] Add DeepSeek conversation import. Verify multi-turn text, code and equations with a public example.
+- [ ] Verify revoked Gemini shares and short links. Check whether hosted previews can run independently of the shared page.
+- [ ] Check Grok and DeepSeek with public examples containing charts, attachments and equations. Verify code and math in the reader.
 - [ ] For each chat source check an actual share URL before promising support. Keep private or unsupported links as links with a reason. Never save a login page as an article.
 - [ ] Verify the same passage, provider, prompt and long-text behavior from the reader and Ask About This Passage. Save a separate template per provider and keep keys in Keychain.
 

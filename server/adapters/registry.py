@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from adapters import article, arxiv, chatgpt, claude, pdf, x, youtube
+from adapters import article, arxiv, chatgpt, claude, deepseek, gemini, grok, pdf, x, youtube
 from net.web import Web
 from package import Document, Hub, Report, Video
 
@@ -18,5 +18,8 @@ ADAPTERS: dict[str, AdapterReader] = {
     "x": x.read,
     "chatgpt": chatgpt.read,
     "claude": claude.read,
+    "deepseek": deepseek.read,
+    "gemini": gemini.read,
+    "grok": grok.read,
     "youtube": youtube.read,
 }

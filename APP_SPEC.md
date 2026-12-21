@@ -121,6 +121,8 @@ Every interactive flow uses an explicit `State`, `Action`, and pure `reduce`:
 
 ## Document rendering and AI handoff
 
+ChatGPT, Claude, Gemini, Grok and DeepSeek public shares become articles with quoted prompts and answers in source order. The adapters select visible turns. ChatGPT supplies Markdown alongside generated layouts. HTML apps and line, bar and scatter data use the reader's existing `reed-interactive` pages. Data charts carry their own renderer. A Gemini preview that depends on the parent page links to the shared conversation.
+
 `ArticleBody.blocks` splits normalized Markdown into typed blocks (heading, prose plate, standalone image, `reed-video` with local poster and inline `AVPlayerViewController`, display math, and live interactive crop). `BlockView` maps each block type once and uses `.equatable()` so scroll progress redraws only blocks whose read state changed. `MarkedMarkdown` protects inline `$...$` and display `$$...$$` LaTeX expressions, converts wide display equations into horizontally scrollable `MathBlock` views, and renders highlights, strikethroughs, and UTF-16 search spans. `LiveCropView` keys its loaded state by `(url, selector)` with a bounded FIFO height cache.
 
 `AIHandoff` supports five providers (`AIProvider`: ChatGPT, Claude, Gemini, Grok, and DeepSeek) with a customizable prompt template defaulting to `"Explain this passage. Keep the formulas."`. Providers that accept query strings (`chatgpt`, `claude`, `grok`) append percent-encoded prompts under 1800 UTF-8 bytes and fall back to their base URL alongside clipboard copy for longer passages or non-query providers (`gemini`, `deepseek`).

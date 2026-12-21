@@ -8,21 +8,17 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlparse
+from pathlib import Path
 
-from adapters.conversation import interactive_page, turn
+from adapters.conversation import conversation, interactive_page, normalize_copied_math, share_id, turn
 from net.errors import DnsError, FetchError
 from net.web import Web
 from package import Document, ImportFailure, Report
 
-_SHARE = re.compile(r"/share/([A-Za-z0-9-]+)")
 _BACKEND_SHARE = "https://chatgpt.com/backend-api/share/{}"
 _ENTITY = re.compile("\ue200([a-z_]+)\ue202(.*?)\ue201", re.DOTALL)
-_WIKI = re.compile(r"\[\[([^\[\]]+)\]\]")
-_DISPLAY = re.compile(r"\\\[(.*?)\\\]", re.DOTALL)
-_INLINE = re.compile(r"\\\((.+?)\\\)")
-_FENCE = re.compile(r"(```[\s\S]*?```)")
-
+_CHART = Path(__file__).with_name("chart.html").read_text(encoding="utf-8")
+_APP_SOURCE = re.compile(r"^App source \(HTML and JavaScript\)\s+```html\n(.*?)\n```$", re.MULTILINE | re.DOTALL)
 _APP_PAGE = """<!doctype html>
 <html>
 <head>
@@ -55,16 +51,10 @@ body { padding: 16px; }
 
 def read(url: str, web: Web, report: Report) -> Document:
     report("fetchingPage", None, None)
-    match = _SHARE.search(urlparse(url).path)
-    if match is None:
-        raise ValueError("ChatGPT link is not a public share")
-    payload = _fetch_conversation(url, match.group(1), web)
-    title = (payload.get("title") or "").strip() or "ChatGPT"
+    payload = _fetch_conversation(url, share_id(url, "ChatGPT"), web)
     files: dict[str, bytes] = {}
     parts = [text for message in _messages(payload) if (text := _visible(message, files))]
-    if not parts:
-        raise ValueError("ChatGPT share has no messages")
-    return Document(f"# {title}\n\n" + "\n\n".join(parts) + "\n", title, "ChatGPT", files=files)
+    return conversation("ChatGPT", payload.get("title"), parts, files)
 
 
 def _fetch_conversation(url: str, share_id: str, web: Web) -> dict:
@@ -98,10 +88,6 @@ def _fetch_conversation(url: str, share_id: str, web: Web) -> dict:
     if errors:
         raise ImportFailure("fetchingPage", reason)
     raise ValueError(reason)
-
-
-def normalize_copied_math(text: str) -> str:
-    return "".join(part if part.startswith("```") else _normalize_chunk(part) for part in _FENCE.split(text))
 
 
 def _conversation(raw: str) -> dict | None:
@@ -153,8 +139,14 @@ def _visible(message, files: dict[str, bytes]) -> str | None:
         return _app(content, files)
     if content.get("content_type") not in {None, "text", "multimodal_text"}:
         return None
-    texts = (part.strip() if isinstance(part, str) else _app(part, files) for part in content.get("parts") or [])
-    body = normalize_copied_math(_entities("\n\n".join(filter(None, texts)), files)).strip()
+    text = (metadata.get("model_dil_v2") or {}).get("fallbackMarkdown")
+    if not text:
+        texts = (part.strip() if isinstance(part, str) else _app(part, files) for part in content.get("parts") or [])
+        text = "\n\n".join(filter(None, texts))
+    text = _entities(text, files)
+    if any(block["type"] == "app_block" for block in metadata.get("genui_components") or []):
+        text = _APP_SOURCE.sub(lambda match: interactive_page(match[1], files, _APP_PAGE), text)
+    body = normalize_copied_math(text).strip()
     if not body:
         return None
     return turn(author, body)
@@ -175,6 +167,9 @@ def _entities(text: str, files: dict[str, bytes]) -> str:
             return f"\n\n{page}\n\n" if page else ""
         if kind == "entity":
             return _entity_name(payload)
+        if kind == "url":
+            label, _, url = payload.partition("\ue202")
+            return f"[{label}]({url})" if url.startswith(("https://", "http://")) else label
         return ""
 
     return _ENTITY.sub(replace, text)
@@ -189,7 +184,12 @@ def _entity_name(payload: str) -> str:
 
 
 def _app(payload: object, files: dict[str, bytes]) -> str:
-    block = payload.get("app_block") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        return ""
+    widget = payload.get("charts_widget_v2")
+    if isinstance(widget, dict):
+        return _chart(widget.get("content"), files)
+    block = payload.get("app_block")
     if not isinstance(block, dict):
         return ""
     content = block.get("content")
@@ -198,28 +198,12 @@ def _app(payload: object, files: dict[str, bytes]) -> str:
     return interactive_page(content, files, _APP_PAGE)
 
 
-def _normalize_chunk(text: str) -> str:
-    text = _WIKI.sub(_wiki_label, text)
-    pieces: list[str] = []
-    cursor = 0
-    for match in _DISPLAY.finditer(text):
-        pieces.append(_inline(text[cursor : match.start()]))
-        body = match.group(1).strip("\n")
-        pieces.append(f"\n\n$$\n{body}\n$$\n\n" if body else "")
-        cursor = match.end()
-    pieces.append(_inline(text[cursor:]))
-    return re.sub(r"\n{3,}", "\n\n", "".join(pieces))
-
-
-def _wiki_label(match: re.Match[str]) -> str:
-    inner = match.group(1)
-    if "|" not in inner:
-        return match.group(0)
-    return inner.split("|", 1)[1]
-
-
-def _inline(text: str) -> str:
-    return _INLINE.sub(lambda match: f"${match.group(1)}$", text)
+def _chart(chart, files: dict[str, bytes]) -> str:
+    if not isinstance(chart, dict) or chart.get("chartType") not in ("line", "bar", "scatter"):
+        return ""
+    if not chart.get("data") or not chart.get("series") or not chart.get("xKey"):
+        return ""
+    return interactive_page(json.dumps(chart).replace("<", "\\u003c"), files, _CHART)
 
 
 def _enqueue_values(raw: str) -> list | None:

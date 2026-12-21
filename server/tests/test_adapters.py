@@ -93,6 +93,92 @@ class SourceTests(unittest.TestCase):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_grok_reads_the_shared_transcript_without_reasoning_headers(self):
+        share = "c2hhcmQtMw_29000e5a-8f5a-4b8f-ab5a-3116db861ec4"
+        responses = [
+            {"sender": "human", "inputChunks": [{"text": {"text": "Question"}}]},
+            {"sender": "assistant", "outputChunks": [
+                {"text": {"text": "notes", "channel": "CHANNEL_ASSISTANT_NOTETAKER_HEADER"}},
+                {"text": {"text": "Answer", "channel": "CHANNEL_ASSISTANT_RESPONSE"}},
+            ]},
+        ]
+
+        def fetch(url):
+            self.assertEqual(url, f"https://grok.com/rest/app-chat/share_links/{share}?useChunk=true")
+            return json.dumps({"conversation": {"title": "Chat"}, "responses": responses})
+
+        body = import_link(f"https://grok.com/share/{share}", [], fakes.web(fetch)).package["body"]
+        self.assertIn("> Question\n\nAnswer", body)
+        self.assertNotIn("notes", body)
+
+    def test_gemini_reads_both_transcripts_and_links_hosted_visuals(self):
+        url = "https://gemini.google.com/share/b46c488b3399"
+        page = """
+        <h1>Script</h1><user-query><p class="query-text-line">Calculate</p></user-query>
+        <message-content><pre>print(1)</pre></message-content>
+        <section data-test-id="user-query"><div data-testid="user-prompt-content"><p>Plot</p></div></section>
+        <section data-test-id="model-response"><p>Result</p><iframe title="Interactive preview" src="shim.html"></iframe>
+        <button>content_copy</button></section>"""
+        body = import_link(url, [], fakes.web(rendered=lambda url: page)).package["body"]
+        self.assertIn("> Calculate\n\n```\nprint(1)", body)
+        self.assertIn("> Plot\n\nResult", body)
+        self.assertIn(f"[Open interactive preview in Gemini]({url})", body)
+        self.assertNotIn("content_copy", body)
+        self.assertNotIn("shim.html", body)
+        with self.assertRaises(ImportFailure):
+            import_link(url, [], fakes.web(rendered=lambda url: "<h1>Sign in</h1>"))
+
+    def test_chatgpt_imports_generated_markdown_with_charts_apps_and_links(self):
+        chart = {"xKey": "chip", "series": [{"dataKey": "speed", "label": "Decode", "valueSuffix": " tok/s"}],
+                 "data": [{"chip": "M1 Pro", "speed": 28}, {"chip": "M4 Max", "speed": 116}]}
+        parts = ["urlModelhttps://example.org/model", "```html\n<button>Example</button>\n```"]
+        for kind in ("line", "bar", "scatter"):
+            chart["chartType"] = kind
+            if kind == "scatter":
+                chart["data"] = [{"chip": 3.85, "speed": 48.2}, {"chip": 4.72, "speed": 67.1}]
+            parts.append("genui" + json.dumps({"charts_widget_v2": {"content": chart}}) + "")
+        parts.append("App source (HTML and JavaScript)\n\n```html\n\n<script>run()</script>\n\n```")
+        message = {
+            "author": {"role": "assistant"},
+            "content": {"parts": ["<box><Chart/></box>"]},
+            "metadata": {"model_dil_v2": {"fallbackMarkdown": "\n\n".join(parts)}, "genui_components": [{"type": "app_block"}]},
+        }
+        delivery = import_link("https://chatgpt.com/share/abc", [], fakes.web(lambda url: json.dumps({"linear_conversation": [message]})))
+        body = delivery.package["body"]
+        self.assertEqual(body.count("reed-interactive"), 4)
+        self.assertIn("[Model](https://example.org/model)", body)
+        self.assertIn("<button>Example</button>", body)
+        self.assertNotIn("<Chart", body)
+        self.assertNotIn("App source", body)
+        pages = [delivery.files[path].decode() for path in delivery.files]
+        for kind, page in zip(("line", "bar", "scatter"), pages[:3], strict=True):
+            self.assertIn(f'"chartType": "{kind}"', page)
+            self.assertIn("Decode", page)
+            self.assertNotIn("https://", page)
+        self.assertIn("M4 Max", pages[0])
+        self.assertIn("<script>run()</script>", pages[3])
+
+    def test_deepseek_keeps_only_visible_turns_and_reports_expired_shares(self):
+        url = "https://chat.deepseek.com/share/p4dznz4o390akwu2ho"
+        messages = [
+            {"role": "USER", "fragments": [{"type": "REQUEST", "content": "First"}]},
+            {"role": "ASSISTANT", "fragments": [{"type": "THINK", "content": "private"}, {"type": "RESPONSE", "content": r"\(x\)"}]},
+            {"role": "USER", "fragments": [{"type": "REQUEST", "content": "Next"}]},
+            {"role": "ASSISTANT", "fragments": [{"type": "RESPONSE", "content": "```py\nprint(1)\n```"}]},
+        ]
+        data = {"biz_data": {"title": "Shared Conversation", "messages": messages}}
+
+        def fetch(endpoint):
+            self.assertEqual(endpoint, "https://chat.deepseek.com/api/v0/share/content?share_id=p4dznz4o390akwu2ho")
+            return json.dumps({"data": data})
+
+        body = import_link(url, [], fakes.web(fetch)).package["body"]
+        self.assertIn("> First\n\n$x$\n\n> Next\n\n```py\nprint(1)", body)
+        self.assertNotIn("private", body)
+        data = {"biz_data": None, "biz_msg": "original session deleted"}
+        with self.assertRaisesRegex(ImportFailure, "original session deleted"):
+            import_link(url, [], fakes.web(fetch))
+
     def test_arxiv_source_becomes_the_same_markdown_package(self):
         blob = archive({
             "main.tex": PAPER,

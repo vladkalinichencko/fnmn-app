@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Shared chats lost embedded apps and data charts or imported the surrounding page | AdapterTests got zero of four marked visuals and sent Grok and DeepSeek to the article reader. Gemini failed to read both transcript formats. The tests check delivered pages, visible turns, hosted previews and unavailable shares. |
 | 2026-12-21 | Repeated links stacked notices and picking an existing PDF overwrote readable text | ImportJobTests observed two notices for one link and a second submission for identical bytes. They verify collection changes and reopen the saved text. |
 | 2026-12-21 | The context menu looked up each item repeatedly | ItemSelectionTests recorded repeated lookups for a mixed selection before the menu shared a single read per item. |
 | 2026-12-21 | Folder observation missed writes after a directory appeared or was replaced | FolderFirstStorageTests missed all 12 writes across two versions of items, deliveries and originals before the parent watcher renewed its child watches. |
