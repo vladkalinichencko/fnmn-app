@@ -68,7 +68,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Profile backward scrolling, partial read masks, red-line dragging, glass composition and per-paragraph gestures in a long illustrated book. Preserve Liquid Glass and the two-second save delay.
 - [ ] Check the jump to contents, folded sections, margin notes and position after a font or width change. Returning to a passage should preserve the original anchor.
 - [ ] Evaluate two or three OFL families with native Cyrillic, Latin, numerals, bold and italic. Check large sizes and mixed inline math without substituted glyphs.
-- [ ] Verify adaptive pacing and replay on difficult sentences. Preserve the chosen base speed and position across RSVP, single-passage and column modes. Test both word boundaries.
+- [ ] Verify adaptive pauses on difficult sentences and position when switching between single-passage and column modes on device.
 - [ ] Open a transcript search hit, a timestamped note and a deep link at the same second. Offer on-device speech transcription for missing captions where available.
 - [ ] Follow narration with highlighted text over an interactive figure or video. Keep the figure responsive and synchronize text after seek, pause and switching passages.
 - [ ] Measure memory across repeated interactive figures, video pages and image-heavy chapters. Verify bounded caches and release of offscreen web views.

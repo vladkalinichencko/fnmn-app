@@ -109,6 +109,36 @@ final class SpeedPlayerTests: XCTestCase {
         XCTAssertEqual(player.mode, .ended)
     }
 
+    func testReturningToTheReaderUsesTheReplayedPassageWithoutCountingItTwice() async {
+        let player = await loaded()
+        player.play()
+        player.pause()
+        let first = player.shown
+        player.sentenceForward()
+        XCTAssertNotEqual(player.shown, first)
+        player.sentenceBack()
+        XCTAssertEqual(player.shown, first)
+        XCTAssertEqual(player.summary(itemID: "text", wordsPerMinute: 600, pauses: "").words, 4)
+    }
+
+    func testPlayAfterTheEndRepeatsTheLastSentenceAtTheChosenSpeed() async {
+        for width in 1 ... 2 {
+            let player = await loaded("First. Last long sentence.")
+            player.wordsPerFrame = width
+            player.sentenceForward()
+            player.play()
+            for _ in 0..<40 where player.isPlaying {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(player.mode, .ended)
+            player.toggle()
+            XCTAssertEqual(player.token?.text, "Last")
+            XCTAssertEqual(player.wordsPerMinute, 600)
+            XCTAssertTrue(player.isPlaying)
+            player.pause()
+        }
+    }
+
     func testTheTransportStepsOneWordAtATime() async {
         let player = await loaded("One two three. Four five six.")
         XCTAssertEqual(player.token?.text, "One")

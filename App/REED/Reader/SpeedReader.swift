@@ -14,7 +14,7 @@ final class SpeedPlayer {
     private(set) var text: SpeedText?
     private(set) var frame = 0..<0
     private(set) var mode = SpeedPlayback.loading
-    private(set) var furthest: Int?
+    private var furthest: Int?
     var wordsPerMinute = 250
     var pauseProfile = SpeedPauseProfile()
     var wordsPerFrame = 1 {
@@ -73,10 +73,10 @@ final class SpeedPlayer {
     }
 
     var shown: ReadingLine? {
-        guard let text, let furthest else {
+        guard furthest != nil, let lastWord = text?.tokens[frame].last else {
             return nil
         }
-        return ReadingLine(piece: text.tokens[furthest].block, fraction: text.tokens[furthest].share)
+        return ReadingLine(piece: lastWord.block, fraction: lastWord.share)
     }
 
     func toggle() {
@@ -88,10 +88,14 @@ final class SpeedPlayer {
     }
 
     func play() {
-        guard mode != .playing, token != nil else {
+        guard mode != .playing, let text, !frame.isEmpty else {
             return
         }
-        markShown()
+        if mode == .ended {
+            show(text.sentenceStart(before: frame.upperBound))
+        } else {
+            markShown()
+        }
         enter(.playing)
     }
 
@@ -167,7 +171,7 @@ final class SpeedPlayer {
 
     private func jump(to tokenIndex: Int) {
         let wasPlaying = isPlaying
-        pause()
+        enter(.paused)
         show(tokenIndex)
         if wasPlaying {
             play()

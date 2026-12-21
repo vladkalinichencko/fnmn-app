@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Leaving replay returned to the furthest paragraph and Play repeated only the final word | SpeedPlayerTests observed the wrong paragraph and last word. They check replay at both frame widths, speed and word counts. |
 | 2026-12-21 | Shelf deleted a note directly from its menu | LibraryDialogsTests checks that switching targets replaces the pending deletion and dismissal clears it for annotations and collections. |
 | 2026-12-21 | Providers overwrote one prompt and explanations lacked the surrounding passage | AIHandoffTests observed shared edits across five providers and empty context. They check independent reset, section boundaries, math and selection-only custom prompts. |
 | 2026-12-21 | Writes replaced unreadable or cloud-only state and skipped unreadable conflicts | FolderFirstStorageTests observed an overwritten collection index and two fresh files beside placeholders. A damaged last conflict must leave the current file unchanged. |
