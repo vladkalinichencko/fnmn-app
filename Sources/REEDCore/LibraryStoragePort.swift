@@ -386,18 +386,35 @@ public enum StorageEntryScanner {
 
 private enum DirectoryChangeObserver {
     static func observe(root: URL, onChange: @escaping @Sendable () -> Void) -> StorageObservation {
-        let watchedPaths = [
-            root,
-            root.appending(path: "deliveries", directoryHint: .isDirectory),
-            root.appending(path: "items", directoryHint: .isDirectory)
-        ]
         let queue = DispatchQueue(label: "local.reed.storage.observer", qos: .utility)
+        let directories = ["deliveries", "items", "originals"].map {
+            root.appending(path: $0, directoryHint: .isDirectory)
+        }
+        let children = OSAllocatedUnfairLock<StorageObservation?>(initialState: nil)
+        let parent = watch([root], queue: queue) {
+            let replacement = watch(directories, queue: queue, onChange: onChange)
+            children.withLock { current in
+                if current != nil {
+                    current = replacement
+                }
+            }
+            onChange()
+        }
+        children.withLock { $0 = watch(directories, queue: queue, onChange: onChange) }
+        return StorageObservation {
+            parent.cancel()
+            children.withLock { $0 = nil }
+        }
+    }
+
+    private static func watch(
+        _ watchedPaths: [URL],
+        queue: DispatchQueue,
+        onChange: @escaping @Sendable () -> Void
+    ) -> StorageObservation {
         var sources: [DispatchSourceFileSystemObject] = []
 
         for pathURL in watchedPaths {
-            if !FileManager.default.fileExists(atPath: pathURL.path) {
-                continue
-            }
             let descriptor = open(pathURL.path, O_EVTONLY)
             guard descriptor >= 0 else {
                 continue
@@ -407,9 +424,7 @@ private enum DirectoryChangeObserver {
                 eventMask: [.write, .rename, .delete, .extend, .attrib],
                 queue: queue
             )
-            source.setEventHandler {
-                onChange()
-            }
+            source.setEventHandler(handler: onChange)
             source.setCancelHandler {
                 close(descriptor)
             }

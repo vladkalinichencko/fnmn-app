@@ -21,7 +21,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 ## Architecture
 
 - [ ] Switch folders twice while reading a large batch and polling the server. Verify that pending writes and search results belong to the final selection.
-- [ ] Rebind file observation after directory creation, replacement and folder changes. Verify a second write inside items, deliveries and originals, including nested state edits.
+- [ ] Verify changes inside existing item directories, including a second edit to state.json and an atomic replacement. Check iCloud notifications and local writes separately, without opening one file descriptor per material.
 - [ ] Verify convergence after conflicting offline edits on two devices. Include explicit Unsorted, renamed and deleted collections, an edited note and an older delivery arriving last.
 - [ ] Keep rebuildable caches disposable. Compare a cold rebuild with warm refresh after one edit. Count archive headers, journal bytes, index writes and time to first usable item.
 - [ ] Keep one catalog lookup per question. Measure annotation-only changes, grouping, sorting, source lookup and original-file lookup. Avoid rebuilding unrelated derived lists.

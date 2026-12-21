@@ -1,6 +1,7 @@
 import Foundation
 import REEDCore
 import XCTest
+import os
 
 final class FolderFirstStorageTests: XCTestCase {
     private final class MemoryBookmarkStorage: BookmarkStorage, @unchecked Sendable {
@@ -40,6 +41,48 @@ final class FolderFirstStorageTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
         return root
+    }
+
+    func testObservationFollowsCreatedAndReplacedLibraryDirectories() throws {
+        let root = try makeTempRoot("observer")
+        let storage = DevFolderStorage(platform: .mac, overrideRoot: root)
+        let pending = OSAllocatedUnfairLock(initialState: Optional<XCTestExpectation>.none)
+        let observation = storage.startObservingChanges {
+            let change = pending.withLock { current in
+                defer {
+                    current = nil
+                }
+                return current
+            }
+            change?.fulfill()
+        }
+        defer {
+            observation.cancel()
+        }
+
+        func expectChange(_ description: String, write: () throws -> Void) throws {
+            let event = expectation(description: description)
+            pending.withLock { $0 = event }
+            try write()
+            wait(for: [event], timeout: 1)
+        }
+
+        for name in ["items", "deliveries", "originals"] {
+            let directory = root.appending(path: name)
+            for version in 1...2 {
+                try expectChange("Create \(name) version \(version)") {
+                    if version == 2 {
+                        try FileManager.default.moveItem(at: directory, to: root.appending(path: "old-\(name)"))
+                    }
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                }
+                for index in 1...2 {
+                    try expectChange("Write \(index) in \(name) version \(version)") {
+                        try Data("value".utf8).write(to: directory.appending(path: "\(index).json"))
+                    }
+                }
+            }
+        }
     }
 
     func testDevFolderStorageSkipsPickerOnMacAndRequiresPickerOnIOS() throws {
