@@ -1,4 +1,7 @@
+import bz2
+import gzip
 import hashlib
+import lzma
 import html
 import io
 import json
@@ -13,7 +16,7 @@ import pymupdf
 
 from adapters import pdf as pdf_adapter
 from adapters import youtube
-from adapters.arxiv import paper_id
+from adapters.arxiv import paper_id, unpack_source
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
@@ -256,6 +259,21 @@ class AdapterTests(unittest.TestCase):
         data = {"biz_data": None, "biz_msg": "original session deleted"}
         with self.assertRaisesRegex(ImportFailure, "original session deleted"):
             import_link(url, [], fakes.web(fetch))
+
+    def test_arxiv_bounds_each_compressed_source_format(self):
+        source = gzip.decompress(archive({"main.tex": b"content"}))
+        for compress in (gzip.compress, bz2.compress, lzma.compress):
+            packed = compress(source)
+            self.assertEqual(unpack_source(packed), ({"main.tex": "content"}, {}))
+            with patch("adapters.arxiv._MAX_EXPANDED", 1024):
+                with self.assertRaisesRegex(ValueError, "larger"):
+                    unpack_source(packed)
+
+    def test_arxiv_rejects_collisions_and_oversize_expansion(self):
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            unpack_source(archive({"main.tex": b"first", "./main.tex": b"second"}))
+        with self.assertRaisesRegex(ValueError, "larger"):
+            unpack_source(archive({"main.tex": b"a" * 8_000_001}))
 
     def test_arxiv_source_becomes_the_same_markdown_package(self):
         blob = archive({

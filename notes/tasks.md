@@ -55,7 +55,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Test standalone images and interactive essays as materials. Record supported formats, preserve original files and provide a source link when an embed cannot run offline.
 - [ ] Verify arXiv source and PDF routes with equations and figures. Check DjVu text and scanned samples separately before listing support.
 - [ ] Verify simultaneous browser sessions, tab-specific network events, socket failures and profile reuse after a crash. Exercise the current Chrome adapter.
-- [ ] Verify bounded uploads, streamed media and expanded arXiv archives. Test duplicate archive paths and interrupted writes. A partial file must never appear as a delivery.
 
 ## PDF and agent review
 

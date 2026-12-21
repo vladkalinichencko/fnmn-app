@@ -181,6 +181,11 @@ class HttpPortTests(unittest.TestCase):
         self.assertEqual(mocked_huge.call_count, 1)
         sleep_huge.assert_not_called()
 
+        chunks = iter([b"1234", b"5", b"unused"])
+        with self.assertRaises(SizeLimitError):
+            http.read_bounded(httpx.Response(200, content=chunks), limit=4)
+        self.assertEqual(next(chunks), b"unused")
+
 
 if __name__ == "__main__":
     unittest.main()

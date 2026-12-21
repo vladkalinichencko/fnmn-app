@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import bz2
 import gzip
 import io
+import lzma
 import re
 import tarfile
 import xml.etree.ElementTree as ET
@@ -23,6 +25,7 @@ _INPUT = re.compile(r"\\(?:input|include)\{([^{}]+)\}")
 _HEADING = re.compile(r"\\(section|subsection|subsubsection)\*?\{([^{}]*)\}")
 _GRAPHICS = re.compile(r"\\includegraphics(?:\[[^]]*\])?\{([^{}]+)\}")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+_MAX_EXPANDED = 200_000_000
 _NO_SOURCE = "arXiv has no LaTeX source; the PDF has to go through the PDF pipeline"
 
 
@@ -52,10 +55,10 @@ def unpack_source(data: bytes) -> tuple[dict[str, str], dict[str, bytes]]:
         raise ValueError(_NO_SOURCE)
     if len(data) > 40_000_000:
         raise ValueError("arXiv source is larger than the importer accepts")
-    texts, images = _from_tar(data)
+    payload = _decompress(data)
+    texts, images = _from_tar(payload)
     if texts:
         return texts, images
-    payload = _gunzip(data)
     if payload.startswith(b"%PDF"):
         raise ValueError(_NO_SOURCE)
     if b"\\documentclass" in payload[:8000] or payload.lstrip().startswith(b"\\"):
@@ -110,34 +113,50 @@ def _from_tar(data: bytes) -> tuple[dict[str, str], dict[str, bytes]]:
     texts: dict[str, str] = {}
     images: dict[str, bytes] = {}
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
-            count = 0
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+            seen: set[str] = set()
+            remaining = _MAX_EXPANDED
             for member in archive:
                 if not member.isfile():
                     continue
-                count += 1
-                if count > 400:
+                if len(seen) >= 400:
                     raise ValueError("arXiv source has too many files")
                 name = _safe_name(member.name)
                 if name is None:
                     continue
+                if name in seen:
+                    raise ValueError(f"duplicate arXiv source path: {name}")
+                seen.add(name)
+                if member.size > min(remaining, 8_000_000):
+                    raise ValueError("arXiv source file is larger than the importer accepts")
+                remaining -= member.size
                 extracted = archive.extractfile(member)
                 if extracted is None:
                     continue
-                _store(name, extracted.read(8_000_000), texts, images)
-    except tarfile.TarError:
-        return texts, images
+                _store(name, extracted.read(), texts, images)
+    except tarfile.TarError as error:
+        if texts or images:
+            raise ValueError("incomplete arXiv source") from error
     return texts, images
 
 
-def _gunzip(data: bytes) -> bytes:
-    if data[:2] != b"\x1f\x8b":
+def _decompress(data: bytes) -> bytes:
+    if data.startswith(b"\x1f\x8b"):
+        opener = gzip.open
+    elif data.startswith(b"BZh"):
+        opener = bz2.open
+    elif data.startswith(b"\xfd7zXZ\x00"):
+        opener = lzma.open
+    else:
         return data
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-            return stream.read(200_000_000)
-    except OSError:
-        return data
+        with opener(io.BytesIO(data), "rb") as stream:
+            payload = stream.read(_MAX_EXPANDED + 1)
+    except (OSError, EOFError, lzma.LZMAError) as error:
+        raise ValueError("incomplete arXiv source") from error
+    if len(payload) > _MAX_EXPANDED:
+        raise ValueError("expanded arXiv source is larger than the importer accepts")
+    return payload
 
 
 def _store(name: str, blob: bytes, texts: dict[str, str], images: dict[str, bytes]) -> None:

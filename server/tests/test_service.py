@@ -47,6 +47,12 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(library_patcher.stop)
         self.client = TestClient(app, headers={"Authorization": "Bearer test-token"})
 
+    def test_oversized_upload_never_starts_a_job(self):
+        with patch("service.MAX_UPLOAD", 4), patch("jobs.submit") as submit:
+            response = self.client.post("/files?name=test.md", content=iter([b"1234", b"5"]))
+            self.assertEqual(response.status_code, 413)
+            submit.assert_not_called()
+
     def test_every_route_requires_the_token(self):
         anonymous = TestClient(app)
         self.assertEqual(anonymous.get("/health").status_code, 401)

@@ -56,8 +56,15 @@ class DeliveryTests(unittest.TestCase):
 
     def test_a_failed_delivery_write_leaves_no_incoming(self):
         path = self.folder / "a.tar"
+        original = Delivery({"material": {"title": "Original"}})
+        write_delivery(path, original)
         with self.assertRaises(FileNotFoundError):
             write_delivery_from(path, {}, [("media/x.png", self.folder / "missing.png")])
+        self.assertEqual(read_delivery(path), original)
+        for name in ("package.json", "./package.json", "assets/./x.png"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                write_delivery(path, Delivery({}, {"assets/x.png": b"a", name: b"b"}))
+            self.assertEqual(read_delivery(path), original)
         self.assertFalse(path.with_suffix(".incoming").exists())
 
     def test_an_exported_book_becomes_a_delivery_with_its_pdf_beside_it(self):

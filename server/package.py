@@ -15,7 +15,7 @@ import io
 import json
 import shutil
 import tarfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -283,36 +283,29 @@ def place_original(library: Path, delivery: str, original: Path) -> None:
 
 
 def write_delivery(path: Path, delivery: Delivery) -> None:
-    """USTAR, so the app's reader needs no PAX headers; a path too long for it fails here."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    incoming = path.with_suffix(".incoming")
-    try:
-        with tarfile.open(incoming, "w", format=tarfile.USTAR_FORMAT) as archive:
-            _add(archive, PACKAGE_NAME, json.dumps(delivery.package, ensure_ascii=False).encode())
-            for name, blob in delivery.files.items():
-                _add(archive, name, blob)
-        replace_if_changed(incoming, path)
-    except Exception:
-        incoming.unlink(missing_ok=True)
-        raise
+    write_delivery_from(path, delivery.package, delivery.files.items())
 
 
-def write_delivery_from(path: Path, package: dict, files: list[tuple[str, Path]]) -> None:
-    """The same archive, for files that already live on disk: a digest's media. Two entries naming
-    one file — a video's poster is often its first picture — are the same member, written once."""
+def write_delivery_from(path: Path, package: dict, files: Iterable[tuple[str, Path | bytes]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     incoming = path.with_suffix(".incoming")
-    seen: dict[str, Path | None] = {PACKAGE_NAME: None}
+    seen: dict[str, Path | bytes | None] = {PACKAGE_NAME: None}
     try:
         with tarfile.open(incoming, "w", format=tarfile.USTAR_FORMAT) as archive:
             _add(archive, PACKAGE_NAME, json.dumps(package, ensure_ascii=False).encode())
             for name, source in files:
+                member = Path(name)
+                if not member.parts or member.is_absolute() or ".." in member.parts or member.as_posix() != name:
+                    raise ValueError(f"invalid delivery path: {name}")
                 if name in seen:
                     if seen[name] == source:
                         continue
                     raise ValueError(f"the delivery names {name} twice")
                 seen[name] = source
-                _add_path(archive, name, source)
+                if isinstance(source, bytes):
+                    _add(archive, name, source)
+                else:
+                    _add_path(archive, name, source)
         replace_if_changed(incoming, path)
     except Exception:
         incoming.unlink(missing_ok=True)
