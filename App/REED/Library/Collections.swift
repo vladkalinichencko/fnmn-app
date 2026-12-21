@@ -30,6 +30,7 @@ enum CollectionMembership: Equatable {
 
 struct AlbumTile: View {
     let album: AlbumSummary
+    var cardWidth: CGFloat? = nil
     var membership: CollectionMembership?
     var pick: (() -> Void)?
     @Environment(WindowNavigation.self) private var navigation
@@ -57,7 +58,7 @@ struct AlbumTile: View {
 
     private var label: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-            AlbumFan(front: album.front)
+            AlbumFan(front: album.front, cardWidth: cardWidth)
                 .overlay(alignment: .topTrailing) {
                     if let membership {
                         CollectionMembershipBadge(state: membership)
@@ -73,6 +74,7 @@ struct AlbumTile: View {
             }
             .font(.title3.weight(.black))
             .padding(.horizontal, 4)
+            .frame(maxWidth: cardWidth ?? .infinity, alignment: .leading)
         }
         .contentShape(.rect)
     }
@@ -167,9 +169,10 @@ private struct AlbumRow: View {
 
 private struct AlbumFan: View {
     let front: [LibraryItem]
+    var cardWidth: CGFloat? = nil
 
     var body: some View {
-        REEDCollectionStack(showsBackingSheets: !front.isEmpty) {
+        REEDCollectionStack(cardWidth: cardWidth, showsBackingSheets: !front.isEmpty) {
             if let firstItem = front.first {
                 if let itemCover = firstItem.cover {
                     CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile) {
@@ -423,17 +426,37 @@ struct AlbumPicker: View {
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @State private var contentWidth: CGFloat = 0
 
     var body: some View {
         let allAlbums = library.queries.albumSummaries
+        let cardWidth = contentWidth > 0
+            ? REEDCardColumns<LibraryItem, EmptyView>.itemWidth(
+                forWidth: contentWidth,
+                idealWidth: 170,
+                spacing: REEDSpacing.gap
+            )
+            : 170
+        let fanWidth = REEDCollectionStack<EmptyView>.boundingSize(
+            for: REEDCollectionStack<EmptyView>.cardSize(forWidth: cardWidth)
+        ).width
+        let collectionIdealWidth = contentWidth > 0
+            ? min(fanWidth, max((contentWidth - REEDSpacing.sm) / 2, 160))
+            : fanWidth
 
         NavigationStack {
             ScrollView {
                 Group {
                     if layout == .grid {
-                        REEDCardColumns(items: allAlbums, idealWidth: 170) { albumSummary in
+                        REEDCardColumns(
+                            items: allAlbums,
+                            idealWidth: collectionIdealWidth,
+                            spacing: REEDSpacing.sm,
+                            rowSpacing: REEDSpacing.gap
+                        ) { albumSummary in
                             AlbumTile(
                                 album: albumSummary,
+                                cardWidth: contentWidth > 0 ? cardWidth : nil,
                                 membership: membership(of: albumSummary)
                             ) {
                                 toggle(albumSummary)
@@ -446,6 +469,11 @@ struct AlbumPicker: View {
                             pick: toggle
                         )
                     }
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { measuredWidth in
+                    contentWidth = measuredWidth
                 }
                 .padding(.horizontal, REEDSpacing.gutter)
                 .padding(.vertical, REEDSpacing.gap)

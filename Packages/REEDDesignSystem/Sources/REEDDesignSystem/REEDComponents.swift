@@ -464,51 +464,71 @@ public struct REEDTileCard<Content: View>: View {
     }
 }
 
+public struct REEDFanCardTransform: Equatable, Sendable {
+    public let degrees: Double
+    public let offset: CGSize
+
+    public init(degrees: Double, offset: CGSize) {
+        self.degrees = degrees
+        self.offset = offset
+    }
+}
+
 public struct REEDCollectionStack<Front: View>: View {
+    public nonisolated static var fanTransforms: [REEDFanCardTransform] {
+        [
+            REEDFanCardTransform(degrees: -4, offset: CGSize(width: -6, height: 3)),
+            REEDFanCardTransform(degrees: 0, offset: CGSize(width: 0, height: -3)),
+            REEDFanCardTransform(degrees: 5, offset: CGSize(width: 6, height: -3)),
+        ]
+    }
+
+    public nonisolated static var singleCardTransform: REEDFanCardTransform {
+        REEDFanCardTransform(degrees: -3, offset: .zero)
+    }
+
     public var aspectRatio: CGFloat
+    public var cardWidth: CGFloat?
     public var showsBackingSheets: Bool
     private let front: Front
 
     public init(
         aspectRatio: CGFloat = REEDMetrics.cardAspect,
+        cardWidth: CGFloat? = nil,
         showsBackingSheets: Bool = true,
         @ViewBuilder front: () -> Front
     ) {
         self.aspectRatio = aspectRatio
+        self.cardWidth = cardWidth
         self.showsBackingSheets = showsBackingSheets
         self.front = front()
     }
 
     public var body: some View {
         let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
+        let activeTransforms = showsBackingSheets ? Self.fanTransforms : [Self.singleCardTransform]
 
-        Color.clear
-            .aspectRatio(aspectRatio, contentMode: .fit)
-            .overlay {
-                ZStack {
-                    if showsBackingSheets {
-                        backingSheet(shape: tileShape)
-                            .scaleEffect(0.80)
-                            .rotationEffect(.degrees(5))
-                            .offset(x: 6, y: -3)
-                        backingSheet(shape: tileShape)
-                            .scaleEffect(0.80)
-                            .offset(x: 0, y: -3)
-                    }
-                    front
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(tileShape.fill(REEDColor.plateTint))
-                        .clipShape(tileShape)
-                        .overlay {
-                            tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
-                        }
-                        .contentShape(tileShape)
-                        .scaleEffect(0.80)
-                        .rotationEffect(.degrees(showsBackingSheets ? -4 : -3))
-                        .offset(x: showsBackingSheets ? -6 : 0, y: showsBackingSheets ? 3 : 0)
-                }
-                .padding(2)
+        CollectionFanLayout(
+            aspectRatio: aspectRatio,
+            explicitCardWidth: cardWidth,
+            transforms: activeTransforms
+        ) {
+            if showsBackingSheets {
+                backingSheet(shape: tileShape)
+                    .rotationEffect(.degrees(Self.fanTransforms[2].degrees))
+                backingSheet(shape: tileShape)
+                    .rotationEffect(.degrees(Self.fanTransforms[1].degrees))
             }
+            front
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(tileShape.fill(REEDColor.plateTint))
+                .clipShape(tileShape)
+                .overlay {
+                    tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+                .contentShape(tileShape)
+                .rotationEffect(.degrees(activeTransforms[0].degrees))
+        }
     }
 
     private func backingSheet(shape: RoundedRectangle) -> some View {
@@ -517,6 +537,131 @@ public struct REEDCollectionStack<Front: View>: View {
             .overlay {
                 shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
+    }
+
+    public nonisolated static func cardSize(
+        forWidth width: CGFloat,
+        aspectRatio: CGFloat = REEDMetrics.cardAspect
+    ) -> CGSize {
+        let safeWidth = max(width, 0)
+        let safeAspect = max(aspectRatio, 0.01)
+        return CGSize(width: safeWidth, height: safeWidth / safeAspect)
+    }
+
+    public nonisolated static func boundingSize(
+        for cardSize: CGSize,
+        showsBackingSheets: Bool = true
+    ) -> CGSize {
+        let transforms = showsBackingSheets ? fanTransforms : [singleCardTransform]
+        return fanMetrics(for: cardSize, transforms: transforms).size
+    }
+
+    public nonisolated static func maxCardWidth(
+        fitting availableWidth: CGFloat,
+        aspectRatio: CGFloat = REEDMetrics.cardAspect
+    ) -> CGFloat {
+        guard availableWidth > 0 else {
+            return 0
+        }
+        var lowerBound: CGFloat = 0
+        var upperBound = availableWidth
+        for _ in 0 ..< 32 {
+            let midpoint = (lowerBound + upperBound) / 2
+            let candidateSize = cardSize(forWidth: midpoint, aspectRatio: aspectRatio)
+            let boxWidth = boundingSize(for: candidateSize, showsBackingSheets: true).width
+            if boxWidth <= availableWidth {
+                lowerBound = midpoint
+            } else {
+                upperBound = midpoint
+            }
+        }
+        return lowerBound
+    }
+
+    fileprivate nonisolated static func fanMetrics(
+        for cardSize: CGSize,
+        transforms: [REEDFanCardTransform]
+    ) -> (size: CGSize, centerOffset: CGSize) {
+        guard !transforms.isEmpty else {
+            return (.zero, .zero)
+        }
+        var minX = CGFloat.infinity
+        var maxX = -CGFloat.infinity
+        var minY = CGFloat.infinity
+        var maxY = -CGFloat.infinity
+
+        for transform in transforms {
+            let radians = transform.degrees * .pi / 180
+            let cosine = abs(cos(radians))
+            let sine = abs(sin(radians))
+            let halfWidth = (cardSize.width * cosine + cardSize.height * sine) / 2
+            let halfHeight = (cardSize.width * sine + cardSize.height * cosine) / 2
+            minX = min(minX, transform.offset.width - halfWidth)
+            maxX = max(maxX, transform.offset.width + halfWidth)
+            minY = min(minY, transform.offset.height - halfHeight)
+            maxY = max(maxY, transform.offset.height + halfHeight)
+        }
+
+        let boxSize = CGSize(width: max(maxX - minX, 0), height: max(maxY - minY, 0))
+        let centerOffset = CGSize(width: -(minX + maxX) / 2, height: -(minY + maxY) / 2)
+        return (boxSize, centerOffset)
+    }
+}
+
+private struct CollectionFanLayout: Layout {
+    let aspectRatio: CGFloat
+    let explicitCardWidth: CGFloat?
+    let transforms: [REEDFanCardTransform]
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let cardSize = resolvedCardSize(for: proposal.width)
+        let box = REEDCollectionStack<EmptyView>.boundingSize(for: cardSize, showsBackingSheets: true)
+        return CGSize(width: proposal.width ?? box.width, height: box.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let cardSize = resolvedCardSize(for: bounds.width)
+        let metrics = REEDCollectionStack<EmptyView>.fanMetrics(
+            for: cardSize,
+            transforms: REEDCollectionStack<EmptyView>.fanTransforms
+        )
+        let orderedTransforms = Array(transforms.reversed())
+        let cardProposal = ProposedViewSize(cardSize)
+
+        for (index, subview) in subviews.enumerated() {
+            let transform = index < orderedTransforms.count ? orderedTransforms[index] : orderedTransforms[0]
+            let center = CGPoint(
+                x: bounds.midX + metrics.centerOffset.width + transform.offset.width,
+                y: bounds.midY + metrics.centerOffset.height + transform.offset.height
+            )
+            subview.place(at: center, anchor: .center, proposal: cardProposal)
+        }
+    }
+
+    private func resolvedCardSize(for proposedWidth: CGFloat?) -> CGSize {
+        let fittingWidth = proposedWidth.map { width in
+            REEDCollectionStack<EmptyView>.maxCardWidth(fitting: width, aspectRatio: aspectRatio)
+        }
+        let chosenWidth: CGFloat
+        if let explicitCardWidth, explicitCardWidth > 0 {
+            if let fittingWidth {
+                chosenWidth = min(explicitCardWidth, fittingWidth)
+            } else {
+                chosenWidth = explicitCardWidth
+            }
+        } else {
+            chosenWidth = fittingWidth ?? 170
+        }
+        return REEDCollectionStack<EmptyView>.cardSize(forWidth: chosenWidth, aspectRatio: aspectRatio)
     }
 }
 

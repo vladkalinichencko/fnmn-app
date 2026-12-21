@@ -127,7 +127,7 @@ public enum REEDCatalog {
 
     static var tileSheet: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.md) {
-            HStack(spacing: REEDSpacing.md) {
+            HStack(alignment: .center, spacing: REEDSpacing.md) {
                 REEDTile(progress: 0.62) {
                     ZStack(alignment: .topLeading) {
                         REEDColor.plateTint
@@ -145,8 +145,9 @@ public enum REEDCatalog {
                             .font(REEDTypography.cardTitle)
                     }
                 }
+                .frame(width: 150)
 
-                REEDCollectionStack {
+                REEDCollectionStack(cardWidth: 150) {
                     VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                         Text("Why Momentum Really Works")
                             .font(.headline.weight(.black))

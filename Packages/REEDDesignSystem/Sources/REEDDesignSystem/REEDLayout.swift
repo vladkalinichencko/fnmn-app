@@ -93,6 +93,14 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         return max(1, Int((width + spacing) / (idealWidth + spacing)))
     }
 
+    public nonisolated static func itemWidth(forWidth width: CGFloat, idealWidth: CGFloat, spacing: CGFloat) -> CGFloat {
+        guard width > 0 else {
+            return idealWidth
+        }
+        let count = columns(forWidth: width, idealWidth: idealWidth, spacing: spacing)
+        return max((width - spacing * CGFloat(count - 1)) / CGFloat(count), 0)
+    }
+
     public nonisolated static func split(
         _ items: [Item],
         into count: Int,

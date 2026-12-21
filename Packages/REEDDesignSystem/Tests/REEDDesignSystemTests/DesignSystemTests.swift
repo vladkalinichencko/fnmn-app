@@ -28,6 +28,15 @@ struct DesignSystemTests {
         #expect(REEDMetrics.readingWidth(in: 700) == 560)
         #expect(REEDMetrics.readingWidth(in: 1200) == 720)
         #expect(REEDCardColumns<SampleItem, EmptyView>.columns(forWidth: 360, idealWidth: 170, spacing: 14) == 2)
+        let width = REEDCardColumns<SampleItem, EmptyView>.itemWidth(forWidth: 360, idealWidth: 170, spacing: 14)
+        #expect(abs(width - 173) < 0.01)
+
+        let cardSize = REEDCollectionStack<EmptyView>.cardSize(forWidth: 180)
+        let fanBox = REEDCollectionStack<EmptyView>.boundingSize(for: cardSize)
+        #expect(fanBox.width > cardSize.width)
+        #expect(fanBox.height > cardSize.height)
+        let recoveredWidth = REEDCollectionStack<EmptyView>.maxCardWidth(fitting: fanBox.width)
+        #expect(abs(recoveredWidth - cardSize.width) < 0.1)
 
         let ids = REEDCatalog.stories().map(\.id)
         #expect(ids.count == 6)

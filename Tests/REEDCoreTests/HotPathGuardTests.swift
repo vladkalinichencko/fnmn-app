@@ -196,6 +196,8 @@ final class HotPathGuardTests: XCTestCase {
         let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
         let source = try String(contentsOf: componentsURL, encoding: .utf8)
         let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: source))
+        XCTAssertTrue(stack.contains("CollectionFanLayout("))
+        XCTAssertFalse(stack.contains(".scaleEffect("))
         XCTAssertFalse(stack.contains(".reedPlate("))
         XCTAssertFalse(stack.contains(".glassEffect("))
     }
