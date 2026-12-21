@@ -53,7 +53,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Recount videos without transcripts before retrying captions. Stop on rate limits, checkpoint each result and preserve manually corrected text.
 - [ ] Test standalone images and interactive essays as materials. Record supported formats, preserve original files and provide a source link when an embed cannot run offline.
 - [ ] Verify arXiv source and PDF routes with equations and figures. Check DjVu text and scanned samples separately before listing support.
-- [ ] Verify simultaneous browser sessions, tab-specific network events, socket failures and profile reuse after a crash. Exercise the current Chrome adapter.
 
 ## PDF and agent review
 

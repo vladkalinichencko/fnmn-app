@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Closed tabs retained network events and failed replacements kept a broken profile | ChromeTests found late replies for a closed tab and observed no close after the second failed open. |
 | 2026-12-21 | Contents entries merged at page breaks | EmptyRunTests joined two numbered entries. MarkedMarkdownTests collapsed five examples and now checks saved contents, the rejected crop link and equation edges at three sizes. |
 | 2026-12-21 | A failed PDF pass reused an old candidate list and lost OCR before archival | AdapterTests advanced past a failed draft, reused a replaced crop and lost cached pages on a failed write. EmptyRunTests caught an import path change. A verbose worker exposed an unbounded error read. |
 | 2026-12-21 | Repeated catalog lookups exceeded a frame budget | CollectedCatalogSpeedTests measured 57 to 88 ms for 100 lookups and 9 ms for a date sort. It checks lookups, note edits, sorting and grouping against 5 ms. |

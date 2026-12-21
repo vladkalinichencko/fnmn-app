@@ -45,6 +45,54 @@ class FakeSocket:
 
 
 class ChromeTests(unittest.TestCase):
+    def test_responses_belong_only_to_live_tabs(self):
+        connection = chrome.Connection.__new__(chrome.Connection)
+        connection.ws = MagicMock()
+        connection._lock = threading.Lock()
+        connection.next_id = 0
+        connection.events = {}
+        tabs = []
+        for session in ("a", "b"):
+            tab = chrome.Tab.__new__(chrome.Tab)
+            tab.connection = connection
+            tab.target_id = tab.session = session
+            connection.start_navigation(session)
+            tabs.append(tab)
+
+        def event(session, status):
+            return json.dumps({
+                "sessionId": session, "method": "Network.responseReceived",
+                "params": {"type": "Document", "response": {"status": status}},
+            })
+
+        connection.ws.recv.side_effect = [
+            event("b", 503), event("a", 200), '{"id":1}', '{"id":2}',
+            event("a", 404), '{"id":3}',
+        ]
+        tabs[0].call("Page.enable")
+        self.assertEqual([tab.document_status() for tab in tabs], [200, 503])
+        tabs[0].close()
+        tabs[1].call("Page.enable")
+        self.assertEqual(connection.snapshot_events("a"), [])
+        self.assertEqual(tabs[1].document_status(), 503)
+
+    def test_a_failed_replacement_also_releases_the_profile(self):
+        browsers = [MagicMock(), MagicMock(), MagicMock()]
+        for browser in browsers[:2]:
+            browser.tab.side_effect = BrowserError("the browser connection dropped")
+        with (
+            patch.dict(chrome._SESSIONS, {}, clear=True),
+            patch("net.chrome.endpoint", return_value=None),
+            patch("net.chrome._launch", side_effect=browsers),
+        ):
+            with self.assertRaises(BrowserError), chrome.job("web"):
+                self.fail("Both opens failed")
+            for browser in browsers[:2]:
+                browser.close.assert_called_once()
+            with chrome.job("web") as tab:
+                self.assertIs(tab, browsers[2].tab.return_value)
+            self.assertNotIn("web", chrome._SESSIONS)
+
     def test_document_status_reads_type_from_cdp_params_not_response(self):
         events: list[dict[str, object]] = [
             {

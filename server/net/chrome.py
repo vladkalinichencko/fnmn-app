@@ -25,6 +25,7 @@ import websocket
 
 from net.errors import BrowserError, DnsError
 from net.http import fetch_bytes
+from net.retry import retrying
 
 PROFILES = Path.home() / "Library" / "Application Support" / "REED" / "digest-profiles"
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
@@ -116,7 +117,7 @@ class Connection:
         )
         self._lock = threading.Lock()
         self.next_id = 0
-        self.events: dict[str | None, list[dict[str, object]]] = {}
+        self.events: dict[str, list[dict[str, object]]] = {}
 
     def call(
         self,
@@ -150,9 +151,15 @@ class Connection:
                         raise BrowserError(f"{method}: {reply['error']}")
                     result = reply.get("result")
                     return result if isinstance(result, dict) else {}
-                self.events.setdefault(reply.get("sessionId"), []).append(reply)
+                owner = reply.get("sessionId")
+                if owner in self.events and reply.get("method") == "Network.responseReceived":
+                    self.events[owner].append(reply)
 
-    def clear_events(self, session: str) -> None:
+    def start_navigation(self, session: str) -> None:
+        with self._lock:
+            self.events[session] = []
+
+    def forget_tab(self, session: str) -> None:
         with self._lock:
             self.events.pop(session, None)
 
@@ -192,7 +199,7 @@ class Tab:
         return self.eval_str("location.href")
 
     def goto(self, url: str, timeout: float = 45) -> None:
-        self.connection.clear_events(self.session)
+        self.connection.start_navigation(self.session)
         try:
             self.call("Page.navigate", {"url": url}, timeout=timeout)
         except BrowserError as error:
@@ -315,6 +322,8 @@ class Tab:
             self.connection.call("Target.closeTarget", {"targetId": self.target_id}, timeout=10)
         except (BrowserError, OSError):
             return
+        finally:
+            self.connection.forget_tab(self.session)
 
 
 class Browser:
@@ -470,13 +479,15 @@ def job(network: str) -> Iterator[Tab]:
     A session whose connection dropped is evicted immediately and the job retries once
     on a fresh browser.
     """
-    session = ensure(network)
-    try:
-        tab = session.tab()
-    except (OSError, BrowserError):
-        _evict(network, session)
-        session = ensure(network)
-        tab = session.tab()
+    def open_tab() -> tuple[Browser, Tab]:
+        browser = ensure(network)
+        try:
+            return browser, browser.tab()
+        except (OSError, BrowserError):
+            _evict(network, browser)
+            raise
+
+    session, tab = retrying(open_tab, attempts=2, pauses=(), exceptions=(OSError, BrowserError))
     broken = False
     try:
         yield tab
