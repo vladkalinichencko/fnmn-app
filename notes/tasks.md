@@ -101,5 +101,4 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Pair from one code containing address and token. Change the hostname and offer a new scan rather than leaving the client waiting.
 - [ ] Guide Tailscale login and Funnel activation. Test public health separately from localhost over cellular with VPN on and off. Distinguish DNS, TLS and authorization errors.
 - [ ] Offer launch at login and independent checks for server, network and narration. Include queue and disk status in a copyable diagnostic without secrets.
-- [ ] Bound the initial connection wait separately from long OCR work. Preserve a running job when the client stops waiting.
 - [ ] Verify self-hosted folder selection and the App Store iCloud container on two devices. Test a new install, account change and an evicted package.

@@ -26,6 +26,11 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        if ["package", "file", "files", "audio"].contains(request.url?.lastPathComponent ?? "") {
+            XCTAssertEqual(request.timeoutInterval, 600)
+        } else {
+            XCTAssertLessThanOrEqual(request.timeoutInterval, 15)
+        }
         Self.lock.lock()
         let reply = Self.replies.isEmpty ? nil : Self.replies.removeFirst()
         Self.lock.unlock()
@@ -103,9 +108,8 @@ final class ServerClientTests: XCTestCase {
 
     func testDefaultSessionConfiguresConnectivityAndCache() {
         let configuration = ServerClient.defaultSession.configuration
-        XCTAssertTrue(configuration.waitsForConnectivity)
+        XCTAssertFalse(configuration.waitsForConnectivity)
         XCTAssertNil(configuration.urlCache)
-        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60)
         XCTAssertEqual(configuration.timeoutIntervalForResource, 900)
         XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalCacheData)
     }

@@ -99,7 +99,7 @@ The directory observer watches the library root and renews the watches on `deliv
 
 ## Boundary ports and pipelines
 
-- **`ServerPort` / `ServerClient`.** Dedicated uncached `URLSession` configured with `waitsForConnectivity`, Bearer authentication loaded lazily from Keychain (`ServerLink.savedConnection()`), bounded polling deadline (`maxWait`) with 1 to 5 second backoff, and automatic retry on transient connection drops and HTTP 408/429/500/502/503/504 responses across health checks, job submission, caption retries, package downloads, video downloads, and narration requests.
+- **`ServerPort` / `ServerClient`.** Dedicated uncached `URLSession` with a 15-second inactivity timeout per control request, 10 seconds for health checks and 600 seconds for file transfers, Bearer authentication loaded lazily from Keychain (`ServerLink.savedConnection()`), bounded polling deadline (`maxWait`) with 1 to 5 second backoff, and automatic retry on transient connection drops and HTTP 408/429/500/502/503/504 responses across health checks, job submission, caption retries, package downloads, video downloads, and narration requests.
 - **`ImageFiles`.** Bounded single-flight image decode pipeline backed by ImageIO thumbnailing, in-memory `NSCache` purged on memory warnings, disk caching, task cancellation checks before decode or write, bypass for already-sized local images, and routing for remote cover URLs so views never load images directly.
 - **`CloudFolder`.** Enumerates local and evicted `.icloud` entries, resets cached URL resource values before checking download state, requests non-blocking downloads during sync, awaits downloads on explicit material open, and evicts local delivery copies after import.
 

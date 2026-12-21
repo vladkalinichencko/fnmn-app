@@ -185,8 +185,6 @@ struct ImportStep: Equatable, Sendable {
 struct ServerClient: ServerPort {
     static let defaultSession: URLSession = {
         let configuration = URLSessionConfiguration.default
-        configuration.waitsForConnectivity = true
-        configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 900
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
@@ -245,8 +243,7 @@ struct ServerClient: ServerPort {
     }
 
     func activeJobs(connection: ServerConnection) async throws -> [ServerJob] {
-        var listRequest = authorizedRequest(path: "jobs", connection: connection)
-        listRequest.timeoutInterval = 15
+        let listRequest = authorizedRequest(path: "jobs", connection: connection)
         return try await repeatingDrops {
             try await decoded([ServerJob].self, for: listRequest)
         }
@@ -366,8 +363,7 @@ struct ServerClient: ServerPort {
     }
 
     func narrationStatus(connection: ServerConnection) async throws -> NarrationStatus {
-        var statusRequest = authorizedRequest(path: "narration/status", connection: connection)
-        statusRequest.timeoutInterval = 15
+        let statusRequest = authorizedRequest(path: "narration/status", connection: connection)
 
         return try await repeatingDrops {
             try await decoded(NarrationStatus.self, for: statusRequest)
@@ -422,6 +418,7 @@ struct ServerClient: ServerPort {
 
     private func authorizedRequest(path: String, connection: ServerConnection) -> URLRequest {
         var urlRequest = URLRequest(url: connection.endpoint.appending(path: path))
+        urlRequest.timeoutInterval = 15
         urlRequest.setValue(JournalSync.deviceID, forHTTPHeaderField: "X-REED-Device")
         urlRequest.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         return urlRequest
