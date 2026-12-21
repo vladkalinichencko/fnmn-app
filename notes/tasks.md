@@ -50,7 +50,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 - [ ] Investigate the Dec 19 TeksEdge X card reporting blocked automated access. Recover the full URL before replay. Separate 403, rate limit, unavailable post, incomplete thread and failed media. Keep available text and retry the missing part.
 - [ ] Distinguish an intentionally saved YouTube playlist or private link from a video that should have a player. Identify the missing Yandex Education lecture URLs before changing extraction.
-- [ ] Recount videos without transcripts before retrying captions. Stop on rate limits, checkpoint each result and preserve manually corrected text.
+- [ ] Retry only videos still missing transcripts. Stop on rate limits, checkpoint each result and preserve manually corrected text.
 - [ ] Test standalone images and interactive essays as materials. Record supported formats, preserve original files and provide a source link when an embed cannot run offline.
 - [ ] Verify arXiv source and PDF routes with equations and figures. Check DjVu text and scanned samples separately before listing support.
 

@@ -21,7 +21,7 @@ from adapters.arxiv import paper_id, unpack_source
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
-from package import Document, ImportFailure, UserIssue, Video, package, package_file, write_delivery
+from package import Document, ImportFailure, Video, package, package_file, write_delivery
 from sources import source_kind
 from tests import fakes
 
@@ -852,8 +852,8 @@ deforestation in the Amazon rainforest.
             pkg["warnings"],
             [
                 {
-                    "code": "captions_unavailable",
-                    "summary": "Captions could not be loaded",
+                    "code": "captions_rate_limited",
+                    "summary": "YouTube temporarily rate-limited captions",
                     "detail": "HTTP 429 Too Many Requests",
                     "retry_action": "retry_captions",
                 }
@@ -879,18 +879,24 @@ deforestation in the Amazon rainforest.
             self.assertRaises(ImportFailure) as caught,
         ):
             youtube.fetch_captions("https://youtu.be/abcdefghijk")
-        self.assertEqual(caught.exception.code, "captions_unavailable")
-        self.assertEqual(caught.exception.reason, "Captions could not be loaded")
+        self.assertEqual(caught.exception.code, "captions_rate_limited")
         self.assertEqual(caught.exception.retry_action, "retry_captions")
-        self.assertEqual(
-            UserIssue(
-                code="captions_unavailable",
-                summary="Captions could not be loaded",
-                detail="429",
-                retry_action="retry_captions",
-            ).to_dict()["retry_action"],
-            "retry_captions",
-        )
+
+    def test_youtube_empty_and_failed_tracks_match_on_import_and_retry(self):
+        url = "https://youtu.be/abcdefghijk"
+        for result in ([], OSError("network unavailable")):
+            with (
+                self.subTest(result=result),
+                patch("adapters.youtube._info", return_value={"subtitles": {"en": [{}]}}),
+                patch("adapters.youtube._download_cues", side_effect=[result, result]),
+            ):
+                warning, = import_link(url, [], fakes.web()).package["warnings"]
+                with self.assertRaises(ImportFailure) as caught:
+                    youtube.fetch_captions(url)
+                self.assertEqual(warning["code"], "captions_unavailable")
+                self.assertEqual(warning["code"], caught.exception.code)
+                self.assertEqual(warning["detail"], caught.exception.detail)
+                self.assertEqual(warning["retry_action"], "retry_captions")
 
     def test_youtube_solver_passes_yt_dlp_checks(self):
         import hashlib

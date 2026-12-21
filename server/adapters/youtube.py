@@ -45,26 +45,7 @@ def read(url: str, web: Web, report: Report) -> Video | Hub:
             report("fetchingPage", None, None)
             return _hub(url, web)
         raise ValueError("YouTube address has no video id")
-    watch_url = f"https://www.youtube.com/watch?v={video_id}"
-    report("fetchingPage", None, None)
-    info = _info(watch_url)
-    title = (info.get("title") or "").strip() or video_id
-    author = (info.get("uploader") or info.get("channel") or "").strip() or None
-    language = _caption_language(info)
-    if language is None:
-        return Video(video_id, title, author)
-    report("fetchingAssets", None, None)
-    try:
-        cues = _download_cues(watch_url, language)
-    except (OSError, ValueError, RuntimeError) as error:
-        warning = UserIssue(
-            code="captions_unavailable",
-            summary="Captions could not be loaded",
-            detail=str(error),
-            retry_action="retry_captions",
-        )
-        return Video(video_id, title, author, cues=(), warnings=(warning,))
-    return Video(video_id, title, author, cues)
+    return _video(video_id, report)
 
 
 def fetch_captions(url: str, report: Report = lambda *_: None) -> Video:
@@ -77,6 +58,27 @@ def fetch_captions(url: str, report: Report = lambda *_: None) -> Video:
             detail=f"YouTube address has no video id: {url}",
             retry_action=None,
         )
+    video = _video(video_id, report)
+    if video.warnings:
+        warning = video.warnings[0]
+        raise ImportFailure(
+            "fetchingAssets",
+            warning.summary,
+            code=warning.code,
+            detail=warning.detail,
+            retry_action=warning.retry_action,
+        )
+    if not video.cues:
+        raise ImportFailure(
+            "fetchingAssets",
+            "This video has no captions available",
+            code="captions_missing",
+            detail=f"no caption track listed for {url}",
+        )
+    return video
+
+
+def _video(video_id: str, report: Report) -> Video:
     watch_url = f"https://www.youtube.com/watch?v={video_id}"
     report("fetchingPage", None, None)
     info = _info(watch_url)
@@ -84,33 +86,23 @@ def fetch_captions(url: str, report: Report = lambda *_: None) -> Video:
     author = (info.get("uploader") or info.get("channel") or "").strip() or None
     language = _caption_language(info)
     if language is None:
-        raise ImportFailure(
-            "fetchingAssets",
-            "This video has no captions available",
-            code="captions_missing",
-            detail=f"no caption track listed for {watch_url}",
-            retry_action=None,
-        )
+        return Video(video_id, title, author)
     report("fetchingAssets", None, None)
     try:
         cues = _download_cues(watch_url, language)
+        if cues:
+            return Video(video_id, title, author, cues)
+        detail = f"caption track {language} produced no cues for {watch_url}"
     except (OSError, ValueError, RuntimeError) as error:
-        raise ImportFailure(
-            "fetchingAssets",
-            "Captions could not be loaded",
-            code="captions_unavailable",
-            detail=str(error),
-            retry_action="retry_captions",
-        ) from error
-    if not cues:
-        raise ImportFailure(
-            "fetchingAssets",
-            "Captions could not be loaded",
-            code="captions_unavailable",
-            detail=f"caption track {language} produced no cues for {watch_url}",
-            retry_action="retry_captions",
-        )
-    return Video(video_id, title, author, cues)
+        detail = str(error)
+    limited = re.search(r"\bHTTP(?: Error)? 429\b|too many requests", detail, re.IGNORECASE)
+    warning = UserIssue(
+        code="captions_rate_limited" if limited else "captions_unavailable",
+        summary="YouTube temporarily rate-limited captions" if limited else "Captions could not be loaded",
+        detail=detail,
+        retry_action="retry_captions",
+    )
+    return Video(video_id, title, author, warnings=(warning,))
 
 
 def download(url: str, folder: Path, report: Report) -> Path:
