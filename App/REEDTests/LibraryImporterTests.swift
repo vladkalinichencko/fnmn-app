@@ -57,7 +57,7 @@ final class LibraryImporterTests: XCTestCase {
         let other = LibraryFile(url: fixture.root.appending(path: "other"), cache: fixture.root.appending(path: "cache"))
         await other.useCloudFolder(fixture.cloud)
         let second = LibraryImporter(file: other, storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud))
-        try await second.readChangedDeliveries(in: fixture.cloud, write: read.write)
+        try await second.readChangedDeliveries(in: fixture.cloud, currentSnapshot: { read.snapshot }, write: read.write)
         XCTAssertEqual(read.snapshot.articles.count, 1)
     }
 
@@ -83,7 +83,14 @@ final class LibraryImporterTests: XCTestCase {
         try Data("still not a tar".utf8).write(to: deliveries.appending(path: "b.tar"))
         let published = Published()
         do {
-            try await LibraryImporter(file: fixture.file, storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud)).readChangedDeliveries(in: fixture.cloud, write: published.write)
+            try await LibraryImporter(
+                file: fixture.file,
+                storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud)
+            ).readChangedDeliveries(
+                in: fixture.cloud,
+                currentSnapshot: { published.snapshot },
+                write: published.write
+            )
             XCTFail("two unreadable deliveries must fail")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("a.tar"))
@@ -103,7 +110,13 @@ final class LibraryImporterTests: XCTestCase {
                 publishedCounts.append(published.snapshot.articles.count)
             }
         }
-        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let target = LibraryDeliveries(
+            file: fixture.file,
+            currentSnapshot: { published.snapshot },
+            write: write,
+            onStep: { _ in },
+            checkpointEvery: 2
+        )
 
         let changed = try await target.changed(archives)
         for (index, archive) in changed.enumerated() {
@@ -113,7 +126,7 @@ final class LibraryImporterTests: XCTestCase {
         XCTAssertEqual(published.snapshot.articles.count, 4)
         try await target.finish(changed)
         XCTAssertEqual(published.snapshot.articles.count, 5)
-        XCTAssertEqual(publishedCounts, [0, 2, 4, 5])
+        XCTAssertEqual(publishedCounts, [2, 4, 5])
     }
 
     func testAnAnnotationMadeDuringAStagedImportSurvivesTheCheckpoint() async throws {
@@ -124,7 +137,13 @@ final class LibraryImporterTests: XCTestCase {
         let write: LibraryImporter.Write = { _, next in
             published.snapshot = try await next(published.snapshot)
         }
-        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let target = LibraryDeliveries(
+            file: fixture.file,
+            currentSnapshot: { published.snapshot },
+            write: write,
+            onStep: { _ in },
+            checkpointEvery: 2
+        )
         let changed = try await target.changed(archives)
         try await target.add(changed[0], index: 0, total: changed.count)
         let annotation = AnnotationTarget(materialID: "article:concurrent", piece: 0, text: "Keep me")
@@ -145,7 +164,13 @@ final class LibraryImporterTests: XCTestCase {
         let write: LibraryImporter.Write = { _, next in
             published.snapshot = try await next(published.snapshot)
         }
-        let target = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let target = LibraryDeliveries(
+            file: fixture.file,
+            currentSnapshot: { published.snapshot },
+            write: write,
+            onStep: { _ in },
+            checkpointEvery: 2
+        )
 
         let changed = try await target.changed(archives)
         for (index, archive) in changed.prefix(3).enumerated() {
@@ -153,7 +178,13 @@ final class LibraryImporterTests: XCTestCase {
         }
         XCTAssertEqual(published.snapshot.articles.count, 2)
 
-        let restarted = LibraryDeliveries(file: fixture.file, write: write, onStep: { _ in }, checkpointEvery: 2)
+        let restarted = LibraryDeliveries(
+            file: fixture.file,
+            currentSnapshot: { published.snapshot },
+            write: write,
+            onStep: { _ in },
+            checkpointEvery: 2
+        )
         let remaining = try await restarted.changed(archives)
         XCTAssertEqual(remaining, Array(archives.suffix(3)))
         for (index, archive) in remaining.enumerated() {
@@ -237,7 +268,13 @@ final class LibraryImporterTests: XCTestCase {
         }
         let archives = try makeDeliveries(in: fixture.cloud, count: 1)
         let published = Published()
-        let target = LibraryDeliveries(file: fixture.file, write: published.write, onStep: { _ in }, checkpointEvery: 10)
+        let target = LibraryDeliveries(
+            file: fixture.file,
+            currentSnapshot: { published.snapshot },
+            write: published.write,
+            onStep: { _ in },
+            checkpointEvery: 10
+        )
 
         let changed = try await target.changed(archives)
         XCTAssertEqual(changed.count, 1)

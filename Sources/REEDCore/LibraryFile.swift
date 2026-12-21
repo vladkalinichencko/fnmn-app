@@ -111,12 +111,35 @@ public actor LibraryFile {
         }
     }
 
+    private struct CachedArticleState: Sendable {
+        let modified: Date
+        let size: Int
+        let state: PerArticleState
+    }
+
+    private struct CachedCollections: Sendable {
+        let modified: Date
+        let size: Int
+        let index: CollectionsIndex
+    }
+
+    private struct ScannedArticleStates: Sendable {
+        let states: [String: PerArticleState]
+        let updatedStates: [URL: CachedArticleState]
+        let collections: CollectionsIndex
+        let updatedCollections: CachedCollections?
+        let waiting: Int
+    }
+
     public nonisolated let root: URL
     public nonisolated let cache: URL
     public private(set) var cloudFolder: URL?
     public private(set) var corruptPackageNames: [String] = []
     private var legacyVideoFiles: [String: String] = [:]
     private var auditEvents: [URL: (modified: Date, size: Int, events: [JournalEvent])] = [:]
+    private var cachedArticleStates: [URL: CachedArticleState] = [:]
+    private var cachedCollections: CachedCollections?
+    private var stateCacheVersion = 0
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -126,6 +149,11 @@ public actor LibraryFile {
     }
 
     public func useCloudFolder(_ folder: URL?) {
+        if cloudFolder != folder {
+            cachedArticleStates = [:]
+            cachedCollections = nil
+            stateCacheVersion += 1
+        }
         cloudFolder = folder
     }
 
@@ -808,6 +836,7 @@ public actor LibraryFile {
             for (change, date) in itemChanges {
                 applyProgressChange(change, at: date, to: &state)
             }
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
             try store.writeState(state)
         }
     }
@@ -877,6 +906,7 @@ public actor LibraryFile {
             for old in previous.annotations where old.materialID == itemID && !present.contains(old.id) {
                 state.deletedAnnotationTimestamps[old.id] = date
             }
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
             try store.writeState(state)
         }
 
@@ -885,6 +915,7 @@ public actor LibraryFile {
             var state = delta(itemID)
             state.archivedAt = isArchived ? date : nil
             state.archivedAtUpdatedAt = date
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
             try store.writeState(state)
         case let .mark(_, target), let .unmark(_, target), let .note(_, target):
             try persistAnnotations(target.materialID)
@@ -896,8 +927,10 @@ public actor LibraryFile {
             var state = delta(itemID)
             state.customTitle = snapshot.titles[itemID]
             state.customTitleUpdatedAt = date
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
             try store.writeState(state)
         case let .delete(itemID):
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
             try store.writeState(PerArticleState(itemID: itemID, deletedAt: date))
         case .createCollection, .renameCollection, .deleteCollection, .addToCollection, .removeFromCollection:
             if previous.albums != snapshot.albums {
@@ -908,15 +941,27 @@ public actor LibraryFile {
                 for name in snapshot.albums where !previous.albums.contains(name) {
                     index.upsert(name, at: date)
                 }
+                invalidateCollectionsCache()
                 try store.writeCollections(index)
             }
             for (itemID, names) in snapshot.placements where previous.placements[itemID] != names {
                 var state = delta(itemID)
                 state.collections = names
                 state.collectionsUpdatedAt = date
+                invalidateStateCache(at: store.stateFileURL(for: itemID))
                 try store.writeState(state)
             }
         }
+    }
+
+    private func invalidateStateCache(at url: URL) {
+        cachedArticleStates[url] = nil
+        stateCacheVersion += 1
+    }
+
+    private func invalidateCollectionsCache() {
+        cachedCollections = nil
+        stateCacheVersion += 1
     }
 
     public func readPerArticleStatesAndCollections() async throws -> (
@@ -924,11 +969,40 @@ public actor LibraryFile {
         collections: CollectionsIndex,
         waiting: Int
     ) {
-        guard let store = stateStore() else {
+        guard let cloudRoot = cloudFolder else {
             return ([:], CollectionsIndex(), 0)
         }
+        let cachedStates = cachedArticleStates
+        let cachedIndex = cachedCollections
+        let startVersion = stateCacheVersion
+        let scanned = try await Task.detached(priority: .utility) {
+            try await Self.scanPerArticleStates(
+                cloudRoot: cloudRoot,
+                cachedStates: cachedStates,
+                cachedCollections: cachedIndex
+            )
+        }.value
+        if stateCacheVersion == startVersion {
+            cachedArticleStates = scanned.updatedStates
+            cachedCollections = scanned.updatedCollections
+        }
+        return (scanned.states, scanned.collections, scanned.waiting)
+    }
+
+    private nonisolated static func scanPerArticleStates(
+        cloudRoot: URL,
+        cachedStates: [URL: CachedArticleState],
+        cachedCollections: CachedCollections?
+    ) async throws -> ScannedArticleStates {
+        let store = PerArticleStateStore(cloudRoot: cloudRoot)
+        let resourceKeys: Set<URLResourceKey> = [
+            .contentModificationDateKey,
+            .fileSizeKey,
+            .ubiquitousItemHasUnresolvedConflictsKey
+        ]
         var waitingCount = 0
         var statesByID: [String: PerArticleState] = [:]
+        var updatedStates: [URL: CachedArticleState] = [:]
 
         let stateFiles = try store.allStateFiles()
         for stateURL in stateFiles {
@@ -937,27 +1011,73 @@ public actor LibraryFile {
                 waitingCount += 1
                 continue
             }
-            if let state = try store.readState(at: stateURL) {
-                if let existing = statesByID[state.itemID] {
-                    statesByID[state.itemID] = PerArticleState.merged(existing, with: state)
+            let values = try? stateURL.resourceValues(forKeys: resourceKeys)
+            let hasConflicts = values?.ubiquitousItemHasUnresolvedConflicts == true
+            let modified = values?.contentModificationDate
+            let size = values?.fileSize
+            let loadedState: PerArticleState?
+            if !hasConflicts,
+               let modified,
+               let size,
+               let cached = cachedStates[stateURL],
+               cached.modified == modified,
+               cached.size == size {
+                loadedState = cached.state
+                updatedStates[stateURL] = cached
+            } else {
+                loadedState = try store.readState(at: stateURL)
+                if !hasConflicts, let modified, let size, let loadedState {
+                    updatedStates[stateURL] = CachedArticleState(modified: modified, size: size, state: loadedState)
+                }
+            }
+            if let loadedState {
+                if let existing = statesByID[loadedState.itemID] {
+                    statesByID[loadedState.itemID] = PerArticleState.merged(existing, with: loadedState)
                 } else {
-                    statesByID[state.itemID] = state
+                    statesByID[loadedState.itemID] = loadedState
                 }
             }
         }
 
         var collections = CollectionsIndex()
+        var updatedCollections = cachedCollections
         let collectionsURL = store.collectionsFileURL
         if CloudFolder.contains(collectionsURL) {
             if CloudFolder.isLocal(collectionsURL) {
-                collections = try store.readCollections()
+                let values = try? collectionsURL.resourceValues(forKeys: resourceKeys)
+                let hasConflicts = values?.ubiquitousItemHasUnresolvedConflicts == true
+                let modified = values?.contentModificationDate
+                let size = values?.fileSize
+                if !hasConflicts,
+                   let modified,
+                   let size,
+                   let cachedCollections,
+                   cachedCollections.modified == modified,
+                   cachedCollections.size == size {
+                    collections = cachedCollections.index
+                } else {
+                    collections = try store.readCollections()
+                    if !hasConflicts, let modified, let size {
+                        updatedCollections = CachedCollections(modified: modified, size: size, index: collections)
+                    } else {
+                        updatedCollections = nil
+                    }
+                }
             } else {
                 try? await CloudFolder.requestDownload(collectionsURL)
                 waitingCount += 1
             }
+        } else {
+            updatedCollections = nil
         }
 
-        return (statesByID, collections, waitingCount)
+        return ScannedArticleStates(
+            states: statesByID,
+            updatedStates: updatedStates,
+            collections: collections,
+            updatedCollections: updatedCollections,
+            waiting: waitingCount
+        )
     }
 
     public func runPassiveJournalAudit(

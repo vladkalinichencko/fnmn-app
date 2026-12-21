@@ -6,6 +6,7 @@ public struct LibraryQueries: Sendable {
     public let archivedItems: [LibraryItem]
     public let unsortedItems: [LibraryItem]
     public let hubItems: [LibraryItem]
+    public let sources: [SourceSummary]
     public let albumSummaries: [AlbumSummary]
     public private(set) var annotationGroups: [AnnotationGroup]
     public private(set) var annotatedIDs: Set<String>
@@ -44,10 +45,24 @@ public struct LibraryQueries: Sendable {
             uniquingKeysWith: { first, _ in first }
         )
         storedJobIDs = Set(snapshot.articles.compactMap(\.serverJobID))
-        bySource = items.reduce(into: [:]) { grouped, item in
+        let sourcesByID = items.reduce(into: [String: [LibraryItem]]()) { grouped, item in
             if let source = item.source {
                 grouped[source.id, default: []].append(item)
             }
+        }
+        bySource = sourcesByID
+        sources = sourcesByID.values.compactMap { groupItems -> SourceSummary? in
+            guard let source = groupItems.first?.source else {
+                return nil
+            }
+            return SourceSummary(source: source, count: groupItems.count)
+        }
+        .sorted { left, right in
+            if left.count != right.count {
+                return left.count > right.count
+            }
+            let nameOrder = left.name.localizedStandardCompare(right.name)
+            return nameOrder == .orderedSame ? left.id < right.id : nameOrder == .orderedAscending
         }
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }

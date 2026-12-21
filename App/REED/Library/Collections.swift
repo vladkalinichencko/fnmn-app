@@ -56,7 +56,7 @@ struct AlbumTile: View {
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             AlbumFan(front: album.front)
                 .overlay(alignment: .topTrailing) {
                     if let membership {

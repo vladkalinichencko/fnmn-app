@@ -56,7 +56,9 @@ enum LibrarySyncState: Equatable {
 @MainActor @Observable
 final class LibraryModel {
     private(set) var snapshot = LibrarySnapshot()
+    private(set) var snapshotRevision = 0
     private(set) var progress = ReadingProgress()
+    private(set) var progressRevision = 0
     private(set) var queries = LibraryQueries(LibrarySnapshot())
     private(set) var loadState = LoadState.idle
     private var pendingFileCount = 0
@@ -103,7 +105,7 @@ final class LibraryModel {
     @ObservationIgnored private var places: [ProgressChange] = []
     @ObservationIgnored private var progressWrite: Task<Void, Never>?
     @ObservationIgnored private var progressUnsaved = false
-    @ObservationIgnored private var progressRevision = 0
+    @ObservationIgnored private var pendingProgressRevision = 0
     @ObservationIgnored private var dirtyProgressChanges: [String: [(ProgressChange, Date)]] = [:]
     @ObservationIgnored private var reindex: Task<Void, Never>?
     @ObservationIgnored private var previewGeneration = 0
@@ -161,6 +163,8 @@ final class LibraryModel {
 
         do {
             (snapshot, progress) = try await file.load()
+            snapshotRevision += 1
+            progressRevision += 1
             refreshQueries()
             await relinkCloudFolder()
             loadState = .ready
@@ -204,7 +208,7 @@ final class LibraryModel {
     }
 
     func apply(_ change: ProgressChange) {
-        progressRevision += 1
+        pendingProgressRevision += 1
         let changeDate = Date.now
         if let itemID = affectedItemID(of: change) {
             dirtyProgressChanges[itemID, default: []].append((change, changeDate))
@@ -217,6 +221,7 @@ final class LibraryModel {
             let updatedProgress = progress.applying(change)
             if updatedProgress != progress {
                 progress = updatedProgress
+                progressRevision += 1
             }
         }
 
@@ -237,7 +242,7 @@ final class LibraryModel {
         }
 
         foldPlaces()
-        let savedRevision = progressRevision
+        let savedRevision = pendingProgressRevision
         let progressSnapshot = progress
         let changesToPersist = dirtyProgressChanges
         dirtyProgressChanges = [:]
@@ -245,7 +250,7 @@ final class LibraryModel {
         do {
             try await file.persistProgress(progressSnapshot, changes: changesToPersist, snapshot: snapshot)
             try await journal.flush()
-            if progressRevision == savedRevision {
+            if pendingProgressRevision == savedRevision {
                 progressUnsaved = false
             }
         } catch {
@@ -274,6 +279,7 @@ final class LibraryModel {
         places = []
         if updatedProgress != progress {
             progress = updatedProgress
+            progressRevision += 1
         }
 
         for positionChange in latestPositionsByItemID.values {
@@ -308,6 +314,7 @@ final class LibraryModel {
                 }
                 if merged != self.progress {
                     self.progress = merged
+                    self.progressRevision += 1
                 }
             },
             saveProgress: { [weak self] in
@@ -448,7 +455,9 @@ final class LibraryModel {
 
     @discardableResult
     func store(archive: URL) async throws -> String {
-        try await importer.store(archive: archive, write: self.write)
+        let itemID = try await importer.store(archive: archive, write: self.write)
+        ImageFiles.invalidate(url: coverFile(itemID))
+        return itemID
     }
 
     @discardableResult
@@ -467,7 +476,14 @@ final class LibraryModel {
         cloudFolder = folder
         try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
         try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-        try await importer.readFolder(folder, onStep: onStep, write: self.write)
+        try await importer.readFolder(
+            folder,
+            onStep: onStep,
+            currentSnapshot: { [weak self] in
+                self?.snapshot ?? LibrarySnapshot()
+            },
+            write: self.write
+        )
         await readOriginals()
         startFolderObservation()
         await syncWithOtherDevices()
@@ -684,6 +700,7 @@ final class LibraryModel {
                 try await file.save(updatedSnapshot, previous: currentSnapshot)
             }
             snapshot = updatedSnapshot
+            snapshotRevision += 1
             if updatedSnapshot.articles != currentSnapshot.articles || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions {
                 searchIndex = nil
             }

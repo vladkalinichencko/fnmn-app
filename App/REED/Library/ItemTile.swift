@@ -410,7 +410,7 @@ struct ItemActions: View {
         }
         switch originalSource {
         case let .web(webURL):
-            imports.send(.submit(.link(webURL), id: UUID()))
+            imports.send(.submit(.refresh(itemID: entry.id, url: webURL), id: UUID()))
         case let .file(fileURL):
             imports.send(.submit(.file(fileURL), id: UUID()))
         }

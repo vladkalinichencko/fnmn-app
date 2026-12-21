@@ -4,7 +4,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
     public let items: [Item]
     public var idealWidth: CGFloat
     public var spacing: CGFloat
-    public var height: (Item, CGFloat) -> Double
+    public var height: ((Item, CGFloat) -> Double)?
     public var limit: ((Int) -> Int)?
     public var separates: Bool
     private let content: (Item) -> Content
@@ -15,9 +15,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         items: [Item],
         idealWidth: CGFloat,
         spacing: CGFloat = REEDSpacing.gap,
-        height: @escaping (Item, CGFloat) -> Double = { _, _ in
-            1
-        },
+        height: ((Item, CGFloat) -> Double)? = nil,
         limit: ((Int) -> Int)? = nil,
         separates: Bool = false,
         @ViewBuilder content: @escaping (Item) -> Content
@@ -31,7 +29,28 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         self.content = content
     }
 
+    @ViewBuilder
     public var body: some View {
+        if let height {
+            masonryColumns(height: height)
+        } else if separates || limit != nil {
+            masonryColumns { _, _ in
+                1
+            }
+        } else {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: idealWidth), spacing: spacing, alignment: .top)],
+                alignment: .leading,
+                spacing: spacing
+            ) {
+                ForEach(items) { item in
+                    content(item)
+                }
+            }
+        }
+    }
+
+    private func masonryColumns(height: (Item, CGFloat) -> Double) -> some View {
         let columnCount = Self.columns(forWidth: width, idealWidth: idealWidth, spacing: spacing)
         let maxItemCount: Int = if let limit {
             limit(columnCount)
@@ -42,7 +61,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         let columnWidth = max((width - spacing * CGFloat(columnCount - 1)) / CGFloat(columnCount), 1)
         let columns = Self.split(visibleItems, into: columnCount, columnWidth: columnWidth, height: height)
 
-        HStack(alignment: .top, spacing: spacing) {
+        return HStack(alignment: .top, spacing: spacing) {
             ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                 LazyVStack(spacing: spacing) {
                     ForEach(Array(column.enumerated()), id: \.element.id) { index, item in

@@ -198,11 +198,11 @@ private struct WindowRoot: View {
                 continuedRoute()
             }
         }
-        .onChange(of: library.snapshot) {
+        .onChange(of: library.snapshotRevision) {
             imports.cancelDeletedCards()
             lifecycle.scheduleWidgetRefresh()
         }
-        .onChange(of: library.progress) {
+        .onChange(of: library.progressRevision) {
             lifecycle.scheduleWidgetRefresh()
         }
         .onOpenURL(perform: handleIncomingURL)

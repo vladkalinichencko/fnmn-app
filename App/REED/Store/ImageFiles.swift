@@ -8,6 +8,9 @@ enum ImageFiles {
         typealias DecodeHandler = @Sendable (URL, CGSize) async -> (image: UIImage, shouldCacheToDisk: Bool)?
 
         private let cache: NSCache<NSString, UIImage>
+        private let latestByURL: NSCache<NSString, UIImage>
+        private let cachedKeysLock = NSLock()
+        private var cachedKeysByURL: [String: Set<String>] = [:]
         private let diskFolder: URL
         private let coordinator: LoadCoordinator
         private let decodeHandler: DecodeHandler?
@@ -19,16 +22,18 @@ enum ImageFiles {
             decodeHandler: DecodeHandler? = nil
         ) {
             self.cache = NSCache<NSString, UIImage>()
+            self.latestByURL = NSCache<NSString, UIImage>()
             self.diskFolder = diskFolder
             self.coordinator = LoadCoordinator(maxConcurrent: maxConcurrentLoads)
             self.decodeHandler = decodeHandler
             cache.totalCostLimit = 64 * 1024 * 1024
+            latestByURL.totalCostLimit = 64 * 1024 * 1024
             memoryWarning = NotificationCenter.default.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
                 queue: nil
             ) { [weak self] _ in
-                self?.cache.removeAllObjects()
+                self?.clearMemoryCache()
             }
         }
 
@@ -39,8 +44,44 @@ enum ImageFiles {
         }
 
         func cachedPicture(at url: URL, covering pixels: CGSize?) -> UIImage? {
-            let keyString = key(for: url, covering: pixels)
-            return cache.object(forKey: keyString as NSString)
+            if let pixels {
+                let keyString = key(for: url, covering: pixels)
+                if let exactImage = cache.object(forKey: keyString as NSString) {
+                    return exactImage
+                }
+            }
+            return latestByURL.object(forKey: url.absoluteString as NSString)
+        }
+
+        func invalidate(url: URL) {
+            let urlKey = url.absoluteString
+            latestByURL.removeObject(forKey: urlKey as NSString)
+            let trackedKeys: Set<String>
+            cachedKeysLock.lock()
+            trackedKeys = cachedKeysByURL.removeValue(forKey: urlKey) ?? []
+            cachedKeysLock.unlock()
+
+            for trackedKey in trackedKeys {
+                cache.removeObject(forKey: trackedKey as NSString)
+                try? FileManager.default.removeItem(at: diskURL(trackedKey as NSString))
+            }
+        }
+
+        private func clearMemoryCache() {
+            cache.removeAllObjects()
+            latestByURL.removeAllObjects()
+            cachedKeysLock.lock()
+            cachedKeysByURL.removeAll()
+            cachedKeysLock.unlock()
+        }
+
+        private func storeInMemory(_ image: UIImage, for url: URL, key keyString: String) {
+            let imageCost = pixelCost(image)
+            cache.setObject(image, forKey: keyString as NSString, cost: imageCost)
+            latestByURL.setObject(image, forKey: url.absoluteString as NSString, cost: imageCost)
+            cachedKeysLock.lock()
+            cachedKeysByURL[url.absoluteString, default: []].insert(keyString)
+            cachedKeysLock.unlock()
         }
 
         func picture(
@@ -66,7 +107,7 @@ enum ImageFiles {
                 }
                 let isThumbnailSize = pixels.map { max($0.width, $0.height) <= 1024 } ?? false
                 if isThumbnailSize, let diskCachedImage = self.diskImage(key: cacheKey) {
-                    self.cache.setObject(diskCachedImage, forKey: cacheKey, cost: self.pixelCost(diskCachedImage))
+                    self.storeInMemory(diskCachedImage, for: url, key: keyString)
                     return diskCachedImage
                 }
 
@@ -80,7 +121,7 @@ enum ImageFiles {
                     return nil
                 }
                 if pixels != nil {
-                    self.cache.setObject(decoded.image, forKey: cacheKey, cost: self.pixelCost(decoded.image))
+                    self.storeInMemory(decoded.image, for: url, key: keyString)
                 }
                 if isThumbnailSize && decoded.shouldCacheToDisk && !Task.isCancelled {
                     self.writeDisk(decoded.image, key: cacheKey)
@@ -318,6 +359,10 @@ enum ImageFiles {
         shared.cachedPicture(at: url, covering: pixels)
     }
 
+    nonisolated static func invalidate(url: URL) {
+        shared.invalidate(url: url)
+    }
+
     @concurrent
     static func picture(at url: URL, covering pixels: CGSize? = nil) async -> UIImage? {
         await shared.picture(at: url, covering: pixels)
@@ -372,12 +417,12 @@ struct FileImage<Fallback: View>: View {
 
     @ViewBuilder
     private var picture: some View {
+        let hasMeasuredSize = viewSize.width > 0 && (contentMode == .fit || viewSize.height > 0)
+        let requestedPixels = hasMeasuredSize ? thumbnailRequest.pixels : nil
         let displayedImage: UIImage? = if let result, result.url == url {
             result.image
-        } else if viewSize.width > 0, contentMode == .fit || viewSize.height > 0 {
-            ImageFiles.cachedPicture(at: thumbnailRequest.url, covering: thumbnailRequest.pixels)
         } else {
-            nil
+            ImageFiles.cachedPicture(at: url, covering: requestedPixels)
         }
         if let image = displayedImage {
             Image(uiImage: image)

@@ -604,4 +604,46 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertFalse(Material.Kind.hub.hasSearchableBody)
         XCTAssertFalse(Material.Kind.video.hasSearchableBody)
     }
+
+    func testStateCacheReflectsNewEditedAndDeletedStateFiles() async throws {
+        let root = try makeTempRoot("state-cache")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+
+        let libraryFile = LibraryFile(url: root.appending(path: "app"), cache: root.appending(path: "cache"))
+        await libraryFile.useCloudFolder(cloud)
+        let store = PerArticleStateStore(cloudRoot: cloud)
+
+        let initial = try await libraryFile.readPerArticleStatesAndCollections()
+        XCTAssertTrue(initial.states.isEmpty)
+        XCTAssertTrue(initial.collections.activeNames.isEmpty)
+
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        try store.writeState(PerArticleState(itemID: "article:a", customTitle: "First", customTitleUpdatedAt: createdAt))
+        var collections = CollectionsIndex()
+        collections.upsert("Reading", at: createdAt)
+        try store.writeCollections(collections)
+
+        let afterAdd = try await libraryFile.readPerArticleStatesAndCollections()
+        XCTAssertEqual(afterAdd.states["article:a"]?.customTitle, "First")
+        XCTAssertEqual(afterAdd.collections.activeNames, ["Reading"])
+
+        let unchanged = try await libraryFile.readPerArticleStatesAndCollections()
+        XCTAssertEqual(unchanged.states["article:a"]?.customTitle, "First")
+
+        let updatedAt = Date(timeIntervalSince1970: 1_700_000_100)
+        try store.writeState(
+            PerArticleState(itemID: "article:a", customTitle: "Updated Title", customTitleUpdatedAt: updatedAt)
+        )
+        collections.upsert("Papers", at: updatedAt)
+        try store.writeCollections(collections)
+
+        let afterEdit = try await libraryFile.readPerArticleStatesAndCollections()
+        XCTAssertEqual(afterEdit.states["article:a"]?.customTitle, "Updated Title")
+        XCTAssertEqual(afterEdit.collections.activeNames, ["Reading", "Papers"])
+
+        store.removeState(for: "article:a")
+        let afterDelete = try await libraryFile.readPerArticleStatesAndCollections()
+        XCTAssertNil(afterDelete.states["article:a"])
+    }
 }

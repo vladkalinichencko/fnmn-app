@@ -92,11 +92,12 @@ final class LibraryImporter {
     func readFolder(
         _ folder: URL,
         onStep: @escaping @MainActor (ImportStep) -> Void,
+        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
         write: @escaping Write
     ) async throws {
         onStep(.readingLibraryFolder)
         _ = try await refreshCatalog(in: folder, write: write)
-        _ = try await readChangedDeliveries(in: folder, onStep: onStep, write: write)
+        _ = try await readChangedDeliveries(in: folder, onStep: onStep, currentSnapshot: currentSnapshot, write: write)
     }
 
     func refreshCatalog(in folder: URL?, write: Write) async throws -> Bool {
@@ -118,9 +119,10 @@ final class LibraryImporter {
     func readChangedDeliveries(
         in folder: URL?,
         onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
+        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
         write: @escaping Write
     ) async throws -> [URL] {
-        let target = LibraryDeliveries(file: file, write: write, onStep: onStep)
+        let target = LibraryDeliveries(file: file, currentSnapshot: currentSnapshot, write: write, onStep: onStep)
         guard let folder else {
             return []
         }
@@ -144,6 +146,7 @@ final class LibraryImporter {
 final class LibraryDeliveries: DeliveryTarget {
     let subfolder = "deliveries"
     private let file: LibraryFile
+    private let currentSnapshot: @MainActor () -> LibrarySnapshot
     private let write: LibraryImporter.Write
     private let onStep: @MainActor (ImportStep) -> Void
     private let checkpointEvery: Int
@@ -151,24 +154,21 @@ final class LibraryDeliveries: DeliveryTarget {
 
     init(
         file: LibraryFile,
+        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
         write: @escaping LibraryImporter.Write,
         onStep: @escaping @MainActor (ImportStep) -> Void,
         checkpointEvery: Int = 10
     ) {
         self.file = file
+        self.currentSnapshot = currentSnapshot
         self.write = write
         self.onStep = onStep
         self.checkpointEvery = checkpointEvery
     }
 
     func changed(_ archives: [URL]) async throws -> [URL] {
-        var changedArchiveURLs: [URL] = []
-        try await write(true) { [file] snapshot in
-            let changedBatch = try await file.changedDeliveries(archives, in: snapshot)
-            changedArchiveURLs = changedBatch.deliveries
-            return changedBatch.snapshot
-        }
-        return changedArchiveURLs
+        let changedBatch = try await file.changedDeliveries(archives, in: currentSnapshot())
+        return changedBatch.deliveries
     }
 
     func add(_ archive: URL, index: Int, total: Int) async throws {

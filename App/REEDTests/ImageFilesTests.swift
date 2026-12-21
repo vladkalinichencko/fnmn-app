@@ -268,6 +268,37 @@ final class ImageFilesTests: XCTestCase {
         XCTAssertEqual(StubImageURLProtocol.totalRequests, 1)
     }
 
+    func testCachedPictureReturnsLatestImageBeforeSizeIsMeasuredAndInvalidatesPerURL() async throws {
+        let diskRoot = makeTempFolder()
+        let firstURL = diskRoot.appending(path: "first.png")
+        let secondURL = diskRoot.appending(path: "second.png")
+        let firstImage = try makeTestImage(width: 40, height: 40)
+        let secondImage = try makeTestImage(width: 60, height: 60)
+        let pipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4) { url, _ in
+            if url == firstURL {
+                return (firstImage, true)
+            }
+            return (secondImage, true)
+        }
+        let targetSize = CGSize(width: 128, height: 128)
+
+        _ = await pipeline.picture(at: firstURL, covering: targetSize)
+        _ = await pipeline.picture(at: secondURL, covering: targetSize)
+
+        XCTAssertNotNil(pipeline.cachedPicture(at: firstURL, covering: nil))
+        XCTAssertNotNil(pipeline.cachedPicture(at: secondURL, covering: nil))
+        XCTAssertTrue(pipeline.hasDiskCache(for: firstURL, covering: targetSize))
+        XCTAssertTrue(pipeline.hasDiskCache(for: secondURL, covering: targetSize))
+
+        pipeline.invalidate(url: firstURL)
+
+        XCTAssertNil(pipeline.cachedPicture(at: firstURL, covering: nil))
+        XCTAssertNil(pipeline.cachedPicture(at: firstURL, covering: targetSize))
+        XCTAssertFalse(pipeline.hasDiskCache(for: firstURL, covering: targetSize))
+        XCTAssertNotNil(pipeline.cachedPicture(at: secondURL, covering: nil))
+        XCTAssertTrue(pipeline.hasDiskCache(for: secondURL, covering: targetSize))
+    }
+
     private func makeTempFolder() -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "img-test-\(UUID().uuidString)")
         addTeardownBlock {

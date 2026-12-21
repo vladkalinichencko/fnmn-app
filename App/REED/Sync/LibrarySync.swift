@@ -112,11 +112,10 @@ final class LibrarySync {
             return 0
         }
 
-        var waiting = 0
-        try await host.write(true) { [file] snapshot in
-            let loaded = try await file.readPerArticleStatesAndCollections()
-            waiting = loaded.waiting
-            _ = await file.runPassiveJournalAudit(states: loaded.states)
+        let loaded = try await file.readPerArticleStatesAndCollections()
+        _ = await file.runPassiveJournalAudit(states: loaded.states)
+        var progressChanged = false
+        try await host.write(true) { snapshot in
             var updated = snapshot
             host.mergeProgress { liveProgress in
                 let applied = PerArticleStateMigration.apply(
@@ -126,13 +125,18 @@ final class LibrarySync {
                     progress: liveProgress
                 )
                 updated = applied.snapshot
+                if applied.progress != liveProgress {
+                    progressChanged = true
+                }
                 return applied.progress
             }
             return updated
         }
-        let (_, latestProgress) = host.currentSnapshotAndProgress()
-        try await file.saveProgress(latestProgress)
-        return waiting
+        if progressChanged {
+            let (_, latestProgress) = host.currentSnapshotAndProgress()
+            try await file.saveProgress(latestProgress)
+        }
+        return loaded.waiting
     }
 
     private func readCatalog(host: Host) async throws -> Int {
@@ -148,7 +152,13 @@ final class LibrarySync {
     }
 
     private func readDeliveries(host: Host) async throws -> Int {
-        let pendingArchiveURLs = try await importer.readChangedDeliveries(in: host.cloudFolder, write: host.write)
+        let pendingArchiveURLs = try await importer.readChangedDeliveries(
+            in: host.cloudFolder,
+            currentSnapshot: {
+                host.currentSnapshotAndProgress().0
+            },
+            write: host.write
+        )
         return pendingArchiveURLs.count
     }
 }

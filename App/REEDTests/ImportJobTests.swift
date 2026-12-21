@@ -806,6 +806,61 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 
+    func testFormatAgainRefreshAttachesToCardAndUpdatesLibraryImmediately() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "refresh-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let targetURL = try XCTUnwrap(URL(string: "https://x.com/example/status/123"))
+        let deliveredArchive = root.appending(path: "article.tar")
+        let formattedPackage = ImportPackage(
+            material: Material(
+                id: "article:formatted-123",
+                kind: .article,
+                title: "Formatted Post",
+                sourceURL: targetURL
+            ),
+            sections: [],
+            blocks: [],
+            body: "Full post text from the server."
+        )
+        try DeliveryArchive.write(formattedPackage, files: [], to: deliveredArchive)
+
+        let fakePort = FakeServerPort()
+        fakePort.startJobReply = ServerJob(id: "srv-refresh", phase: .done, stage: nil, done: nil, total: nil, error: nil)
+        fakePort.deliveryURLToReturn = deliveredArchive
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+        let linkID = try await library.storePlaceholder(for: .web(targetURL))
+        let initialRevision = library.snapshotRevision
+        XCTAssertEqual(library.queries.item(linkID)?.kind, .link)
+
+        let imports = ImportJobs(library: library, server: ServerLink(port: fakePort, storage: storage))
+        let jobID = UUID()
+        imports.send(.submit(.refresh(itemID: linkID, url: targetURL), id: jobID))
+        XCTAssertTrue(InProgressFilter.visibleJobs(from: imports.jobs).isEmpty)
+        XCTAssertEqual(imports.job(of: linkID)?.id, jobID)
+
+        try await waitUntil {
+            imports.jobs.isEmpty
+        }
+
+        XCTAssertGreaterThan(library.snapshotRevision, initialRevision)
+        XCTAssertNil(library.queries.item(linkID))
+        XCTAssertEqual(library.queries.item("article:formatted-123")?.kind, .article)
+        XCTAssertEqual(library.queries.item("article:formatted-123")?.title, "Formatted Post")
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         condition: @MainActor () -> Bool

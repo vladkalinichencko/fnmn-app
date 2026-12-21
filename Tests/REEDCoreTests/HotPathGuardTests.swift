@@ -153,6 +153,57 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertTrue(layoutPicker.contains(".labelsHidden()"))
     }
 
+    func testLibrarySyncReadsStatesOutsideWriteLock() throws {
+        let source = try String(contentsOf: AppSources.file(named: "LibrarySync.swift"), encoding: .utf8)
+        let method = try XCTUnwrap(declarationBody("private func readArticleStates(host: Host)", in: source))
+        let writeRange = try XCTUnwrap(method.range(of: "host.write("))
+        let readRange = try XCTUnwrap(method.range(of: "readPerArticleStatesAndCollections()"))
+        XCTAssertLessThan(readRange.lowerBound, writeRange.lowerBound)
+        let auditRange = try XCTUnwrap(method.range(of: "runPassiveJournalAudit("))
+        XCTAssertLessThan(auditRange.lowerBound, writeRange.lowerBound)
+    }
+
+    func testWindowRootObservesRevisionsInsteadOfWholeCatalogAndProgress() throws {
+        let source = try String(contentsOf: AppSources.file(named: "REEDApp.swift"), encoding: .utf8)
+        let root = try XCTUnwrap(declarationBody("private struct WindowRoot:", in: source))
+        XCTAssertFalse(root.contains(".onChange(of: library.snapshot)"))
+        XCTAssertFalse(root.contains(".onChange(of: library.progress)"))
+        XCTAssertTrue(root.contains(".onChange(of: library.snapshotRevision)"))
+        XCTAssertTrue(root.contains(".onChange(of: library.progressRevision)"))
+    }
+
+    func testUniformCardColumnsUsesLazyVGrid() throws {
+        let root = try repoRoot()
+        let layoutURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDLayout.swift")
+        let source = try String(contentsOf: layoutURL, encoding: .utf8)
+        let cardColumns = try XCTUnwrap(declarationBody("public struct REEDCardColumns<", in: source))
+        XCTAssertTrue(cardColumns.contains("LazyVGrid("))
+        XCTAssertTrue(cardColumns.contains("public var height: ((Item, CGFloat) -> Double)?"))
+    }
+
+    func testSourcesSectionUsesAllSourcesWithoutHoverHighlight() throws {
+        let source = try String(contentsOf: AppSources.file(named: "LibraryScreen.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("library.queries.sources"))
+        let sourceGrid = try XCTUnwrap(declarationBody("private struct SourceGrid:", in: source))
+        XCTAssertTrue(sourceGrid.contains("REEDCardColumns("))
+        XCTAssertFalse(sourceGrid.contains(".reedHoverRow()"))
+    }
+
+    func testFormatAgainRefreshesExistingCardDirectly() throws {
+        let source = try String(contentsOf: AppSources.file(named: "ItemTile.swift"), encoding: .utf8)
+        let method = try XCTUnwrap(declarationBody("private func formatAgain(_ entry: MenuEntry)", in: source))
+        XCTAssertTrue(method.contains(".refresh(itemID: entry.id, url: webURL)"))
+        XCTAssertFalse(method.contains(".link(webURL)"))
+    }
+
+    private func repoRoot() throws -> URL {
+        let testFile = URL(fileURLWithPath: #filePath)
+        return try XCTUnwrap(
+            sequence(first: testFile.deletingLastPathComponent(), next: { $0.deletingLastPathComponent() })
+                .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("App").path) }
+        )
+    }
+
     private func declarationBody(_ declaration: String, in source: String) -> String? {
         guard let start = source.range(of: declaration),
               let open = source[start.upperBound...].firstIndex(of: "{") else {

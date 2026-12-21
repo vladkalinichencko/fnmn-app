@@ -54,6 +54,24 @@ public struct SourceRef: Hashable, Identifiable, Sendable {
     }
 }
 
+public struct SourceSummary: Identifiable, Hashable, Sendable {
+    public let source: SourceRef
+    public let count: Int
+
+    public init(source: SourceRef, count: Int) {
+        self.source = source
+        self.count = count
+    }
+
+    public var id: String {
+        source.id
+    }
+
+    public var name: String {
+        source.name
+    }
+}
+
 extension LibraryItem.Kind {
     init(_ kind: Material.Kind) {
         self = switch kind {

@@ -58,7 +58,7 @@ struct LibraryScreen: View {
 
     private var sections: some View {
         let continueItems = library.queries.continueItems(library.progress)
-        let hubItems = library.queries.hubItems
+        let sources = library.queries.sources
         let collectionGroups = library.queries.groups(
             by: grouping,
             sortedBy: sort,
@@ -92,9 +92,9 @@ struct LibraryScreen: View {
                 }
             }
 
-            if !hubItems.isEmpty {
+            if !sources.isEmpty {
                 LibrarySection("Sources") {
-                    SourceTextList(items: hubItems)
+                    SourceGrid(sources: sources)
                 }
             }
         }
@@ -143,31 +143,27 @@ private struct InProgressSection: View {
     }
 }
 
-private struct SourceTextList: View {
-    let items: [LibraryItem]
-    @Environment(LibraryModel.self) private var library
-    @Environment(ImportJobs.self) private var imports
+private struct SourceGrid: View {
+    let sources: [SourceSummary]
     @Environment(WindowNavigation.self) private var navigation
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: REEDSpacing.xs) {
-            ForEach(items) { item in
-                Button {
-                    ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
-                } label: {
-                    itemTitle(item.title)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .padding(.vertical, REEDSpacing.xs)
-                        .padding(.horizontal, REEDSpacing.xs)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .reedHoverRow()
-                .contextMenu {
-                    ItemActions(items: [item])
+        REEDCardColumns(items: sources, idealWidth: 280, spacing: REEDSpacing.gap) { summary in
+            Button {
+                navigation.open(.source(summary.id))
+            } label: {
+                Text(summary.name)
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(REEDColor.metaText)
+                    .lineLimit(1)
+                    .padding(.vertical, REEDSpacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if let homepage = summary.source.homepage {
+                    Link("Open Site", destination: homepage)
                 }
             }
         }
