@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | X lost image and thread failures and treated an unavailable post as a parsing failure | AdapterTests observed two missing warnings and an extraction error, then checked the surviving video stream, text and distinct 403 and 429 responses. |
 | 2026-12-21 | YouTube hid an empty caption track and treated throttling like a download failure | AdapterTests observed no warning on empty cues and the wrong error on both initial import and retry for HTTP 429. |
 | 2026-12-21 | Closed tabs retained network events and failed replacements kept a broken profile | ChromeTests found late replies for a closed tab and observed no close after the second failed open. |
 | 2026-12-21 | Contents entries merged at page breaks | EmptyRunTests joined two numbered entries. MarkedMarkdownTests collapsed five examples and now checks saved contents, the rejected crop link and equation edges at three sizes. |

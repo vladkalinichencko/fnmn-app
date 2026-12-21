@@ -1,11 +1,11 @@
 import bz2
 import gzip
 import hashlib
-import lzma
-import sys
 import html
 import io
 import json
+import lzma
+import sys
 import tarfile
 import unittest
 from concurrent.futures import CancelledError
@@ -21,7 +21,7 @@ from adapters.arxiv import paper_id, unpack_source
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
-from package import Document, ImportFailure, Video, package, package_file, write_delivery
+from package import Document, ImportFailure, Video, describe_error, package, package_file, write_delivery
 from sources import source_kind
 from tests import fakes
 
@@ -266,9 +266,8 @@ class AdapterTests(unittest.TestCase):
         for compress in (gzip.compress, bz2.compress, lzma.compress):
             packed = compress(source)
             self.assertEqual(unpack_source(packed), ({"main.tex": "content"}, {}))
-            with patch("adapters.arxiv._MAX_EXPANDED", 1024):
-                with self.assertRaisesRegex(ValueError, "larger"):
-                    unpack_source(packed)
+            with patch("adapters.arxiv._MAX_EXPANDED", 1024), self.assertRaisesRegex(ValueError, "larger"):
+                unpack_source(packed)
 
     def test_arxiv_rejects_collisions_and_oversize_expansion(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -359,7 +358,7 @@ class AdapterTests(unittest.TestCase):
         from adapters import x
 
         markup = (Path(__file__).parent / "fixtures" / "x-thread-dom.html").read_text(encoding="utf-8")
-        sections, files = x._continuations(markup, "ravfogel", "2117642301442752692", lambda url: b"jpg")
+        sections = x._continuations(markup, "ravfogel", "2117642301442752692", lambda url: b"jpg", Document(""))
         texts = "\n\n".join(sections)
         self.assertEqual(len(sections), 2)
         self.assertIn("Exp 3 (no input/output layers)", texts)
@@ -386,6 +385,26 @@ class AdapterTests(unittest.TestCase):
 
         delivery = import_link("https://x.com/ravfogel/status/2118000000000000001", [], fakes.web(fetch_text, lambda url: b"jpg"))
         self.assertIn("Part two of the thread", delivery.package["body"])
+        self.assertEqual(delivery.package["warnings"][0]["code"], "x_thread_unverified")
+
+    def test_x_missing_post_and_rejected_requests_are_distinct(self):
+        url = "https://x.com/TeksEdge/status/2118390726367256986"
+        for result, code in (
+            ("{}", "x_post_unavailable"),
+            (HttpStatusError(403, url), "access_denied"),
+            (HttpStatusError(429, url), "rate_limited"),
+        ):
+            with self.subTest(code=code), self.assertRaises(ImportFailure) as caught:
+                import_link(url, [], fakes.web(MagicMock(side_effect=[result])))
+            self.assertEqual(describe_error(caught.exception).code, code)
+
+    def test_x_missing_media_keeps_the_post_and_stream(self):
+        payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text()
+        web = fakes.web(lambda url: payload, MagicMock(side_effect=OSError("offline")))
+        delivery = import_link("https://x.com/ryolu_/status/2119586846657454152", [], web)
+        self.assertIn("reed-video", delivery.package["body"])
+        self.assertIn("x_media_unavailable", {issue["code"] for issue in delivery.package["warnings"]})
+        self.assertFalse(delivery.files)
 
     def test_a_video_post_stays_a_post_with_the_video_linked(self):
         payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text(encoding="utf-8")
@@ -754,7 +773,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("````jsx\nexport default () => <p>```</p>;\n````", body)
         self.assertEqual(len(delivery.files), 3)
         self.assertTrue(any(b"id='chart'" in blob for blob in delivery.files.values()))
-        for path, blob in delivery.files.items():
+        for path in delivery.files:
             self.assertRegex(path, r"^assets/interactive-[0-9a-f]{16}\.html$")
             self.assertIn(f"```reed-interactive\n{path}\n```", body)
         pages = sorted(blob.decode() for blob in delivery.files.values())
@@ -1008,9 +1027,8 @@ deforestation in the Amazon rainforest.
             (root / "book.validation.json").write_text('{"errors":[]}')
             with patch.object(pdf_adapter, "_CACHE", root.parent), patch.object(
                 pdf_adapter, "_step", side_effect=[None, ImportFailure("assembly", "draft failed")]
-            ):
-                with self.assertRaisesRegex(ImportFailure, "draft failed"):
-                    pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+            ), self.assertRaisesRegex(ImportFailure, "draft failed"):
+                pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
 
     def test_pdf_transcribe_preserves_cache_on_failure_and_cleans_up_on_success(self):
         raw_pdf = _one_page_pdf("Deep Learning", "Foundations of deep learning.")

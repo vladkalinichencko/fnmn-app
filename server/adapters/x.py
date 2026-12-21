@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from lxml import html
 
 from net.web import Web
-from package import Document, Hub, Report, asset_path
+from package import Document, Hub, ImportFailure, Report, UserIssue, asset_path
 
 SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
 HOME = "https://x.com"
@@ -85,7 +85,7 @@ def read(url: str, web: Web, report: Report) -> Document | Hub:
         raise ValueError("X link is not a single post")
     post = fetch_tweet(web, match.group(1))
     if post is None:
-        raise ValueError("X did not return the post")
+        raise ImportFailure("fetchingPage", "X did not return the post", code="x_post_unavailable", detail=url)
     article = _article_link(post)
     if article is not None:
         return _article(article, web, report)
@@ -109,19 +109,28 @@ def _article(url: str, web: Web, report: Report) -> Document:
         with web.browser("x") as tab:
             markup = tab.render(url)
             title, author, paragraphs, images = _article_parts(markup)
-            files: dict[str, bytes] = {}
+            document = Document("", title, author)
             lines = list(paragraphs)
             for index, source in enumerate(images):
                 report("fetchingAssets", index + 1, len(images))
-                path = asset_path(source, f"-{index}.jpg")
-                try:
-                    files[path] = tab.fetch(source)
-                except (OSError, ValueError):
-                    continue
-                lines.append(f"![{index + 1}]({path})")
+                path = _image(document, source, index, tab.fetch)
+                if path:
+                    lines.append(f"![{index + 1}]({path})")
     except OSError as error:
         raise ValueError(f"the article needs the reader browser: {error}") from error
-    return Document("# " + title + "\n\n" + "\n\n".join(lines) + "\n", title, author, files=files)
+    document.markdown = "# " + title + "\n\n" + "\n\n".join(lines) + "\n"
+    return document
+
+
+def _image(document: Document, source: str, index: int, fetch) -> str | None:
+    path = asset_path(source, f"-{index}.jpg")
+    if path not in document.files:
+        try:
+            document.files[path] = fetch(source)
+        except (OSError, ValueError) as error:
+            document.warnings += (UserIssue("x_media_unavailable", "An image could not be loaded", f"{source}: {error}"),)
+            return None
+    return path
 
 
 def _article_parts(markup: str) -> tuple[str, str | None, list[str], list[str]]:
@@ -142,33 +151,34 @@ def _article_parts(markup: str) -> tuple[str, str | None, list[str], list[str]]:
 
 def _thread(post: dict, web: Web, report: Report) -> Document:
     """The post and ancestors come from syndication; continuations below come from `web.browser('x')`."""
-    files: dict[str, bytes] = {}
     user = post.get("user") or {}
     handle = (user.get("screen_name") or "").strip()
-    name = (user.get("name") or "").strip() or "X"
+    author = (user.get("name") or "").strip()
+    name = author or "X"
+    document = Document("", name, author or None)
     ancestors = _ancestors(post)
     messages = [plain_text(ancestor) for ancestor in ancestors]
-    messages.append(_message_markdown(post, web, files, report))
+    messages.append(_message_markdown(post, web, document, report))
     quoted = post.get("quoted_tweet")
     if quoted:
         messages.append(f"> {plain_text(quoted)}")
-    continuation, media = _read_continuation(post, handle, web)
-    messages += continuation
-    files.update(media)
+    messages += _read_continuation(post, handle, web, document)
     root = ancestors[0] if ancestors else post
     body = "# " + name + "\n\n" + "\n\n".join(part for part in messages if part)
     body += f"\n\n[thread on X]({permalink(root)})\n"
-    return Document(body, name, (user.get("name") or "").strip() or None, files=files)
+    document.markdown = body
+    return document
 
 
-def _read_continuation(post: dict, handle: str, web: Web) -> tuple[list[str], dict[str, bytes]]:
+def _read_continuation(post: dict, handle: str, web: Web, document: Document) -> list[str]:
     try:
         with web.browser("x") as tab:
             tab.goto(permalink(post))
             tab.crawl(4)
-            return _continuations(tab.html(), handle, post["id_str"], tab.fetch)
-    except OSError:
-        return [], {}
+            return _continuations(tab.html(), handle, post["id_str"], tab.fetch, document)
+    except OSError as error:
+        document.warnings += (UserIssue("x_thread_unverified", "Could not check the rest of the thread", str(error)),)
+        return []
 
 
 def _ancestors(post: dict) -> list[dict]:
@@ -184,30 +194,23 @@ def _ancestors(post: dict) -> list[dict]:
     return messages
 
 
-def _continuations(markup: str, handle: str, focal_id: str, fetch) -> tuple[list[str], dict[str, bytes]]:
+def _continuations(markup: str, handle: str, focal_id: str, fetch, document: Document) -> list[str]:
     """The author's own messages in the conversation, the thread going on below the linked post."""
     sections: list[str] = []
-    files: dict[str, bytes] = {}
     if not handle:
-        return sections, files
+        return sections
     for message in _conversation(markup):
         if message["handle"].lower() != handle.lower() or message["id"] == focal_id or not message["text"]:
             continue
         parts = [message["text"]]
         for index, source in enumerate(message["images"][:4]):
-            path = asset_path(source, f"-{index}.jpg")
-            if path in files:
+            path = _image(document, source, index, fetch)
+            if path:
                 parts.append(f"![{index + 1}]({path})")
-                continue
-            try:
-                files[path] = fetch(source)
-            except (OSError, ValueError):
-                continue
-            parts.append(f"![{index + 1}]({path})")
         sections.append("\n\n".join(parts))
         if len(sections) >= THREAD_LIMIT:
             break
-    return sections, files
+    return sections
 
 
 def _conversation(markup: str) -> list[dict]:
@@ -229,7 +232,7 @@ def _conversation(markup: str) -> list[dict]:
     return messages
 
 
-def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Report) -> str:
+def _message_markdown(post: dict, web: Web, document: Document, report: Report) -> str:
     parts = [plain_text(post)]
     index = 0
     for item in post.get("mediaDetails") or []:
@@ -237,29 +240,18 @@ def _message_markdown(post: dict, web: Web, files: dict[str, bytes], report: Rep
             source = item.get("media_url_https")
             if not source:
                 continue
-            path = asset_path(source, f"-{index}.jpg")
+            report("fetchingAssets", len(document.files), None)
+            path = _image(document, source, index, lambda url: web.bytes(f"{url}?name=large"))
             index += 1
-            if path not in files:
-                report("fetchingAssets", len(files), None)
-                try:
-                    files[path] = web.bytes(f"{source}?name=large")
-                except (OSError, ValueError):
-                    continue
-            parts.append(f"![{index}]({path})")
+            if path:
+                parts.append(f"![{index}]({path})")
         elif item.get("type") in ("video", "animated_gif"):
             poster_path = None
             poster = item.get("media_url_https")
             if poster:
-                path = asset_path(poster, f"-{index}.jpg")
+                report("fetchingAssets", len(document.files), None)
+                poster_path = _image(document, poster, index, web.bytes)
                 index += 1
-                if path not in files:
-                    report("fetchingAssets", len(files), None)
-                    try:
-                        files[path] = web.bytes(poster)
-                    except (OSError, ValueError):
-                        poster = None
-                if path in files:
-                    poster_path = path
             stream = best_video_stream(item)
             if stream:
                 lines = f"{stream}\n{poster_path}" if poster_path else stream
