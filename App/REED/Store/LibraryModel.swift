@@ -283,8 +283,11 @@ final class LibraryModel {
 
     func syncWithOtherDevices(for requestedFolder: URL? = nil) async {
         let targetFolder = requestedFolder ?? cloudFolder
+        guard targetFolder == cloudFolder else {
+            return
+        }
         await folderSync.run {
-            await self.runSync(for: targetFolder)
+            await self.runSync(for: self.cloudFolder)
         }
     }
 
@@ -295,7 +298,7 @@ final class LibraryModel {
 
         let syncHost = LibrarySync.Host(
             cloudFolder: activeFolder,
-            write: self.write,
+            write: writer(for: activeFolder),
             mergeProgress: { [weak self] transform in
                 guard let self else {
                     return
@@ -323,6 +326,9 @@ final class LibraryModel {
         )
         let latestOutcome = await sync.run(host: syncHost)
         await readOriginals()
+        guard activeFolder == cloudFolder else {
+            return
+        }
 
         pendingFileCount = 0
         switch latestOutcome {
@@ -445,13 +451,25 @@ final class LibraryModel {
     }
 
     func linkLibraryFolder(_ folder: URL, onStep: @escaping @MainActor (ImportStep) -> Void) async throws {
-        folderObservation?.cancel()
-        folderObservation = nil
-        try await importer.adopt(folder)
-        cloudFolder = folder
-        try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
+        try await write(saving: false) { snapshot in
+            try await self.importer.adopt(folder)
+            self.folderObservation?.cancel()
+            self.folderObservation = nil
+            self.folderChangeTask?.cancel()
+            self.reindex?.cancel()
+            self.cloudFolder = folder
+            self.originals = [:]
+            self.searchIndex = nil
+            self.searchRevision += 1
+            return snapshot
+        }
+        let publish = writer(for: folder)
+        try await importer.moveIntoCloudIfNeeded(snapshot, write: publish)
+        guard folder == cloudFolder else {
+            throw CancellationError()
+        }
         try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-        try await importer.readFolder(folder, onStep: onStep, write: self.write)
+        try await importer.readFolder(folder, onStep: onStep, write: publish)
         await readOriginals()
         startFolderObservation()
         await syncWithOtherDevices(for: folder)
@@ -516,10 +534,11 @@ final class LibraryModel {
     }
 
     private func readOriginals() async {
-        guard let originalsFolderURL = cloudFolder?.appending(path: "originals") else {
+        guard let folder = cloudFolder else {
             return
         }
-        guard let originalFilesByStem = try? await importer.originalFiles(in: originalsFolderURL) else {
+        guard let originalFilesByStem = try? await importer.originalFiles(in: folder.appending(path: "originals")),
+              folder == cloudFolder else {
             return
         }
         originals = originalFilesByStem
@@ -527,6 +546,13 @@ final class LibraryModel {
 
     func coverFile(_ materialID: String) -> URL {
         LibraryFile.coverFile(root: storageURL, materialID: materialID)
+    }
+
+    func hasCardFile(_ materialID: String) async -> Bool {
+        guard let materialEntry = entry(materialID) else {
+            return false
+        }
+        return await file.containsDelivery(of: materialEntry)
     }
 
     func articleFolder(_ materialID: String) -> URL? {
@@ -654,6 +680,15 @@ final class LibraryModel {
         }
     }
 
+    private func writer(for folder: URL?) -> LibraryImporter.Write {
+        { saving, next in
+            guard self.cloudFolder == folder else {
+                throw CancellationError()
+            }
+            try await self.write(saving: saving, next)
+        }
+    }
+
     private func write(
         saving: Bool,
         _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
@@ -667,8 +702,12 @@ final class LibraryModel {
         _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
     ) async throws {
         let previousWriteTask = lastWrite
+        let folder = cloudFolder
         let writeTask = Task { @MainActor in
             await previousWriteTask?.value
+            guard folder == cloudFolder else {
+                throw CancellationError()
+            }
             let currentSnapshot = snapshot
             let updatedSnapshot = try await next(currentSnapshot)
             guard updatedSnapshot != currentSnapshot else {

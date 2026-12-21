@@ -334,6 +334,7 @@ final class ImportJobs {
     }
 
     func reattachActiveJobs() async {
+        let folder = library.cloudFolder
         cancelDeletedCards()
         for staleJob in jobs where !staleJob.isPreparing {
             if let itemID = staleJob.itemID,
@@ -346,7 +347,8 @@ final class ImportJobs {
         guard let connection = try? server.configured() else {
             return
         }
-        guard let remoteJobs = try? await server.port.activeJobs(connection: connection) else {
+        guard let remoteJobs = try? await server.port.activeJobs(connection: connection),
+              folder == library.cloudFolder, !Task.isCancelled else {
             return
         }
 
@@ -359,6 +361,9 @@ final class ImportJobs {
         }
 
         for remote in remoteJobs where !remote.companion && remote.kind != "narration" && remote.kind != "videoFile" {
+            guard folder == library.cloudFolder, !Task.isCancelled else {
+                return
+            }
             guard let itemID = cardID(for: remote) else {
                 continue
             }
@@ -367,7 +372,7 @@ final class ImportJobs {
                 continue
             }
             guard let item = library.queries.item(itemID),
-                  !jobs.contains(where: { $0.serverJobID == remote.id || ($0.itemID == itemID && $0.isPreparing) }) else {
+                  !jobs.contains(where: { $0.serverJobID == remote.id }) else {
                 continue
             }
             let failed = remote.phase == .failed || remote.error != nil
@@ -375,6 +380,12 @@ final class ImportJobs {
                 continue
             }
             if failed && job(of: itemID) != nil {
+                continue
+            }
+            guard await library.hasCardFile(itemID),
+                  library.cloudFolder == folder,
+                  library.queries.item(itemID) == item,
+                  !jobs.contains(where: { $0.itemID == itemID && $0.isPreparing }) else {
                 continue
             }
             for stale in jobs where stale.itemID == itemID && !stale.isPreparing {
@@ -505,6 +516,7 @@ final class ImportJobs {
         start: (ServerConnection) async throws -> ServerJob
     ) async throws {
         try Task.checkCancellation()
+        let folder = library.cloudFolder
         let connection = try server.configured()
         let current: ServerJob
         if case .serverJob = job.input {
@@ -549,6 +561,10 @@ final class ImportJobs {
             try? FileManager.default.removeItem(at: download)
         }
 
+        guard folder == library.cloudFolder else {
+            send(.dismiss(job.id))
+            return
+        }
         cancelDeletedCards()
         try Task.checkCancellation()
         progress(.saving)

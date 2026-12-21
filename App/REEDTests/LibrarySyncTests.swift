@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class LibrarySyncTests: XCTestCase {
+    func testLateRefreshFromAnotherFolderCannotReplaceTheActiveCatalog() async throws {
+        let pair = try await makePair()
+        defer {
+            try? FileManager.default.removeItem(at: pair.root)
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+        let previous = pair.root.appending(path: "Previous")
+        try FileManager.default.createDirectory(at: previous, withIntermediateDirectories: true)
+        for folder in [previous, pair.cloud] {
+            let catalog = #"{"collections":[{"id":"c1","name":"\#(folder.lastPathComponent)"}],"sources":[]}"#
+            try Data(catalog.utf8).write(to: folder.appending(path: "catalog.json"))
+        }
+        await pair.pad.syncWithOtherDevices()
+        await pair.pad.syncWithOtherDevices(for: previous)
+        XCTAssertEqual(pair.pad.snapshot.browserCatalog?.collections.map(\.name), [pair.cloud.lastPathComponent])
+    }
+
     func testTheMachineWalksFlushArticleStatesCatalogDeliveries() {
         var state = librarySyncReduce(.idle, .begin)
         XCTAssertEqual(state, .syncing(step: .flush, pending: 0))

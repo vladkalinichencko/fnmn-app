@@ -83,6 +83,8 @@ Every material container (Continue, Unsorted, Collections, Album, Source, Group,
 
 Deliveries and per-item state live in the shared folder. The app also reads a browser export from `catalog.json` and maintains local `articles.json`, `state.json`, progress, and search projections.
 
+Folder selection shares the library write queue. A refresh from a previous folder cannot publish its catalog. If the destination changes during a transfer, the client discards the temporary copy and leaves the server result available. Reattachment requires a matching card file or iCloud placeholder in the selected folder.
+
 - **`items/<id>/state.json` (`PerArticleState`).** Stores per-article reading position, progress, lastOpened, archivedAt, readThrough, isRead, folded headings, reading line, annotations with per-UUID deletion tombstones (`deletedAnnotationTimestamps`), collections, custom title, addedAt, resetAt, and an optional deletedAt. Deletion wins over stale edits until a newer delivery arrives. Each mutable field carries its own timestamp so offline edits from multiple devices merge deterministically field by field when reconciling `NSFileVersion` conflicts.
 - **`collections.json`.** Stores ordered user collections and deletion tombstones, merged by union plus tombstones across devices.
 - **`deliveries/<id>.tar`.** Immutable uncompressed USTAR archives containing `package.json` (`ImportPackage`) followed by relative media files. `LibraryDeliveries` parses each archive once via `DeliveryArchive` and removes shadowed link stubs when an article delivery replaces them.

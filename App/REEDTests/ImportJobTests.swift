@@ -476,9 +476,14 @@ final class ImportJobTests: XCTestCase {
             try await reattachFileJob(phase)
         }
         try await reattachFileJob(.running, deletedDuringTransfer: true)
+        try await reattachFileJob(.done, switchFolder: true)
     }
 
-    private func reattachFileJob(_ phase: ServerJob.Phase, deletedDuringTransfer: Bool = false) async throws {
+    private func reattachFileJob(
+        _ phase: ServerJob.Phase,
+        deletedDuringTransfer: Bool = false,
+        switchFolder: Bool = false
+    ) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "import-reattach-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
@@ -548,6 +553,8 @@ final class ImportJobTests: XCTestCase {
         ]
 
         let imports = ImportJobs(library: library, server: server)
+        let replacement = root.appending(path: "Replacement")
+        let originalJobs = fakePort.activeJobReplies
         fakePort.beforeDelivery = {
             fakePort.activeJobReplies = [
                 ServerJob(id: "srv-book", phase: .done, stage: nil, done: nil, total: nil, error: nil)
@@ -559,8 +566,31 @@ final class ImportJobTests: XCTestCase {
             if deletedDuringTransfer {
                 await library.apply(.delete(itemID: storedID))
             }
+            if switchFolder {
+                do {
+                    try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
+                    try await library.linkLibraryFolder(replacement) { _ in }
+                } catch {
+                    XCTFail(error.localizedDescription)
+                }
+            }
         }
         await imports.reattachActiveJobs()
+
+        if switchFolder {
+            try await waitUntil {
+                imports.jobs.isEmpty
+            }
+            let target = replacement.appending(path: "deliveries")
+            let names = try? FileManager.default.contentsOfDirectory(atPath: target.path)
+            XCTAssertFalse(names?.contains { $0.hasSuffix(".tar") } == true)
+            XCTAssertTrue(fakePort.forgottenIDs.isEmpty)
+            fakePort.activeJobReplies = originalJobs
+            await imports.reattachActiveJobs()
+            XCTAssertTrue(imports.jobs.isEmpty)
+            try await library.linkLibraryFolder(cloud) { _ in }
+            await imports.reattachActiveJobs()
+        }
 
         try await waitUntil {
             imports.jobs.isEmpty && !fakePort.forgottenIDs.isEmpty
