@@ -49,7 +49,7 @@ final class HotPathGuardTests: XCTestCase {
 
     func testPlateViewMountsMarginNoteConditionallyAndParsesPlainTextLazily() throws {
         let source = try String(contentsOf: AppSources.file(named: "BlockView.swift"), encoding: .utf8)
-        let plateView = try XCTUnwrap(declarationBody("struct PlateView:", in: source))
+        let plateView = try XCTUnwrap(declarationBody("struct PlateView<", in: source))
         let body = try XCTUnwrap(declarationBody("var body: some View", in: plateView))
 
         XCTAssertTrue(body.contains("MarginNote("), "PlateView.body no longer mounts MarginNote")
@@ -58,7 +58,7 @@ final class HotPathGuardTests: XCTestCase {
             "MarginNote( in PlateView.body must be mounted conditionally inside an if block"
         )
 
-        let selectionMenu = try XCTUnwrap(declarationBody("private var selectionMenu: TextSelectionMenu", in: plateView))
+        let selectionMenu = try XCTUnwrap(declarationBody("private var selectionMenu: TextSelectionMenu", in: source))
         let closureHeader = try XCTUnwrap(selectionMenu.range(of: "{ selected in"))
         let beforeClosure = String(selectionMenu[..<closureHeader.lowerBound])
         let insideClosure = String(selectionMenu[closureHeader.upperBound...])

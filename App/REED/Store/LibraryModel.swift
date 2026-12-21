@@ -417,6 +417,24 @@ final class LibraryModel {
         }
     }
 
+    func opening(
+        _ itemID: String,
+        at target: ReadingPosition?,
+        textCount: Int?,
+        showsLine: Bool
+    ) -> (resume: ReadingPosition?, destination: ReadingPosition?) {
+        let saved = position(of: itemID)
+        let resume: ReadingPosition?
+        if let textCount {
+            let line = showsLine ? progress.lines[itemID]?.piece : nil
+            let piece = line ?? progress.openingPiece(of: itemID, place: saved?.pieceIndex, count: textCount)
+            resume = piece.map(ReadingPosition.piece)
+        } else {
+            resume = saved
+        }
+        return (resume, target ?? resume)
+    }
+
     func position(of itemID: String) -> ReadingPosition? {
         for case let .savePosition(position, savedItemID, _) in places.reversed() where savedItemID == itemID {
             return position

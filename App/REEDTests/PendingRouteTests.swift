@@ -44,14 +44,14 @@ final class PendingRouteTests: XCTestCase {
         navigation.enqueueContinue(phase: .loading) {
             .item("continued")
         }
-        navigation.enqueue(.item("explicit", piece: 4, seconds: nil), phase: .loading)
+        navigation.enqueue(.item("explicit", at: .piece(4)), phase: .loading)
 
         navigation.resolvePending(phase: .ready) {
             .item("continued")
         }
 
         XCTAssertEqual(navigation.tab, .library)
-        XCTAssertEqual(navigation.library, [.item("explicit", piece: 4, seconds: nil)])
+        XCTAssertEqual(navigation.library, [.item("explicit", at: .piece(4))])
         XCTAssertEqual(navigation.pending, .none)
         XCTAssertTrue(navigation.pendingItems.isEmpty)
     }

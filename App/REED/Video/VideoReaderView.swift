@@ -17,8 +17,6 @@ struct VideoReaderView: View {
     let video: VideoCoordinator
     @State private var stageHeight: CGFloat = 0
     @State private var containerSize: CGSize = .zero
-    @State private var cueNote: (target: AnnotationTarget, draft: String)?
-
     private var hasCaptions: Bool {
         !video.cues.isEmpty
     }
@@ -127,27 +125,6 @@ struct VideoReaderView: View {
         }
         .onDisappear {
             video.send(.left)
-        }
-        .alert(
-            "Note",
-            isPresented: Binding(
-                get: { cueNote != nil },
-                set: { _ in cueNote = nil }
-            ),
-            presenting: cueNote?.target
-        ) { target in
-            TextField("Note", text: Binding(
-                get: { cueNote?.draft ?? "" },
-                set: { cueNote?.draft = $0 }
-            ))
-            Button("Cancel", role: .cancel) {
-                cueNote = nil
-            }
-            Button("Save") {
-                if let draft = cueNote?.draft {
-                    Task { await library.apply(.note(draft, target)) }
-                }
-            }
         }
         .onChange(of: video.state.seekError) { _, issue in
             if let issue {
@@ -270,6 +247,7 @@ struct VideoReaderView: View {
                 url: file,
                 start: video.start,
                 pendingSeek: video.state.pendingSeek,
+                pauseToken: video.state.pauseToken,
                 onSeekDone: { seekID in
                     video.send(.seekCompleted(id: seekID))
                 },
@@ -278,6 +256,9 @@ struct VideoReaderView: View {
                 },
                 onSeconds: { seconds in
                     video.send(.played(seconds))
+                },
+                onPlay: {
+                    video.send(.resumed)
                 },
                 onPause: {
                     video.send(.paused)
@@ -295,6 +276,7 @@ struct VideoReaderView: View {
                             start: video.start,
                             retryToken: video.state.embedRetryToken,
                             pendingSeek: video.state.pendingSeek,
+                            pauseToken: video.state.pauseToken,
                             phase: video.state.embed,
                             onSeekDone: { seekID in
                                 video.send(.seekCompleted(id: seekID))
@@ -308,6 +290,9 @@ struct VideoReaderView: View {
                             onSeconds: { seconds in
                                 video.send(.played(seconds))
                             },
+                            onPlay: {
+                                video.send(.resumed)
+                            },
                             onPause: {
                                 video.send(.paused)
                             }
@@ -320,6 +305,7 @@ struct VideoReaderView: View {
                         url: url,
                         start: video.start,
                         pendingSeek: video.state.pendingSeek,
+                        pauseToken: video.state.pauseToken,
                         onSeekDone: { seekID in
                             video.send(.seekCompleted(id: seekID))
                         },
@@ -328,6 +314,9 @@ struct VideoReaderView: View {
                         },
                         onSeconds: { seconds in
                             video.send(.played(seconds))
+                        },
+                        onPlay: {
+                            video.send(.resumed)
                         },
                         onPause: {
                             video.send(.paused)
@@ -398,51 +387,45 @@ struct VideoReaderView: View {
 
     private var captions: some View {
         let activeCueIndex = video.state.activeIndex
+        let itemID = package.material.id
+        let annotations = library.queries.annotations(for: itemID)
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
                 ForEach(video.cues) { cue in
-                    let cueState: CueRow.State = cue.index < activeCueIndex
-                        ? .past
-                        : cue.index == activeCueIndex ? .current : .ahead
-                    Button {
-                        video.send(.jumped(toCue: cue.index))
-                    } label: {
-                        CueRow(cue: cue, state: cueState)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        let itemID = package.material.id
-                        let note = library.queries.annotations(for: itemID)[cue.index]?.first?.note ?? ""
-                        Button(note.isEmpty ? "Add Note" : "Edit Note", systemImage: "square.and.pencil") {
-                            cueNote = (cue.target(in: itemID), note)
+                    PlateView(
+                        blockIndex: cue.index,
+                        mode: video.plateMode,
+                        annotations: annotations[cue.index] ?? [],
+                        target: { cue.target(in: itemID) },
+                        send: { video.send(.plate($0)) },
+                        readShare: cue.index < activeCueIndex ? 1 : 0
+                    ) {
+                        Button {
+                            video.send(.jumped(toCue: cue.index))
+                        } label: {
+                            CueRow(cue: cue, current: cue.index == activeCueIndex)
                         }
-                        Button("Copy", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = cue.text
-                        }
-                        Button("Copy Link to Moment", systemImage: "link") {
-                            UIPasteboard.general.url = cue.link(in: itemID)
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = cue.text
+                            }
                         }
                     }
                     .id(cue.id)
-                }
-            }
-            .backgroundPreferenceValue(CurrentCueBounds.self) { currentCueAnchor in
-                GeometryReader { proxy in
-                    if let currentCueAnchor {
-                        let cueFrame = proxy[currentCueAnchor]
-                        Color.clear
-                            .reedSurface(.plate(cornerRadius: REEDRadius.concentric(REEDRadius.plate, inset: 8)))
-                            .frame(width: cueFrame.width, height: cueFrame.height)
-                            .offset(x: cueFrame.minX, y: cueFrame.minY)
-                            .transition(.opacity)
-                    }
                 }
             }
             .scrollTargetLayout()
             .padding(.horizontal, REEDSpacing.gutter)
             .padding(.vertical, REEDSpacing.gap)
         }
-        .scrollPosition(id: video.binding(\.pinnedCue, send: VideoAction.pinned), anchor: .center)
+        .scrollPosition(
+            id: Binding(
+                get: { video.pinnedCue },
+                set: { video.send(.pinned($0)) }
+            ),
+            anchor: .center
+        )
         .onScrollPhaseChange { _, phase in
             if phase == .interacting {
                 video.send(.scrolledByHand)
@@ -452,40 +435,22 @@ struct VideoReaderView: View {
 }
 
 private struct CueRow: View {
-    enum State {
-        case past
-        case current
-        case ahead
-    }
-
     let cue: VideoCue
-    let state: State
+    let current: Bool
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(Duration.seconds(cue.startSeconds).formatted(.time(pattern: cue.startSeconds >= 3600 ? .hourMinuteSecond : .minuteSecond)))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(state == .current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 .frame(minWidth: 36, alignment: .trailing)
             Text(cue.text)
                 .font(readerFont.font(.body))
-                .foregroundStyle(state == .past ? .secondary : .primary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 12)
-        .anchorPreference(key: CurrentCueBounds.self, value: .bounds) { state == .current ? $0 : nil }
         .contentShape(.rect)
-    }
-}
-
-private struct CurrentCueBounds: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }
 
@@ -503,9 +468,11 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let url: URL
     let start: Double
     let pendingSeek: VideoSeek?
+    let pauseToken: Int
     let onSeekDone: @MainActor (Int) -> Void
     let onSeekFailed: @MainActor (Int, String) -> Void
     let onSeconds: @MainActor (Double) -> Void
+    let onPlay: @MainActor () -> Void
     let onPause: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -525,17 +492,27 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
-        context.coordinator.observe(player, seconds: onSeconds, paused: onPause)
+        context.coordinator.lastPauseToken = pauseToken
+        context.coordinator.observe(player, seconds: onSeconds, played: onPlay, paused: onPause)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        guard let player = controller.player else {
+            return
+        }
+        if context.coordinator.lastPauseToken != pauseToken {
+            context.coordinator.lastPauseToken = pauseToken
+            player.pause()
+        }
         guard let seek = pendingSeek,
-              context.coordinator.lastDispatchedSeekID != seek.id,
-              let player = controller.player else {
+              context.coordinator.lastDispatchedSeekID != seek.id else {
             return
         }
         context.coordinator.lastDispatchedSeekID = seek.id
+        if seek.pause {
+            player.pause()
+        }
         let completionHandler = onSeekDone
         let failureHandler = onSeekFailed
         let seekID = seek.id
@@ -558,14 +535,18 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         coordinator.stop(controller.player)
     }
 
+    @MainActor
     final class Coordinator {
         var lastDispatchedSeekID: Int?
+        var lastPauseToken = 0
+        private var lastControlStatus: AVPlayer.TimeControlStatus?
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
 
         func observe(
             _ player: AVPlayer,
             seconds: @escaping @MainActor (Double) -> Void,
+            played: @escaping @MainActor () -> Void,
             paused: @escaping @MainActor () -> Void
         ) {
             timeObserver = player.addPeriodicTimeObserver(
@@ -576,12 +557,18 @@ private struct SystemPlayer: UIViewControllerRepresentable {
                     seconds(time.seconds)
                 }
             }
-            statusObserver = player.observe(\.timeControlStatus) { observedPlayer, _ in
-                guard observedPlayer.timeControlStatus == .paused else {
-                    return
-                }
+            statusObserver = player.observe(\.timeControlStatus) { [weak self] observedPlayer, _ in
+                let status = observedPlayer.timeControlStatus
                 Task { @MainActor in
-                    paused()
+                    guard let self, self.lastControlStatus != status else {
+                        return
+                    }
+                    self.lastControlStatus = status
+                    if status == .paused {
+                        paused()
+                    } else if status == .playing {
+                        played()
+                    }
                 }
             }
         }
@@ -602,11 +589,13 @@ struct YouTubeEmbedView: UIViewRepresentable {
     let start: Double
     let retryToken: Int
     let pendingSeek: VideoSeek?
+    let pauseToken: Int
     let phase: EmbedPhase
     let onSeekDone: @MainActor (Int) -> Void
     let onSeekFailed: @MainActor (Int, String) -> Void
     let onPhase: @MainActor (EmbedPhase) -> Void
     let onSeconds: @MainActor (Double) -> Void
+    let onPlay: @MainActor () -> Void
     let onPause: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -632,13 +621,25 @@ struct YouTubeEmbedView: UIViewRepresentable {
         context.coordinator.onPhase = onPhase
         context.coordinator.onSeekDone = onSeekDone
         context.coordinator.onSeekFailed = onSeekFailed
+        context.coordinator.onPlay = onPlay
         context.coordinator.onPause = onPause
 
         if context.coordinator.loadedVideoID != videoID || context.coordinator.loadedRetryToken != retryToken {
-            context.coordinator.start(videoID, retryToken: retryToken, origin: origin, start: start, in: webView)
+            context.coordinator.start(
+                videoID,
+                retryToken: retryToken,
+                origin: origin,
+                start: start,
+                pauseToken: pauseToken,
+                in: webView
+            )
         }
 
         if phase == .ready {
+            if context.coordinator.lastPauseToken != pauseToken {
+                context.coordinator.lastPauseToken = pauseToken
+                webView.evaluateJavaScript("window.reedPause();")
+            }
             if let seek = pendingSeek {
                 guard context.coordinator.lastDispatchedSeekID != seek.id else {
                     return
@@ -647,7 +648,8 @@ struct YouTubeEmbedView: UIViewRepresentable {
                 context.coordinator.lastDispatchedSeekID = seek.id
                 let failureHandler = onSeekFailed
                 let seekID = seek.id
-                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID));") { _, error in
+                let pauseFlag = seek.pause ? "true" : "false"
+                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID), \(pauseFlag));") { _, error in
                     Task { @MainActor in
                         if let error {
                             failureHandler(seekID, error.localizedDescription)
@@ -669,19 +671,29 @@ struct YouTubeEmbedView: UIViewRepresentable {
         var loadedVideoID: String?
         var loadedRetryToken = -1
         var lastDispatchedSeekID: Int?
+        var lastPauseToken = 0
         var resumeAt: Double?
         var onSeconds: (@MainActor (Double) -> Void)?
         var onPhase: (@MainActor (EmbedPhase) -> Void)?
         var onSeekDone: (@MainActor (Int) -> Void)?
         var onSeekFailed: (@MainActor (Int, String) -> Void)?
+        var onPlay: (@MainActor () -> Void)?
         var onPause: (@MainActor () -> Void)?
         private var generation = WebGeneration()
         private var activeNavigation: WKNavigation?
 
-        func start(_ videoID: String, retryToken: Int, origin: URL, start: Double, in webView: WKWebView) {
+        func start(
+            _ videoID: String,
+            retryToken: Int,
+            origin: URL,
+            start: Double,
+            pauseToken: Int,
+            in webView: WKWebView
+        ) {
             loadedVideoID = videoID
             loadedRetryToken = retryToken
             lastDispatchedSeekID = nil
+            lastPauseToken = pauseToken
             resumeAt = start
             let nextGeneration = generation.next()
             activeNavigation = webView.loadHTMLString(
@@ -721,6 +733,8 @@ struct YouTubeEmbedView: UIViewRepresentable {
                 if let playbackSeconds = messageBody["seconds"] as? Double {
                     onSeconds?(playbackSeconds)
                 }
+            case "playing":
+                onPlay?()
             case "paused":
                 onPause?()
             case "failed":
@@ -763,6 +777,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
           src="https://www.youtube.com/embed/\(videoID)?enablejsapi=1&playsinline=1&rel=0&start=\(startAt)&origin=\(host)"></iframe>
         <script>
         function post(payload){ payload.generation = \(generation); window.webkit.messageHandlers.reed.postMessage(payload); }
+        window.reedPause = function(){};
         window.reedSeek = function(){ throw new Error("Player not ready"); };
         window.reedCue = function(){};
         var tag = document.createElement('script');
@@ -771,13 +786,15 @@ struct YouTubeEmbedView: UIViewRepresentable {
         document.head.appendChild(tag);
         var player;
         function onYouTubeIframeAPIReady(){
+          var seek;
           player = new YT.Player('player', {
             events: {
               onReady: function(){
-                var seek;
-                window.reedSeek = function(seconds, id){
+                window.reedPause = function(){ player.pauseVideo(); };
+                window.reedSeek = function(seconds, id, pause){
                   player.seekTo(seconds, true);
-                  seek = {seconds, id, deadline: Date.now() + 10000};
+                  if (pause) player.pauseVideo();
+                  seek = {seconds, id, pause, deadline: Date.now() + 10000};
                 };
                 window.reedCue = function(seconds){ player.cueVideoById({videoId: "\(videoID)", startSeconds: seconds}); };
                 post({kind:"ready"});
@@ -795,7 +812,16 @@ struct YouTubeEmbedView: UIViewRepresentable {
                   post({kind:"time", seconds: seconds});
                 }, 500);
               },
-              onStateChange: function(event){ if (event.data === YT.PlayerState.PAUSED) post({kind:"paused"}); },
+              onStateChange: function(event){
+                if (event.data === YT.PlayerState.PAUSED) post({kind:"paused"});
+                if (event.data === YT.PlayerState.PLAYING) {
+                  if (seek && seek.pause) {
+                    player.pauseVideo();
+                    return;
+                  }
+                  post({kind:"playing"});
+                }
+              },
               onError: function(event){ post({kind:"failed", code: String(event.data)}); }
             }
           });

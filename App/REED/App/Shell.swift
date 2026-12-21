@@ -9,12 +9,18 @@ enum ShellTab: Hashable {
 }
 
 enum Route: Hashable {
-    case item(String, piece: Int? = nil, seconds: Double? = nil)
+    case item(String, at: ReadingPosition? = nil)
     case album(String)
     case source(String)
     case group(LibraryGrouping, String)
     case annotations
     case archive
+
+    init(itemID: String, piece: Int?, seconds: Double?) {
+        let target = seconds.map { ReadingPosition(blockID: itemID, videoSeconds: $0) }
+            ?? piece.map(ReadingPosition.piece)
+        self = .item(itemID, at: target)
+    }
 
     init?(itemURL: URL) {
         guard itemURL.scheme == "reed", itemURL.host == "item",
@@ -25,13 +31,13 @@ enum Route: Hashable {
         }
         let piece = query.first { $0.name == "piece" }?.value.flatMap(Int.init)
         let seconds = query.first { $0.name == "seconds" }?.value.flatMap(Double.init)
-        self = .item(itemID, piece: piece, seconds: seconds)
+        self.init(itemID: itemID, piece: piece, seconds: seconds)
     }
 }
 
 extension Annotation {
     var route: Route {
-        .item(materialID, piece: openingPiece, seconds: seconds)
+        Route(itemID: materialID, piece: piece, seconds: seconds)
     }
 }
 
@@ -242,8 +248,8 @@ struct RouteScreen: View {
 
     @ViewBuilder private var content: some View {
         switch route {
-        case let .item(itemID, startPiece, startSeconds):
-            ItemScreen(itemID: itemID, startPiece: startPiece, startSeconds: startSeconds)
+        case let .item(itemID, target):
+            ItemScreen(itemID: itemID, target: target)
                 .modifier(ZoomDestinationModifier(id: itemID))
         case let .album(albumName):
             AlbumScreen(name: albumName)

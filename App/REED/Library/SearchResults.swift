@@ -156,7 +156,7 @@ struct SearchResults: View {
 
 extension SearchHit {
     var route: Route {
-        .item(itemID, piece: piece, seconds: seconds)
+        Route(itemID: itemID, piece: piece, seconds: seconds)
     }
 }
 

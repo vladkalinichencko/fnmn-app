@@ -77,7 +77,6 @@ enum ReaderAction {
     case jumpToHeading(Int)
     case foldAll(Bool)
     case mark(AnnotationCommand, AnnotationTarget)
-    case note(String, AnnotationTarget)
     case readThrough(Int?)
     case showLine(Bool)
     case moveLine(ReadingLine)
@@ -223,7 +222,7 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
             nextState.line = ReadingLine(piece: piece, fraction: 0)
         }
 
-    case .mark, .note, .ask, .copyPrompt:
+    case .mark, .ask, .copyPrompt:
         break
 
     case .find(true):
@@ -298,7 +297,7 @@ final class ReaderCoordinator {
         baseURL: URL,
         kind: REEDCore.Material.Kind,
         place: Int?,
-        note: Int?,
+        opening: Int?,
         showsLine: Bool,
         library: LibraryModel,
         plainText: @escaping @Sendable (String) -> String
@@ -318,11 +317,11 @@ final class ReaderCoordinator {
         }
         headingTitles = resolvedHeadings
 
-        state = ReaderState(place: place, furthestPlace: place, keepsPlace: note != nil)
+        state = ReaderState(place: place, furthestPlace: place, keepsPlace: opening != place)
         visible = []
 
         let savedFoldedHeadings = library.progress.folded[materialID].map(Set.init) ?? document.collapsibleHeadings
-        state.folded = (note ?? place).map { anchorPiece in
+        state.folded = opening.map { anchorPiece in
             savedFoldedHeadings
                 .subtracting(document.headings(holding: anchorPiece))
                 .union(document.headings(endingAbove: anchorPiece))
@@ -330,12 +329,12 @@ final class ReaderCoordinator {
 
         visible = document.visibleBlocks(folded: state.folded)
 
-        if let initialScrollTarget = (note ?? place).flatMap({ readingPlaceTarget(place: $0, visible: visible) }) {
+        if let initialScrollTarget = opening.flatMap({ readingPlaceTarget(place: $0, visible: visible) }) {
             state.column = .jumping(to: initialScrollTarget, hiding: true)
         }
 
         state.line = library.progress.lines[materialID]
-        if note == nil, place != nil, state.line?.piece != place {
+        if opening == place, place != nil, state.line?.piece != place {
             state.line = nil
         }
 
@@ -647,7 +646,6 @@ final class ReaderCoordinator {
              .opened,
              .scrolled,
              .mark,
-             .note,
              .readThrough,
              .showLine,
              .moveLine,
@@ -679,9 +677,6 @@ final class ReaderCoordinator {
             case let .unmark(mark): .unmark(mark, target)
             }
             Task { await library.apply(change) }
-
-        case let .note(noteText, target):
-            Task { await library.apply(.note(noteText, target)) }
 
         case let .readThrough(piece):
             if nextState.showsLine {

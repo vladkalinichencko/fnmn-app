@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Video playback and transcript plate position could drift apart across separate stored fields | `TranscriptPosition` (`synced`, `browsing`, `noting`) derives `pinnedCue` from `activeIndex` instead of storing it alongside `followsCaptions` and `mode`. `VideoStateTests` pins pause-and-align on note swipe, play-to-resume coupling, and snap-back after hand-scroll. `LibraryModelTests` checks note and resume destinations for both media. |
 | 2026-12-21 | A transcript note lost its playback time | SearchIndexTests read nil after saving a note at 42 seconds and found a search hit without a time. VideoStateTests compare the shelf, both search hits and a copied link after editing a note. |
 | 2026-12-21 | Leaving replay returned to the furthest paragraph and Play repeated only the final word | SpeedPlayerTests observed the wrong paragraph and last word. They check replay at both frame widths, speed and word counts. |
 | 2026-12-21 | Shelf deleted a note directly from its menu | LibraryDialogsTests checks that switching targets replaces the pending deletion and dismissal clears it for annotations and collections. |

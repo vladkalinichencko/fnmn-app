@@ -64,6 +64,8 @@ final class WebPageIdentityTests: XCTestCase {
             generation: 3
         )
         XCTAssertTrue(page.contains("payload.generation = 3;"), page)
+        XCTAssertTrue(page.contains("window.reedPause"), page)
+        XCTAssertTrue(page.contains("post({kind:\"playing\"})"), page)
     }
 
     func testThePlayerPageStartsAtTheSavedSecond() {

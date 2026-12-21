@@ -235,7 +235,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct ReadingPosition: Codable, Equatable, Sendable {
+public struct ReadingPosition: Codable, Hashable, Sendable {
     public let blockID: String
     public let textOffset: Int
     public let videoSeconds: Double?

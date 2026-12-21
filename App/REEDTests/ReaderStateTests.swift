@@ -141,7 +141,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: nil,
-            note: nil,
+            opening: nil,
             showsLine: false,
             library: library,
             plainText: { $0 }
@@ -181,7 +181,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: nil,
-            note: nil,
+            opening: nil,
             showsLine: false,
             library: library,
             plainText: { $0 }
@@ -209,7 +209,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: nil,
-            note: nil,
+            opening: nil,
             showsLine: false,
             library: library,
             plainText: { "plain:\($0)" }
@@ -327,7 +327,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: nil,
-            note: nil,
+            opening: nil,
             showsLine: false,
             library: library,
             plainText: { markdown in
@@ -394,7 +394,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: nil,
-            note: nil,
+            opening: nil,
             showsLine: true,
             library: library,
             plainText: { $0 }
@@ -430,7 +430,7 @@ final class ReaderStateTests: XCTestCase {
             baseURL: root,
             kind: .article,
             place: 1,
-            note: nil,
+            opening: 1,
             showsLine: true,
             library: library,
             plainText: { $0 }

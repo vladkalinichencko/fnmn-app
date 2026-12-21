@@ -4,8 +4,7 @@ import SwiftUI
 
 struct ItemScreen: View {
     let itemID: String
-    let startPiece: Int?
-    var startSeconds: Double? = nil
+    let target: ReadingPosition?
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
@@ -14,11 +13,7 @@ struct ItemScreen: View {
                 if libraryItem.kind == .link || libraryItem.kind == .hub {
                     LinkScreen(itemID: itemID)
                 } else {
-                    ArticleOpener(
-                        itemID: itemID,
-                        startPiece: startPiece,
-                        startSeconds: startSeconds
-                    )
+                    ArticleOpener(itemID: itemID, target: target)
                 }
             } else {
                 ContentUnavailableView("This item is no longer in the library", systemImage: "questionmark.folder")
@@ -84,8 +79,7 @@ private struct LoadKey: Equatable {
 
 private struct ArticleOpener: View {
     let itemID: String
-    let startPiece: Int?
-    var startSeconds: Double?
+    let target: ReadingPosition?
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
     @State private var retryToken = 0
@@ -145,27 +139,21 @@ private struct ArticleOpener: View {
 
     private func open() async throws -> ArticleText {
         let package = try await library.article(itemID)
-        guard package.material.kind != .video else {
-            return .video(
-                VideoCoordinator(
-                    package: package,
-                    library: library,
-                    startSeconds: startSeconds
-                )
-            )
+        let document = package.material.kind == .video ? nil : await Self.document(of: package)
+        let opening = library.opening(
+            itemID,
+            at: target,
+            textCount: document?.blocks.count,
+            showsLine: showsLine
+        )
+        guard let document else {
+            return .video(VideoCoordinator(package: package, library: library, startSeconds: opening.destination?.videoSeconds ?? 0))
         }
 
         guard let baseURL = library.articleFolder(itemID) else {
             throw LibraryError.cloudFolderMissing
         }
 
-        let document = await Self.document(of: package)
-        let savedLinePiece = showsLine ? library.progress.lines[itemID]?.piece : nil
-        let initialPiece = savedLinePiece ?? library.progress.openingPiece(
-            of: itemID,
-            place: library.position(of: itemID)?.pieceIndex,
-            count: document.blocks.count
-        )
         let displayTitle = library.queries.item(itemID)?.title ?? package.material.title
         let reader = ReaderCoordinator(
             document: document,
@@ -174,8 +162,8 @@ private struct ArticleOpener: View {
             source: library.queries.item(itemID)?.source,
             baseURL: baseURL,
             kind: package.material.kind,
-            place: initialPiece,
-            note: startPiece,
+            place: opening.resume?.pieceIndex,
+            opening: opening.destination?.pieceIndex,
             showsLine: showsLine,
             library: library,
             plainText: { MarkedMarkdown.plainText($0, baseURL: baseURL) }

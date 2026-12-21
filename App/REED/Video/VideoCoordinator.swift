@@ -22,18 +22,25 @@ struct VideoCue: Identifiable, Equatable {
             seconds: startSeconds
         )
     }
-
-    func link(in itemID: String) -> URL {
-        URL(string: "reed://item")!.appending(queryItems: [
-            URLQueryItem(name: "id", value: itemID),
-            URLQueryItem(name: "seconds", value: String(startSeconds))
-        ])
-    }
 }
 
 struct VideoSeek: Equatable {
     let id: Int
     let seconds: Double
+    var pause = false
+}
+
+enum TranscriptPosition: Equatable {
+    case synced
+    case browsing(String?)
+    case noting(Int)
+
+    var plateMode: PlateMode {
+        if case let .noting(cueIndex) = self {
+            return .noting(cueIndex)
+        }
+        return .reading
+    }
 }
 
 enum EmbedPhase: Equatable {
@@ -72,10 +79,10 @@ enum VideoSource: Equatable {
 
 struct VideoState: Equatable {
     var activeIndex: Int
-    var pinnedCue: String?
-    var followsCaptions = true
+    var transcript = TranscriptPosition.synced
     var pendingSeek: VideoSeek?
     var nextSeekID = 1
+    var pauseToken = 0
     var embed = EmbedPhase.loading
     var embedRetryToken = 0
     var seekError: UserFacingIssue?
@@ -84,10 +91,23 @@ struct VideoState: Equatable {
     var seekTo: Double? {
         pendingSeek?.seconds
     }
+
+    func pinnedCue(in cues: [VideoCue]) -> String? {
+        switch transcript {
+        case .synced:
+            cues.indices.contains(activeIndex) ? cues[activeIndex].id : nil
+        case let .browsing(cueID):
+            cueID
+        case let .noting(cueIndex):
+            cues.indices.contains(cueIndex) ? cues[cueIndex].id : nil
+        }
+    }
 }
 
 enum VideoAction {
+    case plate(PlateAction)
     case played(Double)
+    case resumed
     case paused
     case jumped(toCue: Int)
     case seekCompleted(id: Int)
@@ -104,8 +124,10 @@ enum VideoAction {
 private extension VideoAction {
     var movesTheLine: Bool {
         switch self {
-        case .played, .seekCompleted: true
-        default: false
+        case .played, .seekCompleted, .resumeFollowing, .resumed:
+            true
+        default:
+            false
         }
     }
 }
@@ -115,18 +137,43 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
 
     switch action {
     case let .played(playbackSeconds):
+        if case .noting = nextState.transcript {
+            return nextState
+        }
         let cueIndex = activeCue(in: cues, at: playbackSeconds)
         guard cueIndex != nextState.activeIndex else {
             return nextState
         }
         nextState.activeIndex = cueIndex
-        if nextState.followsCaptions, cues.indices.contains(cueIndex) {
-            nextState.pinnedCue = cues[cueIndex].id
+    case .resumed:
+        nextState.transcript = .synced
+    case let .plate(action):
+        switch action {
+        case let .note(cueIndex):
+            guard cues.indices.contains(cueIndex) else {
+                return state
+            }
+            nextState.transcript = .noting(cueIndex)
+            nextState.pauseToken += 1
+            if cueIndex != state.activeIndex || state.pendingSeek != nil {
+                nextState.pendingSeek = VideoSeek(
+                    id: nextState.nextSeekID,
+                    seconds: cues[cueIndex].startSeconds,
+                    pause: true
+                )
+                nextState.nextSeekID += 1
+                nextState.seekError = nil
+            }
+        case .done:
+            if case .noting = nextState.transcript {
+                nextState.transcript = .synced
+            }
         }
     case let .jumped(cueIndex):
         guard cues.indices.contains(cueIndex) else {
             return state
         }
+        nextState.transcript = .synced
         nextState.pendingSeek = VideoSeek(id: nextState.nextSeekID, seconds: cues[cueIndex].startSeconds)
         nextState.nextSeekID += 1
         nextState.seekError = nil
@@ -134,8 +181,9 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         if let seek = state.pendingSeek, seek.id == seekID {
             nextState.pendingSeek = nil
             nextState.activeIndex = activeCue(in: cues, at: seek.seconds)
-            nextState.followsCaptions = true
-            nextState.pinnedCue = cues[nextState.activeIndex].id
+            if !seek.pause {
+                nextState.transcript = .synced
+            }
         }
     case let .seekFailed(seekID, message):
         if nextState.pendingSeek?.id == seekID {
@@ -148,11 +196,18 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
             )
         }
     case .scrolledByHand:
-        nextState.followsCaptions = false
+        if case .noting = nextState.transcript {
+            return nextState
+        }
+        nextState.transcript = .browsing(state.pinnedCue(in: cues))
     case .resumeFollowing:
-        nextState.followsCaptions = true
+        if case .browsing = nextState.transcript {
+            nextState.transcript = .synced
+        }
     case let .pinned(cueID):
-        nextState.pinnedCue = cueID
+        if case .browsing = nextState.transcript {
+            nextState.transcript = .browsing(cueID)
+        }
     case let .embed(phase):
         nextState.embed = phase
         if case .failed = phase {
@@ -164,6 +219,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         nextState.seekError = nil
         nextState.embedRetryToken += 1
     case let .showCaptions(shows):
+        nextState.transcript = .synced
         nextState.showsCaptions = shows
     case .paused:
         break
@@ -224,7 +280,7 @@ final class VideoCoordinator {
 
     private static let followAnimation = Animation.snappy(duration: 0.3)
 
-    init(package: ImportPackage, library: LibraryModel, startSeconds: Double? = nil) {
+    init(package: ImportPackage, library: LibraryModel, startSeconds: Double) {
         self.package = package
         self.library = library
         var builtCues: [VideoCue] = []
@@ -247,14 +303,20 @@ final class VideoCoordinator {
         }
         cues = builtCues
 
-        let initialSeconds = startSeconds ?? library.position(of: package.material.id)?.videoSeconds ?? 0
-        start = initialSeconds
-        currentSeconds = initialSeconds
-        savedSeconds = initialSeconds
+        start = startSeconds
+        currentSeconds = startSeconds
+        savedSeconds = startSeconds
 
-        let initialIndex = activeCue(in: cues, at: initialSeconds)
-        let initialPinnedCue = cues.indices.contains(initialIndex) ? cues[initialIndex].id : nil
-        state = VideoState(activeIndex: initialIndex, pinnedCue: initialPinnedCue)
+        let initialIndex = activeCue(in: cues, at: startSeconds)
+        state = VideoState(activeIndex: initialIndex)
+    }
+
+    var pinnedCue: String? {
+        state.pinnedCue(in: cues)
+    }
+
+    var plateMode: PlateMode {
+        state.transcript.plateMode
     }
 
     func send(_ action: VideoAction) {
@@ -285,6 +347,9 @@ final class VideoCoordinator {
     private func perform(_ action: VideoAction, previousSeek: VideoSeek?) {
         switch action {
         case let .played(playbackSeconds):
+            if case .noting = state.transcript {
+                return
+            }
             currentSeconds = playbackSeconds
             save(force: false)
         case .seekCompleted:
@@ -295,7 +360,15 @@ final class VideoCoordinator {
             save(force: true)
         case .paused:
             save(force: true)
+        case .plate(.note):
+            resumeFollowingTask?.cancel()
+            save(force: true)
+        case .resumed, .jumped:
+            resumeFollowingTask?.cancel()
         case .scrolledByHand:
+            guard case .browsing = state.transcript else {
+                return
+            }
             resumeFollowingTask?.cancel()
             resumeFollowingTask = Task {
                 try? await Task.sleep(for: .seconds(5))
@@ -310,7 +383,7 @@ final class VideoCoordinator {
             Task {
                 await library.saveProgress()
             }
-        case .jumped, .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
+        case .plate(.done), .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
             break
         }
     }

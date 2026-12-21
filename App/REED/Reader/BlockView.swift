@@ -28,7 +28,7 @@ struct BlockView: View, Equatable {
             )
             .grayed(readShare)
         case let .text(markdown):
-            PlateView(
+            ArticleParagraph(
                 blockMarkdown: markdown,
                 blockIndex: index,
                 articleFolderURL: baseURL,
@@ -161,7 +161,7 @@ extension EnvironmentValues {
     @Entry var plateTextWidth: CGFloat?
 }
 
-struct PlateView: View {
+private struct ArticleParagraph: View {
     @Environment(ReaderCoordinator.self) private var reader
     let blockMarkdown: String
     let blockIndex: Int
@@ -173,174 +173,44 @@ struct PlateView: View {
     var finds: [TextSpan] = []
     var activeFind: TextSpan?
     var panGestures = true
-    @State private var drag: CGFloat = 0
-    @State private var size = CGSize.zero
-    @State private var side: Bool?
     @Environment(\.plateTextWidth) private var textWidth
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
 
-    private var noting: Bool {
-        mode == .noting(blockIndex)
-    }
-
-    private var open: Bool {
-        side ?? noting
-    }
-
-    private var noteWidth: CGFloat {
-        size.width * 0.58
-    }
-
-    private var offset: CGFloat {
-        (open ? -noteWidth : 0) + drag
-    }
-
-    private static let slide = Animation.spring(duration: 0.35, bounce: 0.2)
-    private static let commit: CGFloat = 96
-    private static let pullGap: CGFloat = 8
-
     var body: some View {
-        ZStack(alignment: .trailing) {
-            if offset > 0 {
-                readButton
-            }
-
-            if open || offset < 0 {
-                MarginNote(
-                    saved: paragraphNote,
-                    active: noting && drag == 0,
-                    save: saveNote
+        PlateView(
+            blockIndex: blockIndex,
+            mode: mode,
+            annotations: blockAnnotations,
+            target: { reader.target(blockIndex, text: MarkedMarkdown.plainText(blockMarkdown, baseURL: articleFolderURL)) },
+            send: { reader.send(.plate($0)) },
+            readShare: readShare,
+            markedReadThrough: markedReadThrough,
+            readThrough: { reader.send(.readThrough($0)) },
+            panGestures: panGestures
+        ) {
+            StructuredText(
+                blockMarkdown,
+                parser: MarkedMarkdown(
+                    baseURL: articleFolderURL,
+                    marks: marks,
+                    width: textWidth,
+                    boldsWordStarts: boldsWordStarts,
+                    finds: finds,
+                    activeFind: activeFind
                 )
-                .frame(width: max(noteWidth - REEDSpacing.gap, 0), height: size.height)
-                .opacity(offset < 0 ? 1 : 0)
-                .allowsHitTesting(noting)
-            }
-
-            plate
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .offset(x: offset)
-                .gesture(
-                    HorizontalPan(
-                        starts: { panGestures && (open ? $0 > 0 : true) },
-                        changed: dragged,
-                        ended: released
-                    )
-                )
-        }
-        .animation(Self.slide, value: open)
-        .onChange(of: noting) {
-            side = nil
-        }
-    }
-
-    private var readButton: some View {
-        let pull = max(offset, 0)
-        return REEDColor.accent
-            .overlay {
-                VStack(spacing: 3) {
-                    Image(systemName: markedReadThrough ? "arrow.uturn.backward" : "checkmark")
-                        .font(.body.weight(.semibold))
-                    Text(markedReadThrough ? "Unmark" : "Read to Here")
-                        .font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(.white)
-                .fixedSize()
-                .opacity(min(pull / 60, 1))
-                .scaleEffect(pull >= Self.commit ? 1.06 : 1)
-                .animation(.snappy, value: pull >= Self.commit)
-            }
-            .frame(width: max(pull - Self.pullGap, 0), height: size.height)
-            .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(pull > 0 ? 1 : 0)
-            .allowsHitTesting(false)
-            .sensoryFeedback(.impact(weight: .medium), trigger: pull >= Self.commit) { _, taken in taken }
-    }
-
-    private func dragged(_ translation: CGFloat) {
-        if open {
-            drag = min(max(translation, 0), noteWidth)
-        } else if translation < 0 {
-            drag = max(translation, -noteWidth - 20)
-        } else {
-            drag = translation < Self.commit ? translation : Self.commit + (translation - Self.commit) * 0.35
-        }
-    }
-
-    private func released(_ translation: CGFloat, _ velocity: CGFloat) {
-        let thrown = translation + velocity * 0.2
-        withAnimation(Self.slide) {
-            drag = 0
-            if open, thrown > noteWidth / 2 {
-                side = false
-                reader.send(.plate(.done))
-            } else if !open, thrown < -noteWidth / 2 {
-                side = true
-                reader.send(.plate(.note(blockIndex)))
-            } else if !open, thrown > Self.commit {
-                reader.send(.readThrough(markedReadThrough ? nil : blockIndex))
-            }
-        }
-    }
-
-    private var plate: some View {
-        StructuredText(
-            blockMarkdown,
-            parser: MarkedMarkdown(
-                baseURL: articleFolderURL,
-                marks: marks,
-                width: textWidth,
-                boldsWordStarts: boldsWordStarts,
-                finds: finds,
-                activeFind: activeFind
             )
-        )
-        .id([
-            AnyHashable(marks),
-            AnyHashable(textWidth),
-            AnyHashable(boldsWordStarts),
-            AnyHashable(finds),
-            AnyHashable(activeFind),
-        ])
-        .plateText()
-        .environment(\.textualSelectionMenu, selectionMenu)
-        .padding(REEDMetrics.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .grayed(readShare)
-        .reedSurface(.plate(cornerRadius: REEDRadius.plate))
-        .overlay(alignment: .topTrailing) { noteMark }
-        .contentShape(.interaction, .rect(cornerRadius: REEDRadius.plate, style: .continuous))
-        .gesture(
-            TapGesture().onEnded {
-                side = false
-                reader.send(.plate(.done))
-            },
-            isEnabled: open
-        )
-        .sensoryFeedback(.impact(weight: .light), trigger: marks)
-        .sensoryFeedback(.selection, trigger: markedReadThrough)
-    }
-
-    @ViewBuilder
-    private var noteMark: some View {
-        if !paragraphNote.isEmpty, offset == 0 {
-            Capsule()
-                .fill(.tint)
-                .frame(width: 4, height: noteMarkHeight)
-                .padding(.top, REEDMetrics.cardPadding + 2)
-                .offset(x: 2)
+            .id([
+                AnyHashable(marks),
+                AnyHashable(textWidth),
+                AnyHashable(boldsWordStarts),
+                AnyHashable(finds),
+                AnyHashable(activeFind),
+            ])
+            .plateText()
+            .environment(\.textualSelectionMenu, selectionMenu)
+            .sensoryFeedback(.impact(weight: .light), trigger: marks)
         }
-    }
-
-    private var noteMarkHeight: CGFloat {
-        let estimatedLines = max(
-            paragraphNote.split(separator: "\n", omittingEmptySubsequences: false).count,
-            (paragraphNote.count + 27) / 28
-        )
-        let estimatedHeight = CGFloat(estimatedLines) * 22
-        let maxHeight = max(size.height - 2 * REEDMetrics.cardPadding - 4, 22)
-        return min(max(estimatedHeight, 22), maxHeight)
     }
 
     private var selectionMenu: TextSelectionMenu {
@@ -405,17 +275,175 @@ struct PlateView: View {
     private var marks: [QuoteMark] {
         blockAnnotations.flatMap(\.marks)
     }
+}
+
+struct PlateView<Content: View>: View {
+    let blockIndex: Int
+    let mode: PlateMode
+    let annotations: [Annotation]
+    let target: () -> AnnotationTarget
+    let send: (PlateAction) -> Void
+    var readShare: Double = 0
+    var markedReadThrough = false
+    var readThrough: ((Int?) -> Void)?
+    var panGestures = true
+    @ViewBuilder let content: () -> Content
+    @Environment(LibraryModel.self) private var library
+    @State private var drag: CGFloat = 0
+    @State private var size = CGSize.zero
+    @State private var side: Bool?
+
+    private var noting: Bool {
+        mode == .noting(blockIndex)
+    }
+
+    private var open: Bool {
+        side ?? noting
+    }
+
+    private var noteWidth: CGFloat {
+        size.width * 0.58
+    }
+
+    private var offset: CGFloat {
+        (open ? -noteWidth : 0) + drag
+    }
+
+    private var slide: Animation {
+        Animation.spring(duration: 0.35, bounce: 0.2)
+    }
+
+    private let commit: CGFloat = 96
+    private let pullGap: CGFloat = 8
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if offset > 0 {
+                readButton
+            }
+
+            if open || offset < 0 {
+                MarginNote(
+                    saved: paragraphNote,
+                    active: noting && drag == 0,
+                    save: { text in
+                        let change = LibraryChange.note(text, target())
+                        Task { await library.apply(change) }
+                    }
+                )
+                .frame(width: max(noteWidth - REEDSpacing.gap, 0), height: size.height)
+                .opacity(offset < 0 ? 1 : 0)
+                .allowsHitTesting(noting)
+            }
+
+            plate
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .offset(x: offset)
+                .gesture(
+                    HorizontalPan(
+                        starts: { panGestures && (open ? $0 > 0 : $0 < 0 || readThrough != nil) },
+                        changed: dragged,
+                        ended: released
+                    )
+                )
+        }
+        .animation(slide, value: open)
+        .onChange(of: noting) {
+            side = nil
+        }
+    }
+
+    private var readButton: some View {
+        let pull = max(offset, 0)
+        return REEDColor.accent
+            .overlay {
+                VStack(spacing: 3) {
+                    Image(systemName: markedReadThrough ? "arrow.uturn.backward" : "checkmark")
+                        .font(.body.weight(.semibold))
+                    Text(markedReadThrough ? "Unmark" : "Read to Here")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .fixedSize()
+                .opacity(min(pull / 60, 1))
+                .scaleEffect(pull >= commit ? 1.06 : 1)
+                .animation(.snappy, value: pull >= commit)
+            }
+            .frame(width: max(pull - pullGap, 0), height: size.height)
+            .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(pull > 0 ? 1 : 0)
+            .allowsHitTesting(false)
+            .sensoryFeedback(.impact(weight: .medium), trigger: pull >= commit) { _, taken in taken }
+    }
+
+    private func dragged(_ translation: CGFloat) {
+        if open {
+            drag = min(max(translation, 0), noteWidth)
+        } else if translation < 0 {
+            drag = max(translation, -noteWidth - 20)
+        } else {
+            drag = translation < commit ? translation : commit + (translation - commit) * 0.35
+        }
+    }
+
+    private func released(_ translation: CGFloat, _ velocity: CGFloat) {
+        let thrown = translation + velocity * 0.2
+        withAnimation(slide) {
+            drag = 0
+            if open, thrown > noteWidth / 2 {
+                side = false
+                send(.done)
+            } else if !open, thrown < -noteWidth / 2 {
+                side = true
+                send(.note(blockIndex))
+            } else if !open, thrown > commit {
+                readThrough?(markedReadThrough ? nil : blockIndex)
+            }
+        }
+    }
+
+    private var plate: some View {
+        content()
+            .padding(REEDMetrics.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .grayed(readShare)
+            .reedSurface(.plate(cornerRadius: REEDRadius.plate))
+            .overlay(alignment: .topTrailing) { noteMark }
+            .contentShape(.interaction, .rect(cornerRadius: REEDRadius.plate, style: .continuous))
+            .highPriorityGesture(
+                TapGesture().onEnded {
+                    side = false
+                    send(.done)
+                },
+                isEnabled: open
+            )
+            .sensoryFeedback(.selection, trigger: markedReadThrough)
+    }
+
+    @ViewBuilder
+    private var noteMark: some View {
+        if !paragraphNote.isEmpty, offset == 0 {
+            Capsule()
+                .fill(.tint)
+                .frame(width: 4, height: noteMarkHeight)
+                .padding(.top, REEDMetrics.cardPadding + 2)
+                .offset(x: 2)
+        }
+    }
+
+    private var noteMarkHeight: CGFloat {
+        let estimatedLines = max(
+            paragraphNote.split(separator: "\n", omittingEmptySubsequences: false).count,
+            (paragraphNote.count + 27) / 28
+        )
+        let estimatedHeight = CGFloat(estimatedLines) * 22
+        let maxHeight = max(size.height - 2 * REEDMetrics.cardPadding - 4, 22)
+        return min(max(estimatedHeight, 22), maxHeight)
+    }
 
     private var paragraphNote: String {
-        blockAnnotations.first { !$0.note.isEmpty }?.note ?? ""
-    }
-
-    private var plainText: String {
-        MarkedMarkdown.plainText(blockMarkdown, baseURL: articleFolderURL)
-    }
-
-    private func saveNote(_ text: String) {
-        reader.send(.note(text, reader.target(blockIndex, text: plainText)))
+        annotations.first { !$0.note.isEmpty }?.note ?? ""
     }
 }
 

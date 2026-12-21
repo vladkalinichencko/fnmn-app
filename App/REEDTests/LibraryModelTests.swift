@@ -10,6 +10,24 @@ final class LibraryModelTests: XCTestCase {
         return (model, root)
     }
 
+    func testOpeningANoteKeepsTheLastReadingOrPlaybackPosition() {
+        let (model, root) = makeModel()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let positions: [(ReadingPosition, ReadingPosition, Int?)] = [
+            (.piece(8), .piece(2), 10),
+            (ReadingPosition(blockID: "clip", videoSeconds: 70), ReadingPosition(blockID: "clip", videoSeconds: 3), nil)
+        ]
+        for (saved, note, count) in positions {
+            model.apply(.savePosition(saved, itemID: "item", progress: 0.8))
+            let jump = model.opening("item", at: note, textCount: count, showsLine: false)
+            XCTAssertEqual(jump.destination, note)
+            XCTAssertEqual(jump.resume, saved)
+            XCTAssertEqual(model.opening("item", at: nil, textCount: count, showsLine: false).destination, saved)
+        }
+    }
+
     func testAnEmptyLibraryLoadsReadyWithoutAFolder() async {
         UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
         let (model, root) = makeModel()

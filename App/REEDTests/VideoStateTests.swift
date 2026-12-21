@@ -33,7 +33,48 @@ final class VideoStateTests: XCTestCase {
     ]
 
     private var state: VideoState {
-        VideoState(activeIndex: 0, pinnedCue: "one")
+        VideoState(activeIndex: 0)
+    }
+
+    func testNotingPausesAndSyncsVideoWithTheSelectedPlate() throws {
+        let notingCurrent = videoReduce(state, .plate(.note(0)), cues: cues)
+        XCTAssertEqual(notingCurrent.pauseToken, 1)
+        XCTAssertNil(notingCurrent.pendingSeek)
+        XCTAssertEqual(notingCurrent.transcript, .noting(0))
+        XCTAssertEqual(notingCurrent.pinnedCue(in: cues), "one")
+
+        let strayTick = videoReduce(notingCurrent, .played(30), cues: cues)
+        XCTAssertEqual(strayTick.activeIndex, 0)
+        XCTAssertEqual(strayTick.pinnedCue(in: cues), "one")
+
+        let resumed = videoReduce(strayTick, .resumed, cues: cues)
+        XCTAssertEqual(resumed.transcript, .synced)
+        let advanced = videoReduce(resumed, .played(60), cues: cues)
+        XCTAssertEqual(advanced.activeIndex, 2)
+        XCTAssertEqual(advanced.pinnedCue(in: cues), "three")
+
+        let notingOther = videoReduce(state, .plate(.note(2)), cues: cues)
+        XCTAssertEqual(notingOther.pauseToken, 1)
+        let seek = try XCTUnwrap(notingOther.pendingSeek)
+        XCTAssertEqual(seek.seconds, 60)
+        XCTAssertTrue(seek.pause)
+        let aligned = videoReduce(notingOther, .seekCompleted(id: seek.id), cues: cues)
+        XCTAssertEqual(aligned.activeIndex, 2)
+        XCTAssertEqual(aligned.transcript, .noting(2))
+        XCTAssertEqual(aligned.pinnedCue(in: cues), "three")
+    }
+
+    func testResumingAfterHandScrollSnapsBackToTheVideoPosition() {
+        var current = videoReduce(state, .scrolledByHand, cues: cues)
+        current = videoReduce(current, .pinned("three"), cues: cues)
+        XCTAssertEqual(current.pinnedCue(in: cues), "three")
+        current = videoReduce(current, .played(30), cues: cues)
+        XCTAssertEqual(current.activeIndex, 1)
+        XCTAssertEqual(current.pinnedCue(in: cues), "three")
+
+        let synced = videoReduce(current, .resumeFollowing, cues: cues)
+        XCTAssertEqual(synced.transcript, .synced)
+        XCTAssertEqual(synced.pinnedCue(in: cues), "two")
     }
 
     func testTappingALineAsksForThatSecondWithMonotonicSeekID() {
@@ -75,9 +116,10 @@ final class VideoStateTests: XCTestCase {
         let note = try XCTUnwrap(edited.annotations.first)
         let index = await SearchIndex.load(bodies: [itemID: SearchBody(package)], plainText: { $0 })
         let hits = await index.hits(query: "Second", articles: [], annotations: [note], addedAt: [:])
-        let moment = Route.item(itemID, seconds: cue.startSeconds)
+        let moment = Route.item(itemID, at: ReadingPosition(blockID: itemID, videoSeconds: cue.startSeconds))
         XCTAssertEqual(note.route, moment)
-        XCTAssertEqual(Route(itemURL: cue.link(in: itemID)), moment)
+        let link = try XCTUnwrap(URL(string: "reed://item?id=video:clip%26part%3D2&seconds=30.25"))
+        XCTAssertEqual(Route(itemURL: link), moment)
         XCTAssertEqual(hits.map(\.route), [moment, moment])
         let cleared = try edited.applying(.note("", target))
         XCTAssertTrue(cleared.annotations.isEmpty)
@@ -91,31 +133,36 @@ final class VideoStateTests: XCTestCase {
         }
         let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
         let package = clip("clip", cues: cues)
-        let video = VideoCoordinator(package: package, library: library)
+        func reopen(at target: ReadingPosition? = nil) -> VideoCoordinator {
+            let opening = library.opening("clip", at: target, textCount: nil, showsLine: false)
+            return VideoCoordinator(package: package, library: library, startSeconds: opening.destination?.videoSeconds ?? 0)
+        }
+
+        let video = reopen()
         video.send(.played(10))
         video.send(.jumped(toCue: 2))
         let rejected = try XCTUnwrap(video.state.pendingSeek)
         video.send(.seekFailed(id: rejected.id, message: "Interrupted"))
         video.send(.paused)
-        XCTAssertEqual(video.state.pinnedCue, "one")
-        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 10)
+        XCTAssertEqual(video.pinnedCue, "one")
+        XCTAssertEqual(reopen().start, 10)
 
-        let linked = VideoCoordinator(package: package, library: library, startSeconds: 60)
+        let linked = reopen(at: ReadingPosition(blockID: "clip", videoSeconds: 60))
         XCTAssertEqual(linked.start, 60)
-        XCTAssertEqual(linked.state.pinnedCue, "three")
+        XCTAssertEqual(linked.pinnedCue, "three")
 
         video.send(.jumped(toCue: 1))
         let accepted = try XCTUnwrap(video.state.pendingSeek)
         video.send(.seekCompleted(id: rejected.id))
-        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 10)
+        XCTAssertEqual(reopen().start, 10)
         video.send(.seekCompleted(id: accepted.id))
-        XCTAssertEqual(video.state.pinnedCue, "two")
-        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 30)
+        XCTAssertEqual(video.pinnedCue, "two")
+        XCTAssertEqual(reopen().start, 30)
         video.send(.jumped(toCue: 2))
         let oldPage = try XCTUnwrap(video.state.pendingSeek)
         video.send(.retryEmbed)
         video.send(.seekCompleted(id: oldPage.id))
-        XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 30)
+        XCTAssertEqual(reopen().start, 30)
     }
 
     func testAPlayerThatTookTheSeekLeavesNonePending() throws {
