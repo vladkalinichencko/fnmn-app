@@ -7,8 +7,19 @@ import XCTest
 final class MarkedMarkdownTests: XCTestCase {
     @MainActor
     func testFormulaInkFitsInsideItsCanvas() throws {
-        for expression in ["x^2", "\\sqrt{x}", "\\frac{a}{b}", "\\sum_{i=1}^n i", "\\hat{A}"] {
-            let renderer = ImageRenderer(content: Math(expression).mathFont(.init(name: .latinModern, size: 23)))
+        let expressions = [
+            "x^2", "\\sqrt{x}", "\\frac{a}{b}", "\\sum_{i=1}^n i", "\\hat{A}",
+            #"\Omega(\theta) = \|w - w^{(o)}\|_{1} = \sum_{i} |w_{i} - w_{i}^{(o)}|"#
+        ]
+        for size in [CGFloat(14), 23, 38] {
+            try checkFormulaEdges(expressions, size: size)
+        }
+    }
+
+    @MainActor
+    private func checkFormulaEdges(_ expressions: [String], size: CGFloat) throws {
+        for expression in expressions {
+            let renderer = ImageRenderer(content: Math(expression).mathFont(.init(name: .latinModern, size: size)))
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.cgImage)
             let mask = try XCTUnwrap(CGContext(
@@ -32,17 +43,43 @@ final class MarkedMarkdownTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRejectedFootnoteOpensItsLocalCrop() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let path = "assets/page-249-footnote-2.png"
+        let crop = folder.appending(path: path)
+        try FileManager.default.createDirectory(at: crop.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1024, height: 128))
+        try image.pngData { _ in }.write(to: crop)
+        let document = ReaderDocument(markdown: "Text\n\n![Footnote 2](\(path))\n\nNext", title: "Book")
+        let parser = MarkedMarkdown(baseURL: folder, marks: [], width: 320)
+        guard case let .text(text) = document.blocks.first else {
+            return XCTFail("Expected an illustrated paragraph")
+        }
+        let paragraph = try parser.attributedString(for: text)
+        XCTAssertTrue(paragraph.runs.contains { $0.link?.path == crop.path })
+    }
+
     func testContentsEntriesKeepTheirLinesWithoutSplittingProse() {
         for contents in [
             "1 Mathematical Preliminaries 3\n1.1 Linear Algebra 5\n1.2 Concentration 12",
             "2.1 Probability .... 15\n2.2 Variance .... 20\n2.3 Entropy .... 30",
             "Notation xi\n1 Introduction 1\n1.1 Historical Trends 11",
+            "3.1 Why Probability? 54 3.2 Random Variables ..... 56\n3.3 Distributions 60",
+            "8.5 Extensions 243 8.6 Conclusion 245 8.7 References 247",
+            "A Notation 598\nB Some Physics 601\nBibliography 613",
+            "15.2 Optimization 442\nConclusion ..... 451\nReferences ..... 453",
+            "16.1 A long title\nthat wraps ..... 448\nBibliography 721\nIndex 777",
             "1 Introduction ..... 3\nI Data Compression ..... 65\n4 Source Coding ..... 67"
         ] {
             let text = MarkedMarkdown.plainText(contents, baseURL: nil)
             XCTAssertEqual(text.split(separator: "\n").count, 3)
         }
         XCTAssertEqual(MarkedMarkdown.plainText("A long\nparagraph.", baseURL: nil), "A long paragraph.")
+        XCTAssertEqual(MarkedMarkdown.plainText("One word\nAnother word", baseURL: nil), "One word Another word")
     }
 
     func testPlainTextIsSafeOffMain() {

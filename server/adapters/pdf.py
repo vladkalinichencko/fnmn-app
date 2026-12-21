@@ -13,10 +13,8 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,17 +29,6 @@ _CACHE = Path.home() / "Library" / "Application Support" / "REED" / "pdf-cache"
 _HEADING = re.compile(r"^(#+) (.+)$", re.MULTILINE)
 _OCR = threading.Lock()
 MUPDF_LOCK = threading.Lock()
-
-
-def _formula_jobs(candidates: list) -> list:
-    """`math_issues` lives beside the pipeline scripts, which import each other by bare name; the
-    path is on `sys.path` only for this import so the rest of the process never sees it."""
-    sys.path.insert(0, str(_PIPELINE))
-    try:
-        from math_issues import formula_jobs
-    finally:
-        sys.path.remove(str(_PIPELINE))
-    return formula_jobs(candidates)
 
 
 def read(url: str, web: Web, report: Report) -> Document:
@@ -69,35 +56,39 @@ def transcribe(pdf: bytes, title: str | None, authors: str | None, report: Repor
             authors = authors or (metadata.get("author") or "").strip() or None
         ocr, book = root / "ocr", root / "book.md"
         _step(report, "ocr", pages, lambda: _count(ocr, r"page-\d+\.json"), "run-ocr2.py", source, ocr)
-        _first_assembly(report, source, ocr, book)
-        candidates = json.loads(book.with_suffix(".candidates.json").read_text())
-        footnotes = root / "footnote-overrides.json"
-        formulas = root / "formula-overrides.json"
-        footnote_total = sum(issue["type"] == "footnote_needs_ocr" for page in candidates for issue in page["issues"])
-        _step(report, "footnotes", footnote_total, lambda: _count(root / "footnote-ocr", r".+\.json"),
-              "run-footnote-ocr.py", book.with_suffix(".candidates.json"), footnotes)
-        _step(report, "formulas", len(_formula_jobs(candidates)), lambda: _count(root / "formula-ocr", r".+\.json"),
-              "run-formula-ocr.py", book.with_suffix(".candidates.json"), formulas)
-        _step(report, "assembly", None, None, "assemble-book.py", source, ocr, book,
-              "--footnote-overrides", footnotes, "--formula-overrides", formulas)
+        _step(report, "assembly", None, None, "assemble-book.py", source, ocr, book, "--draft")
+        draft = json.loads(book.with_suffix(".validation.json").read_text())["ocr"]
+        candidates = book.with_suffix(".candidates.json")
+        inputs = candidates.read_bytes()
+        revision = hashlib.sha256(inputs)
+        for page in json.loads(inputs):
+            for issue in page["issues"]:
+                if image := issue.get("image"):
+                    revision.update((root / image).read_bytes())
+        corrections = root / revision.hexdigest()
+        overrides: list[Path | str] = []
+        for kind in ("footnote", "formula"):
+            total = draft[f"{kind}s"]
+            if not total:
+                continue
+            output = corrections / f"{kind}-overrides.json"
+            _step(report, f"{kind}s", total, lambda kind=kind: _count(corrections / f"{kind}-ocr", r".+\.json"),
+                  f"run-{kind}-ocr.py", candidates, output)
+            overrides.extend((f"--{kind}-overrides", output))
+        _step(report, "assembly", None, None, "assemble-book.py", source, ocr, book, *overrides)
         heading = _ensure_heading(book, title)
         config = root / "book.json"
         config.write_text(json.dumps({"title": title or heading, "authors": authors or "", "content_start": heading}))
-        exported = root / "app"
-        _step(report, "export", None, None, "export-app-book.py", book, config, exported, "--allow-warnings")
-        files = {f"assets/{path.name}": path.read_bytes() for path in (exported / "assets").iterdir() if path.is_file()}
-        result = Document((exported / "content.md").read_text(), title or heading, authors, files)
-        shutil.rmtree(root, ignore_errors=True)
-        return result
 
+        def release_cache() -> None:
+            with _OCR:
+                shutil.rmtree(root, ignore_errors=True)
 
-def _first_assembly(report: Report, source: Path, ocr: Path, book: Path) -> None:
-    """The first pass may fail validation on exactly the footnotes and formulas the next steps re-read."""
-    try:
-        _step(report, "assembly", None, None, "assemble-book.py", source, ocr, book)
-    except ImportFailure:
-        if not book.with_suffix(".candidates.json").exists():
-            raise
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            exported = Path(folder)
+            _step(report, "export", None, None, "export-app-book.py", book, config, exported, "--allow-warnings")
+            files = {f"assets/{path.name}": path.read_bytes() for path in (exported / "assets").iterdir() if path.is_file()}
+            return Document((exported / "content.md").read_text(), title or heading, authors, files, on_stored=release_cache)
 
 
 def _step(report: Report, stage: str, total: int | None, done: Callable[[], int] | None, script: str, *args: Path | str) -> None:
@@ -105,26 +96,28 @@ def _step(report: Report, stage: str, total: int | None, done: Callable[[], int]
         return
     initial = done() if done is not None else (0 if total else None)
     report(stage, initial, total)
-    with tempfile.TemporaryDirectory() as logs:
-        out, err = Path(logs) / "out.log", Path(logs) / "err.log"
-        with out.open("w") as stdout, err.open("w") as stderr:
-            process = subprocess.Popen([str(_PYTHON), str(_PIPELINE / script), *map(str, args)],
-                                       stdout=stdout, stderr=stderr)
-            try:
-                while process.poll() is None:
-                    report(stage, done() if done else initial, total)
-                    time.sleep(2)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-        error = err.read_text(errors="replace")
-    if process.returncode != 0:
-        raise ImportFailure(stage, error.strip().splitlines()[-1] if error.strip() else f"{script} failed")
+    command = [str(_PYTHON), str(_PIPELINE / script), *map(str, args)]
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+        try:
+            while process.poll() is None:
+                report(stage, done() if done else initial, total)
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        if process.returncode != 0:
+            errors.seek(max(0, errors.tell() - 8192))
+            message = errors.read().decode(errors="replace").strip()
+            raise ImportFailure(stage, message.splitlines()[-1] if message else f"{script} failed")
     report(stage, total, total)
 
 

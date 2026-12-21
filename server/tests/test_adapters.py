@@ -2,6 +2,7 @@ import bz2
 import gzip
 import hashlib
 import lzma
+import sys
 import html
 import io
 import json
@@ -20,7 +21,7 @@ from adapters.arxiv import paper_id, unpack_source
 from adapters.youtube import cues_from_timedtext
 from importer import import_link
 from net.errors import HttpStatusError
-from package import Document, ImportFailure, UserIssue, Video, package
+from package import Document, ImportFailure, UserIssue, Video, package, package_file, write_delivery
 from sources import source_kind
 from tests import fakes
 
@@ -983,12 +984,36 @@ deforestation in the Amazon rainforest.
             process.terminate.assert_called_once()
             process.wait.assert_called_once()
 
+    def test_verbose_pdf_worker_exits_without_reading_the_whole_log(self):
+        with TemporaryDirectory() as folder:
+            worker = Path(folder) / "worker.py"
+            worker.write_text("import sys\nprint('x' * 1000000)\nprint('y' * 1000000, file=sys.stderr)\nsys.exit('failed export')")
+            with patch.object(pdf_adapter, "_PYTHON", Path(sys.executable)), patch.object(
+                Path, "read_text", side_effect=AssertionError("unbounded log read")
+            ), self.assertRaisesRegex(ImportFailure, "failed export"):
+                pdf_adapter._step(lambda *_: None, "export", None, None, str(worker))
+
+    def test_pdf_failed_first_pass_cannot_reuse_old_candidates(self):
+        raw_pdf = _one_page_pdf("Draft", "A first pass that never completed.")
+        with TemporaryDirectory() as cache_folder:
+            root = Path(cache_folder) / hashlib.sha256(raw_pdf).hexdigest()
+            root.mkdir()
+            (root / "book.candidates.json").write_text("[]")
+            (root / "book.validation.json").write_text('{"errors":[]}')
+            with patch.object(pdf_adapter, "_CACHE", root.parent), patch.object(
+                pdf_adapter, "_step", side_effect=[None, ImportFailure("assembly", "draft failed")]
+            ):
+                with self.assertRaisesRegex(ImportFailure, "draft failed"):
+                    pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+
     def test_pdf_transcribe_preserves_cache_on_failure_and_cleans_up_on_success(self):
         raw_pdf = _one_page_pdf("Deep Learning", "Foundations of deep learning.")
         digest = hashlib.sha256(raw_pdf).hexdigest()
         with TemporaryDirectory() as cache_folder:
             cache_root = Path(cache_folder)
             fail_assembly = True
+            crop = b"first crop"
+            outputs = []
 
             def fake_step(report, stage, total, done, script, *args):
                 nonlocal fail_assembly
@@ -1000,9 +1025,13 @@ deforestation in the Amazon rainforest.
                 elif script == "assemble-book.py":
                     book_path = Path(args[2])
                     book_path.write_text("# Deep Learning\n\nFoundations.\n", encoding="utf-8")
-                    book_path.with_suffix(".candidates.json").write_text("[]", encoding="utf-8")
+                    (book_path.parent / "crop.png").write_bytes(crop)
+                    book_path.with_suffix(".candidates.json").write_text('[{"issues":[{"image":"crop.png"}]}]')
+                    book_path.with_suffix(".validation.json").write_text('{"ocr":{"footnotes":1,"formulas":0}}')
                     if fail_assembly and "--footnote-overrides" in args:
                         raise ImportFailure("assembly", "synthetic failure")
+                elif script == "run-footnote-ocr.py":
+                    outputs.append(args[1])
                 elif script == "export-app-book.py":
                     self.assertIn("--allow-warnings", args)
                     exported = Path(args[2])
@@ -1013,13 +1042,26 @@ deforestation in the Amazon rainforest.
                         encoding="utf-8",
                     )
 
-            with patch.object(pdf_adapter, "_CACHE", cache_root), patch.object(pdf_adapter, "_step", fake_step):
+            with patch.object(pdf_adapter, "_CACHE", cache_root), patch.object(pdf_adapter, "_step", fake_step), patch.dict(
+                sys.modules, {"math_issues": None, "grounding": None}
+            ):
                 with self.assertRaises(ImportFailure):
                     pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
                 self.assertTrue((cache_root / digest / "ocr" / "page-1.json").exists())
 
+                with self.assertRaises(ImportFailure):
+                    pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+                self.assertEqual(outputs[0], outputs[1])
+                crop = b"updated crop"
                 fail_assembly = False
                 document = pdf_adapter.transcribe(raw_pdf, None, None, lambda *_: None)
+                self.assertNotEqual(outputs[1], outputs[2])
                 self.assertIn("Foundations.", document.markdown)
                 self.assertEqual(document.warnings, ())
+                delivered = package_file("book.pdf", raw_pdf, document)
+                archive_path = cache_root / "book.tar"
+                with patch("package.replace_if_changed", side_effect=OSError("full")), self.assertRaises(OSError):
+                    write_delivery(archive_path, delivered)
+                self.assertTrue((cache_root / digest / "ocr" / "page-1.json").exists())
+                write_delivery(archive_path, delivered)
                 self.assertFalse((cache_root / digest).exists())

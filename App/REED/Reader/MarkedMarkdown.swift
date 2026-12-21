@@ -86,15 +86,22 @@ struct MarkedMarkdown: MarkupParser {
     }
 
     private static func preservingContentsLines(_ markdown: String) -> String {
-        guard markdown.contains("\n"), !markdown.contains("```") else {
+        guard markdown.contains("\n") || markdown.first?.isNumber == true, !markdown.contains("```") else {
             return markdown
         }
-        var lines = markdown.components(separatedBy: "\n")
+        var lines = markdown.components(separatedBy: "\n").flatMap { line -> [String] in
+            guard line.wholeMatch(of: /^\d+(?:\.\d+)*\s+.+\s+\d+\s*$/) != nil else {
+                return [line]
+            }
+            return line.replacing(/(\d+)[ \t]+(\d+\.\d+(?:\.\d+)*[ \t]+\p{Lu})/) { match in
+                "\(match.1)\n\(match.2)"
+            }.components(separatedBy: "\n")
+        }
         var previousEntry = false
         for index in lines.indices {
             let line = lines[index]
-            let entry = line.wholeMatch(of: /^\s*(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+)\s+\S.*\s+\d+\s*$/) != nil
-                || line.wholeMatch(of: /^\s*\p{Lu}.*\s+[ivxlcdm]+\s*$/) != nil
+            let entry = line.wholeMatch(of: /^\s*(?:\d+(?:\.\d+)*\.?|\p{Lu}\S*)\s+(?:.*\s+)?(?:\d+|[ivxlcdm]+)\s*$/) != nil
+                || line.wholeMatch(of: /^.+\s+\.{2,}\s+\d+\s*$/) != nil
             if previousEntry && entry {
                 lines[index - 1] += "  "
             }

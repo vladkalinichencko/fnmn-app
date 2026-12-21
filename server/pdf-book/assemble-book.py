@@ -11,7 +11,7 @@ import unicodedata
 import pymupdf
 
 from grounding import blocks as grounding_blocks, strip as grounding_strip
-from math_issues import math_issues, repair_math_in_text
+from math_issues import formula_jobs, math_issues, repair_math_in_text
 
 
 LABEL = re.compile(r'\(([A-Za-zε∞]?\d+(?:\.\d+)+)\)[,.]?')
@@ -563,6 +563,7 @@ def main():
     parser.add_argument('ocr', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--replacements', type=Path)
+    parser.add_argument('--draft', action='store_true')
     parser.add_argument('--footnote-overrides', type=Path)
     parser.add_argument('--formula-overrides', type=Path)
     parser.add_argument('--exclude-pages', type=int, nargs='+', default=[])
@@ -603,8 +604,13 @@ def main():
                   for audit in audits if audit['issues'] or audit['weak_matches'] or audit['unmatched_pdf']]
     args.output.with_suffix('.candidates.json').write_text(json.dumps(candidates, ensure_ascii=False, indent=2) + '\n')
     validation = validate(markdown, args.output, len(pages), outline)
+    if args.draft:
+        validation['ocr'] = {
+            'footnotes': sum(issue['type'] == 'footnote_needs_ocr' for page in candidates for issue in page['issues']),
+            'formulas': len(formula_jobs(candidates)),
+        }
     args.output.with_suffix('.validation.json').write_text(json.dumps(validation, indent=2) + '\n')
-    if validation['errors']:
+    if validation['errors'] and not args.draft:
         raise RuntimeError(f'book validation failed: {validation["errors"]}')
     print(f'{args.output}: {len(pages)} pages, {sum(a["images"] for a in audits)} images, '
           f'{sum(len(a["footnotes"]) for a in audits)} footnotes, '

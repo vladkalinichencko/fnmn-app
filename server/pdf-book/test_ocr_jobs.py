@@ -26,6 +26,20 @@ export_app_book = _load("export_app_book", "export-app-book.py")
 
 
 class EmptyRunTests(unittest.TestCase):
+    def test_page_break_after_contents_does_not_join_entries_or_footer(self):
+        for left, right in [
+            ("3.1 Why Probability? 54", "3.2 Random Variables ..... 56"),
+            ("8.5 Extensions 243", "8.6 Conclusion 245"),
+            ("Bibliography 613\nIndex 620", "Copyright notice"),
+        ]:
+            self.assertEqual(export_app_book.join_pages(left, right), left + "\n\n" + right)
+        self.assertEqual(export_app_book.join_pages("We use 3", "samples"), "We use 3 samples")
+
+    def test_export_import_keeps_the_callers_search_path(self):
+        before = sys.path.copy()
+        _load("export_app_book", "export-app-book.py")
+        self.assertEqual(sys.path, before)
+
     def test_no_jobs_writes_the_overrides_and_never_loads_the_model(self):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "out.json"

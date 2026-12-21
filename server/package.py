@@ -148,6 +148,7 @@ class Document:
     publisher: dict | None = None
     """The app's `PageSource`: the page that stands for the publisher, and its name when the site gives one."""
     warnings: tuple[UserIssue, ...] = ()
+    on_stored: Callable[[], None] | None = None
 
 
 @dataclass
@@ -177,6 +178,7 @@ class Delivery:
     """The app's `ImportPackage`."""
     files: dict[str, bytes] = field(default_factory=dict)
     """Relative path in the Markdown -> the file's bytes."""
+    on_stored: Callable[[], None] | None = None
 
 
 PACKAGE_NAME = "package.json"
@@ -188,7 +190,7 @@ def package(url: str, content: Document | Video | Hub, folders: list[str]) -> De
     if isinstance(content, Hub):
         return Delivery(_hub_package(content, folders))
     fallback = urlparse(url).netloc
-    return Delivery(_document_package(stable_id("article", url), url, content, folders, fallback), content.files)
+    return Delivery(_document_package(stable_id("article", url), url, content, folders, fallback), content.files, content.on_stored)
 
 
 def file_id(data: bytes) -> str:
@@ -199,7 +201,7 @@ def file_id(data: bytes) -> str:
 
 def package_file(name: str, data: bytes, document: Document) -> Delivery:
     """A material made from a file has no page: its original is the file, which the phone keeps in `originals/`."""
-    return Delivery(_document_package(file_id(data), None, document, [], Path(name).stem or name), document.files)
+    return Delivery(_document_package(file_id(data), None, document, [], Path(name).stem or name), document.files, document.on_stored)
 
 
 def file_delivery(name: str, data: bytes) -> Delivery:
@@ -284,6 +286,9 @@ def place_original(library: Path, delivery: str, original: Path) -> None:
 
 def write_delivery(path: Path, delivery: Delivery) -> None:
     write_delivery_from(path, delivery.package, delivery.files.items())
+    if delivery.on_stored:
+        delivery.on_stored()
+        delivery.on_stored = None
 
 
 def write_delivery_from(path: Path, package: dict, files: Iterable[tuple[str, Path | bytes]]) -> None:

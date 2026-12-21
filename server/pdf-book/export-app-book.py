@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 import re
 import shutil
-import sys
+from runpy import run_path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from markdown import normalize
 from math_issues import math_issues
 
+normalize = run_path(str(Path(__file__).resolve().parents[1] / 'markdown.py'))['normalize']
 
 HEADING = re.compile(r'^(#+) (.+)$', re.M)
 NUMBER = re.compile(r'^(?:\d+(?:\.\d+)*|∞(?:\.\d+)*|[A-Z]\.\d+(?:\.\d+)*)\s+')
@@ -43,7 +42,11 @@ def join_pages(left, right):
         return right
     if not right:
         return left
-    first_line, last_line = right.splitlines()[0], left.splitlines()[-1]
+    first_line, last_line = right.partition('\n')[0], left.rpartition('\n')[2]
+    if re.fullmatch(r'(?:\d+(?:\.\d+)*|[A-Z]|[IVXLCDM]+)\s+.+\s+\d+', last_line):
+        return left + '\n\n' + right
+    if re.search(r'\d+\n[A-Z][^\n]* \d+$', left[-512:]):
+        return left + '\n\n' + right
     block_boundary = (first_line.startswith(('#', '$$', '```', '![', '-', '* '))
                       or last_line.startswith(('#', '$$', '```', '![', '-', '* '))
                       or last_line.endswith(('$$', '```')))

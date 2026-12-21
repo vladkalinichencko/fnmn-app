@@ -57,15 +57,12 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 
 ## PDF and agent review
 
-- [ ] Compare contents nesting, page numbers and wrapped titles with the source pages of Learning Theory from First Principles, Deep Learning and Information Theory. Check unnumbered entries and links to chapters.
-- [ ] Compare the recognized equation in footnote 2 on PDF page 249 of Deep Learning with the scan. Check the original crop in the reader after a rejected recognition and formula edges at multiple font sizes.
+- [ ] Map contents entries to chapter anchors in Learning Theory from First Principles, Deep Learning and Information Theory. Compare page numbers and heading depth with the source PDFs. Check unnumbered sections and titles spanning two lines.
+- [ ] Preserve vector notation in recognized equations. In Deep Learning, PDF page 249, footnote 2, compare bold w and theta with the scan.
 - [ ] Repair split drop caps, hyphenation, line joins and broken math commands. Compare against the original page and keep a fixture for each failure.
-- [ ] Distinguish fresh OCR candidates from a previous run after an assembly failure. Resume only stages whose inputs still match. Preserve recoverable work until the archive commits.
-- [ ] Verify verbose worker output, interruption, restart and cancellation with a real page. Check that the worker exits and a stale validation report cannot approve a failed export.
 - [ ] Send uncertain spans to a Codex CLI review step with page, crop, source text, surrounding context and reason. Test one real page, an unavailable agent and cancellation before any batch.
 - [ ] Accept a proposed correction only against its source revision. Reassemble and validate the book, show the difference and keep the original on rejection or failure.
 - [ ] Evaluate the same review path for malformed web extraction. Keep deterministic parsing as the baseline and compare omissions, invented text and structural errors on saved pages.
-- [ ] Isolate PDF script imports from the running server. Verify direct CLI execution, dynamic test loading and concurrent jobs before changing package layout.
 
 ## Reader and narration
 
