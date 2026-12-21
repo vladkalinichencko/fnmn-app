@@ -3,6 +3,10 @@ import Foundation
 public enum CloudFolder {
     @concurrent
     public static func requestDownload(_ item: URL) async throws {
+        try requireLocal(item)
+    }
+
+    static func requireLocal(_ item: URL) throws {
         let missingFiles = missing(in: item)
         start(missingFiles)
         guard missingFiles.isEmpty else {

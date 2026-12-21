@@ -1,5 +1,5 @@
 import Foundation
-import REEDCore
+@testable import REEDCore
 import XCTest
 import os
 
@@ -163,7 +163,7 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertTrue(debugMacPort is DevFolderStorage)
     }
 
-    func testPerArticleStateMergeResolvesFieldsDeterministicallyWithTombstones() {
+    func testPerArticleStateMergeResolvesFieldsDeterministicallyWithTombstones() throws {
         let t1 = Date(timeIntervalSince1970: 100)
         let t2 = Date(timeIntervalSince1970: 200)
         let t3 = Date(timeIntervalSince1970: 300)
@@ -232,7 +232,28 @@ final class FolderFirstStorageTests: XCTestCase {
             customTitleUpdatedAt: t3
         )
 
-        let merged = PerArticleStateStore.resolveVersions(current: local, conflicts: [remote])
+        let root = try makeTempRoot("conflicts")
+        let current = root.appending(path: "state.json")
+        let incoming = root.appending(path: "remote.json")
+        let damaged = root.appending(path: "damaged.json")
+        let original = try JSONEncoder().encode(local)
+        try original.write(to: current)
+        try JSONEncoder().encode(remote).write(to: incoming)
+        try Data("{".utf8).write(to: damaged)
+
+        XCTAssertThrowsError(try PerArticleStateStore.resolveVersions(
+            at: current,
+            conflicts: [incoming, damaged],
+            merging: PerArticleState.merged
+        ))
+        XCTAssertEqual(try Data(contentsOf: current), original)
+        let merged = try PerArticleStateStore.resolveVersions(
+            at: current,
+            conflicts: [incoming],
+            merging: PerArticleState.merged
+        )
+        XCTAssertEqual(merged, PerArticleState.merged(remote, with: local))
+        XCTAssertEqual(try JSONDecoder().decode(PerArticleState.self, from: Data(contentsOf: current)), merged)
         XCTAssertEqual(merged.position, .piece(8))
         XCTAssertEqual(merged.lastOpened, t2)
         XCTAssertEqual(merged.archivedAt, t3)
@@ -245,7 +266,36 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertEqual(merged.deletedAnnotationTimestamps[deletedAnnotation.id], t2)
     }
 
-    func testCollectionsIndexMergesUnionAndTombstones() {
+    func testUnreadableLibraryStateSurvivesAnAttemptedWrite() throws {
+        let root = try makeTempRoot("unreadable")
+        let store = PerArticleStateStore(cloudRoot: root)
+        let state = PerArticleState(itemID: "article:1")
+        let article = store.stateFileURL(for: state.itemID)
+        let damaged = Data("{".utf8)
+        try CoordinatedFileIO.writeAtomically(damaged, to: article)
+        try CoordinatedFileIO.writeAtomically(damaged, to: store.collectionsFileURL)
+
+        XCTAssertThrowsError(try store.writeState(state))
+        XCTAssertThrowsError(try store.writeCollections(CollectionsIndex()))
+        XCTAssertEqual(try Data(contentsOf: article), damaged)
+        XCTAssertEqual(try Data(contentsOf: store.collectionsFileURL), damaged)
+    }
+
+    func testCloudOnlyStateCannotBeReplacedWithFreshDefaults() throws {
+        let root = try makeTempRoot("evicted")
+        let store = PerArticleStateStore(cloudRoot: root)
+        let state = PerArticleState(itemID: "article:1")
+        let article = store.stateFileURL(for: state.itemID)
+        for file in [article, store.collectionsFileURL] {
+            try CoordinatedFileIO.writeAtomically(Data(), to: CloudFolder.placeholderURL(for: file))
+        }
+        XCTAssertThrowsError(try store.writeState(state))
+        XCTAssertThrowsError(try store.writeCollections(CollectionsIndex()))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: article.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.collectionsFileURL.path))
+    }
+
+    func testCollectionsIndexMergesUnionAndTombstones() throws {
         let t1 = Date(timeIntervalSince1970: 100)
         let t2 = Date(timeIntervalSince1970: 200)
         let t3 = Date(timeIntervalSince1970: 300)
@@ -253,13 +303,21 @@ final class FolderFirstStorageTests: XCTestCase {
         var local = CollectionsIndex()
         local.upsert("ML", at: t1)
         local.upsert("Old", at: t1)
+        local.upsert("To rename", at: t1)
 
-        var remote = CollectionsIndex()
+        var remote = local
+        remote.rename("To rename", to: "Reading", at: t2)
         remote.upsert("Design", at: t2)
         remote.delete("Old", at: t3)
 
-        let merged = CollectionsIndex.merged(local, with: remote)
-        XCTAssertEqual(merged.activeNames, ["ML", "Design"])
+        local.upsert("Writing", at: t3)
+        for versions in [[local, remote], [remote, local]] {
+            let store = PerArticleStateStore(cloudRoot: try makeTempRoot("collections"))
+            for version in versions {
+                try store.writeCollections(version)
+            }
+            XCTAssertEqual(try store.readCollections().activeNames, ["ML", "Reading", "Design", "Writing"])
+        }
     }
 
     func testOneShotMigrationWritesPerArticleStateWithoutSyncedIndexJson() throws {

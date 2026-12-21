@@ -901,7 +901,7 @@ public actor LibraryFile {
             try store.writeState(PerArticleState(itemID: itemID, deletedAt: date))
         case .createCollection, .renameCollection, .deleteCollection, .addToCollection, .removeFromCollection:
             if previous.albums != snapshot.albums {
-                var index = try store.readCollections()
+                var index = CollectionsIndex()
                 for name in previous.albums where !snapshot.albums.contains(name) {
                     index.delete(name, at: date)
                 }

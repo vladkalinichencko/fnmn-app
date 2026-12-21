@@ -506,14 +506,7 @@ public struct PerArticleStateStore: Sendable {
     }
 
     public func readState(at stateURL: URL) throws -> PerArticleState? {
-        guard FileManager.default.fileExists(atPath: stateURL.path) else {
-            return nil
-        }
-        if let resolved = try resolveConflicts(at: stateURL) {
-            return resolved
-        }
-        let data = try CoordinatedFileIO.readData(at: stateURL)
-        return try JSONDecoder().decode(PerArticleState.self, from: data)
+        try read(at: stateURL, merging: PerArticleState.merged)
     }
 
     public func writeState(_ state: PerArticleState) throws {
@@ -578,80 +571,46 @@ public struct PerArticleStateStore: Sendable {
         return statesByID
     }
 
-    public static func resolveVersions(
-        current: PerArticleState,
-        conflicts: [PerArticleState]
-    ) -> PerArticleState {
-        conflicts.reduce(current) { accumulated, conflictState in
-            PerArticleState.merged(accumulated, with: conflictState)
-        }
-    }
-
-    public func resolveConflicts(at stateURL: URL) throws -> PerArticleState? {
-        guard let conflictVersions = NSFileVersion.unresolvedConflictVersionsOfItem(at: stateURL),
-              !conflictVersions.isEmpty else {
-            return nil
-        }
-        let decoder = JSONDecoder()
-        let currentData = try CoordinatedFileIO.readData(at: stateURL)
-        let currentState = try decoder.decode(PerArticleState.self, from: currentData)
-
-        var conflictStates: [PerArticleState] = []
-        for version in conflictVersions {
-            if let versionData = try? CoordinatedFileIO.readData(at: version.url),
-               let decodedConflict = try? decoder.decode(PerArticleState.self, from: versionData) {
-                conflictStates.append(decodedConflict)
-            }
-        }
-
-        let merged = Self.resolveVersions(current: currentState, conflicts: conflictStates)
-        let encoded = try JSONEncoder().encode(merged)
-        try CoordinatedFileIO.writeAtomically(encoded, to: stateURL)
-
-        for version in conflictVersions {
-            version.isResolved = true
-        }
-        try? NSFileVersion.removeOtherVersionsOfItem(at: stateURL)
-        return merged
-    }
-
     public func readCollections() throws -> CollectionsIndex {
-        guard FileManager.default.fileExists(atPath: collectionsFileURL.path) else {
-            return CollectionsIndex()
-        }
-        if let conflictVersions = NSFileVersion.unresolvedConflictVersionsOfItem(at: collectionsFileURL),
-           !conflictVersions.isEmpty {
-            let decoder = JSONDecoder()
-            let currentData = try CoordinatedFileIO.readData(at: collectionsFileURL)
-            var merged = try decoder.decode(CollectionsIndex.self, from: currentData)
-            for version in conflictVersions {
-                if let versionData = try? CoordinatedFileIO.readData(at: version.url),
-                   let conflictIndex = try? decoder.decode(CollectionsIndex.self, from: versionData) {
-                    merged = CollectionsIndex.merged(merged, with: conflictIndex)
-                }
-            }
-            try writeCollections(merged)
-            for version in conflictVersions {
-                version.isResolved = true
-            }
-            try? NSFileVersion.removeOtherVersionsOfItem(at: collectionsFileURL)
-            return merged
-        }
-        let data = try CoordinatedFileIO.readData(at: collectionsFileURL)
-        return try JSONDecoder().decode(CollectionsIndex.self, from: data)
+        try read(at: collectionsFileURL, merging: CollectionsIndex.merged) ?? CollectionsIndex()
     }
 
     public func writeCollections(_ index: CollectionsIndex) throws {
-        let merged: CollectionsIndex
-        if FileManager.default.fileExists(atPath: collectionsFileURL.path),
-           let existingData = try? CoordinatedFileIO.readData(at: collectionsFileURL),
-           let existing = try? JSONDecoder().decode(CollectionsIndex.self, from: existingData) {
-            merged = CollectionsIndex.merged(existing, with: index)
-        } else {
-            merged = index
+        let merged = CollectionsIndex.merged(try readCollections(), with: index)
+        try CoordinatedFileIO.writeAtomically(JSONEncoder().encode(merged), to: collectionsFileURL)
+    }
+
+    private func read<Value: Codable>(at url: URL, merging merge: (Value, Value) -> Value) throws -> Value? {
+        guard CloudFolder.contains(url) else {
+            return nil
         }
-        let data = try JSONEncoder().encode(merged)
-        try CoordinatedFileIO.writeAtomically(data, to: collectionsFileURL)
+        try CloudFolder.requireLocal(url)
+        let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+        let result = try Self.resolveVersions(at: url, conflicts: versions.map(\.url), merging: merge)
+        for version in versions {
+            version.isResolved = true
+        }
+        return result
+    }
+
+    static func resolveVersions<Value: Codable>(
+        at url: URL,
+        conflicts: [URL],
+        merging merge: (Value, Value) -> Value
+    ) throws -> Value {
+        let decoder = JSONDecoder()
+        func decode(_ file: URL) throws -> Value {
+            try decoder.decode(Value.self, from: CoordinatedFileIO.readData(at: file))
+        }
+
+        var combined = try decode(url)
+        for conflict in conflicts {
+            combined = merge(combined, try decode(conflict))
+        }
+        if !conflicts.isEmpty {
+            try CoordinatedFileIO.writeAtomically(JSONEncoder().encode(combined), to: url)
+        }
+        return combined
     }
 }
 
