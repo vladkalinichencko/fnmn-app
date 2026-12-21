@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | The installer selected only one paired device | The installer check in guards.py saw --all passed as a device ID. It runs a failed phone install followed by a successful tablet install with one stub build. |
 | 2026-12-21 | Archive collisions could replace a working delivery and oversized source files were truncated | DeliveryTests observed a second manifest replacing the original. AdapterTests accepted duplicate paths. ServiceTests and HttpPortTests cover upload and stream limits. |
 | 2026-12-21 | Interrupted narration restarted from zero | AudioNarrationTests stopped the engine at 35 seconds and observed a restart at zero. The same player exercises replay and failure. |
 | 2026-12-21 | A refused seek changed the saved timestamp | VideoStateTests reopened at 60 instead of 10 and highlighted the wrong cue. The test also covers replaced seeks and page retries. |

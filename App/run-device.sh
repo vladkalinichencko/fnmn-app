@@ -1,16 +1,39 @@
 #!/bin/zsh
-# Builds REED for a connected iPhone or iPad, installs it over the old version and opens it; the library on the device stays.
-#   App/run-device.sh            the first connected physical device
-#   App/run-device.sh <UDID>     a specific one
 set -e -o pipefail
-DEVICE=${1:-$(xcrun devicectl list devices | grep -E '(connected|available).*physical' | grep -Eo '[0-9A-F]{8}-[0-9A-F]{16}' | head -1)}
-if [[ -z $DEVICE ]]; then
-  echo "No iPhone or iPad is connected. Plug it in by cable, unlock it and trust this Mac; 'xcrun devicectl list devices' should show it as connected." >&2
-  xcrun devicectl list devices | grep physical >&2
-  exit 1
+if [[ -z $1 || $1 == --all ]]; then
+  paired=$(xcrun devicectl list devices --quiet --json-output - | python3 -c '
+import json, sys
+for device in json.load(sys.stdin)["result"]["devices"]:
+    connection = device["connectionProperties"]
+    if connection.get("pairingState") != "paired" or connection.get("transportType") not in ("localNetwork", "wired"):
+        continue
+    if device["hardwareProperties"]["deviceType"] in ("iPhone", "iPad"):
+        print(device["identifier"])
+')
+  if [[ -z $paired ]]; then
+    echo "No paired iPhone or iPad found. Check Wi-Fi or connect by cable." >&2
+    exit 1
+  fi
+  targets=(${(f)paired})
+  if [[ -z $1 ]]; then
+    targets=("$targets[1]")
+  fi
+else
+  targets=("$@")
 fi
 DERIVED=${TMPDIR:-/tmp}/reed-device-build
 cd "$(dirname "$0")"
 xcodebuild -project REED.xcodeproj -scheme REED -destination "generic/platform=iOS" -derivedDataPath "$DERIVED" -allowProvisioningUpdates build | grep -E "error:|BUILD"
-xcrun devicectl device install app --device "$DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/REED.app"
-xcrun devicectl device process launch --terminate-existing --device "$DEVICE" local.reed.reader
+failed=0
+for device in "$targets[@]"; do
+  if ! xcrun devicectl device install app --device "$device" "$DERIVED/Build/Products/Debug-iphoneos/REED.app"; then
+    echo "$device: install failed" >&2
+    failed=1
+  elif ! xcrun devicectl device process launch --terminate-existing --device "$device" local.reed.reader; then
+    echo "$device: installed, launch failed" >&2
+    failed=1
+  else
+    echo "$device: installed and launched"
+  fi
+done
+exit "$failed"

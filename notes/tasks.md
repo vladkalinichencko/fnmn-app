@@ -103,5 +103,4 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Offer launch at login and independent checks for server, network and narration. Include queue and disk status in a copyable diagnostic without secrets.
 - [ ] Bound the initial connection wait separately from long OCR work. Preserve a running job when the client stops waiting.
 - [ ] Verify self-hosted folder selection and the App Store iCloud container on two devices. Test a new install, account change and an evicted package.
-- [ ] Extend the [device installer](../App/run-device.sh) to update paired iPhones and iPads over Wi-Fi. Build once and report each installation separately.
 - [ ] Verify widget snapshot and cover I/O stay off the main actor. Trigger successive edits and confirm only the latest snapshot reaches the widget.

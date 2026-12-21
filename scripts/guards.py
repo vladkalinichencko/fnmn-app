@@ -433,6 +433,39 @@ def run_app_tests():
     sys.exit("FAILED: test REED app")
 
 
+def device_installer_test():
+    result = subprocess.run(
+        ["zsh", "-c", """
+        xcrun() {
+            if [[ $2 == list ]]; then
+                print -r -- "$devices"
+            else
+                echo "$@"
+                [[ "$*" != *phone* ]]
+            fi
+        }
+        xcodebuild() {
+            echo BUILD
+        }
+        source App/run-device.sh --all
+        """, "installer"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        env={"devices": json.dumps({"result": {"devices": [
+            {"identifier": name, "hardwareProperties": {"deviceType": kind},
+             "connectionProperties": {"pairingState": "paired", "transportType": transport}}
+            for name, kind, transport in [
+                ("phone", "iPhone", "localNetwork"), ("tablet", "iPad", "localNetwork"),
+                ("sim", "iPhone", "sameMachine"), ("watch", "AppleWatch", "localNetwork")
+            ]
+        ]}})},
+    )
+    installs = re.findall(r"install app --device (\S+)", result.stdout)
+    if result.returncode != 1 or installs != ["phone", "tablet"] or result.stdout.splitlines().count("BUILD") != 1:
+        sys.exit(f"FAILED: device installer\n{result.stdout}{result.stderr}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="master")
@@ -452,6 +485,7 @@ def main():
     print("==> source checks", flush=True)
     source_checks()
     source_self_test()
+    device_installer_test()
     print("==> lint self-test", flush=True)
     diff_self_test()
     lint_self_test()
