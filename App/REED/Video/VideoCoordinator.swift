@@ -13,6 +13,22 @@ struct VideoCue: Identifiable, Equatable {
         self.startSeconds = startSeconds
         self.text = text
     }
+
+    func target(in itemID: String) -> AnnotationTarget {
+        AnnotationTarget(
+            materialID: itemID,
+            piece: index,
+            text: text,
+            seconds: startSeconds
+        )
+    }
+
+    func link(in itemID: String) -> URL {
+        URL(string: "reed://item")!.appending(queryItems: [
+            URLQueryItem(name: "id", value: itemID),
+            URLQueryItem(name: "seconds", value: String(startSeconds))
+        ])
+    }
 }
 
 struct VideoSeek: Equatable {

@@ -17,6 +17,7 @@ struct VideoReaderView: View {
     let video: VideoCoordinator
     @State private var stageHeight: CGFloat = 0
     @State private var containerSize: CGSize = .zero
+    @State private var cueNote: (target: AnnotationTarget, draft: String)?
 
     private var hasCaptions: Bool {
         !video.cues.isEmpty
@@ -126,6 +127,27 @@ struct VideoReaderView: View {
         }
         .onDisappear {
             video.send(.left)
+        }
+        .alert(
+            "Note",
+            isPresented: Binding(
+                get: { cueNote != nil },
+                set: { _ in cueNote = nil }
+            ),
+            presenting: cueNote?.target
+        ) { target in
+            TextField("Note", text: Binding(
+                get: { cueNote?.draft ?? "" },
+                set: { cueNote?.draft = $0 }
+            ))
+            Button("Cancel", role: .cancel) {
+                cueNote = nil
+            }
+            Button("Save") {
+                if let draft = cueNote?.draft {
+                    Task { await library.apply(.note(draft, target)) }
+                }
+            }
         }
         .onChange(of: video.state.seekError) { _, issue in
             if let issue {
@@ -389,8 +411,16 @@ struct VideoReaderView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        let itemID = package.material.id
+                        let note = library.queries.annotations(for: itemID)[cue.index]?.first?.note ?? ""
+                        Button(note.isEmpty ? "Add Note" : "Edit Note", systemImage: "square.and.pencil") {
+                            cueNote = (cue.target(in: itemID), note)
+                        }
                         Button("Copy", systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = cue.text
+                        }
+                        Button("Copy Link to Moment", systemImage: "link") {
+                            UIPasteboard.general.url = cue.link(in: itemID)
                         }
                     }
                     .id(cue.id)

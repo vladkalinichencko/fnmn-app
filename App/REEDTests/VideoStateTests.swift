@@ -47,15 +47,9 @@ final class VideoStateTests: XCTestCase {
         XCTAssertEqual(second.pendingSeek?.id, 2)
     }
 
-    @MainActor
-    func testReopeningUsesOnlyConfirmedSeeks() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer {
-            try? FileManager.default.removeItem(at: root)
-        }
-        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
-        let package = ImportPackage(
-            material: Material(id: "clip", kind: .article, title: "Clip", sourceURL: nil),
+    private func clip(_ itemID: String, cues: [VideoCue]) -> ImportPackage {
+        ImportPackage(
+            material: Material(id: itemID, kind: .video, title: "Clip", sourceURL: nil),
             sections: [],
             blocks: cues.map {
                 Block(
@@ -67,6 +61,36 @@ final class VideoStateTests: XCTestCase {
                 )
             }
         )
+    }
+
+    @MainActor
+    func testNoteSearchAndLinkOpenTheSameMoment() async throws {
+        let itemID = "video:clip&part=2"
+        let cue = VideoCue(id: "two", index: 1, startSeconds: 30.25, text: "Second line")
+        let package = clip(itemID, cues: [cues[0], cue])
+        let target = cue.target(in: itemID)
+        let saved = try LibrarySnapshot().applying(.note("Second example", target))
+        let edited = try saved.applying(.note("Second edit", target))
+        XCTAssertEqual(edited.annotations.count, 1)
+        let note = try XCTUnwrap(edited.annotations.first)
+        let index = await SearchIndex.load(bodies: [itemID: SearchBody(package)], plainText: { $0 })
+        let hits = await index.hits(query: "Second", articles: [], annotations: [note], addedAt: [:])
+        let moment = Route.item(itemID, seconds: cue.startSeconds)
+        XCTAssertEqual(note.route, moment)
+        XCTAssertEqual(Route(itemURL: cue.link(in: itemID)), moment)
+        XCTAssertEqual(hits.map(\.route), [moment, moment])
+        let cleared = try edited.applying(.note("", target))
+        XCTAssertTrue(cleared.annotations.isEmpty)
+    }
+
+    @MainActor
+    func testReopeningUsesOnlyConfirmedSeeks() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let package = clip("clip", cues: cues)
         let video = VideoCoordinator(package: package, library: library)
         video.send(.played(10))
         video.send(.jumped(toCue: 2))
@@ -75,6 +99,10 @@ final class VideoStateTests: XCTestCase {
         video.send(.paused)
         XCTAssertEqual(video.state.pinnedCue, "one")
         XCTAssertEqual(VideoCoordinator(package: package, library: library).start, 10)
+
+        let linked = VideoCoordinator(package: package, library: library, startSeconds: 60)
+        XCTAssertEqual(linked.start, 60)
+        XCTAssertEqual(linked.state.pinnedCue, "three")
 
         video.send(.jumped(toCue: 1))
         let accepted = try XCTUnwrap(video.state.pendingSeek)

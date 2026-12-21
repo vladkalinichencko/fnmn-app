@@ -15,6 +15,24 @@ enum Route: Hashable {
     case group(LibraryGrouping, String)
     case annotations
     case archive
+
+    init?(itemURL: URL) {
+        guard itemURL.scheme == "reed", itemURL.host == "item",
+              let query = URLComponents(url: itemURL, resolvingAgainstBaseURL: false)?.queryItems,
+              let itemID = query.first(where: { $0.name == "id" })?.value,
+              !itemID.isEmpty else {
+            return nil
+        }
+        let piece = query.first { $0.name == "piece" }?.value.flatMap(Int.init)
+        let seconds = query.first { $0.name == "seconds" }?.value.flatMap(Double.init)
+        self = .item(itemID, piece: piece, seconds: seconds)
+    }
+}
+
+extension Annotation {
+    var route: Route {
+        .item(materialID, piece: openingPiece, seconds: seconds)
+    }
 }
 
 enum PendingRoute: Equatable {

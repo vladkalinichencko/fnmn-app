@@ -156,12 +156,7 @@ struct SearchResults: View {
 
 extension SearchHit {
     var route: Route {
-        switch source {
-        case .transcript:
-            .item(itemID, seconds: seconds)
-        case .material, .text, .annotation:
-            .item(itemID, piece: piece)
-        }
+        .item(itemID, piece: piece, seconds: seconds)
     }
 }
 

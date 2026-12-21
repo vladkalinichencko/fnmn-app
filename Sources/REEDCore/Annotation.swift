@@ -19,6 +19,7 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var materialID: String
     public var piece: Int
+    public var seconds: Double?
     public var text: String
     public var marks: [QuoteMark]
     public var note: String
@@ -45,6 +46,10 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     static func id(materialID: String, piece: Int) -> UUID {
         let hashBytes = Array(SHA256.hash(data: Data("\(materialID)#\(piece)".utf8)).prefix(16))
         return hashBytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+    }
+
+    public var openingPiece: Int? {
+        seconds == nil ? piece : nil
     }
 
     public var quoted: String {
@@ -94,6 +99,7 @@ public struct TextSpan: Codable, Equatable, Hashable, Sendable {
 public struct AnnotationTarget: Codable, Equatable, Sendable {
     public let materialID: String
     public let piece: Int
+    public let seconds: Double?
     public let text: String
     public let span: TextSpan?
 
@@ -101,12 +107,14 @@ public struct AnnotationTarget: Codable, Equatable, Sendable {
         materialID: String,
         piece: Int,
         text: String,
-        span: TextSpan? = nil
+        span: TextSpan? = nil,
+        seconds: Double? = nil
     ) {
         self.materialID = materialID
         self.piece = piece
         self.text = text
         self.span = span
+        self.seconds = seconds
     }
 
     var resolvedSpan: TextSpan {
@@ -187,6 +195,7 @@ extension Array where Element == Annotation {
         )
 
         change(&annotation)
+        annotation.seconds = target.seconds
         annotation.text = target.text
         annotation.updatedAt = date
 

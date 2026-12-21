@@ -305,7 +305,7 @@ private struct AnnotationCard: View {
     var body: some View {
         let annotation = entry.annotation
         Button {
-            navigation.open(.item(annotation.materialID, piece: annotation.piece))
+            navigation.open(annotation.route)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 if showsTitle {

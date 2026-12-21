@@ -1,6 +1,6 @@
 # REED: состояние проекта
 
-On 2026-12-21, 94 of 1,696 distinct YouTube videos in 2,359 delivery archives had no transcript cues. Check current user edits before retrying captions.
+On 2026-12-21, 94 of 1,696 distinct YouTube videos in 2,359 delivery archives had no transcript cues. Check current user edits before retrying captions. Transcript notes use the cue index for edits and its timestamp for playback. Replacing existing captions can change those indices.
 
 From `server`, `REED_LIVE_TESTS=1 ../.venv/bin/python -m unittest tests.test_distill` checks the Momentum and GNN essays against the live pages. The text, math and downloaded illustrations are local. Interactive figures use the original page.
 

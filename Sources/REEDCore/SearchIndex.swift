@@ -112,31 +112,24 @@ public struct SearchIndex: Sendable {
 
         var annotationHits: [SearchHit] = []
         for annotation in annotations {
+            let matchedText: String
             if !annotation.note.isEmpty, TextFold.folded(annotation.note).contains(foldedQuery) {
-                annotationHits += Self.matches(
-                    in: annotation.note,
-                    of: query,
-                    itemID: annotation.materialID,
-                    source: .annotation,
-                    piece: annotation.piece
-                )
+                matchedText = annotation.note
             } else if let matchingMark = annotation.marks.first(where: { TextFold.folded($0.quote).contains(foldedQuery) }) {
-                annotationHits += Self.matches(
-                    in: matchingMark.quote,
-                    of: query,
-                    itemID: annotation.materialID,
-                    source: .annotation,
-                    piece: annotation.piece
-                )
+                matchedText = matchingMark.quote
             } else if TextFold.folded(annotation.text).contains(foldedQuery) {
-                annotationHits += Self.matches(
-                    in: annotation.text,
-                    of: query,
-                    itemID: annotation.materialID,
-                    source: .annotation,
-                    piece: annotation.piece
-                )
+                matchedText = annotation.text
+            } else {
+                continue
             }
+            annotationHits += Self.matches(
+                in: matchedText,
+                of: query,
+                itemID: annotation.materialID,
+                source: .annotation,
+                piece: annotation.openingPiece,
+                seconds: annotation.seconds
+            )
         }
         if !annotationHits.isEmpty {
             collectedHits += annotationHits

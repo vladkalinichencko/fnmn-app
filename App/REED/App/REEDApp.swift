@@ -242,13 +242,8 @@ private struct WindowRoot: View {
             navigation.enqueueContinue(phase: library.phase) {
                 continuedRoute()
             }
-        } else if incomingURL.scheme == "reed", incomingURL.host == "item",
-                  let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
-                  let itemID = components.queryItems?.first(where: { $0.name == "id" })?.value,
-                  !itemID.isEmpty {
-            let startPiece = components.queryItems?.first { $0.name == "piece" }?.value.flatMap(Int.init)
-            let startSeconds = components.queryItems?.first { $0.name == "seconds" }?.value.flatMap(Double.init)
-            navigation.enqueue(.item(itemID, piece: startPiece, seconds: startSeconds), phase: library.phase)
+        } else if let route = Route(itemURL: incomingURL) {
+            navigation.enqueue(route, phase: library.phase)
         } else if incomingURL.scheme == "reed", incomingURL.host == "pair",
                   let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
                   let serverAddress = components.queryItems?.first(where: { $0.name == "server" })?.value,

@@ -56,16 +56,27 @@ struct SearchIndexTests {
         #expect(hits.count == 1)
     }
 
-    @Test func aTranscriptHitKeepsItsSeconds() async {
+    @Test func aTranscriptHitKeepsItsSeconds() async throws {
         let package = ImportPackage(
             material: Material(id: "video:one", kind: .video, title: "Talk", sourceURL: URL(string: "https://youtu.be/x")),
             sections: [],
             blocks: [Block(id: "t1", sectionID: nil, kind: .transcript, html: "The entropy rises.", startSeconds: 42)]
         )
         let index = await SearchIndex.load(bodies: ["video:one": SearchBody(package)], plainText: identity)
-        let hits = await index.hits(query: "entropy", articles: [], annotations: [], addedAt: [:])
-        #expect(hits.first?.source == .transcript)
-        #expect(hits.first?.seconds == 42)
+        let target = AnnotationTarget(
+            materialID: package.material.id,
+            piece: 0,
+            text: "The entropy rises.",
+            seconds: 42
+        )
+        let saved = try LibrarySnapshot().applying(.note("Entropy example", target))
+        let data = try JSONEncoder().encode(saved.annotations)
+        let notes = try JSONDecoder().decode([Annotation].self, from: data)
+        let hits = await index.hits(query: "entropy", articles: [], annotations: notes, addedAt: [:])
+        #expect(notes.first?.seconds == 42)
+        #expect(hits.map(\.source).contains(.transcript))
+        #expect(hits.map(\.source).contains(.annotation))
+        #expect(hits.allSatisfy { $0.seconds == 42 })
     }
 
     @Test func newerMaterialsComeFirstInsideOneSource() async {
