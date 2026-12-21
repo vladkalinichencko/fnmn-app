@@ -58,12 +58,13 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         return (matchingArticles.first { $0.material.kind != .link } ?? matchingArticles.first)?.material.id
     }
 
+    @discardableResult
     public mutating func importPackage(
         _ package: ImportPackage,
         at date: Date,
         delivery: String? = nil,
         deliveredAt: Date? = nil
-    ) throws {
+    ) throws -> [ArticleEntry] {
         guard package.version == 1 else {
             throw LibraryError.unsupportedVersion(package.version)
         }
@@ -73,13 +74,18 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         }
 
         let materialID = package.material.id
-        if try !replaceLinks(to: package.material) {
+        let importedEntry = ArticleEntry(package, delivery: delivery, deliveredAt: deliveredAt)
+        let matches = otherEntries(for: package.material)
+        if package.material.kind == .link, matches.contains(where: { $0.material.kind != .link }) {
             deletedAt[materialID] = deliveredAt ?? date
-            return
+            return [importedEntry]
+        }
+        let replaced = package.material.kind == .link ? [] : matches.filter { $0.material.kind == .link }
+        for link in replaced {
+            inheritLink(link.material.id, into: materialID)
         }
         deletedAt[materialID] = nil
 
-        let importedEntry = ArticleEntry(package, delivery: delivery, deliveredAt: deliveredAt)
         let finalEntry = titles[materialID].map { importedEntry.renamed(to: $0) } ?? importedEntry
         if let existingIndex = articles.firstIndex(where: { $0.material.id == materialID }) {
             if articles[existingIndex].textDigest != finalEntry.textDigest {
@@ -94,37 +100,29 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         if placements[materialID] == nil {
             place(materialID, in: package.folders)
         }
+        return replaced.filter { $0.delivery != delivery }
     }
 
-    private mutating func replaceLinks(to material: Material) throws -> Bool {
+    private func otherEntries(for material: Material) -> [ArticleEntry] {
         guard let pageKey = material.sourceURL.map(SourceIndex.key) else {
-            return true
+            return []
         }
-        let samePageArticles = articles.filter {
+        return articles.filter {
             $0.material.id != material.id && $0.material.sourceURL.map(SourceIndex.key) == pageKey
         }
-        if material.kind == .link {
-            return !samePageArticles.contains { $0.material.kind != .link }
-        }
+    }
 
-        for linkEntry in samePageArticles where linkEntry.material.kind == .link {
-            let linkID = linkEntry.material.id
-            place(material.id, in: albums(of: linkID))
-            if placements[material.id] == nil, placements[linkID]?.isEmpty == true {
-                placements[material.id] = []
-            }
-            if isArchived(linkID), !isArchived(material.id) {
-                archived.append(material.id)
-            }
-            if addedAt[material.id] == nil {
-                addedAt[material.id] = addedAt[linkID]
-            }
-            if titles[material.id] == nil, let customTitle = titles[linkID] {
-                titles[material.id] = customTitle
-            }
-            self = try applying(.delete(itemID: linkID))
+    private mutating func inheritLink(_ linkID: String, into materialID: String) {
+        place(materialID, in: albums(of: linkID))
+        if placements[materialID] == nil, placements[linkID]?.isEmpty == true {
+            placements[materialID] = []
         }
-        return true
+        if isArchived(linkID), !isArchived(materialID) {
+            archived.append(materialID)
+        }
+        addedAt[materialID] = addedAt[materialID] ?? addedAt[linkID]
+        titles[materialID] = titles[materialID] ?? titles[linkID]
+        delete(linkID, at: .now)
     }
 
     mutating func place(_ materialID: String, in names: [String]) {

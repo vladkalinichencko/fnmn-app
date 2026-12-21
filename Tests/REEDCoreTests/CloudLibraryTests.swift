@@ -240,28 +240,59 @@ private func writeLateIDDelivery(materialID: String, bodyBytes: Int, to url: URL
     #expect(try JSONDecoder().decode(JournalEvent.self, from: Data(lines[0].utf8)) == event)
 }
 
-@Test func anArticleDeliveryRemovesTheArchiveOfTheLinkItReplaces() async throws {
+@Test(arguments: [(true, false), (false, false), (true, true)])
+func onlyTheArticleSurvivesBothDeliveryOrders(linkFirst: Bool, samePath: Bool) async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let cloud = root.appending(path: "REED")
     try FileManager.default.createDirectory(at: cloud.appending(path: "deliveries"), withIntermediateDirectories: true)
     let pageURL = URL(string: "https://example.com/page")!
     let linkArchive = cloud.appending(path: "deliveries/link.tar")
-    let articleArchive = cloud.appending(path: "deliveries/article.tar")
-    try writeDelivery(ImportPackage.link(pageURL), to: linkArchive)
-    try writeDelivery(ImportPackage(
+    let articleArchive = samePath ? linkArchive : cloud.appending(path: "deliveries/article.tar")
+    let link = ImportPackage.link(pageURL)
+    let article = ImportPackage(
         material: Material(id: "article:page", kind: .article, title: "Page", sourceURL: pageURL),
         sections: [], blocks: [], body: "A long enough body so the article has an excerpt."
-    ), to: articleArchive)
+    )
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(cloud)
 
-    var library = try await file.addCloudDelivery(linkArchive, into: LibrarySnapshot())
-    #expect(library.articles.map(\.material.kind) == [.link])
-    library = try await file.addCloudDelivery(articleArchive, into: library)
-
-    #expect(library.articles.map(\.material.kind) == [.article])
-    #expect(!FileManager.default.fileExists(atPath: linkArchive.path))
-    #expect(FileManager.default.fileExists(atPath: articleArchive.path))
+    let first = linkFirst ? linkArchive : articleArchive
+    let last = linkFirst ? articleArchive : linkArchive
+    try writeDelivery(linkFirst ? link : article, to: first)
+    var library = try await file.addCloudDelivery(first, into: LibrarySnapshot())
+    try writeDelivery(linkFirst ? article : link, to: last)
+    let firstID = try #require(library.articles.first?.material.id)
+    library = try library.applying(.renameMaterial(itemID: firstID, title: "My title"))
+    library = try library.applying(.addToCollection("Reading", itemIDs: [firstID]))
+    library = try library.applying(.setArchived(true, itemID: firstID))
+    let articleID = "article:page"
+    let target = AnnotationTarget(
+        materialID: articleID,
+        piece: 0,
+        text: "A long enough body"
+    )
+    if linkFirst {
+        library = try await file.addCloudDelivery(last, into: library)
+    }
+    library = try library.applying(.note("Keep", target))
+    try await file.saveProgress(ReadingProgress().applying(.setRead(true, itemID: articleID)))
+    if !linkFirst {
+        let previous = library
+        library = try await file.addCloudDelivery(last, into: library)
+        #expect(library.progressChanges(since: previous).isEmpty)
+    }
+    try await file.save(library)
+    let reopened = try await file.load()
+    #expect(reopened.catalog.articles.map(\.material.id) == [articleID])
+    #expect(reopened.catalog.articles.first?.material.title == "My title")
+    #expect(reopened.catalog.albums(of: articleID) == ["Reading"])
+    #expect(reopened.catalog.isArchived(articleID))
+    #expect(reopened.catalog.annotations.map(\.note) == ["Keep"])
+    #expect(reopened.progress.status(of: articleID) == .read)
+    let archives = try FileManager.default.contentsOfDirectory(atPath: cloud.appending(path: "deliveries").path)
+    #expect(archives == [articleArchive.lastPathComponent])
+    let entry = try #require(reopened.catalog.articles.first)
+    #expect(try await file.openCloudArticle(entry).body == article.body)
 }
 
 @Test func aLinkDeliveryShadowedByItsArticleIsNotReadAgain() async throws {
@@ -282,9 +313,11 @@ private func writeLateIDDelivery(materialID: String, bodyBytes: Int, to url: URL
 
     let found = try await file.changedDeliveries([linkArchive], in: library)
     #expect(found.deliveries == [linkArchive])
+    let duplicate = root.appending(path: "duplicate.tar")
+    try FileManager.default.copyItem(at: linkArchive, to: duplicate)
     library = try await file.addCloudDelivery(linkArchive, into: found.snapshot)
     #expect(library.articles.map(\.material.id) == ["article:page"])
-    #expect(try await file.changedDeliveries([linkArchive], in: library).deliveries.isEmpty)
+    #expect(try await file.changedDeliveries([duplicate], in: library).deliveries.isEmpty)
 }
 
 @Test func aDeliveryForADeletedPagesTwinStaysOut() async throws {

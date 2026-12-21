@@ -9,7 +9,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Test iPhone and Mac with delayed iCloud delivery. Restart the initiating client after submission, verify the other client never takes over the transfer and confirm both open one readable copy.
 - [ ] Disconnect the initiating device, delete the card on another device, then reconnect. Verify cancellation before publication and repeat with an evicted file instead of deletion.
 - [ ] Import directly on the Mac with REED open. Test job first, archive first and no job notification on Mac and iPhone. No relaunch or folder reselection.
-- [ ] Replace a URL stub with its article in either arrival order. Check both the physical files and the catalog after restart. Preserve title, notes, progress, archive and explicit collection choices.
 - [ ] Reproduce the Dec 19 external edit. Move 21 items into groups of 8 and 13, remove 11 duplicate links and delete obsolete collections. Test same-name archive replacements separately from edits to item state. Rebuild the index and compare.
 - [ ] Reconcile the Dec 17 example of three failed sites in the companion and a fourth item downloading in Library. Distinguish unresolved failures, successful retries, client transfers and forgotten attempts by identity.
 - [ ] Exercise a disk filling mid-copy on a size-limited volume. Verify retry after freeing space, including cleanup of partial copies.

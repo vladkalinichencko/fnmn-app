@@ -405,16 +405,15 @@ public actor LibraryFile {
 
     public func applyPreparedDelivery(_ prepared: PreparedDelivery, into snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
         var updatedSnapshot = snapshot
-        try updatedSnapshot.importPackage(
+        let replacedLinks = try updatedSnapshot.importPackage(
             prepared.package,
             at: .now,
             delivery: prepared.deliveryName,
             deliveredAt: prepared.deliveredAt
         )
 
-        let remainingMaterialIDs = Set(updatedSnapshot.articles.map(\.material.id))
-        for entry in snapshot.articles where entry.material.kind == .link && !remainingMaterialIDs.contains(entry.material.id) {
-            try? removeDelivery(of: entry)
+        for entry in replacedLinks {
+            try removeDelivery(of: entry)
         }
         updatedSnapshot.articleRevisions[prepared.package.material.id] = nil
         return updatedSnapshot
