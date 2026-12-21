@@ -7,12 +7,15 @@ public struct LibraryQueries: Sendable {
     public let unsortedItems: [LibraryItem]
     public let hubItems: [LibraryItem]
     public let albumSummaries: [AlbumSummary]
-    public let annotationGroups: [AnnotationGroup]
-    public let annotatedIDs: Set<String>
+    public private(set) var annotationGroups: [AnnotationGroup]
+    public private(set) var annotatedIDs: Set<String>
     public let archivedIDs: Set<String>
-    private let snapshot: LibrarySnapshot
+    public let storedJobIDs: Set<String>
+    private var snapshot: LibrarySnapshot
     private let byID: [String: LibraryItem]
-    private let annotationsByMaterial: [String: [Int: [Annotation]]]
+    private let entryIndices: [String: Int]
+    private let bySource: [String: [LibraryItem]]
+    private var annotationsByMaterial: [String: [Int: [Annotation]]]
 
     public init(_ snapshot: LibrarySnapshot) {
         let collectedItems = Self.collect(snapshot)
@@ -20,14 +23,13 @@ public struct LibraryQueries: Sendable {
 
         self.snapshot = snapshot
         allItems = collectedItems
-        items = collectedItems.filter { !snapshot.isArchived($0.id) }
-
         let archivedIndexByID = Dictionary(
             snapshot.archived.enumerated().map { ($0.element, $0.offset) },
             uniquingKeysWith: { _, last in last }
         )
+        items = collectedItems.filter { archivedIndexByID[$0.id] == nil }
         archivedItems = collectedItems
-            .filter { snapshot.isArchived($0.id) }
+            .filter { archivedIndexByID[$0.id] != nil }
             .sorted { (archivedIndexByID[$0.id] ?? -1) > (archivedIndexByID[$1.id] ?? -1) }
 
         hubItems = items.filter { $0.kind == .hub }
@@ -37,56 +39,34 @@ public struct LibraryQueries: Sendable {
         annotatedIDs = Set(snapshot.annotations.map(\.materialID))
         archivedIDs = Set(archivedItems.map(\.id))
         byID = itemsByID
+        entryIndices = Dictionary(
+            snapshot.articles.enumerated().map { ($0.element.material.id, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        storedJobIDs = Set(snapshot.articles.compactMap(\.serverJobID))
+        bySource = items.reduce(into: [:]) { grouped, item in
+            if let source = item.source {
+                grouped[source.id, default: []].append(item)
+            }
+        }
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }
 
-    private init(
-        allItems: [LibraryItem],
-        items: [LibraryItem],
-        archivedItems: [LibraryItem],
-        unsortedItems: [LibraryItem],
-        hubItems: [LibraryItem],
-        albumSummaries: [AlbumSummary],
-        annotationGroups: [AnnotationGroup],
-        annotatedIDs: Set<String>,
-        archivedIDs: Set<String>,
-        snapshot: LibrarySnapshot,
-        byID: [String: LibraryItem],
-        annotationsByMaterial: [String: [Int: [Annotation]]]
-    ) {
-        self.allItems = allItems
-        self.items = items
-        self.archivedItems = archivedItems
-        self.unsortedItems = unsortedItems
-        self.hubItems = hubItems
-        self.albumSummaries = albumSummaries
-        self.annotationGroups = annotationGroups
-        self.annotatedIDs = annotatedIDs
-        self.archivedIDs = archivedIDs
-        self.snapshot = snapshot
-        self.byID = byID
-        self.annotationsByMaterial = annotationsByMaterial
-    }
-
     public func updatingAnnotations(from snapshot: LibrarySnapshot) -> LibraryQueries {
-        LibraryQueries(
-            allItems: allItems,
-            items: items,
-            archivedItems: archivedItems,
-            unsortedItems: unsortedItems,
-            hubItems: hubItems,
-            albumSummaries: albumSummaries,
-            annotationGroups: Self.annotationGroups(snapshot: snapshot, itemsByID: byID),
-            annotatedIDs: Set(snapshot.annotations.map(\.materialID)),
-            archivedIDs: archivedIDs,
-            snapshot: snapshot,
-            byID: byID,
-            annotationsByMaterial: Self.indexAnnotations(snapshot.annotations)
-        )
+        var updated = self
+        updated.snapshot.annotations = snapshot.annotations
+        updated.annotationGroups = Self.annotationGroups(snapshot: snapshot, itemsByID: byID)
+        updated.annotatedIDs = Set(snapshot.annotations.map(\.materialID))
+        updated.annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
+        return updated
     }
 
     public func item(_ id: String) -> LibraryItem? {
         byID[id]
+    }
+
+    public func entry(_ id: String) -> ArticleEntry? {
+        entryIndices[id].map { snapshot.articles[$0] }
     }
 
     public func annotations(for materialID: String) -> [Int: [Annotation]] {
@@ -104,17 +84,10 @@ public struct LibraryQueries: Sendable {
     }
 
     public func archivedItems(_ progress: ReadingProgress) -> [LibraryItem] {
-        let archivedIndexByID = Dictionary(
-            snapshot.archived.enumerated().map { ($0.element, $0.offset) },
-            uniquingKeysWith: { _, last in last }
-        )
-        return archivedItems.sorted { leftItem, rightItem in
+        archivedItems.sorted { leftItem, rightItem in
             let leftOpenedAt = progress.readings[leftItem.id]?.openedAt ?? .distantPast
             let rightOpenedAt = progress.readings[rightItem.id]?.openedAt ?? .distantPast
-            if leftOpenedAt != rightOpenedAt {
-                return leftOpenedAt > rightOpenedAt
-            }
-            return (archivedIndexByID[leftItem.id] ?? -1) > (archivedIndexByID[rightItem.id] ?? -1)
+            return leftOpenedAt > rightOpenedAt
         }
     }
 
@@ -273,7 +246,7 @@ public struct LibraryQueries: Sendable {
     }
 
     public func items(fromSource id: String) -> [LibraryItem] {
-        items.filter { $0.source?.id == id }
+        bySource[id] ?? []
     }
 
     public func items(matching query: String) -> [LibraryItem] {
@@ -360,10 +333,7 @@ public struct LibraryQueries: Sendable {
     ) -> [ItemSection] {
         func sortItems(_ candidateItems: [LibraryItem]) -> [LibraryItem] {
             candidateItems.sorted { leftItem, rightItem in
-                let titleComparison = leftItem.title.localizedStandardCompare(rightItem.title)
                 switch sort {
-                case .title where titleComparison != .orderedSame:
-                    return titleComparison == .orderedAscending
                 case .opened where opened[leftItem.id] != opened[rightItem.id]:
                     return (opened[leftItem.id] ?? .distantPast) > (opened[rightItem.id] ?? .distantPast)
                 case .newest where leftItem.addedAt != rightItem.addedAt,
@@ -372,6 +342,7 @@ public struct LibraryQueries: Sendable {
                 case .oldest where leftItem.addedAt != rightItem.addedAt:
                     return (leftItem.addedAt ?? .distantPast) < (rightItem.addedAt ?? .distantPast)
                 default:
+                    let titleComparison = leftItem.title.localizedStandardCompare(rightItem.title)
                     return titleComparison == .orderedSame ? leftItem.id < rightItem.id : titleComparison == .orderedAscending
                 }
             }

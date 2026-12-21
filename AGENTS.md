@@ -226,6 +226,7 @@ Each defect below is closed by the check in the last column.
 
 | Date | Defect | Guard |
 |---|---|---|
+| 2026-12-21 | Repeated catalog lookups exceeded a frame budget | CollectedCatalogSpeedTests measured 57 to 88 ms for 100 lookups and 9 ms for a date sort. It checks lookups, note edits, sorting and grouping against 5 ms. |
 | 2026-12-21 | Short server requests could wait for connectivity on the transfer deadline | ServerClientTests observed 60-second requests and connectivity waiting. The transport stub checks control and transfer timeouts separately. |
 | 2026-12-21 | A cancelled widget refresh overwrote a later position and copied a shared cover twice | WidgetSnapshotTests observed the stale write and two copies. It also checks the write and copy threads. |
 | 2026-12-21 | The installer selected only one paired device | The installer check in guards.py saw --all passed as a device ID. It runs a failed phone install followed by a successful tablet install with one stub build. |

@@ -336,9 +336,8 @@ final class ImportJobs {
 
     func reattachActiveJobs() async {
         cancelDeletedCards()
-        let stored = Set(library.snapshot.articles.compactMap(\.serverJobID))
         for job in jobs where !job.isPreparing {
-            if let id = job.serverJobID, stored.contains(id) {
+            if let id = job.serverJobID, library.queries.storedJobIDs.contains(id) {
                 send(.dismiss(job.id))
             }
         }
@@ -359,7 +358,7 @@ final class ImportJobs {
         }
 
         for remote in remoteJobs where !remote.companion && remote.kind != "narration" && remote.kind != "videoFile" {
-            if stored.contains(remote.id) {
+            if library.queries.storedJobIDs.contains(remote.id) {
                 try? await server.port.forget(remote.id, connection: connection)
                 continue
             }

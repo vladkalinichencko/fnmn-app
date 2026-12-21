@@ -463,13 +463,13 @@ final class LibraryModel {
     }
 
     func originalFile(_ itemID: String) -> URL? {
-        entry(itemID)?.originalStem.flatMap { originalStem in
+        queries.entry(itemID)?.originalStem.flatMap { originalStem in
             originals[originalStem]
         }
     }
 
     func storeOriginal(_ download: URL, of itemID: String) async throws {
-        guard let materialEntry = entry(itemID) else {
+        guard let materialEntry = queries.entry(itemID) else {
             throw LibraryError.cloudFolderMissing
         }
         try await file.storeOriginal(download, of: materialEntry)
@@ -528,11 +528,11 @@ final class LibraryModel {
     }
 
     func articleFolder(_ materialID: String) -> URL? {
-        entry(materialID).map(file.cachedFolder(of:))
+        queries.entry(materialID).map(file.cachedFolder(of:))
     }
 
     func article(_ materialID: String) async throws -> ImportPackage {
-        guard let materialEntry = entry(materialID) else {
+        guard let materialEntry = queries.entry(materialID) else {
             throw LibraryError.cloudFolderMissing
         }
 
@@ -614,7 +614,7 @@ final class LibraryModel {
 
     private func deletedMaterial(in change: LibraryChange) -> (entry: ArticleEntry, original: URL?)? {
         guard case let .delete(itemID) = change,
-              let materialEntry = entry(itemID) else {
+              let materialEntry = queries.entry(itemID) else {
             return nil
         }
         return (materialEntry, originalFile(itemID))
@@ -627,12 +627,6 @@ final class LibraryModel {
             try? await file.removeOriginal(originalURL)
         }
         await readOriginals()
-    }
-
-    private func entry(_ materialID: String) -> ArticleEntry? {
-        snapshot.articles.first { materialEntry in
-            materialEntry.material.id == materialID
-        }
     }
 
     private func relinkCloudFolder() async {
