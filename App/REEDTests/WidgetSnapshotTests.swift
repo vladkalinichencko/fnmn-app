@@ -26,6 +26,7 @@ final class WidgetSnapshotTests: XCTestCase {
         }
 
         func writeSnapshot(_ snapshot: WidgetSnapshot) {
+            XCTAssertFalse(Thread.isMainThread)
             state.withLock { current in
                 current.snapshot = snapshot
                 current.writeCount += 1
@@ -37,6 +38,7 @@ final class WidgetSnapshotTests: XCTestCase {
         }
 
         func storeCover(from source: URL, as name: String) {
+            XCTAssertFalse(Thread.isMainThread)
             state.withLock { current in
                 current.covers.insert(name)
                 current.copyCount += 1
@@ -136,7 +138,7 @@ final class WidgetSnapshotTests: XCTestCase {
             io.reloadTimelines()
         }
         XCTAssertEqual(io.counts.writes, 1)
-        XCTAssertEqual(io.counts.copies, 2)
+        XCTAssertEqual(io.counts.copies, 1)
         XCTAssertEqual(io.counts.reloads, 1)
 
         let secondChanged = await WidgetSnapshotBuilder.writeSnapshotIfChanged(
@@ -153,7 +155,7 @@ final class WidgetSnapshotTests: XCTestCase {
             io.reloadTimelines()
         }
         XCTAssertEqual(io.counts.writes, 1)
-        XCTAssertEqual(io.counts.copies, 2)
+        XCTAssertEqual(io.counts.copies, 1)
         XCTAssertEqual(io.counts.reloads, 1)
 
         let updatedInput = WidgetSnapshotBuilder.ItemInput(
@@ -175,6 +177,22 @@ final class WidgetSnapshotTests: XCTestCase {
             now: now.addingTimeInterval(120)
         )
         XCTAssertTrue(thirdChanged)
+        let stale = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await WidgetSnapshotBuilder.writeSnapshotIfChanged(
+                existing: nil,
+                base: WidgetSnapshot(),
+                continueInputs: [input],
+                spareInputs: nil,
+                storageURL: root,
+                io: io,
+                now: now
+            )
+        }
+        let overwritten = await stale.value
+        XCTAssertFalse(overwritten)
+        XCTAssertEqual(io.readSnapshot()?.items.first?.piece, 9)
+        XCTAssertEqual(io.counts.copies, 2)
         if thirdChanged {
             io.reloadTimelines()
         }

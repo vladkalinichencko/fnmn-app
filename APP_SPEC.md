@@ -129,7 +129,7 @@ ChatGPT, Claude, Gemini, Grok and DeepSeek public shares become articles with qu
 
 ## Widgets
 
-`ContinueWidget` lives inside `App/Activity` alongside the import Live Activity and supports `.systemSmall`, `.systemMedium`, `.systemLarge`, `.systemExtraLarge`, and `.systemExtraLargePortrait`. `WidgetSnapshotBuilder` writes `widget.json` and cover thumbnails to `group.local.reed.reader` off the main actor after a two-second debounce and on background transition, skipping file writes, cover copies, and `WidgetCenter.reloadAllTimelines()` calls when the Continue item snapshot has not changed. Tapping a widget tile opens `reed://item?id=<id>&piece=<n>`.
+`ContinueWidget` lives inside `App/Activity` alongside the import Live Activity and supports `.systemSmall`, `.systemMedium`, `.systemLarge`, `.systemExtraLarge`, and `.systemExtraLargePortrait`. `WidgetSnapshotBuilder` writes `widget.json` and cover thumbnails to `group.local.reed.reader` off the main actor after a two-second debounce and on background transition, skipping file writes, cover copies, and `WidgetCenter.reloadTimelines(ofKind:)` calls when the Continue item snapshot has not changed. Tapping a widget tile opens `reed://item?id=<id>&piece=<n>`. Launch, background and edit updates share a single queue. A replacement waits for any in-flight write and cancels pending publication.
 
 ## Mac companion server and Python pipeline
 

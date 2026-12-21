@@ -126,25 +126,33 @@ enum WidgetSnapshotBuilder {
         let itemsMatch = existing?.items == nextItems
         let sparesMatch = existing?.spares == nextSpares
         let allPlanned = plannedContinue + (plannedSpares ?? [])
-        let missingCovers = allPlanned.filter { planned in
+        let missingCovers = allPlanned.contains { planned in
             guard let coverName = planned.item.cover, planned.sourceCoverURL != nil else {
                 return false
             }
             return !io.hasCover(named: coverName)
         }
 
-        if existing != nil && itemsMatch && sparesMatch && missingCovers.isEmpty {
+        if existing != nil && itemsMatch && sparesMatch && !missingCovers {
             return false
         }
 
+        var copied = Set<String>()
         for planned in allPlanned {
+            guard !Task.isCancelled else {
+                return false
+            }
             if let coverName = planned.item.cover,
                let sourceCoverURL = planned.sourceCoverURL,
+               copied.insert(coverName).inserted,
                (!itemsMatch || !sparesMatch || !io.hasCover(named: coverName)) {
                 io.storeCover(from: sourceCoverURL, as: coverName)
             }
         }
 
+        guard !Task.isCancelled else {
+            return false
+        }
         var updatedSnapshot = base
         updatedSnapshot.items = nextItems
         if plannedSpares != nil {

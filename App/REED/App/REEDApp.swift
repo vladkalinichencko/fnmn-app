@@ -27,7 +27,7 @@ final class AppLifecycleCoordinator {
         }
         hasStartedLoad = true
         await library.load()
-        await WidgetSnapshotBuilder.refresh(library: library)
+        await scheduleWidgetRefresh(after: .zero).value
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
@@ -40,7 +40,7 @@ final class AppLifecycleCoordinator {
         case .background:
             Task {
                 await library.saveProgress()
-                await WidgetSnapshotBuilder.refresh(library: library)
+                scheduleWidgetRefresh(after: .zero)
             }
         case .active where library.phase == .ready:
             takeSharedItems()
@@ -75,15 +75,20 @@ final class AppLifecycleCoordinator {
         }
     }
 
-    func scheduleWidgetRefresh() {
-        widgetRefreshTask?.cancel()
-        widgetRefreshTask = Task {
-            try? await Task.sleep(for: .seconds(2))
+    @discardableResult
+    func scheduleWidgetRefresh(after delay: Duration = .seconds(2)) -> Task<Void, Never> {
+        let previous = widgetRefreshTask
+        previous?.cancel()
+        let refresh = Task { [library] in
+            await previous?.value
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else {
                 return
             }
             await WidgetSnapshotBuilder.refresh(library: library)
         }
+        widgetRefreshTask = refresh
+        return refresh
     }
 
     func takeSharedItems() {
