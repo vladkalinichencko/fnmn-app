@@ -7,6 +7,7 @@ private final class FakeNarrationAudioEngine: NarrationAudioEngine {
     var currentTime: TimeInterval = 0
     var duration: TimeInterval = 30
     var isPlaying = false
+    var onFinish: ((Bool) -> Void)?
     private(set) var lastPreparedData: Data?
     private(set) var rate: Float = 1.0
     private(set) var stopCount = 0
@@ -273,6 +274,23 @@ final class AudioNarrationTests: XCTestCase {
         player.togglePlayPause()
         XCTAssertFalse(engine.isPlaying)
         XCTAssertFalse(player.phase.isPlaying)
+
+        player.togglePlayPause()
+        engine.duration = 60
+        engine.currentTime = 35
+        engine.pause()
+        player.pollTickOnce()
+        XCTAssertFalse(player.phase.isPlaying)
+        player.togglePlayPause()
+        XCTAssertEqual(engine.currentTime, 35)
+        engine.pause()
+        player.pollTickOnce()
+        engine.onFinish?(true)
+        XCTAssertEqual(player.phase.currentTime, 60)
+        player.togglePlayPause()
+        XCTAssertEqual(engine.currentTime, 0)
+        engine.onFinish?(false)
+        XCTAssertEqual(player.phase.issue?.code, "narration_playback_failed")
 
         player.stop()
         XCTAssertEqual(player.phase, .idle)

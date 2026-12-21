@@ -205,7 +205,7 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
         }
 
     case let .finished(duration):
-        guard case let .playing(piece, _, _, activeRate) = nextState.phase else {
+        guard let piece = nextState.phase.activePiece else {
             return nextState
         }
         let clampedDuration = max(duration, 0)
@@ -213,7 +213,7 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
             piece: piece,
             currentTime: clampedDuration,
             duration: clampedDuration,
-            rate: activeRate
+            rate: nextState.rate
         )
 
     case let .failed(requestID, issue):

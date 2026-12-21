@@ -6,6 +6,9 @@ import REEDCore
 
 @MainActor
 protocol NarrationAudioEngine: AnyObject {
+    var onFinish: ((Bool) -> Void)? {
+        get set
+    }
     var currentTime: TimeInterval {
         get
     }
@@ -24,8 +27,19 @@ protocol NarrationAudioEngine: AnyObject {
 }
 
 @MainActor
-final class AVAudioPlayerEngine: NarrationAudioEngine {
+final class AVAudioPlayerEngine: NSObject, NarrationAudioEngine, @preconcurrency AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
+    var onFinish: ((Bool) -> Void)?
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        if player === self.player {
+            onFinish?(flag)
+        }
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        audioPlayerDidFinishPlaying(player, successfully: false)
+    }
 
     var currentTime: TimeInterval {
         player?.currentTime ?? 0
@@ -43,6 +57,7 @@ final class AVAudioPlayerEngine: NarrationAudioEngine {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
         let audioPlayer = try AVAudioPlayer(data: audioData)
+        audioPlayer.delegate = self
         audioPlayer.enableRate = true
         audioPlayer.prepareToPlay()
         player = audioPlayer
@@ -54,7 +69,9 @@ final class AVAudioPlayerEngine: NarrationAudioEngine {
         }
         player.currentTime = min(max(time, 0), player.duration)
         player.rate = rate
-        player.play()
+        if !player.play() {
+            onFinish?(false)
+        }
     }
 
     func pause() {
@@ -110,6 +127,26 @@ final class AudioNarrationPlayer {
         self.engine = engine ?? AVAudioPlayerEngine()
         self.pollStep = pollStep
         self.tickInterval = tickInterval
+        self.engine.onFinish = { [weak self] success in
+            guard let self else {
+                return
+            }
+            stopTicking()
+            if success {
+                apply(.finished(duration: engineDuration))
+            } else {
+                let issue = UserFacingIssue.from(
+                    code: "narration_playback_failed",
+                    message: "Could not play the narration.",
+                    retryAction: .narration
+                )
+                apply(.failed(requestID: state.requestID, issue))
+            }
+        }
+    }
+
+    private var engineDuration: TimeInterval {
+        max(engine.duration, timeline?.duration ?? 0)
     }
 
     static var defaultCacheRoot: URL {
@@ -187,10 +224,10 @@ final class AudioNarrationPlayer {
             stopTicking()
             apply(.pause)
         case let .paused(_, currentTime, duration, _):
-            let resumeTime = duration > 0 && currentTime >= duration - 0.1 ? 0 : currentTime
-            engine.play(at: resumeTime, rate: state.rate)
+            let resumeTime = currentTime >= duration ? 0 : currentTime
             apply(.resume)
             startTicking()
+            engine.play(at: resumeTime, rate: state.rate)
         case .idle, .preparing, .downloading, .failed:
             break
         }
@@ -243,16 +280,14 @@ final class AudioNarrationPlayer {
         guard case .playing = state.phase else {
             return
         }
-        let duration = max(engine.duration, timeline?.duration ?? 0)
         let currentTime = engine.currentTime
+        let activePiece = timeline?.segment(at: currentTime)?.piece ?? state.phase.activePiece ?? 0
+        apply(.tick(piece: activePiece, currentTime: currentTime, duration: engineDuration))
+        notifyPieceIfChanged(activePiece)
         if !engine.isPlaying {
             stopTicking()
-            apply(.finished(duration: duration))
-            return
+            apply(.pause)
         }
-        let activePiece = timeline?.segment(at: currentTime)?.piece ?? state.phase.activePiece ?? 0
-        apply(.tick(piece: activePiece, currentTime: currentTime, duration: duration))
-        notifyPieceIfChanged(activePiece)
     }
 
     private func loadAndPlay(
@@ -409,13 +444,12 @@ final class AudioNarrationPlayer {
         }
 
         timeline = narrationTimeline
-        let duration = max(engine.duration, narrationTimeline.duration)
+        let duration = engineDuration
         let initialSegment = startPiece.flatMap { narrationTimeline.segment(forPiece: $0) }
             ?? narrationTimeline.segments.first
         let initialTime = min(max(initialSegment?.start ?? 0, 0), duration)
         let initialPiece = initialSegment?.piece ?? startPiece ?? 0
 
-        engine.play(at: initialTime, rate: state.rate)
         apply(
             .ready(
                 requestID: requestID,
@@ -426,6 +460,7 @@ final class AudioNarrationPlayer {
         )
         notifyPieceIfChanged(initialPiece)
         startTicking()
+        engine.play(at: initialTime, rate: state.rate)
     }
 
     private func seek(to targetTime: TimeInterval, duration: TimeInterval) {
