@@ -72,6 +72,25 @@ public struct SourceSummary: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct StandaloneSource: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let url: URL?
+    public let hubItem: LibraryItem?
+
+    public init(
+        id: String,
+        name: String,
+        url: URL?,
+        hubItem: LibraryItem? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.hubItem = hubItem
+    }
+}
+
 extension LibraryItem.Kind {
     init(_ kind: Material.Kind) {
         self = switch kind {

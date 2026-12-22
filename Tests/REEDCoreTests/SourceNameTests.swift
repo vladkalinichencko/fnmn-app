@@ -86,4 +86,72 @@ import Testing
             #expect(queries.items(fromSource: summary.id).count == summary.count)
         }
     }
+
+    @Test func standaloneSourcesKeepsOnlySourcesWithoutArticles() throws {
+        var library = LibrarySnapshot()
+        let date = Date(timeIntervalSince1970: 1_000)
+        let coveredSource = PageSource(name: "Covered Blog", homepage: URL(string: "https://covered.example.com")!)
+        let article = ImportPackage(
+            material: Material(
+                id: "article:covered",
+                kind: .article,
+                title: "Saved Post",
+                sourceURL: URL(string: "https://covered.example.com/post-1")!,
+                source: coveredSource
+            ),
+            sections: [],
+            blocks: [],
+            body: "Saved article body."
+        )
+        let coveredHub = ImportPackage(
+            material: Material(
+                id: "hub:covered",
+                kind: .hub,
+                title: "Covered Blog",
+                sourceURL: URL(string: "https://covered.example.com")!
+            ),
+            sections: [],
+            blocks: [],
+            body: ""
+        )
+        let standaloneHub = ImportPackage(
+            material: Material(
+                id: "hub:alone",
+                kind: .hub,
+                title: "Zeta Course",
+                sourceURL: URL(string: "https://zeta.example.com/course")!
+            ),
+            sections: [],
+            blocks: [],
+            body: ""
+        )
+        try library.importPackage(article, at: date)
+        try library.importPackage(coveredHub, at: date)
+        try library.importPackage(standaloneHub, at: date)
+
+        let catalogJSON = """
+        {
+          "collections": [],
+          "sources": [
+            { "name": "Alpha Empty", "url": "https://alpha.example.com", "kind": "site", "materials": [] },
+            { "name": "Covered Blog", "url": "https://covered.example.com", "kind": "site", "materials": [] },
+            { "name": "Zeta Duplicate", "url": "https://zeta.example.com/course", "kind": "site", "materials": [] },
+            {
+              "name": "Has Material",
+              "url": "https://has.example.com",
+              "kind": "site",
+              "materials": [
+                { "title": "One", "url": "https://has.example.com/one", "saved_urls": [] }
+              ]
+            }
+          ]
+        }
+        """
+        library.browserCatalog = try JSONDecoder().decode(BrowserCatalog.self, from: Data(catalogJSON.utf8))
+
+        let queries = LibraryQueries(library)
+        #expect(queries.standaloneSources.map(\.name) == ["Alpha Empty", "Zeta Course"])
+        #expect(queries.standaloneSources.first?.hubItem == nil)
+        #expect(queries.standaloneSources.last?.hubItem?.id == "hub:alone")
+    }
 }

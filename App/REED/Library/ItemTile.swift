@@ -572,11 +572,10 @@ struct TileCard<Content: View>: View {
     }
 
     var body: some View {
-        REEDTileCard(progress: progress, progressColor: color) {
+        REEDTileCard(progress: progress, progressColor: color, aspectRatio: REEDMetrics.cardAspect) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
     }
 }
 

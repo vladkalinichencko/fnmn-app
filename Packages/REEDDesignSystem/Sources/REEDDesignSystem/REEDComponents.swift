@@ -384,38 +384,74 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
     }
 
     public var body: some View {
-        let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile)
+        let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
         let bottomCaptionPadding = (progress ?? 0) > 0
             ? REEDMetrics.progressClearance - (REEDMetrics.cardPadding - 2)
             : 0
 
-        Color.clear
-            .aspectRatio(aspectRatio, contentMode: .fit)
-            .overlay {
-                backdrop
-            }
-            .overlay {
-                if showsFade {
-                    LinearGradient(
-                        stops: REEDTileGradient.fade,
-                        startPoint: UnitPoint(x: 0.5, y: 0.35),
-                        endPoint: .bottom
-                    )
-                    .allowsHitTesting(false)
+        SingleCardInSlotLayout(aspectRatio: aspectRatio) {
+            Color.clear
+                .overlay {
+                    backdrop
                 }
+                .overlay {
+                    if showsFade {
+                        LinearGradient(
+                            stops: REEDTileGradient.fade,
+                            startPoint: UnitPoint(x: 0.5, y: 0.35),
+                            endPoint: .bottom
+                        )
+                        .allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    caption
+                        .padding(REEDMetrics.cardPadding - 2)
+                        .padding(.bottom, bottomCaptionPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
+                        .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
+                        .padding(REEDMetrics.captionInset)
+                }
+                .reedCardShell(in: tileShape)
+        }
+    }
+}
+
+private extension View {
+    func reedCardShell(in shape: RoundedRectangle) -> some View {
+        background(shape.fill(REEDColor.plateTint))
+            .clipShape(shape)
+            .overlay {
+                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
-            .overlay(alignment: .bottom) {
-                caption
-                    .padding(REEDMetrics.cardPadding - 2)
-                    .padding(.bottom, bottomCaptionPadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
-                    .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
-                    .padding(REEDMetrics.captionInset)
-            }
-            .clipShape(tileShape)
-            .reedPlate(in: tileShape)
-            .contentShape(tileShape)
+            .contentShape(shape)
+    }
+}
+
+private struct SingleCardInSlotLayout: Layout {
+    let aspectRatio: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let slotWidth = proposal.width ?? 170
+        let cardWidth = REEDCollectionStack<EmptyView>.maxCardWidth(fitting: slotWidth, aspectRatio: aspectRatio)
+        return REEDCollectionStack<EmptyView>.cardSize(forWidth: cardWidth, aspectRatio: aspectRatio)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let cardProposal = ProposedViewSize(bounds.size)
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: cardProposal)
+        }
     }
 }
 
@@ -446,18 +482,18 @@ public struct REEDTileCard<Content: View>: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: REEDRadius.tile)
+        let shape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
         let card = content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(REEDMetrics.cardPadding)
             .padding(.bottom, (progress ?? 0) > 0 ? REEDMetrics.progressClearance - REEDMetrics.cardPadding : 0)
             .reedProgressLine(progress, cornerRadius: REEDRadius.tile, color: progressColor)
-            .clipShape(shape)
-            .reedPlate(in: shape)
-            .contentShape(shape)
+            .reedCardShell(in: shape)
 
         if let aspectRatio {
-            card.aspectRatio(aspectRatio, contentMode: .fit)
+            SingleCardInSlotLayout(aspectRatio: aspectRatio) {
+                card
+            }
         } else {
             card
         }
@@ -521,12 +557,7 @@ public struct REEDCollectionStack<Front: View>: View {
             }
             front
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(tileShape.fill(REEDColor.plateTint))
-                .clipShape(tileShape)
-                .overlay {
-                    tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
-                }
-                .contentShape(tileShape)
+                .reedCardShell(in: tileShape)
                 .rotationEffect(.degrees(activeTransforms[0].degrees))
         }
     }

@@ -10,7 +10,6 @@ struct LibraryScreen: View {
     @AppStorage("collectionSort") private var sort = GroupSort.standard
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
-    @State private var contentWidth: CGFloat = 0
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -59,25 +58,12 @@ struct LibraryScreen: View {
 
     private var sections: some View {
         let continueItems = library.queries.continueItems(library.progress)
-        let sources = library.queries.sources
+        let standaloneSources = library.queries.standaloneSources
         let collectionGroups = library.queries.groups(
             by: grouping,
             sortedBy: sort,
             progress: library.progress
         )
-        let cardWidth = contentWidth > 0
-            ? REEDCardColumns<LibraryItem, EmptyView>.itemWidth(
-                forWidth: contentWidth,
-                idealWidth: 170,
-                spacing: REEDSpacing.gap
-            )
-            : 170
-        let fanWidth = REEDCollectionStack<EmptyView>.boundingSize(
-            for: REEDCollectionStack<EmptyView>.cardSize(forWidth: cardWidth)
-        ).width
-        let collectionIdealWidth = contentWidth > 0
-            ? min(fanWidth, max((contentWidth - REEDSpacing.sm) / 2, 160))
-            : fanWidth
 
         return VStack(alignment: .leading, spacing: REEDSpacing.section) {
             InProgressSection()
@@ -98,29 +84,19 @@ struct LibraryScreen: View {
                 CollectionOptions(grouping: $grouping, sort: $sort)
             } content: {
                 if layout == .grid {
-                    REEDCardColumns(
-                        items: collectionGroups,
-                        idealWidth: collectionIdealWidth,
-                        spacing: REEDSpacing.sm,
-                        rowSpacing: REEDSpacing.gap
-                    ) { collectionGroup in
-                        AlbumTile(album: collectionGroup, cardWidth: contentWidth > 0 ? cardWidth : nil)
+                    REEDCardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
+                        AlbumTile(album: collectionGroup)
                     }
                 } else {
                     AlbumList(albums: collectionGroups)
                 }
             }
 
-            if !sources.isEmpty {
+            if !standaloneSources.isEmpty {
                 LibrarySection("Sources") {
-                    SourceGrid(sources: sources)
+                    SourceGrid(sources: standaloneSources)
                 }
             }
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { measuredWidth in
-            contentWidth = measuredWidth
         }
         .padding(.horizontal, REEDSpacing.gutter)
         .padding(.bottom, REEDSpacing.section)
@@ -168,8 +144,11 @@ private struct InProgressSection: View {
 }
 
 private struct SourceGrid: View {
-    let sources: [SourceSummary]
+    let sources: [StandaloneSource]
+    @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         REEDCardColumns(
@@ -177,19 +156,20 @@ private struct SourceGrid: View {
             idealWidth: 420,
             spacing: REEDSpacing.section,
             rowSpacing: REEDSpacing.sm
-        ) { summary in
+        ) { source in
             Button {
-                navigation.open(.source(summary.id))
+                if let hubItem = source.hubItem {
+                    ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(hubItem)
+                } else if let url = source.url {
+                    openURL(url)
+                }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                    Text(summary.name)
+                    Text(source.name)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(summary.count, format: .number)
-                        .monospacedDigit()
-                        .foregroundStyle(REEDColor.metaText)
                     Spacer(minLength: REEDSpacing.xs)
-                    Image(systemName: "chevron.forward")
+                    Image(systemName: "arrow.up.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(REEDColor.metaText.opacity(0.6))
                 }
@@ -200,8 +180,13 @@ private struct SourceGrid: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                if let homepage = summary.source.homepage {
-                    Link("Open Site", destination: homepage)
+                if let hubItem = source.hubItem {
+                    ItemActions(items: [hubItem])
+                } else if let url = source.url {
+                    Link("Open Site", destination: url)
+                    Button("Copy Link", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.url = url
+                    }
                 }
             }
         }

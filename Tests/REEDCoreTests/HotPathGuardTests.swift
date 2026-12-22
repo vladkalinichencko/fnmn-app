@@ -181,22 +181,34 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertTrue(cardColumns.contains("public var height: ((Item, CGFloat) -> Double)?"))
     }
 
-    func testSourcesSectionUsesAllSourcesWithoutHoverHighlight() throws {
+    func testSourcesSectionUsesStandaloneSourcesWithoutHoverHighlight() throws {
         let source = try String(contentsOf: AppSources.file(named: "LibraryScreen.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("library.queries.sources"))
+        XCTAssertTrue(source.contains("library.queries.standaloneSources"))
         let sourceGrid = try XCTUnwrap(declarationBody("private struct SourceGrid:", in: source))
         XCTAssertTrue(sourceGrid.contains("REEDCardColumns("))
         XCTAssertTrue(sourceGrid.contains("idealWidth: 420"))
-        XCTAssertTrue(sourceGrid.contains("chevron.forward"))
+        XCTAssertTrue(sourceGrid.contains("arrow.up.right"))
         XCTAssertFalse(sourceGrid.contains(".reedHoverRow()"))
     }
 
-    func testCollectionStackSkipsGlassEffectOnScaledCards() throws {
+    func testCardsShareFlatShellAndSameSlotGeometry() throws {
         let root = try repoRoot()
         let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
         let source = try String(contentsOf: componentsURL, encoding: .utf8)
+        let tile = try XCTUnwrap(declarationBody("public struct REEDTile<", in: source))
+        let tileCard = try XCTUnwrap(declarationBody("public struct REEDTileCard<", in: source))
         let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: source))
+
+        XCTAssertTrue(tile.contains("SingleCardInSlotLayout("))
+        XCTAssertTrue(tile.contains(".reedCardShell(in:"))
+        XCTAssertFalse(tile.contains(".reedPlate("))
+
+        XCTAssertTrue(tileCard.contains("SingleCardInSlotLayout("))
+        XCTAssertTrue(tileCard.contains(".reedCardShell(in:"))
+        XCTAssertFalse(tileCard.contains(".reedPlate("))
+
         XCTAssertTrue(stack.contains("CollectionFanLayout("))
+        XCTAssertTrue(stack.contains(".reedCardShell(in:"))
         XCTAssertFalse(stack.contains(".scaleEffect("))
         XCTAssertFalse(stack.contains(".reedPlate("))
         XCTAssertFalse(stack.contains(".glassEffect("))

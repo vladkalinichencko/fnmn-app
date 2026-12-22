@@ -7,6 +7,7 @@ public struct LibraryQueries: Sendable {
     public let unsortedItems: [LibraryItem]
     public let hubItems: [LibraryItem]
     public let sources: [SourceSummary]
+    public let standaloneSources: [StandaloneSource]
     public let albumSummaries: [AlbumSummary]
     public private(set) var annotationGroups: [AnnotationGroup]
     public private(set) var annotatedIDs: Set<String>
@@ -64,6 +65,11 @@ public struct LibraryQueries: Sendable {
             let nameOrder = left.name.localizedStandardCompare(right.name)
             return nameOrder == .orderedSame ? left.id < right.id : nameOrder == .orderedAscending
         }
+        standaloneSources = Self.collectStandaloneSources(
+            items: items,
+            hubItems: hubItems,
+            catalog: snapshot.browserCatalog
+        )
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }
 
@@ -404,6 +410,80 @@ public struct LibraryQueries: Sendable {
             let dateComponents = Calendar.current.dateComponents([.year, .month], from: date)
             let yearMonthKey = String(format: "%04d-%02d", dateComponents.year ?? 0, dateComponents.month ?? 0)
             return (yearMonthKey, date.formatted(.dateTime.month(.wide).year()))
+        }
+    }
+
+    private static func collectStandaloneSources(
+        items: [LibraryItem],
+        hubItems: [LibraryItem],
+        catalog: BrowserCatalog?
+    ) -> [StandaloneSource] {
+        var coveredSourceIDs = Set<String>()
+        var coveredURLKeys = Set<String>()
+        var coveredNames = Set<String>()
+
+        for item in items where item.kind != .hub {
+            if let source = item.source {
+                coveredSourceIDs.insert(source.id)
+                coveredNames.insert(TextFold.folded(source.name))
+                if let homepage = source.homepage {
+                    coveredURLKeys.insert(SourceIndex.key(homepage))
+                }
+            }
+            if let originalURL = item.originalURL {
+                coveredURLKeys.insert(SourceIndex.key(originalURL))
+            }
+        }
+
+        var result: [StandaloneSource] = []
+        var seenURLKeys = Set<String>()
+
+        for hubItem in hubItems {
+            let urlKey = hubItem.originalURL.map(SourceIndex.key)
+            let isCovered = hubItem.source.map { coveredSourceIDs.contains($0.id) } == true
+                || urlKey.map(coveredURLKeys.contains) == true
+                || coveredNames.contains(TextFold.folded(hubItem.title))
+            if isCovered {
+                continue
+            }
+            if let urlKey {
+                seenURLKeys.insert(urlKey)
+            }
+            result.append(
+                StandaloneSource(
+                    id: hubItem.id,
+                    name: hubItem.title,
+                    url: hubItem.originalURL,
+                    hubItem: hubItem
+                )
+            )
+        }
+
+        for catalogSource in catalog?.sources ?? [] where catalogSource.materials.isEmpty {
+            guard let sourceURL = URL(string: catalogSource.url) else {
+                continue
+            }
+            let urlKey = SourceIndex.key(sourceURL)
+            let foldedName = TextFold.folded(catalogSource.name)
+            if coveredURLKeys.contains(urlKey)
+                || coveredSourceIDs.contains(catalogSource.url)
+                || coveredNames.contains(foldedName)
+                || seenURLKeys.contains(urlKey) {
+                continue
+            }
+            seenURLKeys.insert(urlKey)
+            result.append(
+                StandaloneSource(
+                    id: catalogSource.url,
+                    name: catalogSource.name,
+                    url: sourceURL
+                )
+            )
+        }
+
+        return result.sorted { left, right in
+            let nameOrder = left.name.localizedStandardCompare(right.name)
+            return nameOrder == .orderedSame ? left.id < right.id : nameOrder == .orderedAscending
         }
     }
 
