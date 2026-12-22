@@ -1,21 +1,24 @@
+import CryptoKit
 import Foundation
 import os
 import SQLite3
 
 public struct SearchIndex: Sendable {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    private static let maxFTSHits = 400
-    private static let maxShortHits = 200
+    private static let schemaVersion = "u61-v1"
+    private static let maxPerArticle = 5
+    private static let maxTotalHits = 600
+    private static let maxScanRows = 5_000
 
     private final class Database: @unchecked Sendable {
         let queue = DispatchQueue(label: "reed.search.sqlite", qos: .userInitiated)
         let db: OpaquePointer
         let cancelFlag = OSAllocatedUnfairLock(initialState: false)
 
-        init?() {
+        init?(path: String) {
             var handle: OpaquePointer?
             guard sqlite3_open_v2(
-                ":memory:",
+                path,
                 &handle,
                 SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
                 nil
@@ -26,21 +29,8 @@ public struct SearchIndex: Sendable {
                 return nil
             }
             db = handle
-            let createSQL = """
-            CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
-                item_id UNINDEXED,
-                kind UNINDEXED,
-                piece UNINDEXED,
-                seconds UNINDEXED,
-                raw UNINDEXED,
-                folded,
-                tokenize='trigram'
-            );
-            """
-            guard sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK else {
-                sqlite3_close(db)
-                return nil
-            }
+            sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil)
+            sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nil, nil, nil)
             let context = Unmanaged.passUnretained(self).toOpaque()
             sqlite3_progress_handler(
                 db,
@@ -61,14 +51,53 @@ public struct SearchIndex: Sendable {
             sqlite3_close(db)
         }
 
-        func insert(bodies: [String: SearchBody], plainText: @Sendable (String) -> String) {
+        func storedSignature() -> String? {
             queue.sync {
+                let sql = "SELECT value FROM meta WHERE key = 'signature' LIMIT 1;"
+                var statement: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+                    return nil
+                }
+                defer {
+                    sqlite3_finalize(statement)
+                }
+                guard sqlite3_step(statement) == SQLITE_ROW,
+                      let rawValue = sqlite3_column_text(statement, 0) else {
+                    return nil
+                }
+                return String(cString: rawValue)
+            }
+        }
+
+        func rebuild(
+            signature: String,
+            bodies: [String: SearchBody],
+            plainText: @Sendable (String) -> String
+        ) -> Bool {
+            queue.sync {
+                let createSQL = """
+                DROP TABLE IF EXISTS docs;
+                DROP TABLE IF EXISTS meta;
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                CREATE VIRTUAL TABLE docs USING fts5(
+                    item_id UNINDEXED,
+                    kind UNINDEXED,
+                    piece UNINDEXED,
+                    seconds UNINDEXED,
+                    text,
+                    tokenize='unicode61 remove_diacritics 2'
+                );
+                """
+                guard sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK else {
+                    return false
+                }
+                sqlite3_exec(db, "PRAGMA synchronous=OFF;", nil, nil, nil)
                 sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil)
-                let sql = "INSERT INTO docs(item_id, kind, piece, seconds, raw, folded) VALUES (?, ?, ?, ?, ?, ?);"
+                let sql = "INSERT INTO docs(item_id, kind, piece, seconds, text) VALUES (?, ?, ?, ?, ?);"
                 var statement: OpaquePointer?
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
                     sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
-                    return
+                    return false
                 }
                 defer {
                     sqlite3_finalize(statement)
@@ -80,15 +109,13 @@ public struct SearchIndex: Sendable {
                         guard !clean.isEmpty else {
                             continue
                         }
-                        let folded = TextFold.folded(clean)
                         bindAndStep(
                             statement,
                             itemID: body.materialID,
                             kind: 0,
                             piece: paragraph.piece,
                             seconds: nil,
-                            raw: clean,
-                            folded: folded
+                            text: clean
                         )
                     }
                     for cue in body.cues {
@@ -96,19 +123,27 @@ public struct SearchIndex: Sendable {
                         guard !clean.isEmpty else {
                             continue
                         }
-                        let folded = TextFold.folded(clean)
                         bindAndStep(
                             statement,
                             itemID: body.materialID,
                             kind: 1,
                             piece: nil,
                             seconds: cue.seconds,
-                            raw: clean,
-                            folded: folded
+                            text: clean
                         )
                     }
                 }
+
+                var metaStatement: OpaquePointer?
+                let metaSQL = "INSERT INTO meta(key, value) VALUES ('signature', ?);"
+                if sqlite3_prepare_v2(db, metaSQL, -1, &metaStatement, nil) == SQLITE_OK, let metaStatement {
+                    sqlite3_bind_text(metaStatement, 1, signature, -1, SearchIndex.sqliteTransient)
+                    sqlite3_step(metaStatement)
+                    sqlite3_finalize(metaStatement)
+                }
                 sqlite3_exec(db, "COMMIT;", nil, nil, nil)
+                sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nil, nil, nil)
+                return true
             }
         }
 
@@ -118,8 +153,7 @@ public struct SearchIndex: Sendable {
             kind: Int32,
             piece: Int?,
             seconds: Double?,
-            raw: String,
-            folded: String
+            text: String
         ) {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
@@ -135,8 +169,7 @@ public struct SearchIndex: Sendable {
             } else {
                 sqlite3_bind_null(statement, 4)
             }
-            sqlite3_bind_text(statement, 5, raw, -1, SearchIndex.sqliteTransient)
-            sqlite3_bind_text(statement, 6, folded, -1, SearchIndex.sqliteTransient)
+            sqlite3_bind_text(statement, 5, text, -1, SearchIndex.sqliteTransient)
             sqlite3_step(statement)
         }
 
@@ -145,10 +178,10 @@ public struct SearchIndex: Sendable {
                 if cancelFlag.withLock({ $0 }) {
                     return []
                 }
-                let useFTS = foldedQuery.count >= 3
-                let sql = useFTS
-                    ? "SELECT item_id, kind, piece, seconds, raw FROM docs WHERE docs MATCH ? LIMIT ?;"
-                    : "SELECT item_id, kind, piece, seconds, raw FROM docs WHERE folded LIKE ? ESCAPE '\\' LIMIT ?;"
+                guard let matchExpression = Self.ftsExpression(from: foldedQuery) else {
+                    return []
+                }
+                let sql = "SELECT item_id, kind, piece, seconds, text FROM docs WHERE docs MATCH ? LIMIT ?;"
                 var statement: OpaquePointer?
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
                     return []
@@ -157,31 +190,27 @@ public struct SearchIndex: Sendable {
                     sqlite3_finalize(statement)
                 }
 
-                let parameter: String
-                let limit: Int32
-                if useFTS {
-                    let escaped = foldedQuery.replacingOccurrences(of: "\"", with: "\"\"")
-                    parameter = "\"\(escaped)\""
-                    limit = Int32(SearchIndex.maxFTSHits)
-                } else {
-                    let escaped = foldedQuery
-                        .replacingOccurrences(of: "\\", with: "\\\\")
-                        .replacingOccurrences(of: "%", with: "\\%")
-                        .replacingOccurrences(of: "_", with: "\\_")
-                    parameter = "%\(escaped)%"
-                    limit = Int32(SearchIndex.maxShortHits)
-                }
-
-                sqlite3_bind_text(statement, 1, parameter, -1, SearchIndex.sqliteTransient)
-                sqlite3_bind_int(statement, 2, limit)
+                sqlite3_bind_text(statement, 1, matchExpression, -1, SearchIndex.sqliteTransient)
+                sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxScanRows))
 
                 var results: [SearchHit] = []
+                var countsByItem: [String: Int] = [:]
                 while sqlite3_step(statement) == SQLITE_ROW {
+                    if results.count >= SearchIndex.maxTotalHits {
+                        break
+                    }
                     guard let rawItemID = sqlite3_column_text(statement, 0),
                           let rawTextPointer = sqlite3_column_text(statement, 4) else {
                         continue
                     }
                     let itemID = String(cString: rawItemID)
+                    if (countsByItem[itemID] ?? 0) >= SearchIndex.maxPerArticle {
+                        continue
+                    }
+                    let rawText = String(cString: rawTextPointer)
+                    guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText).first else {
+                        continue
+                    }
                     let kindCode = sqlite3_column_int(statement, 1)
                     let source: SearchSource = kindCode == 1 ? .transcript : .text
                     let piece: Int? = sqlite3_column_type(statement, 2) == SQLITE_NULL
@@ -190,11 +219,8 @@ public struct SearchIndex: Sendable {
                     let seconds: Double? = sqlite3_column_type(statement, 3) == SQLITE_NULL
                         ? nil
                         : sqlite3_column_double(statement, 3)
-                    let rawText = String(cString: rawTextPointer)
-                    guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText).first else {
-                        continue
-                    }
                     let excerpt = SearchExcerpt.around(rawText, span: firstSpan)
+                    countsByItem[itemID, default: 0] += 1
                     results.append(
                         SearchHit(
                             itemID: itemID,
@@ -209,6 +235,25 @@ public struct SearchIndex: Sendable {
                 return results
             }
         }
+
+        private static func ftsExpression(from foldedQuery: String) -> String? {
+            let tokens = foldedQuery
+                .split { character in
+                    !(character.isLetter || character.isNumber)
+                }
+                .map { token in
+                    String(token).replacingOccurrences(of: "\"", with: "\"\"")
+                }
+                .filter { !$0.isEmpty }
+            guard !tokens.isEmpty else {
+                return nil
+            }
+            if tokens.count == 1 {
+                return "\"\(tokens[0])\"*"
+            }
+            let phrase = tokens.joined(separator: " ")
+            return "\"\(phrase)\"*"
+        }
     }
 
     private let database: Database?
@@ -219,14 +264,31 @@ public struct SearchIndex: Sendable {
 
     public static func load(
         bodies: [String: SearchBody],
-        plainText: @escaping @Sendable (String) -> String
+        plainText: @escaping @Sendable (String) -> String,
+        storageURL: URL? = nil
     ) async -> SearchIndex {
+        let signature = Self.computeSignature(for: bodies)
         let database = await Task.detached(priority: .userInitiated) { () -> Database? in
-            guard let instance = Database() else {
+            if let storageURL {
+                try? FileManager.default.createDirectory(
+                    at: storageURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                if let existing = Database(path: storageURL.path),
+                   existing.storedSignature() == signature {
+                    return existing
+                }
+                guard let fresh = Database(path: storageURL.path) else {
+                    return nil
+                }
+                _ = fresh.rebuild(signature: signature, bodies: bodies, plainText: plainText)
+                return fresh
+            }
+            guard let memory = Database(path: ":memory:") else {
                 return nil
             }
-            instance.insert(bodies: bodies, plainText: plainText)
-            return instance
+            _ = memory.rebuild(signature: signature, bodies: bodies, plainText: plainText)
+            return memory
         }.value
         return SearchIndex(database: database)
     }
@@ -236,8 +298,20 @@ public struct SearchIndex: Sendable {
             .replacing(/!\[([^\]]*)\]\([^)]*\)/) { $0.1 }
             .replacing(/\[([^\]]*)\]\([^)]*\)/) { $0.1 }
             .replacing(/[*_~`#]/, with: "")
-            .replacing(/\s+/, with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func computeSignature(for bodies: [String: SearchBody]) -> String {
+        var hasher = SHA256()
+        hasher.update(data: Data(schemaVersion.utf8))
+        for key in bodies.keys.sorted() {
+            guard let body = bodies[key] else {
+                continue
+            }
+            let descriptor = "\(key):\(body.paragraphs.count):\(body.cues.count);"
+            hasher.update(data: Data(descriptor.utf8))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     public func hits(

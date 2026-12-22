@@ -601,12 +601,16 @@ final class LibraryModel {
             let loaded = await file.searchBodies(in: queries)
             let index = await SearchIndex.load(
                 bodies: loaded.bodies,
-                plainText: SearchIndex.fastPlainText
+                plainText: SearchIndex.fastPlainText,
+                storageURL: file.searchIndexURL
             )
-            guard revision == searchRevision, !Task.isCancelled else {
+            guard revision == searchRevision else {
                 return []
             }
             searchIndex = (index, loaded.incomplete)
+            guard !Task.isCancelled else {
+                return []
+            }
         }
 
         guard let searchIndex else {

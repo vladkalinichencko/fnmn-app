@@ -176,6 +176,10 @@ public actor LibraryFile {
         root.appending(path: "search")
     }
 
+    public nonisolated var searchIndexURL: URL {
+        root.appending(path: "search/index.sqlite")
+    }
+
     private var packagesURL: URL {
         root.appending(path: "packages.json")
     }
