@@ -494,6 +494,12 @@ struct JobStatus: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
+        statusContent
+            .animation(REEDMotion.snappy, value: phase)
+    }
+
+    @ViewBuilder
+    private var statusContent: some View {
         switch phase {
         case let .preparing(importStep, _, _):
             REEDStatusLine(
@@ -583,6 +589,7 @@ struct CoverImage<Fallback: View>: View {
     let cover: Cover
     var cornerRadius: CGFloat
     var side: CGFloat?
+    var showsVignette = true
     let fallback: Fallback
     @Environment(LibraryModel.self) private var library
 
@@ -590,11 +597,13 @@ struct CoverImage<Fallback: View>: View {
         cover: Cover,
         cornerRadius: CGFloat = REEDRadius.concentric(REEDRadius.tile, inset: REEDMetrics.cardPadding),
         side: CGFloat? = nil,
+        showsVignette: Bool = true,
         @ViewBuilder fallback: () -> Fallback
     ) {
         self.cover = cover
         self.cornerRadius = cornerRadius
         self.side = side
+        self.showsVignette = showsVignette
         self.fallback = fallback()
     }
 
@@ -616,11 +625,24 @@ struct CoverImage<Fallback: View>: View {
     }
 
     private var picture: some View {
-        FileImage(url: coverURL, contentMode: .fill) { _ in
+        let clipShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let vignetteShape = RoundedRectangle(
+            cornerRadius: cornerRadius > 0 ? cornerRadius : REEDRadius.tile,
+            style: .continuous
+        )
+        return FileImage(url: coverURL, contentMode: .fill) { _ in
             fallback
         }
         .background(Fallback.self == EmptyView.self ? Color.secondary.opacity(0.1) : Color.clear)
-        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+        .overlay {
+            if showsVignette, side == nil {
+                vignetteShape
+                    .stroke(REEDColor.cardVignette, lineWidth: 20)
+                    .blur(radius: 12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipShape(clipShape)
     }
 }
 

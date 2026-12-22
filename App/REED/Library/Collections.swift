@@ -56,26 +56,17 @@ struct AlbumTile: View {
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-            AlbumFan(front: album.front)
-                .overlay(alignment: .topTrailing) {
-                    if let membership {
-                        CollectionMembershipBadge(state: membership)
-                            .padding(8)
-                    }
-                }
-            HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                Text(album.name)
-                    .lineLimit(1)
-                Text(album.count, format: .number)
-                    .monospacedDigit()
-                    .foregroundStyle(REEDColor.metaText)
+        AlbumFan(front: album.front)
+            .overlay {
+                REEDCollectionCaption(title: album.name, count: album.count)
             }
-            .font(.title3.weight(.black))
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .contentShape(.rect)
+            .overlay(alignment: .topTrailing) {
+                if let membership {
+                    CollectionMembershipBadge(state: membership)
+                        .padding(8)
+                }
+            }
+            .contentShape(.rect)
     }
 }
 
@@ -173,7 +164,7 @@ private struct AlbumFan: View {
         REEDCollectionStack(showsBackingSheets: !front.isEmpty) {
             if let firstItem = front.first {
                 if let itemCover = firstItem.cover {
-                    CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile) {
+                    CoverImage(cover: itemCover, cornerRadius: REEDRadius.tile, showsVignette: true) {
                         titleFace(firstItem)
                     }
                 } else {

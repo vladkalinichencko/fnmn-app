@@ -68,7 +68,8 @@ public struct LibraryQueries: Sendable {
         standaloneSources = Self.collectStandaloneSources(
             items: items,
             hubItems: hubItems,
-            catalog: snapshot.browserCatalog
+            catalog: snapshot.browserCatalog,
+            deletedIDs: Set(snapshot.deletedAt.keys)
         )
         annotationsByMaterial = Self.indexAnnotations(snapshot.annotations)
     }
@@ -416,7 +417,8 @@ public struct LibraryQueries: Sendable {
     private static func collectStandaloneSources(
         items: [LibraryItem],
         hubItems: [LibraryItem],
-        catalog: BrowserCatalog?
+        catalog: BrowserCatalog?,
+        deletedIDs: Set<String>
     ) -> [StandaloneSource] {
         var coveredSourceIDs = Set<String>()
         var coveredURLKeys = Set<String>()
@@ -460,6 +462,9 @@ public struct LibraryQueries: Sendable {
         }
 
         for catalogSource in catalog?.sources ?? [] where catalogSource.materials.isEmpty {
+            if deletedIDs.contains(catalogSource.url) {
+                continue
+            }
             guard let sourceURL = URL(string: catalogSource.url) else {
                 continue
             }

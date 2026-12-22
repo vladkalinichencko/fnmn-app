@@ -187,6 +187,12 @@ private struct SourceGrid: View {
                     Button("Copy Link", systemImage: "doc.on.doc") {
                         UIPasteboard.general.url = url
                     }
+                    Divider()
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        Task {
+                            await library.apply(.delete(itemID: source.id))
+                        }
+                    }
                 }
             }
         }
@@ -284,7 +290,7 @@ private extension LibraryGrouping {
         case .albums:
             "My Collections"
         case .authors:
-            "Authors"
+            "Sources"
         case .types:
             "Types"
         case .months:
