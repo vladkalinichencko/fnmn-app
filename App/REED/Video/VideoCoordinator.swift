@@ -6,12 +6,25 @@ struct VideoCue: Identifiable, Equatable {
     let index: Int
     let startSeconds: Double
     let text: String
+    let formattedTime: String
 
     init(id: String, index: Int = 0, startSeconds: Double, text: String) {
         self.id = id
         self.index = index
         self.startSeconds = startSeconds
         self.text = text
+        self.formattedTime = Self.formatTime(startSeconds)
+    }
+
+    private static func formatTime(_ seconds: Double) -> String {
+        let totalSeconds = max(Int(seconds.rounded(.down)), 0)
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let remainingSeconds = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
+        }
+        return String(format: "%d:%02d", minutes, remainingSeconds)
     }
 
     func target(in itemID: String) -> AnnotationTarget {
@@ -116,17 +129,6 @@ enum VideoAction {
     case retryEmbed
     case showCaptions(Bool)
     case left
-}
-
-private extension VideoAction {
-    var movesTheLine: Bool {
-        switch self {
-        case .played, .seekCompleted, .resumeFollowing:
-            true
-        default:
-            false
-        }
-    }
 }
 
 func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -> VideoState {
@@ -258,8 +260,6 @@ final class VideoCoordinator {
     @ObservationIgnored private var savedAt = Date.distantPast
     @ObservationIgnored private var resumeFollowingTask: Task<Void, Never>?
 
-    private static let followAnimation = Animation.snappy(duration: 0.3)
-
     init(package: ImportPackage, library: LibraryModel, startSeconds: Double) {
         self.package = package
         self.library = library
@@ -303,13 +303,7 @@ final class VideoCoordinator {
         let previousSeek = state.pendingSeek
         let nextState = videoReduce(state, action, cues: cues)
         if nextState != state {
-            if action.movesTheLine {
-                withAnimation(Self.followAnimation) {
-                    state = nextState
-                }
-            } else {
-                state = nextState
-            }
+            state = nextState
         }
         perform(action, previousSeek: previousSeek)
     }

@@ -374,49 +374,125 @@ struct VideoReaderView: View {
     }
 
     private var captions: some View {
+        CaptionsList(video: video, itemID: package.material.id)
+    }
+}
+
+private struct CaptionsList: View {
+    let video: VideoCoordinator
+    let itemID: String
+    @Environment(LibraryModel.self) private var library
+    @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
+
+    private var followCueID: String? {
+        switch video.state.transcript {
+        case .synced:
+            video.cues.indices.contains(video.state.activeIndex)
+                ? video.cues[video.state.activeIndex].id
+                : nil
+        case .browsing:
+            nil
+        case let .noting(cueIndex):
+            video.cues.indices.contains(cueIndex)
+                ? video.cues[cueIndex].id
+                : nil
+        }
+    }
+
+    var body: some View {
         let activeCueIndex = video.state.activeIndex
-        let itemID = package.material.id
-        let annotations = library.queries.annotations(for: itemID)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
-                ForEach(video.cues) { cue in
-                    PlateView(
-                        blockIndex: cue.index,
-                        isNoting: video.plateMode == .noting(cue.index),
-                        annotations: annotations[cue.index] ?? [],
-                        target: { cue.target(in: itemID) },
-                        send: { video.send(.plate($0)) },
-                        readShare: cue.index < activeCueIndex ? 1 : 0
-                    ) {
-                        Button {
-                            video.send(.jumped(toCue: cue.index))
-                        } label: {
-                            CueRow(cue: cue, current: cue.index == activeCueIndex)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("Copy", systemImage: "doc.on.doc") {
-                                UIPasteboard.general.string = cue.text
-                            }
-                        }
+        let plateMode = video.plateMode
+        let annotationsByCue = library.queries.annotations(for: itemID)
+
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
+                    ForEach(video.cues) { cue in
+                        CuePlateRow(
+                            cue: cue,
+                            itemID: itemID,
+                            isCurrent: cue.index == activeCueIndex,
+                            isPast: cue.index < activeCueIndex,
+                            isNoting: plateMode == .noting(cue.index),
+                            annotations: annotationsByCue[cue.index] ?? [],
+                            readerFont: readerFont
+                        )
+                        .equatable()
+                        .id(cue.id)
                     }
-                    .id(cue.id)
+                }
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.vertical, REEDSpacing.gap)
+            }
+            .environment(video)
+            .onChange(of: followCueID, initial: true) { _, targetID in
+                guard let targetID else {
+                    return
+                }
+                withAnimation(.snappy(duration: 0.3)) {
+                    proxy.scrollTo(targetID, anchor: .center)
                 }
             }
-            .scrollTargetLayout()
-            .padding(.horizontal, REEDSpacing.gutter)
-            .padding(.vertical, REEDSpacing.gap)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting {
+                    video.send(.scrolledByHand)
+                }
+            }
         }
-        .scrollPosition(
-            id: Binding(
-                get: { video.pinnedCue },
-                set: { video.send(.pinned($0)) }
-            ),
-            anchor: .center
+    }
+}
+
+private struct CuePlateRow: View, Equatable {
+    let cue: VideoCue
+    let itemID: String
+    let isCurrent: Bool
+    let isPast: Bool
+    let isNoting: Bool
+    let annotations: [Annotation]
+    let readerFont: ReaderFont
+
+    var body: some View {
+        CuePlateBody(
+            cue: cue,
+            itemID: itemID,
+            isCurrent: isCurrent,
+            isPast: isPast,
+            isNoting: isNoting,
+            annotations: annotations,
+            readerFont: readerFont
         )
-        .onScrollPhaseChange { _, phase in
-            if phase == .interacting {
-                video.send(.scrolledByHand)
+    }
+}
+
+private struct CuePlateBody: View {
+    let cue: VideoCue
+    let itemID: String
+    let isCurrent: Bool
+    let isPast: Bool
+    let isNoting: Bool
+    let annotations: [Annotation]
+    let readerFont: ReaderFont
+    @Environment(VideoCoordinator.self) private var video
+
+    var body: some View {
+        PlateView(
+            blockIndex: cue.index,
+            isNoting: isNoting,
+            annotations: annotations,
+            target: { cue.target(in: itemID) },
+            send: { video.send(.plate($0)) },
+            readShare: isPast ? 1 : 0
+        ) {
+            Button {
+                video.send(.jumped(toCue: cue.index))
+            } label: {
+                CueRow(cue: cue, current: isCurrent, readerFont: readerFont)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = cue.text
+                }
             }
         }
     }
@@ -425,11 +501,11 @@ struct VideoReaderView: View {
 private struct CueRow: View {
     let cue: VideoCue
     let current: Bool
-    @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
+    let readerFont: ReaderFont
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(Duration.seconds(cue.startSeconds).formatted(.time(pattern: cue.startSeconds >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+            Text(cue.formattedTime)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 .frame(minWidth: 36, alignment: .trailing)
