@@ -94,3 +94,4 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Guide Tailscale login and Funnel activation. Test public health separately from localhost over cellular with VPN on and off. Distinguish DNS, TLS and authorization errors.
 - [ ] Offer launch at login and independent checks for server, network and narration. Include queue and disk status in a copyable diagnostic without secrets.
 - [ ] Verify self-hosted folder selection and the App Store iCloud container on two devices. Test a new install, account change and an evicted package.
+- [ ] Evaluate a guided Mac installer app for GitHub users (step-by-step setup and iPhone install) vs TestFlight beta distribution (External Testing requires lightweight beta review).
