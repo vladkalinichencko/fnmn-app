@@ -327,6 +327,7 @@ struct GroupScreen: View {
     let grouping: LibraryGrouping
     let key: String
     @Environment(LibraryModel.self) private var library
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -340,7 +341,7 @@ struct GroupScreen: View {
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
-                .padding(.horizontal, REEDSpacing.gutter)
+                .reedPageColumn(layout.pageWidth)
         }
         .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
@@ -366,6 +367,7 @@ struct AlbumScreen: View {
     let name: String
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -379,7 +381,7 @@ struct AlbumScreen: View {
             if library.queries.albumSummaries.contains(where: { $0.name == name }) {
                 ScrollView {
                     ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
-                        .padding(.horizontal, REEDSpacing.gutter)
+                        .reedPageColumn(layout.pageWidth)
                 }
                 .background(REEDColor.canvas)
                 .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
@@ -438,7 +440,7 @@ struct AlbumPicker: View {
                         )
                     }
                 }
-                .padding(.horizontal, REEDSpacing.gutter)
+                .reedPageColumn(layout.pageWidth)
                 .padding(.vertical, REEDSpacing.gap)
             }
             .background(REEDColor.canvas)
@@ -495,6 +497,7 @@ struct AlbumPicker: View {
 struct SourceScreen: View {
     let id: String
     @Environment(LibraryModel.self) private var library
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -504,7 +507,7 @@ struct SourceScreen: View {
 
         ScrollView {
             ArrangedItems(items: matchingItems, scope: "source:\(id)")
-                .padding(.horizontal, REEDSpacing.gutter)
+                .reedPageColumn(layout.pageWidth)
         }
         .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)

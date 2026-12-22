@@ -66,13 +66,14 @@ struct SearchResultsList<Content: View>: View {
     let empty: Bool
     var summary: String?
     var incomplete = false
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if searching {
                 REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
-                    .padding(.horizontal, REEDSpacing.gutter)
+                    .reedPageColumn(layout.pageWidth)
                     .padding(.top, REEDSpacing.sm)
                     .padding(.bottom, REEDSpacing.xs)
             } else if let summary, !empty {
@@ -80,7 +81,7 @@ struct SearchResultsList<Content: View>: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(REEDColor.metaText)
                     .monospacedDigit()
-                    .padding(.horizontal, REEDSpacing.gutter)
+                    .reedPageColumn(layout.pageWidth)
                     .padding(.top, REEDSpacing.sm)
                     .padding(.bottom, REEDSpacing.xs)
             }
@@ -92,7 +93,7 @@ struct SearchResultsList<Content: View>: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, REEDSpacing.gutter)
+                .reedPageColumn(layout.pageWidth)
                 .padding(.vertical, REEDSpacing.gap)
             }
         }

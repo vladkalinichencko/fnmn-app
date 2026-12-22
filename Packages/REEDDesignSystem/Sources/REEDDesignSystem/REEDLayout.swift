@@ -1,5 +1,79 @@
 import SwiftUI
 
+public enum REEDPageWidth: Equatable, Sendable {
+    case grid
+    case list
+
+    public func leadingInset(for containerWidth: CGFloat) -> CGFloat {
+        let maxWidth = self == .list ? REEDMetrics.listMaxWidth : REEDMetrics.gridMaxWidth
+        guard containerWidth > maxWidth else {
+            return REEDSpacing.gutter
+        }
+        return max((containerWidth - maxWidth) / 2, REEDSpacing.gutter)
+    }
+
+    public func trailingInset(for containerWidth: CGFloat) -> CGFloat {
+        switch self {
+        case .list:
+            REEDSpacing.gutter
+        case .grid:
+            leadingInset(for: containerWidth)
+        }
+    }
+}
+
+public extension View {
+    func reedPageColumn(_ mode: REEDPageWidth) -> some View {
+        REEDPageColumnLayout(mode: mode) {
+            self
+        }
+    }
+}
+
+private struct REEDPageColumnLayout: Layout {
+    let mode: REEDPageWidth
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let child = subviews.first else {
+            return .zero
+        }
+        let proposedWidth = proposal.width ?? 0
+        let leading = mode.leadingInset(for: proposedWidth)
+        let trailing = mode.trailingInset(for: proposedWidth)
+        let innerWidth = max(proposedWidth - leading - trailing, 0)
+        let childSize = child.sizeThatFits(
+            ProposedViewSize(width: innerWidth, height: proposal.height)
+        )
+        return CGSize(
+            width: proposedWidth > 0 ? proposedWidth : childSize.width + leading + trailing,
+            height: childSize.height
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let child = subviews.first else {
+            return
+        }
+        let leading = mode.leadingInset(for: bounds.width)
+        let trailing = mode.trailingInset(for: bounds.width)
+        let innerWidth = max(bounds.width - leading - trailing, 0)
+        child.place(
+            at: CGPoint(x: bounds.minX + leading, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: innerWidth, height: bounds.height)
+        )
+    }
+}
+
 public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
     public let items: [Item]
     public var idealWidth: CGFloat

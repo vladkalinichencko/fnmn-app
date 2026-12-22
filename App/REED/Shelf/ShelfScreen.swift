@@ -80,7 +80,7 @@ struct ShelfScreen: View {
                 } action: { measuredWidth in
                     contentWidth = measuredWidth
                 }
-                .padding(.horizontal, REEDSpacing.gutter)
+                .reedPageColumn(layout.pageWidth)
                 .padding(.bottom, REEDSpacing.section)
             }
             .background(REEDColor.canvas)
@@ -191,6 +191,7 @@ private struct ShelfSection<Content: View>: View {
 
 struct AnnotationsScreen: View {
     @Environment(LibraryModel.self) private var library
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -204,7 +205,7 @@ struct AnnotationsScreen: View {
                     AnnotationGroupSection(group: annotationGroup)
                 }
             }
-            .padding(.horizontal, REEDSpacing.gutter)
+            .reedPageColumn(layout.pageWidth)
             .padding(.vertical, REEDSpacing.gap)
         }
         .background(REEDColor.canvas)
@@ -279,7 +280,7 @@ struct ArchiveScreen: View {
                     ItemList(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
                 }
             }
-            .padding(.horizontal, REEDSpacing.gutter)
+            .reedPageColumn(layout.pageWidth)
         }
         .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: filteredArchivedItems.isEmpty)
