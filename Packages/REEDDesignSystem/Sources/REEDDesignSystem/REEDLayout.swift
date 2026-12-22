@@ -32,8 +32,13 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         self.content = content
     }
 
-    @ViewBuilder
     public var body: some View {
+        gridContent
+            .animation(REEDMotion.snappy, value: items.map(\.id))
+    }
+
+    @ViewBuilder
+    private var gridContent: some View {
         if let height {
             masonryColumns(height: height)
         } else if separates || limit != nil {
@@ -47,12 +52,15 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
                 spacing: rowSpacing ?? spacing
             ) {
                 ForEach(items) { item in
-                    content(item)
-                        .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    cardItem(item)
                 }
             }
-            .animation(REEDMotion.snappy, value: items.map(\.id))
         }
+    }
+
+    private func cardItem(_ item: Item) -> some View {
+        content(item)
+            .transition(.scale(scale: 0.92).combined(with: .opacity))
     }
 
     private func masonryColumns(height: (Item, CGFloat) -> Double) -> some View {
@@ -68,12 +76,12 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
 
         return HStack(alignment: .top, spacing: spacing) {
             ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                LazyVStack(spacing: spacing) {
+                LazyVStack(spacing: rowSpacing ?? spacing) {
                     ForEach(Array(column.enumerated()), id: \.element.id) { index, item in
                         if separates, index > 0 {
                             Divider()
                         }
-                        content(item)
+                        cardItem(item)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
