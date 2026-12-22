@@ -1,3 +1,4 @@
+import REEDDesignSystem
 import SwiftUI
 
 extension View {
@@ -47,7 +48,15 @@ private struct AppRefresh: ViewModifier {
 
     @ViewBuilder
     private var syncIndicator: some View {
-        if case let .waiting(pending) = library.syncState {
+        if library.syncState == .syncing || lifecycle.isCheckingImports {
+            ProgressView()
+                #if targetEnvironment(macCatalyst)
+                .controlSize(.small)
+                #else
+                .controlSize(.regular)
+                #endif
+                .progressViewStyle(REEDGraySpinner())
+        } else if case let .waiting(pending) = library.syncState {
             Button {
                 lifecycle.requestSync()
             } label: {
