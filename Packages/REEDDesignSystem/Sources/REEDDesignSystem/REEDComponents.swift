@@ -432,8 +432,13 @@ public struct REEDMatchWell<Content: View>: View {
             .background(shape.fill(REEDColor.wellFill))
             .overlay {
                 shape
-                    .stroke(REEDColor.wellShadow, lineWidth: 14)
-                    .blur(radius: 8)
+                    .stroke(REEDColor.wellShadow, lineWidth: 8)
+                    .blur(radius: 5)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                shape
+                    .stroke(REEDColor.wellBorder, lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
             .clipShape(shape)

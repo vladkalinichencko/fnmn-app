@@ -71,15 +71,20 @@ struct SearchResults: View {
                     ForEach(collectionGroup.articles) { articleGroup in
                         VStack(alignment: .leading, spacing: REEDSpacing.sm) {
                             articleHeader(articleGroup)
-                            let identifiedHits = articleGroup.hits.enumerated().map { offset, hit in
-                                IdentifiedSearchHit(id: "\(articleGroup.id)#\(offset)", hit: hit)
+                            let visibleHits = articleGroup.hits.filter { hit in
+                                hit.source != .material || hit.span != nil || !ReadingSearch.spans(of: query, in: hit.text).isEmpty
                             }
-                            REEDCardColumns(
-                                items: identifiedHits,
-                                idealWidth: 280,
-                                spacing: REEDSpacing.sm
-                            ) { identified in
-                                matchWellButton(identified.hit)
+                            if !visibleHits.isEmpty {
+                                let identifiedHits = visibleHits.enumerated().map { offset, hit in
+                                    IdentifiedSearchHit(id: "\(articleGroup.id)#\(offset)", hit: hit)
+                                }
+                                REEDCardColumns(
+                                    items: identifiedHits,
+                                    idealWidth: 280,
+                                    spacing: REEDSpacing.sm
+                                ) { identified in
+                                    matchWellButton(identified.hit)
+                                }
                             }
                         }
                     }
@@ -94,6 +99,7 @@ struct SearchResults: View {
     private func articleHeader(_ articleGroup: SearchArticleGroup) -> some View {
         let item = library.queries.item(articleGroup.itemID)
         let title = item?.title ?? articleGroup.itemID
+        let titleSpans = ReadingSearch.spans(of: query, in: title)
 
         return Button {
             if let firstHit = articleGroup.hits.first {
@@ -103,7 +109,7 @@ struct SearchResults: View {
             }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                Text(title)
+                Text(AttributedString.highlighted(title, spans: titleSpans))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -124,7 +130,13 @@ struct SearchResults: View {
     }
 
     private func matchWellButton(_ searchHit: SearchHit) -> some View {
-        Button {
+        let matchSpans = if let span = searchHit.span {
+            [span]
+        } else {
+            ReadingSearch.spans(of: query, in: searchHit.text)
+        }
+
+        return Button {
             navigation.open(searchHit.route)
         } label: {
             REEDMatchWell {
@@ -135,7 +147,7 @@ struct SearchResults: View {
                             .foregroundStyle(REEDColor.metaText)
                     }
                     if !searchHit.text.isEmpty {
-                        Text(AttributedString.highlighted(searchHit.text, spans: [searchHit.span].compactMap(\.self)))
+                        Text(highlightedMatch(searchHit.text, spans: matchSpans))
                             .font(.callout)
                             .foregroundStyle(REEDColor.metaText)
                             .lineLimit(3)
@@ -151,6 +163,22 @@ struct SearchResults: View {
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func highlightedMatch(_ text: String, spans: [TextSpan]) -> AttributedString {
+        var result = AttributedString.highlighted(text, spans: spans)
+        for span in spans {
+            guard let matchedRange = span.range(in: text) else {
+                continue
+            }
+            let startOffset = text.distance(from: text.startIndex, to: matchedRange.lowerBound)
+            let endOffset = text.distance(from: text.startIndex, to: matchedRange.upperBound)
+            let startIndex = result.characters.index(result.startIndex, offsetBy: startOffset)
+            let endIndex = result.characters.index(result.startIndex, offsetBy: endOffset)
+            result[startIndex..<endIndex].foregroundColor = .primary
+            result[startIndex..<endIndex].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return result
     }
 
     private struct IdentifiedSearchHit: Identifiable {

@@ -18,20 +18,20 @@ public enum REEDColor {
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor(white: 0.025, alpha: 1)
-                    : UIColor(white: 0.915, alpha: 1)
+                    ? UIColor(white: 0.024, alpha: 1)
+                    : UIColor(white: 0.922, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: 0.025, alpha: 1)
-                    : NSColor(white: 0.915, alpha: 1)
+                    ? NSColor(white: 0.024, alpha: 1)
+                    : NSColor(white: 0.922, alpha: 1)
             }
         )
         #else
-        Color.primary.opacity(0.06)
+        Color.primary.opacity(0.04)
         #endif
     }
 
@@ -40,20 +40,42 @@ public enum REEDColor {
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor.black.withAlphaComponent(0.35)
-                    : UIColor.black.withAlphaComponent(0.08)
+                    ? UIColor.black.withAlphaComponent(0.22)
+                    : UIColor.black.withAlphaComponent(0.04)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor.black.withAlphaComponent(0.35)
-                    : NSColor.black.withAlphaComponent(0.08)
+                    ? NSColor.black.withAlphaComponent(0.22)
+                    : NSColor.black.withAlphaComponent(0.04)
             }
         )
         #else
-        Color.black.opacity(0.08)
+        Color.black.opacity(0.04)
+        #endif
+    }
+
+    public static var wellBorder: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor.white.withAlphaComponent(0.11)
+                    : UIColor.black.withAlphaComponent(0.04)
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor.white.withAlphaComponent(0.11)
+                    : NSColor.black.withAlphaComponent(0.04)
+            }
+        )
+        #else
+        Color.primary.opacity(0.08)
         #endif
     }
 
