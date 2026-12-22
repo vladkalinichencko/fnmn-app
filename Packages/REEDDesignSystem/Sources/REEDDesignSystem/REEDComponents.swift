@@ -555,16 +555,36 @@ public struct REEDCollectionStack<Front: View>: View {
                 backingSheet(shape: tileShape)
                     .rotationEffect(.degrees(Self.fanTransforms[1].degrees))
             }
+            let turnedFrontShape = TurnedRectangle(
+                cornerRadius: REEDRadius.tile,
+                degrees: activeTransforms[0].degrees
+            )
             front
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .reedCardShell(in: tileShape)
+                .background(tileShape.fill(REEDColor.plateTint.opacity(0.7)))
+                .clipShape(tileShape)
+                .overlay {
+                    tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+                .contentShape(tileShape)
                 .rotationEffect(.degrees(activeTransforms[0].degrees))
+                .background {
+                    Color.clear
+                        .glassEffect(
+                            .regular.tint(REEDColor.plateTint.opacity(0.85)),
+                            in: turnedFrontShape
+                        )
+                }
         }
+    }
+
+    public var backingFill: Color {
+        REEDColor.plateTint
     }
 
     private func backingSheet(shape: RoundedRectangle) -> some View {
         shape
-            .fill(REEDColor.plateTint)
+            .fill(backingFill)
             .overlay {
                 shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
@@ -718,14 +738,16 @@ public struct REEDStatusLine: View {
     }
 
     public var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.xs) {
+        HStack(alignment: .center, spacing: REEDSpacing.xs) {
             if isSpinning {
                 ProgressView()
                     .controlSize(.mini)
                     .progressViewStyle(REEDGraySpinner())
+                    .frame(width: 16, height: 16)
             } else if let symbolName {
                 Image(systemName: symbolName)
                     .foregroundStyle(tone == .failed ? REEDColor.accent : REEDColor.metaText)
+                    .frame(width: 16, height: 16)
             }
             Text(text)
                 .foregroundStyle(REEDColor.metaText)

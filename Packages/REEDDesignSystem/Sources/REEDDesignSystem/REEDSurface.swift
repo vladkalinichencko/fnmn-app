@@ -26,7 +26,7 @@ public struct TurnedRectangle: Shape {
     }
 
     public func path(in rect: CGRect) -> Path {
-        RoundedRectangle(cornerRadius: cornerRadius)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .path(in: rect)
             .applying(
                 CGAffineTransform(translationX: rect.midX + offset.width, y: rect.midY + offset.height)

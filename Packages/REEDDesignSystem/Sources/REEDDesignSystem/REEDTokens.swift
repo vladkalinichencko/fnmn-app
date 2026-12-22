@@ -14,21 +14,26 @@ public enum REEDColor {
     public static let expandedFill = Color.primary.opacity(0.05)
     public static let readOpacity = 0.6
 
+    public static let lightCanvasWhite: CGFloat = 0.96
+    public static let lightCardWhite: CGFloat = 1.0
+    public static let darkCanvasWhite: CGFloat = 0.05
+    public static let darkCardWhite: CGFloat = 0.085
+
     public static var canvas: Color {
         #if canImport(UIKit)
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor(white: 0.05, alpha: 1)
-                    : UIColor(white: 0.996, alpha: 1)
+                    ? UIColor(white: darkCanvasWhite, alpha: 1)
+                    : UIColor(white: lightCanvasWhite, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: 0.05, alpha: 1)
-                    : NSColor(white: 0.996, alpha: 1)
+                    ? NSColor(white: darkCanvasWhite, alpha: 1)
+                    : NSColor(white: lightCanvasWhite, alpha: 1)
             }
         )
         #else
@@ -38,9 +43,21 @@ public enum REEDColor {
 
     public static var plateTint: Color {
         #if canImport(UIKit)
-        Color(uiColor: .secondarySystemGroupedBackground)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(white: darkCardWhite, alpha: 1)
+                    : UIColor(white: lightCardWhite, alpha: 1)
+            }
+        )
         #elseif canImport(AppKit)
-        Color(nsColor: .controlBackgroundColor)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(white: darkCardWhite, alpha: 1)
+                    : NSColor(white: lightCardWhite, alpha: 1)
+            }
+        )
         #else
         Color.secondary.opacity(0.12)
         #endif

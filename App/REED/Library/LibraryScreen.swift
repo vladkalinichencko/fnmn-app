@@ -164,14 +164,14 @@ private struct SourceGrid: View {
                     openURL(url)
                 }
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
+                HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.xs) {
                     Text(source.name)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Spacer(minLength: REEDSpacing.xs)
                     Image(systemName: "arrow.up.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(REEDColor.metaText.opacity(0.6))
+                    Spacer(minLength: 0)
                 }
                 .font(REEDTypography.cardTitle)
                 .padding(.vertical, REEDSpacing.xs)

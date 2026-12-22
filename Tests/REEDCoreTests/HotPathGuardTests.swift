@@ -187,7 +187,9 @@ final class HotPathGuardTests: XCTestCase {
         let sourceGrid = try XCTUnwrap(declarationBody("private struct SourceGrid:", in: source))
         XCTAssertTrue(sourceGrid.contains("REEDCardColumns("))
         XCTAssertTrue(sourceGrid.contains("idealWidth: 420"))
-        XCTAssertTrue(sourceGrid.contains("arrow.up.right"))
+        let arrowRange = try XCTUnwrap(sourceGrid.range(of: "arrow.up.right"))
+        let spacerRange = try XCTUnwrap(sourceGrid.range(of: "Spacer("))
+        XCTAssertLessThan(arrowRange.lowerBound, spacerRange.lowerBound)
         XCTAssertFalse(sourceGrid.contains(".reedHoverRow()"))
     }
 
@@ -198,6 +200,7 @@ final class HotPathGuardTests: XCTestCase {
         let tile = try XCTUnwrap(declarationBody("public struct REEDTile<", in: source))
         let tileCard = try XCTUnwrap(declarationBody("public struct REEDTileCard<", in: source))
         let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: source))
+        let statusLine = try XCTUnwrap(declarationBody("public struct REEDStatusLine:", in: source))
 
         XCTAssertTrue(tile.contains("SingleCardInSlotLayout("))
         XCTAssertTrue(tile.contains(".reedCardShell(in:"))
@@ -208,10 +211,14 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertFalse(tileCard.contains(".reedPlate("))
 
         XCTAssertTrue(stack.contains("CollectionFanLayout("))
-        XCTAssertTrue(stack.contains(".reedCardShell(in:"))
+        XCTAssertTrue(stack.contains("TurnedRectangle("))
+        XCTAssertTrue(stack.contains(".glassEffect("))
+        XCTAssertTrue(stack.contains("REEDColor.plateTint"))
+        XCTAssertTrue(stack.contains("backingFill"))
         XCTAssertFalse(stack.contains(".scaleEffect("))
-        XCTAssertFalse(stack.contains(".reedPlate("))
-        XCTAssertFalse(stack.contains(".glassEffect("))
+
+        XCTAssertTrue(statusLine.contains("HStack(alignment: .center,"))
+        XCTAssertFalse(statusLine.contains(".firstTextBaseline"))
     }
 
     func testFormatAgainRefreshesExistingCardDirectly() throws {
