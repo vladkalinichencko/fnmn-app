@@ -35,7 +35,7 @@ public enum REEDColor {
         #endif
     }
 
-    public static let lightCanvasWhite: CGFloat = 0.96
+    public static let lightCanvasWhite: CGFloat = 0.945
     public static let lightCardWhite: CGFloat = 1.0
     public static let darkCanvasWhite: CGFloat = 0.04
     public static let darkCardWhite: CGFloat = 0.085
