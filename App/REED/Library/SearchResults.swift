@@ -134,8 +134,8 @@ struct SearchResults: View {
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(REEDColor.metaText)
                     }
-                    if let excerpt = searchHit.text, !excerpt.isEmpty {
-                        Text(AttributedString.highlighted(excerpt, spans: [searchHit.span].compactMap(\.self)))
+                    if !searchHit.text.isEmpty {
+                        Text(AttributedString.highlighted(searchHit.text, spans: [searchHit.span].compactMap(\.self)))
                             .font(.callout)
                             .foregroundStyle(REEDColor.metaText)
                             .lineLimit(3)
