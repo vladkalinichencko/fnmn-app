@@ -131,7 +131,7 @@ struct SearchResults: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(articleGroup.totalHits, format: .number)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.title3.weight(.bold))
                     .foregroundStyle(REEDColor.metaText)
                     .monospacedDigit()
                 Spacer(minLength: 0)
@@ -221,13 +221,10 @@ struct SearchResults: View {
                     let titleSpans = ReadingSearch.spans(of: query, in: title)
                     let groupID = "\(collectionName)#\(itemID)"
                     let wells: [PreparedMatchWell] = articleHits.enumerated().compactMap { offset, hit in
+                        guard hit.source != .material, !hit.text.isEmpty else {
+                            return nil
+                        }
                         let spans = hit.span.map { [$0] } ?? ReadingSearch.spans(of: query, in: hit.text)
-                        guard hit.source != .material || !spans.isEmpty else {
-                            return nil
-                        }
-                        guard !hit.text.isEmpty else {
-                            return nil
-                        }
                         return PreparedMatchWell(
                             id: "\(groupID)#\(offset)",
                             route: hit.route,
@@ -288,6 +285,15 @@ struct SearchResults: View {
 
     private func search() async {
         expandedArticleIDs = []
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            state = .idle
+            collectionGroups = []
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(160))
+        guard !Task.isCancelled else {
+            return
+        }
         state = .searching(query, [])
         collectionGroups = []
         let searchHits = await library.search(query) { incomingHits in

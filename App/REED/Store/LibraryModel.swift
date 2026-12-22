@@ -601,9 +601,7 @@ final class LibraryModel {
             let loaded = await file.searchBodies(in: queries)
             let index = await SearchIndex.load(
                 bodies: loaded.bodies,
-                plainText: { markdownText in
-                    MarkedMarkdown.plainText(markdownText, baseURL: nil)
-                }
+                plainText: SearchIndex.fastPlainText
             )
             guard revision == searchRevision, !Task.isCancelled else {
                 return []
