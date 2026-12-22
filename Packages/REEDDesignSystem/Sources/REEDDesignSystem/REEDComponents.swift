@@ -412,37 +412,41 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
 
 public struct REEDMatchWell<Content: View>: View {
     public var cornerRadius: CGFloat
+    public var aspectRatio: CGFloat?
     private let content: Content
 
     public init(
-        cornerRadius: CGFloat = REEDRadius.caption,
+        cornerRadius: CGFloat = REEDRadius.tile,
+        aspectRatio: CGFloat? = REEDMetrics.cardAspect,
         @ViewBuilder content: () -> Content
     ) {
         self.cornerRadius = cornerRadius
+        self.aspectRatio = aspectRatio
         self.content = content()
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        content
-            .padding(.horizontal, REEDSpacing.md)
-            .padding(.vertical, REEDSpacing.sm + 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(REEDColor.wellFill))
-            .overlay {
-                shape
-                    .stroke(REEDColor.wellShadow, lineWidth: 8)
-                    .blur(radius: 5)
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                shape
-                    .stroke(REEDColor.wellBorder, lineWidth: 0.5)
-                    .allowsHitTesting(false)
+        let card = content
+            .padding(REEDMetrics.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                shape.fill(
+                    REEDColor.wellFill.shadow(
+                        .inner(color: REEDColor.wellShadow, radius: 4, x: 0, y: 1.5)
+                    )
+                )
             }
             .clipShape(shape)
             .contentShape(shape)
+
+        if let aspectRatio {
+            SingleCardInSlotLayout(aspectRatio: aspectRatio) {
+                card
+            }
+        } else {
+            card
+        }
     }
 }
 

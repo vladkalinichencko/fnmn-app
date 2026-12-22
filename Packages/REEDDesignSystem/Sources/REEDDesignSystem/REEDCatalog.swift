@@ -179,7 +179,7 @@ public enum REEDCatalog {
                     .tint(REEDColor.accent)
             }
 
-            REEDMatchWell {
+            REEDMatchWell(cornerRadius: REEDRadius.caption, aspectRatio: nil) {
                 Text("...attention mechanisms connect encoder and decoder...")
                     .font(.callout)
                     .foregroundStyle(REEDColor.metaText)

@@ -18,20 +18,20 @@ public enum REEDColor {
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor(white: 0.024, alpha: 1)
-                    : UIColor(white: 0.922, alpha: 1)
+                    ? UIColor(white: 0.06, alpha: 1)
+                    : UIColor(white: 0.915, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: 0.024, alpha: 1)
-                    : NSColor(white: 0.922, alpha: 1)
+                    ? NSColor(white: 0.06, alpha: 1)
+                    : NSColor(white: 0.915, alpha: 1)
             }
         )
         #else
-        Color.primary.opacity(0.04)
+        Color.primary.opacity(0.05)
         #endif
     }
 
@@ -40,42 +40,20 @@ public enum REEDColor {
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor.black.withAlphaComponent(0.22)
-                    : UIColor.black.withAlphaComponent(0.04)
+                    ? UIColor.black.withAlphaComponent(0.55)
+                    : UIColor.black.withAlphaComponent(0.16)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor.black.withAlphaComponent(0.22)
-                    : NSColor.black.withAlphaComponent(0.04)
+                    ? NSColor.black.withAlphaComponent(0.55)
+                    : NSColor.black.withAlphaComponent(0.16)
             }
         )
         #else
-        Color.black.opacity(0.04)
-        #endif
-    }
-
-    public static var wellBorder: Color {
-        #if canImport(UIKit)
-        Color(
-            uiColor: UIColor { traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor.white.withAlphaComponent(0.11)
-                    : UIColor.black.withAlphaComponent(0.04)
-            }
-        )
-        #elseif canImport(AppKit)
-        Color(
-            nsColor: NSColor(name: nil) { appearance in
-                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor.white.withAlphaComponent(0.11)
-                    : NSColor.black.withAlphaComponent(0.04)
-            }
-        )
-        #else
-        Color.primary.opacity(0.08)
+        Color.black.opacity(0.16)
         #endif
     }
 
@@ -104,7 +82,7 @@ public enum REEDColor {
     public static let lightCanvasWhite: CGFloat = 0.945
     public static let lightCardWhite: CGFloat = 1.0
     public static let darkCanvasWhite: CGFloat = 0.04
-    public static let darkCardWhite: CGFloat = 0.085
+    public static let darkCardWhite: CGFloat = 0.135
     public static let stackDepthSteps: CGFloat = 3
 
     public static var canvas: Color {

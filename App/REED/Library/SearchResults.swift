@@ -46,45 +46,28 @@ struct SearchResults: View {
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
     @State private var state = SearchScreenState.idle
+    @State private var collectionGroups: [SearchCollectionGroup] = []
+    @State private var expandedArticleIDs: Set<String> = []
+
+    private static let initialWellsPerArticle = 5
 
     var body: some View {
-        let filteredHits = state.all.filter { searchHit in
-            include?(searchHit) ?? true
-        }
-        let collectionGroups = SearchCollectionGroup.grouped(filteredHits) { itemID in
-            let albums = library.snapshot.albums(of: itemID)
-            return albums.isEmpty ? ["Unsorted"] : albums
-        }
-
         SearchResultsList(
             query: query,
             searching: state.isSearching,
             empty: collectionGroups.isEmpty,
             incomplete: library.searchIncomplete
         ) {
-            ForEach(collectionGroups) { collectionGroup in
-                VStack(alignment: .leading, spacing: REEDSpacing.gap) {
-                    Text(collectionGroup.name)
-                        .font(REEDTypography.sectionTitle)
-                        .foregroundStyle(.primary)
+            LazyVStack(alignment: .leading, spacing: REEDSpacing.section) {
+                ForEach(collectionGroups) { collectionGroup in
+                    VStack(alignment: .leading, spacing: REEDSpacing.gap) {
+                        Text(collectionGroup.name)
+                            .font(REEDTypography.sectionTitle)
+                            .foregroundStyle(.primary)
 
-                    ForEach(collectionGroup.articles) { articleGroup in
-                        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
-                            articleHeader(articleGroup)
-                            let visibleHits = articleGroup.hits.filter { hit in
-                                hit.source != .material || hit.span != nil || !ReadingSearch.spans(of: query, in: hit.text).isEmpty
-                            }
-                            if !visibleHits.isEmpty {
-                                let identifiedHits = visibleHits.enumerated().map { offset, hit in
-                                    IdentifiedSearchHit(id: "\(articleGroup.id)#\(offset)", hit: hit)
-                                }
-                                REEDCardColumns(
-                                    items: identifiedHits,
-                                    idealWidth: 280,
-                                    spacing: REEDSpacing.sm
-                                ) { identified in
-                                    matchWellButton(identified.hit)
-                                }
+                        LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
+                            ForEach(collectionGroup.articles) { articleGroup in
+                                articleSection(articleGroup)
                             }
                         }
                     }
@@ -96,25 +79,58 @@ struct SearchResults: View {
         }
     }
 
+    @ViewBuilder
+    private func articleSection(_ articleGroup: SearchArticleGroup) -> some View {
+        let isExpanded = expandedArticleIDs.contains(articleGroup.id)
+        let visibleWells = isExpanded
+            ? articleGroup.wells
+            : Array(articleGroup.wells.prefix(Self.initialWellsPerArticle))
+        let hasMore = articleGroup.wells.count > visibleWells.count
+
+        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
+            articleHeader(articleGroup)
+            if visibleWells.isEmpty {
+                if let item = library.queries.item(articleGroup.itemID) {
+                    REEDCardColumns(items: [item], idealWidth: 170) { libraryItem in
+                        ItemTile(item: libraryItem, query: query)
+                    }
+                }
+            } else {
+                REEDCardColumns(items: visibleWells, idealWidth: 170) { well in
+                    matchWellButton(well)
+                }
+                if hasMore {
+                    Button {
+                        expandedArticleIDs.insert(articleGroup.id)
+                    } label: {
+                        Text("Show all \(articleGroup.wells.count) matches")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(REEDColor.metaText)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private func articleHeader(_ articleGroup: SearchArticleGroup) -> some View {
         let item = library.queries.item(articleGroup.itemID)
         let title = item?.title ?? articleGroup.itemID
-        let titleSpans = ReadingSearch.spans(of: query, in: title)
 
         return Button {
-            if let firstHit = articleGroup.hits.first {
+            if let firstHit = articleGroup.firstHit {
                 navigation.open(firstHit.route)
             } else {
                 navigation.open(.item(articleGroup.itemID))
             }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                Text(AttributedString.highlighted(title, spans: titleSpans))
+                Text(articleGroup.highlightedTitle ?? AttributedString(title))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(articleGroup.hits.count, format: .number)
+                Text(articleGroup.totalHits, format: .number)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(REEDColor.metaText)
                     .monospacedDigit()
@@ -129,67 +145,42 @@ struct SearchResults: View {
         }
     }
 
-    private func matchWellButton(_ searchHit: SearchHit) -> some View {
-        let matchSpans = if let span = searchHit.span {
-            [span]
-        } else {
-            ReadingSearch.spans(of: query, in: searchHit.text)
-        }
-
-        return Button {
-            navigation.open(searchHit.route)
+    private func matchWellButton(_ well: PreparedMatchWell) -> some View {
+        Button {
+            navigation.open(well.route)
         } label: {
             REEDMatchWell {
-                VStack(alignment: .center, spacing: REEDSpacing.xs) {
-                    if let seconds = searchHit.seconds {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    if let seconds = well.seconds {
                         Text(ResultRow.time(seconds))
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(REEDColor.metaText)
                     }
-                    if !searchHit.text.isEmpty {
-                        Text(highlightedMatch(searchHit.text, spans: matchSpans))
-                            .font(.callout)
-                            .foregroundStyle(REEDColor.metaText)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.center)
-                    } else {
-                        Text(searchHit.source.title)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(REEDColor.metaText)
-                            .lineLimit(1)
-                    }
+                    Text(well.attributedText)
+                        .font(.callout)
+                        .foregroundStyle(REEDColor.metaText)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
             }
         }
         .buttonStyle(.plain)
     }
 
-    private func highlightedMatch(_ text: String, spans: [TextSpan]) -> AttributedString {
-        var result = AttributedString.highlighted(text, spans: spans)
-        for span in spans {
-            guard let matchedRange = span.range(in: text) else {
-                continue
-            }
-            let startOffset = text.distance(from: text.startIndex, to: matchedRange.lowerBound)
-            let endOffset = text.distance(from: text.startIndex, to: matchedRange.upperBound)
-            let startIndex = result.characters.index(result.startIndex, offsetBy: startOffset)
-            let endIndex = result.characters.index(result.startIndex, offsetBy: endOffset)
-            result[startIndex..<endIndex].foregroundColor = .primary
-            result[startIndex..<endIndex].inlinePresentationIntent = .stronglyEmphasized
-        }
-        return result
-    }
-
-    private struct IdentifiedSearchHit: Identifiable {
+    private struct PreparedMatchWell: Identifiable {
         let id: String
-        let hit: SearchHit
+        let route: Route
+        let seconds: Double?
+        let attributedText: AttributedString
     }
 
     private struct SearchArticleGroup: Identifiable {
         let id: String
         let itemID: String
-        let hits: [SearchHit]
+        let firstHit: SearchHit?
+        let totalHits: Int
+        let highlightedTitle: AttributedString?
+        let wells: [PreparedMatchWell]
     }
 
     private struct SearchCollectionGroup: Identifiable {
@@ -199,6 +190,8 @@ struct SearchResults: View {
 
         static func grouped(
             _ hits: [SearchHit],
+            query: String,
+            titleOf: (String) -> String,
             collectionsOf: (String) -> [String]
         ) -> [SearchCollectionGroup] {
             var collectionOrder: [String] = []
@@ -223,10 +216,32 @@ struct SearchResults: View {
             return collectionOrder.map { collectionName in
                 let articleIDs = articleOrderByCollection[collectionName] ?? []
                 let articles = articleIDs.map { itemID in
-                    SearchArticleGroup(
-                        id: "\(collectionName)#\(itemID)",
+                    let articleHits = hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
+                    let title = titleOf(itemID)
+                    let titleSpans = ReadingSearch.spans(of: query, in: title)
+                    let groupID = "\(collectionName)#\(itemID)"
+                    let wells: [PreparedMatchWell] = articleHits.enumerated().compactMap { offset, hit in
+                        let spans = hit.span.map { [$0] } ?? ReadingSearch.spans(of: query, in: hit.text)
+                        guard hit.source != .material || !spans.isEmpty else {
+                            return nil
+                        }
+                        guard !hit.text.isEmpty else {
+                            return nil
+                        }
+                        return PreparedMatchWell(
+                            id: "\(groupID)#\(offset)",
+                            route: hit.route,
+                            seconds: hit.seconds,
+                            attributedText: highlightedMatch(hit.text, spans: spans)
+                        )
+                    }
+                    return SearchArticleGroup(
+                        id: groupID,
                         itemID: itemID,
-                        hits: hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
+                        firstHit: articleHits.first,
+                        totalHits: articleHits.count,
+                        highlightedTitle: titleSpans.isEmpty ? nil : highlightedMatch(title, spans: titleSpans),
+                        wells: wells
                     )
                 }
                 return SearchCollectionGroup(
@@ -238,11 +253,47 @@ struct SearchResults: View {
         }
     }
 
+    private static func highlightedMatch(_ text: String, spans: [TextSpan]) -> AttributedString {
+        var result = AttributedString.highlighted(text, spans: spans)
+        for span in spans {
+            guard let matchedRange = span.range(in: text) else {
+                continue
+            }
+            let startOffset = text.distance(from: text.startIndex, to: matchedRange.lowerBound)
+            let endOffset = text.distance(from: text.startIndex, to: matchedRange.upperBound)
+            let startIndex = result.characters.index(result.startIndex, offsetBy: startOffset)
+            let endIndex = result.characters.index(result.startIndex, offsetBy: endOffset)
+            result[startIndex..<endIndex].foregroundColor = .primary
+            result[startIndex..<endIndex].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return result
+    }
+
+    private func rebuildGroups() {
+        let filteredHits = state.all.filter { searchHit in
+            include?(searchHit) ?? true
+        }
+        collectionGroups = SearchCollectionGroup.grouped(
+            filteredHits,
+            query: query,
+            titleOf: { itemID in
+                library.queries.item(itemID)?.title ?? itemID
+            },
+            collectionsOf: { itemID in
+                let albums = library.snapshot.albums(of: itemID)
+                return albums.isEmpty ? ["Unsorted"] : albums
+            }
+        )
+    }
+
     private func search() async {
+        expandedArticleIDs = []
         state = .searching(query, [])
+        collectionGroups = []
         let searchHits = await library.search(query) { incomingHits in
             if !Task.isCancelled {
                 state.absorb(incomingHits, needle: query)
+                rebuildGroups()
             }
         }
 
@@ -250,6 +301,7 @@ struct SearchResults: View {
             return
         }
         state = .ready(searchHits)
+        rebuildGroups()
     }
 }
 

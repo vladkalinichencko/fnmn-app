@@ -238,6 +238,6 @@ private struct ParagraphPicture: Attachment {
 
 extension Color {
     static let highlight = REEDColor.accent.opacity(0.3)
-    static let find = REEDColor.accent.opacity(0.4)
-    static let findActive = REEDColor.accent.opacity(0.8)
+    static let find = Color.accentColor.opacity(0.28)
+    static let findActive = Color.accentColor.opacity(0.55)
 }
