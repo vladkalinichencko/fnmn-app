@@ -66,7 +66,7 @@ struct ServerMenuView: View {
     private var headerSection: some View {
         HStack(alignment: .center, spacing: REEDSpacing.sm) {
             VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
-                Text("REED Server")
+                Text("REED Companion")
                     .font(.headline)
                     .foregroundStyle(.primary)
                 Text(ServerSelectors.statusTitle(for: state))

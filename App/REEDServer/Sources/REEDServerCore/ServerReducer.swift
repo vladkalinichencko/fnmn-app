@@ -280,6 +280,13 @@ private func phaseSortRank(_ phase: JobPhase) -> Int {
     }
 }
 
+public enum MenuBarIconKind: Equatable, Sendable {
+    case idle
+    case active
+    case offline
+    case attention
+}
+
 public enum ServerSelectors {
     public static func activeJobs(in state: ServerState) -> [ServerJob] {
         state.jobs.filter { $0.phase.isActive }
@@ -300,29 +307,39 @@ public enum ServerSelectors {
         state.jobs.filter { $0.phase.needsPolling }.map { $0.id }
     }
 
-    public static func menuBarSymbolName(for state: ServerState) -> String {
+    public static func menuBarIconKind(for state: ServerState) -> MenuBarIconKind {
         switch state.serverPhase {
         case .changing:
-            return "arrow.triangle.2.circlepath"
+            return .active
         case .refreshing:
-            if activeJobs(in: state).isEmpty {
-                return "arrow.triangle.2.circlepath"
-            }
-            return "arrow.down.circle.fill"
+            return activeJobs(in: state).isEmpty ? .idle : .active
         case .failed:
-            return "exclamationmark.triangle.fill"
+            return .attention
         case .offline:
-            return "bolt.slash.circle"
+            return .offline
         case .idle:
-            return "server.rack"
+            return .idle
         case .running:
             if !activeJobs(in: state).isEmpty {
-                return "arrow.down.circle.fill"
+                return .active
             }
             if state.jobs.contains(where: { $0.phase.diagnosticError != nil }) {
-                return "exclamationmark.circle.fill"
+                return .attention
             }
-            return "server.rack"
+            return .idle
+        }
+    }
+
+    public static func menuBarSymbolName(for state: ServerState) -> String {
+        switch menuBarIconKind(for: state) {
+        case .idle:
+            return "circle.fill"
+        case .active:
+            return "arrow.down.circle.fill"
+        case .offline:
+            return "bolt.slash.circle"
+        case .attention:
+            return "exclamationmark.circle.fill"
         }
     }
 

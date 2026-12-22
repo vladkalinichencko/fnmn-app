@@ -33,14 +33,16 @@ final class ServerStateTests: XCTestCase {
 
         let refreshing = serverReduce(initial, .refreshRequested(requestID: firstID))
         XCTAssertEqual(refreshing.serverPhase, .refreshing(requestID: firstID, previous: nil))
-        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: refreshing), "arrow.triangle.2.circlepath")
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: refreshing), .idle)
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: refreshing), "circle.fill")
 
         let running = serverReduce(
             refreshing,
             .refreshSucceeded(requestID: firstID, snapshot: healthySnapshot)
         )
         XCTAssertEqual(running.serverPhase, .running(healthySnapshot))
-        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: running), "server.rack")
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: running), .idle)
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: running), "circle.fill")
         XCTAssertEqual(ServerSelectors.preferredAddress(for: running), "https://mac.tailnet.ts.net")
 
         let secondID = UUID()
@@ -55,6 +57,7 @@ final class ServerStateTests: XCTestCase {
             .refreshSucceeded(requestID: secondID, snapshot: offlineSnapshot)
         )
         XCTAssertEqual(offline.serverPhase, .offline(offlineSnapshot))
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: offline), .offline)
         XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: offline), "bolt.slash.circle")
         XCTAssertTrue(ServerSelectors.canStartServer(in: offline))
         XCTAssertFalse(ServerSelectors.canStopServer(in: offline))
@@ -74,7 +77,8 @@ final class ServerStateTests: XCTestCase {
             failed.serverPhase,
             .failed(failure, retryAction: .refresh, previous: offlineSnapshot)
         )
-        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: failed), "exclamationmark.triangle.fill")
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: failed), .attention)
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: failed), "exclamationmark.circle.fill")
     }
 
     func testOverlappingRefreshDropsStaleResponse() {

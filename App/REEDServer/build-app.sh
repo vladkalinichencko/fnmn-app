@@ -4,7 +4,7 @@ set -euo pipefail
 PACKAGE_DIR="${0:A:h}"
 REPO_ROOT="${PACKAGE_DIR:h:h}"
 SERVER_SCRIPT="$REPO_ROOT/server/reed-server.sh"
-APP_BUNDLE="${1:-$PACKAGE_DIR/.build/release/REED Server.app}"
+APP_BUNDLE="${1:-$PACKAGE_DIR/.build/release/REED Companion.app}"
 
 cd "$PACKAGE_DIR"
 swift build -c release
@@ -16,7 +16,7 @@ if [[ ! -x "$BINARY_PATH" ]]; then
 fi
 
 if [[ -e "$APP_BUNDLE" ]]; then
-  TRASH_TARGET="$HOME/.Trash/REED Server-$(date +%Y%m%d-%H%M%S)-$$.app"
+  TRASH_TARGET="$HOME/.Trash/REED Companion-$(date +%Y%m%d-%H%M%S)-$$.app"
   mv "$APP_BUNDLE" "$TRASH_TARGET"
 fi
 
@@ -32,7 +32,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>REED Server</string>
+  <string>REED Companion</string>
   <key>CFBundleExecutable</key>
   <string>REEDServer</string>
   <key>CFBundleIdentifier</key>
@@ -40,7 +40,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>REED Server</string>
+  <string>REED Companion</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
