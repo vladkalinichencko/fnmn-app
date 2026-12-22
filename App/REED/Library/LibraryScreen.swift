@@ -93,7 +93,7 @@ struct LibraryScreen: View {
             }
 
             if !standaloneSources.isEmpty {
-                LibrarySection("Sources") {
+                LibrarySection("Other Saved Sources") {
                     SourceGrid(sources: standaloneSources)
                 }
             }
@@ -115,7 +115,7 @@ struct LibraryScreen: View {
 enum InProgressFilter {
     static func visibleJobs(from jobs: [ImportJob]) -> [ImportJob] {
         jobs.filter { job in
-            job.duplicateItemID != nil || (job.itemID == nil && !(job.readsLibraryFolder && job.isPreparing))
+            job.duplicateItemID != nil || !(job.readsLibraryFolder && job.isPreparing)
         }
     }
 }

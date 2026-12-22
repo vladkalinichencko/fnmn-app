@@ -211,11 +211,10 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertFalse(tileCard.contains(".reedPlate("))
 
         XCTAssertTrue(stack.contains("CollectionFanLayout("))
-        XCTAssertTrue(stack.contains("TurnedRectangle("))
-        XCTAssertTrue(stack.contains(".glassEffect("))
-        XCTAssertTrue(stack.contains("REEDColor.plateTint"))
-        XCTAssertTrue(stack.contains("backingFill"))
+        XCTAssertTrue(stack.contains(".reedCardShell(in:"))
+        XCTAssertTrue(stack.contains("REEDColor.stackCardTint(depth:"))
         XCTAssertFalse(stack.contains(".scaleEffect("))
+        XCTAssertFalse(stack.contains(".glassEffect("))
 
         XCTAssertTrue(statusLine.contains("HStack(alignment: .center,"))
         XCTAssertFalse(statusLine.contains(".firstTextBaseline"))

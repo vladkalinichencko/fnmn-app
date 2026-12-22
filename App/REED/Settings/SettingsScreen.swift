@@ -262,11 +262,19 @@ struct SettingsScreen: View {
 
             TextField("Prompt Template", text: prompt, axis: .vertical)
                 .lineLimit(2 ... 5)
+                .padding(.vertical, REEDSpacing.xs)
 
-            Button("Reset Prompt") {
-                prompt.wrappedValue = AIHandoff.defaultPrompt
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    prompt.wrappedValue = AIHandoff.defaultPrompt
+                } label: {
+                    Label("Reset Prompt", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(prompt.wrappedValue == AIHandoff.defaultPrompt)
             }
-            .disabled(prompt.wrappedValue == AIHandoff.defaultPrompt)
         } header: {
             Text("AI Assistant")
         } footer: {

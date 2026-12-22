@@ -848,7 +848,7 @@ final class ImportJobTests: XCTestCase {
         let imports = ImportJobs(library: library, server: ServerLink(port: fakePort, storage: storage))
         let jobID = UUID()
         imports.send(.submit(.refresh(itemID: linkID, url: targetURL), id: jobID))
-        XCTAssertTrue(InProgressFilter.visibleJobs(from: imports.jobs).isEmpty)
+        XCTAssertEqual(InProgressFilter.visibleJobs(from: imports.jobs).map(\.id), [jobID])
         XCTAssertEqual(imports.job(of: linkID)?.id, jobID)
 
         try await waitUntil {

@@ -449,6 +449,18 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("https://video.twimg.com/stream.m3u8", body)
         self.assertIn("https://pbs.twimg.com/media/abc.jpg?name=large", fetched_urls)
 
+    def test_fxtwitter_article_entity_with_empty_url_does_not_corrupt_text(self):
+        post = {
+            "id_str": "2132423226504445954",
+            "text": "i wrote the paper",
+            "entities": {
+                "urls": [
+                    {"url": "", "expanded_url": "https://x.com/i/article/2132423226504445954"},
+                ],
+            },
+        }
+        self.assertEqual(x_adapter.expand_urls(post["text"], post), "i wrote the paper")
+
     def test_x_missing_media_keeps_the_post_and_stream(self):
         payload = (Path(__file__).parent / "fixtures" / "x-video-post.json").read_text()
         web = fakes.web(lambda url: payload, MagicMock(side_effect=OSError("offline")))

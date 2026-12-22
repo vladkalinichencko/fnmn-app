@@ -134,13 +134,13 @@ public enum ArticleBody {
         return headings[sectionIndex].piece
     }
 
-    public static func excerpt(_ body: String?, limit: Int = 600) -> String? {
+    public static func excerpt(_ body: String?, limit: Int? = nil) -> String? {
         guard let body else {
             return nil
         }
         var collected: [String] = []
         var totalLength = 0
-        for block in body.prefix(20_000).components(separatedBy: "\n\n") {
+        for block in body.prefix(6_000).components(separatedBy: "\n\n") {
             let trimmedBlock = block.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let firstCharacter = trimmedBlock.first, !"#!`$|<>".contains(firstCharacter) else {
                 continue
@@ -152,23 +152,30 @@ public enum ArticleBody {
                 .replacing(/[*_`$]/, with: "")
                 .replacing(/\s+/, with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let minimumLength = collected.isEmpty ? 41 : 1
+            guard plainText.contains(where: { $0.isLetter || $0.isNumber }) else {
+                continue
+            }
+            let minimumLength = collected.isEmpty ? 20 : 1
             guard plainText.count >= minimumLength else {
                 continue
             }
             if !collected.isEmpty {
-                totalLength += 2
+                totalLength += 1
             }
             collected.append(plainText)
             totalLength += plainText.count
-            if totalLength >= limit {
+            if let limit, totalLength >= limit {
                 break
             }
         }
         guard !collected.isEmpty else {
             return nil
         }
-        return String(collected.joined(separator: "\n\n").prefix(limit))
+        let joined = collected.joined(separator: " ")
+        if let limit {
+            return String(joined.prefix(limit))
+        }
+        return joined
     }
 
     public static func firstImagePath(_ body: String) -> String? {

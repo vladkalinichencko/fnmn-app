@@ -46,6 +46,7 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 ## Sources and files
 
 - [ ] Retry only missing X media or thread replies while keeping saved text. Recheck access before replacing the link.
+- [ ] Strip raw `https://x.com/i/article/...` URLs from X article card excerpts so tiles show the article text instead of the link.
 - [ ] Distinguish an intentionally saved YouTube playlist or private link from a video that should have a player. Identify the missing Yandex Education lecture URLs before changing extraction.
 - [ ] Retry only videos still missing transcripts. Stop on rate limits, checkpoint each result and preserve manually corrected text.
 - [ ] Open HEIF, WebP and AVIF originals on iPhone. Check the Distill Momentum and GNN essays on device offline, including the source link after reconnecting.

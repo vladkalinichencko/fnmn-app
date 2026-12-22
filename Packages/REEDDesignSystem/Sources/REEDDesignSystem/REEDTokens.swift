@@ -16,8 +16,10 @@ public enum REEDColor {
 
     public static let lightCanvasWhite: CGFloat = 0.96
     public static let lightCardWhite: CGFloat = 1.0
-    public static let darkCanvasWhite: CGFloat = 0.05
+    public static let darkCanvasWhite: CGFloat = 0.04
     public static let darkCardWhite: CGFloat = 0.085
+    public static let stackDarkenStepLight: CGFloat = 0.028
+    public static let stackDarkenStepDark: CGFloat = 0.016
 
     public static var canvas: Color {
         #if canImport(UIKit)
@@ -42,24 +44,35 @@ public enum REEDColor {
     }
 
     public static var plateTint: Color {
+        stackCardTint(depth: 0)
+    }
+
+    public static func stackCardTint(depth: Int) -> Color {
+        let clampedDepth = max(depth, 0)
         #if canImport(UIKit)
-        Color(
+        return Color(
             uiColor: UIColor { traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor(white: darkCardWhite, alpha: 1)
-                    : UIColor(white: lightCardWhite, alpha: 1)
+                if traits.userInterfaceStyle == .dark {
+                    let white = max(darkCardWhite - CGFloat(clampedDepth) * stackDarkenStepDark, 0)
+                    return UIColor(white: white, alpha: 1)
+                }
+                let white = max(lightCardWhite - CGFloat(clampedDepth) * stackDarkenStepLight, 0)
+                return UIColor(white: white, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
-        Color(
+        return Color(
             nsColor: NSColor(name: nil) { appearance in
-                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: darkCardWhite, alpha: 1)
-                    : NSColor(white: lightCardWhite, alpha: 1)
+                if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                    let white = max(darkCardWhite - CGFloat(clampedDepth) * stackDarkenStepDark, 0)
+                    return NSColor(white: white, alpha: 1)
+                }
+                let white = max(lightCardWhite - CGFloat(clampedDepth) * stackDarkenStepLight, 0)
+                return NSColor(white: white, alpha: 1)
             }
         )
         #else
-        Color.secondary.opacity(0.12)
+        return Color.secondary.opacity(0.12)
         #endif
     }
 }

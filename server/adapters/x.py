@@ -102,7 +102,10 @@ def permalink(post: dict) -> str:
 
 def expand_urls(text: str, post: dict) -> str:
     for entity in (post.get("entities") or {}).get("urls") or []:
-        text = text.replace(entity.get("url") or "", entity.get("expanded_url") or entity.get("url") or "")
+        raw_url = entity.get("url") or ""
+        if not raw_url:
+            continue
+        text = text.replace(raw_url, entity.get("expanded_url") or raw_url)
     return _TRAILING_LINK.sub("", text).strip()
 
 

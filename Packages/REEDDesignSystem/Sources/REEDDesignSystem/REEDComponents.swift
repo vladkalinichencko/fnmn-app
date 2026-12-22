@@ -550,41 +550,21 @@ public struct REEDCollectionStack<Front: View>: View {
             transforms: activeTransforms
         ) {
             if showsBackingSheets {
-                backingSheet(shape: tileShape)
+                backingSheet(shape: tileShape, depth: 2)
                     .rotationEffect(.degrees(Self.fanTransforms[2].degrees))
-                backingSheet(shape: tileShape)
+                backingSheet(shape: tileShape, depth: 1)
                     .rotationEffect(.degrees(Self.fanTransforms[1].degrees))
             }
-            let turnedFrontShape = TurnedRectangle(
-                cornerRadius: REEDRadius.tile,
-                degrees: activeTransforms[0].degrees
-            )
             front
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(tileShape.fill(REEDColor.plateTint.opacity(0.7)))
-                .clipShape(tileShape)
-                .overlay {
-                    tileShape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
-                }
-                .contentShape(tileShape)
+                .reedCardShell(in: tileShape)
                 .rotationEffect(.degrees(activeTransforms[0].degrees))
-                .background {
-                    Color.clear
-                        .glassEffect(
-                            .regular.tint(REEDColor.plateTint.opacity(0.85)),
-                            in: turnedFrontShape
-                        )
-                }
         }
     }
 
-    public var backingFill: Color {
-        REEDColor.plateTint
-    }
-
-    private func backingSheet(shape: RoundedRectangle) -> some View {
+    private func backingSheet(shape: RoundedRectangle, depth: Int) -> some View {
         shape
-            .fill(backingFill)
+            .fill(REEDColor.stackCardTint(depth: depth))
             .overlay {
                 shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
