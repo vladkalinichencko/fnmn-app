@@ -218,13 +218,13 @@ struct SearchResults: View {
                 let articles = articleIDs.map { itemID in
                     let articleHits = hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
                     let title = titleOf(itemID)
-                    let titleSpans = ReadingSearch.spans(of: query, in: title)
+                    let titleSpans = ReadingSearch.spans(of: query, in: title, wholeWords: true)
                     let groupID = "\(collectionName)#\(itemID)"
                     let wells: [PreparedMatchWell] = articleHits.enumerated().compactMap { offset, hit in
                         guard hit.source != .material, !hit.text.isEmpty else {
                             return nil
                         }
-                        let spans = hit.span.map { [$0] } ?? ReadingSearch.spans(of: query, in: hit.text)
+                        let spans = hit.span.map { [$0] } ?? ReadingSearch.spans(of: query, in: hit.text, wholeWords: true)
                         return PreparedMatchWell(
                             id: "\(groupID)#\(offset)",
                             route: hit.route,

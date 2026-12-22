@@ -29,7 +29,11 @@ public enum ReadingSearch {
         return matches
     }
 
-    public static func spans(of needle: String, in text: String) -> [TextSpan] {
+    public static func spans(
+        of needle: String,
+        in text: String,
+        wholeWords: Bool = false
+    ) -> [TextSpan] {
         let nsText = text as NSString
         var spans: [TextSpan] = []
         var searchStart = 0
@@ -43,9 +47,35 @@ public enum ReadingSearch {
             guard matchRange.location != NSNotFound, matchRange.length > 0 else {
                 break
             }
-            spans.append(TextSpan(start: matchRange.location, length: matchRange.length))
+            if !wholeWords || hasWordBoundaries(matchRange, in: nsText) {
+                spans.append(TextSpan(start: matchRange.location, length: matchRange.length))
+            }
             searchStart = matchRange.location + matchRange.length
         }
         return spans
+    }
+
+    private static func hasWordBoundaries(_ range: NSRange, in text: NSString) -> Bool {
+        if range.location > 0 {
+            let previous = text.character(at: range.location - 1)
+            if isWordUnit(previous) {
+                return false
+            }
+        }
+        let end = range.location + range.length
+        if end < text.length {
+            let next = text.character(at: end)
+            if isWordUnit(next) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isWordUnit(_ unit: unichar) -> Bool {
+        guard let scalar = UnicodeScalar(unit) else {
+            return false
+        }
+        return CharacterSet.alphanumerics.contains(scalar)
     }
 }

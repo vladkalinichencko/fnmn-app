@@ -212,7 +212,7 @@ public struct SearchIndex: Sendable {
                     }
                     let itemID = String(cString: rawItemID)
                     let rawText = String(cString: rawTextPointer)
-                    guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText).first else {
+                    guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText, wholeWords: true).first else {
                         continue
                     }
                     let kindCode = sqlite3_column_int(statement, 1)
@@ -252,10 +252,10 @@ public struct SearchIndex: Sendable {
                 return nil
             }
             if tokens.count == 1 {
-                return "\"\(tokens[0])\"*"
+                return "\"\(tokens[0])\""
             }
             let phrase = tokens.joined(separator: " ")
-            return "\"\(phrase)\"*"
+            return "\"\(phrase)\""
         }
     }
 
@@ -330,7 +330,7 @@ public struct SearchIndex: Sendable {
 
         let foldedQuery = TextFold.folded(query)
         var collectedHits: [SearchHit] = articles.compactMap { article in
-            guard article.searchText.contains(foldedQuery) else {
+            guard !ReadingSearch.spans(of: query, in: article.searchText, wholeWords: true).isEmpty else {
                 return nil
             }
             let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
@@ -377,7 +377,7 @@ public struct SearchIndex: Sendable {
             } else {
                 continue
             }
-            if let firstSpan = ReadingSearch.spans(of: query, in: matchedText).first {
+            if let firstSpan = ReadingSearch.spans(of: query, in: matchedText, wholeWords: true).first {
                 let excerpt = SearchExcerpt.around(matchedText, span: firstSpan)
                 annotationHits.append(
                     SearchHit(
