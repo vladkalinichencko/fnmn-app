@@ -45,56 +45,41 @@ struct SearchResults: View {
     var groups: @MainActor ([SearchHit]) -> [(title: String, hits: [SearchHit])] = SearchHit.groupedBySource
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var state = SearchScreenState.idle
 
     var body: some View {
         let filteredHits = state.all.filter { searchHit in
             include?(searchHit) ?? true
         }
-        let groupedSections = groups(filteredHits)
+        let collectionGroups = SearchCollectionGroup.grouped(filteredHits) { itemID in
+            let albums = library.snapshot.albums(of: itemID)
+            return albums.isEmpty ? ["Unsorted"] : albums
+        }
 
         SearchResultsList(
             query: query,
             searching: state.isSearching,
-            empty: groupedSections.allSatisfy(\.hits.isEmpty),
+            empty: collectionGroups.isEmpty,
             incomplete: library.searchIncomplete
         ) {
-            ForEach(Array(groupedSections.enumerated()), id: \.offset) { sectionIndex, resultSection in
+            ForEach(collectionGroups) { collectionGroup in
                 VStack(alignment: .leading, spacing: REEDSpacing.gap) {
-                    Text(resultSection.title)
-                        .font(.title2.weight(.bold))
+                    Text(collectionGroup.name)
+                        .font(REEDTypography.sectionTitle)
                         .foregroundStyle(.primary)
 
-                    if layout == .grid {
-                        let gridEntries = SearchGridEntry.grouped(
-                            resultSection.hits,
-                            sectionPrefix: "\(sectionIndex):\(resultSection.title)"
-                        )
-                        REEDCardColumns(items: gridEntries, idealWidth: 170) { entry in
-                            searchGridCard(entry)
-                        }
-                    } else {
-                        LazyVStack(spacing: REEDMetrics.listRowSpacing) {
-                            ForEach(Array(resultSection.hits.enumerated()), id: \.offset) { _, searchHit in
-                                Button {
-                                    navigation.open(searchHit.route)
-                                } label: {
-                                    ResultRow(
-                                        title: library.queries.item(searchHit.itemID)?.title ?? searchHit.itemID,
-                                        subtitle: searchHit.source == .material ? nil : searchHit.source.title,
-                                        collections: library.snapshot.albums(of: searchHit.itemID),
-                                        excerpt: searchHit.text,
-                                        spans: [searchHit.span].compactMap(\.self),
-                                        seconds: searchHit.seconds
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    if let item = library.queries.item(searchHit.itemID) {
-                                        ItemActions(items: [item])
-                                    }
-                                }
+                    ForEach(collectionGroup.articles) { articleGroup in
+                        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
+                            articleHeader(articleGroup)
+                            let identifiedHits = articleGroup.hits.enumerated().map { offset, hit in
+                                IdentifiedSearchHit(id: "\(articleGroup.id)#\(offset)", hit: hit)
+                            }
+                            REEDCardColumns(
+                                items: identifiedHits,
+                                idealWidth: 280,
+                                spacing: REEDSpacing.sm
+                            ) { identified in
+                                matchWellButton(identified.hit)
                             }
                         }
                     }
@@ -106,36 +91,122 @@ struct SearchResults: View {
         }
     }
 
-    @ViewBuilder
-    private func searchGridCard(_ entry: SearchGridEntry) -> some View {
-        let hit = entry.primaryHit
-        let collections = library.snapshot.albums(of: entry.itemID)
-        let collectionLabel = collections.isEmpty ? nil : collections.joined(separator: " · ")
+    private func articleHeader(_ articleGroup: SearchArticleGroup) -> some View {
+        let item = library.queries.item(articleGroup.itemID)
+        let title = item?.title ?? articleGroup.itemID
 
-        if let resolvedItem = library.queries.item(entry.itemID) {
-            ItemTile(
-                item: resolvedItem,
-                query: query,
-                collectionLabel: collectionLabel,
-                matchedExcerpt: hit.text,
-                matchedSpans: [hit.span].compactMap(\.self)
-            ) {
-                navigation.open(hit.route)
+        return Button {
+            if let firstHit = articleGroup.hits.first {
+                navigation.open(firstHit.route)
+            } else {
+                navigation.open(.item(articleGroup.itemID))
             }
-        } else {
-            Button {
-                navigation.open(hit.route)
-            } label: {
-                ResultRow(
-                    title: entry.itemID,
-                    subtitle: hit.source == .material ? nil : hit.source.title,
-                    collections: collections,
-                    excerpt: hit.text,
-                    spans: [hit.span].compactMap(\.self),
-                    seconds: hit.seconds
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(articleGroup.hits.count, format: .number)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(REEDColor.metaText)
+                    .monospacedDigit()
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let item {
+                ItemActions(items: [item])
+            }
+        }
+    }
+
+    private func matchWellButton(_ searchHit: SearchHit) -> some View {
+        Button {
+            navigation.open(searchHit.route)
+        } label: {
+            REEDMatchWell {
+                VStack(alignment: .center, spacing: REEDSpacing.xs) {
+                    if let seconds = searchHit.seconds {
+                        Text(ResultRow.time(seconds))
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(REEDColor.metaText)
+                    }
+                    if let excerpt = searchHit.text, !excerpt.isEmpty {
+                        Text(AttributedString.highlighted(excerpt, spans: [searchHit.span].compactMap(\.self)))
+                            .font(.callout)
+                            .foregroundStyle(REEDColor.metaText)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Text(searchHit.source.title)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(REEDColor.metaText)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private struct IdentifiedSearchHit: Identifiable {
+        let id: String
+        let hit: SearchHit
+    }
+
+    private struct SearchArticleGroup: Identifiable {
+        let id: String
+        let itemID: String
+        let hits: [SearchHit]
+    }
+
+    private struct SearchCollectionGroup: Identifiable {
+        let id: String
+        let name: String
+        let articles: [SearchArticleGroup]
+
+        static func grouped(
+            _ hits: [SearchHit],
+            collectionsOf: (String) -> [String]
+        ) -> [SearchCollectionGroup] {
+            var collectionOrder: [String] = []
+            var articleOrderByCollection: [String: [String]] = [:]
+            var hitsByCollectionAndArticle: [String: [String: [SearchHit]]] = [:]
+
+            for hit in hits {
+                for collectionName in collectionsOf(hit.itemID) {
+                    if hitsByCollectionAndArticle[collectionName] == nil {
+                        collectionOrder.append(collectionName)
+                        articleOrderByCollection[collectionName] = []
+                        hitsByCollectionAndArticle[collectionName] = [:]
+                    }
+                    if hitsByCollectionAndArticle[collectionName]?[hit.itemID] == nil {
+                        articleOrderByCollection[collectionName]?.append(hit.itemID)
+                        hitsByCollectionAndArticle[collectionName]?[hit.itemID] = []
+                    }
+                    hitsByCollectionAndArticle[collectionName]?[hit.itemID]?.append(hit)
+                }
+            }
+
+            return collectionOrder.map { collectionName in
+                let articleIDs = articleOrderByCollection[collectionName] ?? []
+                let articles = articleIDs.map { itemID in
+                    SearchArticleGroup(
+                        id: "\(collectionName)#\(itemID)",
+                        itemID: itemID,
+                        hits: hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
+                    )
+                }
+                return SearchCollectionGroup(
+                    id: collectionName,
+                    name: collectionName,
+                    articles: articles
                 )
             }
-            .buttonStyle(.plain)
         }
     }
 
