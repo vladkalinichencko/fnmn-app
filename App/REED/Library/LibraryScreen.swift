@@ -222,6 +222,7 @@ struct LibrarySection<Content: View, Accessory: View>: View {
     let title: String
     let accessory: Accessory
     let content: Content
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     init(_ title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -235,6 +236,8 @@ struct LibrarySection<Content: View, Accessory: View>: View {
         }) {
             content
         }
+        .frame(maxWidth: layout == .list ? ListThumbMetrics.maxWidth : .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 

@@ -253,10 +253,10 @@ private struct AlbumRowStack: View {
                     size: ListThumbMetrics.size,
                     showsVignette: false
                 ) {
-                    shape.fill(REEDColor.stackCardTint(depth: 0))
+                    frontTitleFace(item)
                 }
             } else {
-                shape.fill(REEDColor.stackCardTint(depth: 0))
+                frontTitleFace(item)
             }
         }
         .frame(width: Self.cardWidth, height: Self.cardHeight)
@@ -264,6 +264,17 @@ private struct AlbumRowStack: View {
         .overlay {
             shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
+    }
+
+    private func frontTitleFace(_ item: LibraryItem) -> some View {
+        Text(item.title)
+            .font(.system(size: 6, weight: .black))
+            .foregroundStyle(.primary)
+            .lineLimit(5)
+            .multilineTextAlignment(.leading)
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(REEDColor.stackCardTint(depth: 0))
     }
 }
 

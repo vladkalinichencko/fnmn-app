@@ -31,6 +31,7 @@ struct LayoutPicker: View {
 }
 
 enum ListThumbMetrics {
+    static let maxWidth: CGFloat = 760
     static let width: CGFloat = 40
     static let height: CGFloat = width / REEDMetrics.cardAspect
     static let cornerRadius: CGFloat = REEDRadius.tile * (width / 170)
@@ -43,7 +44,7 @@ struct CardList<Item: Identifiable, Content: View>: View {
 
     var body: some View {
         REEDCardList(items: items, content: content)
-            .frame(maxWidth: 760)
+            .frame(maxWidth: ListThumbMetrics.maxWidth)
             .frame(maxWidth: .infinity, alignment: .center)
     }
 }

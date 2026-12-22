@@ -48,8 +48,18 @@ struct SearchResults: View {
     @State private var state = SearchScreenState.idle
     @State private var collectionGroups: [SearchCollectionGroup] = []
     @State private var expandedArticleIDs: Set<String> = []
+    @State private var contentWidth: CGFloat = 0
 
-    private static let initialWellsPerArticle = 5
+    private var initialWellsPerRow: Int {
+        max(
+            REEDCardColumns<PreparedMatchWell, EmptyView>.columns(
+                forWidth: contentWidth,
+                idealWidth: 170,
+                spacing: REEDSpacing.gap
+            ),
+            1
+        )
+    }
 
     private var summaryText: String? {
         guard case .ready = state else {
@@ -93,6 +103,11 @@ struct SearchResults: View {
                 }
             }
             .animation(REEDMotion.snappy, value: collectionGroups.map(\.id))
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { measuredWidth in
+                contentWidth = measuredWidth
+            }
         }
         .task(id: "\(library.searchRevision):\(query)") {
             await search()
@@ -104,7 +119,7 @@ struct SearchResults: View {
         let isExpanded = expandedArticleIDs.contains(articleGroup.id)
         let visibleWells = isExpanded
             ? articleGroup.wells
-            : Array(articleGroup.wells.prefix(Self.initialWellsPerArticle))
+            : Array(articleGroup.wells.prefix(initialWellsPerRow))
         let hasMore = articleGroup.wells.count > visibleWells.count
 
         VStack(alignment: .leading, spacing: REEDSpacing.sm) {
