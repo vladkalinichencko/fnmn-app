@@ -70,16 +70,13 @@ struct SearchResultsList<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: REEDSpacing.section) {
+                if searching, !empty {
+                    REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
+                }
                 content()
                 if incomplete, !searching, !empty {
                     Text("Some texts couldn’t be searched.")
                         .foregroundStyle(.secondary)
-                }
-                if searching, !empty {
-                    ProgressView()
-                        .progressViewStyle(REEDGraySpinner())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
                 }
             }
             .padding(.horizontal, REEDSpacing.gutter)

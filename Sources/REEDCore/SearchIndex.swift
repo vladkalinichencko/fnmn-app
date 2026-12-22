@@ -8,7 +8,6 @@ public struct SearchIndex: Sendable {
     private static let schemaVersion = "u61-v1"
     private static let maxPerArticle = 5
     private static let maxTotalHits = 600
-    private static let maxScanRows = 5_000
 
     private final class Database: @unchecked Sendable {
         let queue = DispatchQueue(label: "reed.search.sqlite", qos: .userInitiated)
@@ -181,7 +180,17 @@ public struct SearchIndex: Sendable {
                 guard let matchExpression = Self.ftsExpression(from: foldedQuery) else {
                     return []
                 }
-                let sql = "SELECT item_id, kind, piece, seconds, text FROM docs WHERE docs MATCH ? LIMIT ?;"
+                let sql = """
+                SELECT item_id, kind, piece, seconds, text
+                FROM (
+                    SELECT item_id, kind, piece, seconds, text,
+                           ROW_NUMBER() OVER (PARTITION BY item_id) AS row_number
+                    FROM docs
+                    WHERE docs MATCH ?
+                )
+                WHERE row_number <= ?
+                LIMIT ?;
+                """
                 var statement: OpaquePointer?
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
                     return []
@@ -191,22 +200,16 @@ public struct SearchIndex: Sendable {
                 }
 
                 sqlite3_bind_text(statement, 1, matchExpression, -1, SearchIndex.sqliteTransient)
-                sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxScanRows))
+                sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxPerArticle))
+                sqlite3_bind_int(statement, 3, Int32(SearchIndex.maxTotalHits))
 
                 var results: [SearchHit] = []
-                var countsByItem: [String: Int] = [:]
                 while sqlite3_step(statement) == SQLITE_ROW {
-                    if results.count >= SearchIndex.maxTotalHits {
-                        break
-                    }
                     guard let rawItemID = sqlite3_column_text(statement, 0),
                           let rawTextPointer = sqlite3_column_text(statement, 4) else {
                         continue
                     }
                     let itemID = String(cString: rawItemID)
-                    if (countsByItem[itemID] ?? 0) >= SearchIndex.maxPerArticle {
-                        continue
-                    }
                     let rawText = String(cString: rawTextPointer)
                     guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText).first else {
                         continue
@@ -220,7 +223,6 @@ public struct SearchIndex: Sendable {
                         ? nil
                         : sqlite3_column_double(statement, 3)
                     let excerpt = SearchExcerpt.around(rawText, span: firstSpan)
-                    countsByItem[itemID, default: 0] += 1
                     results.append(
                         SearchHit(
                             itemID: itemID,
