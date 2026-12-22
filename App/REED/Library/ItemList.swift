@@ -30,12 +30,21 @@ struct LayoutPicker: View {
     }
 }
 
+enum ListThumbMetrics {
+    static let width: CGFloat = 40
+    static let height: CGFloat = width / REEDMetrics.cardAspect
+    static let cornerRadius: CGFloat = REEDRadius.tile * (width / 170)
+    static let size = CGSize(width: width, height: height)
+}
+
 struct CardList<Item: Identifiable, Content: View>: View {
     let items: [Item]
     @ViewBuilder let content: (Item) -> Content
 
     var body: some View {
         REEDCardList(items: items, content: content)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 
@@ -118,26 +127,21 @@ struct ItemRow: View {
     private var thumb: some View {
         Group {
             if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: WidgetLayout.coverRadius, side: 48) {
-                    fallbackThumb
+                CoverImage(
+                    cover: itemCover,
+                    cornerRadius: ListThumbMetrics.cornerRadius,
+                    size: ListThumbMetrics.size,
+                    showsVignette: false
+                ) {
+                    Color.clear
                 }
                 .saturation(dimmed ? 0.4 : 1)
                 .opacity(dimmed ? 0.78 : 1)
             } else {
-                fallbackThumb
+                Color.clear
             }
         }
-        .frame(width: 48, height: 48)
-    }
-
-    private var fallbackThumb: some View {
-        RoundedRectangle(cornerRadius: WidgetLayout.coverRadius, style: .continuous)
-            .fill(.quaternary)
-            .overlay {
-                Image(systemName: item.kind.badge ?? "doc.text")
-                    .font(.title3)
-                    .foregroundStyle(REEDColor.metaText)
-            }
+        .frame(width: ListThumbMetrics.width, height: ListThumbMetrics.height)
     }
 
     private func meta(_ job: ImportJob?) -> some View {

@@ -203,45 +203,39 @@ private struct AlbumFan: View {
 private struct AlbumRowStack: View {
     let front: [LibraryItem]
 
-    private static let cardWidth: CGFloat = 32
-    private static let cardHeight: CGFloat = 44
-    private static let cornerRadius: CGFloat = min(cardWidth, cardHeight) * 0.18
+    private static let cardWidth: CGFloat = ListThumbMetrics.width
+    private static let cardHeight: CGFloat = ListThumbMetrics.height
+    private static let cornerRadius: CGFloat = ListThumbMetrics.cornerRadius
 
     var body: some View {
         ZStack(alignment: .leading) {
             if let firstItem = front.first {
-                blankBackingCard
+                blankCard(depth: 2)
                     .rotationEffect(.degrees(5))
                     .offset(x: 20, y: -1)
-                blankBackingCard
+                blankCard(depth: 1)
                     .rotationEffect(.degrees(-3))
                     .offset(x: 12, y: 1)
                 rowCard(firstItem)
-                    .offset(x: 5)
+                    .offset(x: 4)
             } else {
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                    .fill(REEDColor.plateTint)
+                blankCard(depth: 0)
                     .overlay {
                         Image(systemName: "rectangle.stack")
                             .font(.callout)
                             .foregroundStyle(REEDColor.metaText)
                     }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                            .stroke(.primary.opacity(0.08), lineWidth: 0.5)
-                    }
-                    .frame(width: Self.cardWidth, height: Self.cardHeight)
                     .rotationEffect(.degrees(-4))
-                    .offset(x: 5)
+                    .offset(x: 4)
             }
         }
-        .frame(width: 60, height: 50, alignment: .leading)
+        .frame(width: 64, height: Self.cardHeight + 6, alignment: .leading)
     }
 
-    private var blankBackingCard: some View {
+    private func blankCard(depth: Int) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         return shape
-            .fill(REEDColor.plateTint)
+            .fill(REEDColor.stackCardTint(depth: depth))
             .overlay {
                 shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
@@ -253,11 +247,16 @@ private struct AlbumRowStack: View {
 
         return Group {
             if let itemCover = item.cover {
-                CoverImage(cover: itemCover, cornerRadius: Self.cornerRadius) {
-                    rowTitleFace(item)
+                CoverImage(
+                    cover: itemCover,
+                    cornerRadius: Self.cornerRadius,
+                    size: ListThumbMetrics.size,
+                    showsVignette: false
+                ) {
+                    shape.fill(REEDColor.stackCardTint(depth: 0))
                 }
             } else {
-                rowTitleFace(item)
+                shape.fill(REEDColor.stackCardTint(depth: 0))
             }
         }
         .frame(width: Self.cardWidth, height: Self.cardHeight)
@@ -265,17 +264,6 @@ private struct AlbumRowStack: View {
         .overlay {
             shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
-    }
-
-    private func rowTitleFace(_ item: LibraryItem) -> some View {
-        Text(item.title)
-            .font(.system(size: 7.5, weight: .bold))
-            .foregroundStyle(.primary)
-            .lineLimit(4)
-            .multilineTextAlignment(.leading)
-            .padding(4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(REEDColor.plateTint)
     }
 }
 

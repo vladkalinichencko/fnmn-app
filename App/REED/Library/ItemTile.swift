@@ -589,6 +589,7 @@ struct CoverImage<Fallback: View>: View {
     let cover: Cover
     var cornerRadius: CGFloat
     var side: CGFloat?
+    var size: CGSize?
     var showsVignette = true
     let fallback: Fallback
     @Environment(LibraryModel.self) private var library
@@ -597,18 +598,22 @@ struct CoverImage<Fallback: View>: View {
         cover: Cover,
         cornerRadius: CGFloat = REEDRadius.concentric(REEDRadius.tile, inset: REEDMetrics.cardPadding),
         side: CGFloat? = nil,
+        size: CGSize? = nil,
         showsVignette: Bool = true,
         @ViewBuilder fallback: () -> Fallback
     ) {
         self.cover = cover
         self.cornerRadius = cornerRadius
         self.side = side
+        self.size = size
         self.showsVignette = showsVignette
         self.fallback = fallback()
     }
 
     var body: some View {
-        if let side {
+        if let size {
+            picture.frame(width: size.width, height: size.height)
+        } else if let side {
             picture.frame(width: side, height: side)
         } else {
             picture.frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
@@ -635,7 +640,7 @@ struct CoverImage<Fallback: View>: View {
         }
         .background(Fallback.self == EmptyView.self ? Color.secondary.opacity(0.1) : Color.clear)
         .overlay {
-            if showsVignette, side == nil {
+            if showsVignette, side == nil, size == nil {
                 vignetteShape
                     .stroke(REEDColor.cardVignette, lineWidth: 20)
                     .blur(radius: 12)
