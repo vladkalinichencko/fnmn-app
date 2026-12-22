@@ -8,7 +8,9 @@ struct ShelfScreen: View {
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
+    @State private var contentWidth: CGFloat = 0
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -40,6 +42,14 @@ struct ShelfScreen: View {
             waiting: waiting
         )
 
+        let rowCount = sizeClass == .compact ? 2 : 1
+        let archiveColumns = REEDCardColumns<LibraryItem, EmptyView>.columns(
+            forWidth: contentWidth,
+            idealWidth: 170,
+            spacing: REEDSpacing.gap
+        )
+        let archiveLimit = max(archiveColumns * rowCount, 1)
+
         switch currentPhase {
         case .content:
             ScrollView {
@@ -48,8 +58,8 @@ struct ShelfScreen: View {
                         ShelfSection("Annotations", route: .annotations) {
                             VStack(alignment: .leading, spacing: REEDSpacing.section) {
                                 ForEach(annotationGroups.prefix(2)) { annotationGroup in
-                                    AnnotationGroupSection(group: annotationGroup) { totalAnnotations in
-                                        totalAnnotations == 1 ? 2 : totalAnnotations
+                                    AnnotationGroupSection(group: annotationGroup) { columnCount in
+                                        columnCount * rowCount
                                     }
                                 }
                             }
@@ -58,12 +68,17 @@ struct ShelfScreen: View {
                     if !archivedItems.isEmpty {
                         ShelfSection("Archive", route: .archive) {
                             if layout == .grid {
-                                ItemGrid(items: Array(archivedItems.prefix(4)), dimmed: true)
+                                ItemGrid(items: Array(archivedItems.prefix(archiveLimit)), dimmed: true)
                             } else {
-                                ItemList(items: Array(archivedItems.prefix(4)), dimmed: true)
+                                ItemList(items: Array(archivedItems.prefix(archiveLimit)), dimmed: true)
                             }
                         }
                     }
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { measuredWidth in
+                    contentWidth = measuredWidth
                 }
                 .padding(.horizontal, REEDSpacing.gutter)
                 .padding(.bottom, REEDSpacing.section)
@@ -214,16 +229,17 @@ private struct AnnotationGroupSection: View {
             Button {
                 navigation.open(.item(group.item.id))
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
                     Text(group.item.title)
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Spacer(minLength: 4)
                     Text(group.annotations.count, format: .number)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(REEDColor.metaText)
+                        .monospacedDigit()
+                    Spacer(minLength: 0)
                 }
             }
             .buttonStyle(.plain)
@@ -231,7 +247,7 @@ private struct AnnotationGroupSection: View {
             REEDCardColumns(
                 items: annotationEntries,
                 idealWidth: 300,
-                spacing: REEDSpacing.section,
+                spacing: REEDSpacing.gap,
                 height: { entry, _ in
                     Double(entry.weight)
                 },
@@ -353,13 +369,18 @@ private struct AnnotationCard: View {
     }
 
     private func quote(_ annotation: Annotation) -> some View {
-        Text(Self.marked(annotation))
+        let shape = RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
+        return Text(Self.marked(annotation))
             .font(.system(.callout, design: .serif))
             .padding(REEDMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            .background(shape.fill(REEDColor.plateTint))
+            .overlay {
+                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+            }
+            .clipShape(shape)
             .rotationEffect(.degrees(Self.quoteTurn))
-            .reedPlate(in: TurnedRectangle(cornerRadius: REEDRadius.plate, degrees: Self.quoteTurn))
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { measuredHeight in
@@ -387,19 +408,13 @@ private struct AnnotationCard: View {
     }
 
     private func note(_ text: String, alone: Bool) -> some View {
-        Text(text)
+        let shape = RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
+        return Text(text)
             .font(.callout.weight(.semibold))
             .padding(REEDMetrics.cardPadding - 2)
-            .background {
-                Rectangle()
-                    .fill(.thickMaterial)
-                    .overlay(REEDColor.canvas.opacity(0.85))
-                    .mask {
-                        RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
-                            .padding(30)
-                            .blur(radius: 12)
-                    }
-                    .padding(-24)
+            .background(shape.fill(REEDColor.plateTint))
+            .overlay {
+                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
             }
             .frame(maxWidth: alone ? .infinity : nil, alignment: .leading)
     }
