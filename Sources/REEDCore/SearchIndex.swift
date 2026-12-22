@@ -7,7 +7,7 @@ public struct SearchIndex: Sendable {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let schemaVersion = "u61-v1"
     private static let maxPerArticle = 5
-    private static let maxTotalHits = 600
+    private static let maxTotalHits = 2_000
 
     private final class Database: @unchecked Sendable {
         let queue = DispatchQueue(label: "reed.search.sqlite", qos: .userInitiated)
@@ -189,6 +189,7 @@ public struct SearchIndex: Sendable {
                     WHERE docs MATCH ?
                 )
                 WHERE row_number <= ?
+                ORDER BY row_number, item_id
                 LIMIT ?;
                 """
                 var statement: OpaquePointer?
