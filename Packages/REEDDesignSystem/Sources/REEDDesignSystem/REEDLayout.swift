@@ -48,8 +48,10 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
             ) {
                 ForEach(items) { item in
                     content(item)
+                        .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
             }
+            .animation(REEDMotion.snappy, value: items.map(\.id))
         }
     }
 

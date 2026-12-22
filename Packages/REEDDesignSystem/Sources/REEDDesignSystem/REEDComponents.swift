@@ -385,9 +385,6 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
 
     public var body: some View {
         let tileShape = RoundedRectangle(cornerRadius: REEDRadius.tile, style: .continuous)
-        let bottomCaptionPadding = (progress ?? 0) > 0
-            ? REEDMetrics.progressClearance - (REEDMetrics.cardPadding - 2)
-            : 0
 
         SingleCardInSlotLayout(aspectRatio: aspectRatio) {
             Color.clear
@@ -406,15 +403,103 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
                 }
                 .overlay(alignment: .bottom) {
                     caption
-                        .padding(REEDMetrics.cardPadding - 2)
-                        .padding(.bottom, bottomCaptionPadding)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
-                        .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
-                        .padding(REEDMetrics.captionInset)
+                        .reedCaptionPill(progress: progress, progressColor: progressColor)
                 }
                 .reedCardShell(in: tileShape)
         }
+    }
+}
+
+public extension View {
+    func reedCaptionPill(
+        progress: Double? = nil,
+        progressColor: Color = REEDColor.accent
+    ) -> some View {
+        let bottomCaptionPadding = (progress ?? 0) > 0
+            ? REEDMetrics.progressClearance - (REEDMetrics.cardPadding - 2)
+            : 0
+
+        return padding(REEDMetrics.cardPadding - 2)
+            .padding(.bottom, bottomCaptionPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
+            .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
+            .padding(REEDMetrics.captionInset)
+    }
+}
+
+public struct REEDCollectionCaption: View {
+    public let title: String
+    public let count: Int
+    public var aspectRatio: CGFloat
+
+    public init(
+        title: String,
+        count: Int,
+        aspectRatio: CGFloat = REEDMetrics.cardAspect
+    ) {
+        self.title = title
+        self.count = count
+        self.aspectRatio = aspectRatio
+    }
+
+    public var body: some View {
+        CollectionCaptionLayout(aspectRatio: aspectRatio) {
+            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                Text(count, format: .number)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(REEDColor.metaText)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Text(title)
+                    .font(REEDTypography.cardTitle)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .reedCaptionPill()
+        }
+    }
+}
+
+private struct CollectionCaptionLayout: Layout {
+    let aspectRatio: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let pill = subviews.first else {
+            return
+        }
+        let cardWidth = REEDCollectionStack<EmptyView>.maxCardWidth(
+            fitting: bounds.width,
+            aspectRatio: aspectRatio
+        )
+        let cardHeight = REEDCollectionStack<EmptyView>.cardSize(
+            forWidth: cardWidth,
+            aspectRatio: aspectRatio
+        ).height
+        let pillSize = pill.sizeThatFits(ProposedViewSize(width: cardWidth, height: cardHeight))
+        let origin = CGPoint(
+            x: bounds.midX - cardWidth / 2,
+            y: bounds.midY + cardHeight / 2 - pillSize.height
+        )
+        pill.place(
+            at: origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: cardWidth, height: pillSize.height)
+        )
     }
 }
 

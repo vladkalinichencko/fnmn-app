@@ -13,13 +13,33 @@ public enum REEDColor {
     public static let hoverFill = Color.primary.opacity(0.06)
     public static let expandedFill = Color.primary.opacity(0.05)
     public static let readOpacity = 0.6
+    public static var cardVignette: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(white: darkCardWhite, alpha: 0.18)
+                    : UIColor(white: lightCardWhite, alpha: 0.24)
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(white: darkCardWhite, alpha: 0.18)
+                    : NSColor(white: lightCardWhite, alpha: 0.24)
+            }
+        )
+        #else
+        plateTint.opacity(0.24)
+        #endif
+    }
 
     public static let lightCanvasWhite: CGFloat = 0.96
     public static let lightCardWhite: CGFloat = 1.0
     public static let darkCanvasWhite: CGFloat = 0.04
     public static let darkCardWhite: CGFloat = 0.085
-    public static let stackDarkenStepLight: CGFloat = 0.028
-    public static let stackDarkenStepDark: CGFloat = 0.016
+    public static let stackDepthSteps: CGFloat = 3
 
     public static var canvas: Color {
         #if canImport(UIKit)
@@ -48,26 +68,24 @@ public enum REEDColor {
     }
 
     public static func stackCardTint(depth: Int) -> Color {
-        let clampedDepth = max(depth, 0)
+        let fraction = min(max(CGFloat(depth), 0) / stackDepthSteps, 1)
         #if canImport(UIKit)
         return Color(
             uiColor: UIColor { traits in
-                if traits.userInterfaceStyle == .dark {
-                    let white = max(darkCardWhite - CGFloat(clampedDepth) * stackDarkenStepDark, 0)
-                    return UIColor(white: white, alpha: 1)
-                }
-                let white = max(lightCardWhite - CGFloat(clampedDepth) * stackDarkenStepLight, 0)
+                let isDark = traits.userInterfaceStyle == .dark
+                let cardWhite = isDark ? darkCardWhite : lightCardWhite
+                let canvasWhite = isDark ? darkCanvasWhite : lightCanvasWhite
+                let white = cardWhite + (canvasWhite - cardWhite) * fraction
                 return UIColor(white: white, alpha: 1)
             }
         )
         #elseif canImport(AppKit)
         return Color(
             nsColor: NSColor(name: nil) { appearance in
-                if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                    let white = max(darkCardWhite - CGFloat(clampedDepth) * stackDarkenStepDark, 0)
-                    return NSColor(white: white, alpha: 1)
-                }
-                let white = max(lightCardWhite - CGFloat(clampedDepth) * stackDarkenStepLight, 0)
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let cardWhite = isDark ? darkCardWhite : lightCardWhite
+                let canvasWhite = isDark ? darkCanvasWhite : lightCanvasWhite
+                let white = cardWhite + (canvasWhite - cardWhite) * fraction
                 return NSColor(white: white, alpha: 1)
             }
         )

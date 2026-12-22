@@ -161,6 +161,9 @@ public enum REEDCatalog {
                     .padding(.top, REEDSpacing.md)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .overlay {
+                    REEDCollectionCaption(title: "ML Theory", count: 387)
+                }
                 .frame(maxWidth: .infinity)
             }
 
