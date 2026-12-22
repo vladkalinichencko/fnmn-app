@@ -19,7 +19,6 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 ## Architecture
 
 - [ ] Verify changes inside existing item directories, including a second edit to state.json and an atomic replacement. Check iCloud notifications and local writes separately, without opening one file descriptor per material.
-- [ ] Verify convergence after conflicting offline edits on two devices. Include explicit Unsorted, renamed and deleted collections, an edited note and an older delivery arriving last. On device, verify that an evicted or unreadable version survives until a successful retry.
 - [ ] Keep rebuildable caches disposable. Compare a cold rebuild with warm refresh after one edit. Count archive headers, journal bytes, index writes and time to first usable item.
 
 ## Library, Shelf and search
