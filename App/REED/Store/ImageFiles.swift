@@ -154,10 +154,7 @@ enum ImageFiles {
             if url.isFileURL {
                 source = CGImageSourceCreateWithURL(url as CFURL, nil)
             } else {
-                guard let (data, response) = try? await session.data(from: url), !Task.isCancelled else {
-                    return nil
-                }
-                if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+                guard let data = await fetchRemoteData(from: url, session: session), !Task.isCancelled else {
                     return nil
                 }
                 source = CGImageSourceCreateWithData(data as CFData, nil)
@@ -183,6 +180,29 @@ enum ImageFiles {
             }
 
             return (UIImage(cgImage: cgImage), !url.isFileURL || scale < 0.99)
+        }
+
+        private func fetchRemoteData(from url: URL, session: URLSession) async -> Data? {
+            if let data = await downloadSuccessData(from: url, session: session) {
+                return data
+            }
+            guard !Task.isCancelled,
+                  url.host == "i.ytimg.com",
+                  url.lastPathComponent == "maxresdefault.jpg" else {
+                return nil
+            }
+            let fallbackURL = url.deletingLastPathComponent().appending(path: "mqdefault.jpg")
+            return await downloadSuccessData(from: fallbackURL, session: session)
+        }
+
+        private func downloadSuccessData(from url: URL, session: URLSession) async -> Data? {
+            guard let (data, response) = try? await session.data(from: url), !Task.isCancelled else {
+                return nil
+            }
+            if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+                return nil
+            }
+            return data
         }
 
         private func pixelCost(_ image: UIImage) -> Int {

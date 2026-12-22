@@ -115,7 +115,7 @@ extension ImportPackage {
     var cover: Cover? {
         if material.kind == .video {
             return material.sourceURL.flatMap(YouTube.videoID(in:))
-                .flatMap { URL(string: "https://i.ytimg.com/vi/\($0)/hqdefault.jpg") }
+                .flatMap { URL(string: "https://i.ytimg.com/vi/\($0)/maxresdefault.jpg") }
                 .map(Cover.remote)
         }
         guard let body, let imagePath = ArticleBody.firstImagePath(body) else {
