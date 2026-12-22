@@ -13,6 +13,50 @@ public enum REEDColor {
     public static let hoverFill = Color.primary.opacity(0.06)
     public static let expandedFill = Color.primary.opacity(0.05)
     public static let readOpacity = 0.6
+    public static var wellFill: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(white: 0.025, alpha: 1)
+                    : UIColor(white: 0.915, alpha: 1)
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(white: 0.025, alpha: 1)
+                    : NSColor(white: 0.915, alpha: 1)
+            }
+        )
+        #else
+        Color.primary.opacity(0.06)
+        #endif
+    }
+
+    public static var wellShadow: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor.black.withAlphaComponent(0.35)
+                    : UIColor.black.withAlphaComponent(0.08)
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor.black.withAlphaComponent(0.35)
+                    : NSColor.black.withAlphaComponent(0.08)
+            }
+        )
+        #else
+        Color.black.opacity(0.08)
+        #endif
+    }
+
     public static var cardVignette: Color {
         #if canImport(UIKit)
         Color(

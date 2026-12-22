@@ -410,6 +410,37 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
     }
 }
 
+public struct REEDMatchWell<Content: View>: View {
+    public var cornerRadius: CGFloat
+    private let content: Content
+
+    public init(
+        cornerRadius: CGFloat = REEDRadius.caption,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.cornerRadius = cornerRadius
+        self.content = content()
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        content
+            .padding(.horizontal, REEDSpacing.md)
+            .padding(.vertical, REEDSpacing.sm + 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(REEDColor.wellFill))
+            .overlay {
+                shape
+                    .stroke(REEDColor.wellShadow, lineWidth: 14)
+                    .blur(radius: 8)
+                    .allowsHitTesting(false)
+            }
+            .clipShape(shape)
+            .contentShape(shape)
+    }
+}
+
 public extension View {
     func reedCaptionPill(
         progress: Double? = nil,

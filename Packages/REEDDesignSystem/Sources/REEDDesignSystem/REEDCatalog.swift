@@ -178,6 +178,15 @@ public enum REEDCatalog {
                     .frame(width: 28, height: 28)
                     .tint(REEDColor.accent)
             }
+
+            REEDMatchWell {
+                Text("...attention mechanisms connect encoder and decoder...")
+                    .font(.callout)
+                    .foregroundStyle(REEDColor.metaText)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+            }
         }
         .padding(REEDSpacing.gutter)
         .background(REEDColor.canvas)
