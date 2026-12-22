@@ -6,8 +6,7 @@ import SQLite3
 public struct SearchIndex: Sendable {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let schemaVersion = "u61-v1"
-    private static let maxPerArticle = 5
-    private static let maxTotalHits = 2_000
+    private static let maxTotalHits = 5_000
 
     private final class Database: @unchecked Sendable {
         let queue = DispatchQueue(label: "reed.search.sqlite", qos: .userInitiated)
@@ -182,14 +181,8 @@ public struct SearchIndex: Sendable {
                 }
                 let sql = """
                 SELECT item_id, kind, piece, seconds, text
-                FROM (
-                    SELECT item_id, kind, piece, seconds, text,
-                           ROW_NUMBER() OVER (PARTITION BY item_id) AS row_number
-                    FROM docs
-                    WHERE docs MATCH ?
-                )
-                WHERE row_number <= ?
-                ORDER BY row_number, item_id
+                FROM docs
+                WHERE docs MATCH ?
                 LIMIT ?;
                 """
                 var statement: OpaquePointer?
@@ -201,8 +194,7 @@ public struct SearchIndex: Sendable {
                 }
 
                 sqlite3_bind_text(statement, 1, matchExpression, -1, SearchIndex.sqliteTransient)
-                sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxPerArticle))
-                sqlite3_bind_int(statement, 3, Int32(SearchIndex.maxTotalHits))
+                sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxTotalHits))
 
                 var results: [SearchHit] = []
                 while sqlite3_step(statement) == SQLITE_ROW {
