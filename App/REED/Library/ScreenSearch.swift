@@ -64,30 +64,43 @@ struct SearchResultsList<Content: View>: View {
     let query: String
     let searching: Bool
     let empty: Bool
+    var summary: String?
     var incomplete = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: REEDSpacing.section) {
-                if searching, !empty {
-                    REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
-                }
-                content()
-                if incomplete, !searching, !empty {
-                    Text("Some texts couldn’t be searched.")
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if searching {
+                REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
+                    .padding(.horizontal, REEDSpacing.gutter)
+                    .padding(.top, REEDSpacing.sm)
+                    .padding(.bottom, REEDSpacing.xs)
+            } else if let summary, !empty {
+                Text(summary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(REEDColor.metaText)
+                    .monospacedDigit()
+                    .padding(.horizontal, REEDSpacing.gutter)
+                    .padding(.top, REEDSpacing.sm)
+                    .padding(.bottom, REEDSpacing.xs)
             }
-            .padding(.horizontal, REEDSpacing.gutter)
-            .padding(.vertical, REEDSpacing.gap)
+            ScrollView {
+                VStack(alignment: .leading, spacing: REEDSpacing.section) {
+                    content()
+                    if incomplete, !searching, !empty {
+                        Text("Some texts couldn’t be searched.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.vertical, REEDSpacing.gap)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if empty {
                 if searching {
-                    ProgressView()
-                        .progressViewStyle(REEDGraySpinner())
+                    EmptyView()
                 } else if incomplete {
                     ContentUnavailableView("Search incomplete", systemImage: "exclamationmark.triangle")
                 } else {

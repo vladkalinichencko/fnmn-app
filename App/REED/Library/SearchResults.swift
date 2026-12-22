@@ -51,11 +51,28 @@ struct SearchResults: View {
 
     private static let initialWellsPerArticle = 5
 
+    private var summaryText: String? {
+        guard case .ready = state else {
+            return nil
+        }
+        let articleIDs = Set(collectionGroups.flatMap { group in
+            group.articles.map(\.itemID)
+        })
+        let totalMatches = state.all.count
+        guard !articleIDs.isEmpty else {
+            return nil
+        }
+        let articleLabel = articleIDs.count == 1 ? "1 item" : "\(articleIDs.count) items"
+        let matchLabel = totalMatches == 1 ? "1 match" : "\(totalMatches) matches"
+        return "\(articleLabel) · \(matchLabel)"
+    }
+
     var body: some View {
         SearchResultsList(
             query: query,
             searching: state.isSearching,
             empty: collectionGroups.isEmpty,
+            summary: summaryText,
             incomplete: library.searchIncomplete
         ) {
             LazyVStack(alignment: .leading, spacing: REEDSpacing.section) {
@@ -68,11 +85,14 @@ struct SearchResults: View {
                         LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
                             ForEach(collectionGroup.articles) { articleGroup in
                                 articleSection(articleGroup)
+                                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                             }
                         }
                     }
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
                 }
             }
+            .animation(REEDMotion.snappy, value: collectionGroups.map(\.id))
         }
         .task(id: "\(library.searchRevision):\(query)") {
             await search()
@@ -296,18 +316,15 @@ struct SearchResults: View {
         }
         state = .searching(query, [])
         collectionGroups = []
-        let searchHits = await library.search(query) { incomingHits in
-            if !Task.isCancelled {
-                state.absorb(incomingHits, needle: query)
-                rebuildGroups()
-            }
-        }
+        let searchHits = await library.search(query)
 
         guard !Task.isCancelled else {
             return
         }
         state = .ready(searchHits)
-        rebuildGroups()
+        withAnimation(REEDMotion.snappy) {
+            rebuildGroups()
+        }
     }
 }
 
