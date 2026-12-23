@@ -91,6 +91,20 @@ final class HotPathGuardTests: XCTestCase {
             listSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
             "PlateScrollList must pass isActive to onTextLinesChange so toggling preserves ScrollView identity"
         )
+        XCTAssertFalse(
+            listSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
+            "TextLinesListModifier must keep onTextLinesChange always attached instead of branching on optional closure"
+        )
+        let contentsSource = try String(contentsOf: AppSources.file(named: "MaterialReader.swift"), encoding: .utf8)
+        let contentsOverlay = try XCTUnwrap(declarationBody("private struct ContentsOverlay:", in: contentsSource))
+        XCTAssertTrue(
+            contentsOverlay.contains("PlateScrollList("),
+            "ContentsOverlay must reuse PlateScrollList instead of duplicating ScrollViewReader and LazyVStack"
+        )
+        XCTAssertFalse(
+            contentsOverlay.contains("ScrollViewReader"),
+            "ContentsOverlay must not duplicate ScrollViewReader outside PlateScrollList"
+        )
         let textLinesURL = try AppSources.file(named: "ReadingSession.swift")
             .deletingLastPathComponent()
             .deletingLastPathComponent()

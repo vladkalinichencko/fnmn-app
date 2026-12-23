@@ -51,6 +51,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 }
                 .modifier(CoordinateSpaceModifier(name: coordinateSpaceName))
             }
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .onAppear {
                 onProxyReady?(proxy)
             }
@@ -183,14 +184,29 @@ private struct TextLinesListModifier: ViewModifier {
     let isActive: Bool
     let onChange: (([ClosedRange<CGFloat>]) -> Void)?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if let onChange {
-            content.textual.onTextLinesChange(isActive: isActive) { lines in
-                onChange(lines)
+        content.textual.onTextLinesChange(isActive: isActive) { lines in
+            onChange?(lines)
+        }
+    }
+}
+
+extension View {
+    func reedRowFrame(
+        active: Bool,
+        in coordinateSpace: String,
+        onChange: @escaping (CGRect) -> Void
+    ) -> some View {
+        overlay {
+            if active {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(coordinateSpace))
+                    } action: { frame in
+                        onChange(frame)
+                    }
+                    .allowsHitTesting(false)
             }
-        } else {
-            content
         }
     }
 }

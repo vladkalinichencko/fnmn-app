@@ -101,6 +101,18 @@ final class MarkedMarkdownTests: XCTestCase {
         let tableText = MarkedMarkdown.plainText(tableMarkdown, baseURL: nil)
         XCTAssertEqual(tableText, "Stage | Goal\nContent | Check logic\nStyle | Keep clarity")
 
+        let russianTableMarkdown = """
+        | Этап | Цель |
+        | --- | --- |
+        | Содержательный (макроуровень) | Проверить научную логику, аргументацию, структуру |
+        | Структурно-логический | Проверить логику переходов между разделами |
+        """
+        let russianTableText = MarkedMarkdown.plainText(russianTableMarkdown, baseURL: nil)
+        XCTAssertEqual(
+            russianTableText,
+            "Этап | Цель\nСодержательный (макроуровень) | Проверить научную логику, аргументацию, структуру\nСтруктурно-логический | Проверить логику переходов между разделами"
+        )
+
         let annotation = Annotation(
             materialID: "article:test",
             piece: 1,

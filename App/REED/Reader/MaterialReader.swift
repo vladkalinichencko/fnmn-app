@@ -240,66 +240,64 @@ private struct ContentsOverlay: View {
             .ignoresSafeArea()
             .onTapGesture(perform: dismiss)
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .center) {
-                            Text("Contents")
-                                .font(.title2.weight(.bold))
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 0)
-                            REEDIconButton("Close", systemImage: "xmark", size: .control, variant: .glass, action: dismiss)
-                        }
-                        .padding(.horizontal, REEDSpacing.gutter)
-                        .padding(.top, REEDSpacing.sm)
-                        .padding(.bottom, REEDSpacing.md)
+            PlateScrollList(
+                items: reader.document.headings,
+                id: \.id,
+                spacing: 2,
+                horizontalPadding: 0,
+                topPadding: REEDSpacing.section,
+                bottomPadding: REEDSpacing.section,
+                maxContentWidth: REEDMetrics.listMaxWidth,
+                followID: activeHeadingPiece,
+                followAnchor: .center
+            ) {
+                HStack(alignment: .center) {
+                    Text("Contents")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    REEDIconButton("Close", systemImage: "xmark", size: .control, variant: .glass, action: dismiss)
+                }
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.top, REEDSpacing.sm)
+                .padding(.bottom, REEDSpacing.md)
+            } row: { heading in
+                let depth = max(heading.level - baseLevel, 0)
+                let isCurrent = heading.piece == activeHeadingPiece
+                let isRead = activeHeadingPiece.map { heading.piece < $0 } ?? false
+                let indent = CGFloat(depth) * 20
+                let headingTitle = reader.headingTitle(at: heading.piece)
+                    ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
 
-                        ForEach(reader.document.headings) { heading in
-                            let depth = max(heading.level - baseLevel, 0)
-                            let isCurrent = heading.piece == activeHeadingPiece
-                            let isRead = activeHeadingPiece.map { heading.piece < $0 } ?? false
-                            let indent = CGFloat(depth) * 20
-                            let headingTitle = reader.headingTitle(at: heading.piece)
-                                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+                Button {
+                    dismiss()
+                    reader.send(.jumpToHeading(heading.piece))
+                } label: {
+                    HStack(spacing: REEDSpacing.sm) {
+                        Text(headingTitle)
+                            .font(headingFont(for: depth))
+                            .foregroundStyle(.primary)
+                            .opacity(isRead ? REEDColor.readOpacity : 1)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Button {
-                                dismiss()
-                                reader.send(.jumpToHeading(heading.piece))
-                            } label: {
-                                HStack(spacing: REEDSpacing.sm) {
-                                    Text(headingTitle)
-                                        .font(headingFont(for: depth))
-                                        .foregroundStyle(.primary)
-                                        .opacity(isRead ? REEDColor.readOpacity : 1)
-                                        .lineLimit(3)
-                                        .multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                    if isCurrent {
-                                        Image(systemName: "checkmark")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(REEDColor.accent)
-                                    }
-                                }
-                                .padding(.leading, REEDSpacing.gutter + indent)
-                                .padding(.trailing, REEDSpacing.gutter)
-                                .padding(.vertical, depth == 0 ? 12 : 9)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .id(heading.piece)
+                        if isCurrent {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(REEDColor.accent)
                         }
                     }
-                    .padding(.vertical, REEDSpacing.section)
-                    .frame(maxWidth: REEDMetrics.listMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .padding(.leading, REEDSpacing.gutter + indent)
+                    .padding(.trailing, REEDSpacing.gutter)
+                    .padding(.vertical, depth == 0 ? 12 : 9)
+                    .contentShape(.rect)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .onAppear {
-                    if let activeHeadingPiece {
-                        proxy.scrollTo(activeHeadingPiece, anchor: .center)
-                    }
-                }
+                .buttonStyle(.plain)
+            } footer: {
+                EmptyView()
+            } contentOverlay: {
+                EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

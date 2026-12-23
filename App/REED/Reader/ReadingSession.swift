@@ -238,7 +238,9 @@ struct ReadingSession: View {
             }
         }
         .padding(.bottom, REEDSpacing.gap)
-        .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
+        .reedRowFrame(active: activeReadingLine != nil, in: Self.column) { frame in
+            reader.rowChanged(pieceIndex, frame)
+        }
         .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
     }
 
@@ -342,25 +344,6 @@ struct ReadingSession: View {
             } else {
                 navigation.open(nextRoute)
             }
-        }
-    }
-}
-
-private struct RowFrameTracker: ViewModifier {
-    let active: Bool
-    let index: Int
-    let reader: ReaderCoordinator
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if active {
-            content.onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .named(ReadingSession.column))
-            } action: {
-                reader.rowChanged(index, $0)
-            }
-        } else {
-            content
         }
     }
 }
