@@ -260,7 +260,7 @@ private struct ItemCell: View {
             Group {
                 if showsCover {
                     REEDRow(
-                        alignment: .center,
+                        alignment: .top,
                         spacing: WidgetLayout.gap,
                         horizontalPadding: 0,
                         verticalPadding: 0
@@ -273,7 +273,7 @@ private struct ItemCell: View {
                     label
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -297,7 +297,7 @@ private struct ItemCell: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetAccentable()
     }
 

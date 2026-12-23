@@ -600,6 +600,10 @@ final class ArchitectureGuardTests: XCTestCase {
             widgetSource.contains("REEDTypography.widgetMeta"),
             "ContinueWidget must reuse REEDTypography.widgetMeta"
         )
+        XCTAssertFalse(
+            widgetSource.contains("alignment: .center"),
+            "ContinueWidget rows must align to the top of each slot like ItemRow"
+        )
         let componentsSource = try String(
             contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
             encoding: .utf8
