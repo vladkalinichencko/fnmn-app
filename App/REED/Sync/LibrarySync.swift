@@ -64,6 +64,7 @@ final class LibrarySync {
         let mergeProgress: (@MainActor (ReadingProgress) -> ReadingProgress) -> Void
         let saveProgress: () async -> Void
         let currentSnapshotAndProgress: () -> (LibrarySnapshot, ReadingProgress)
+        let setTransferActive: @MainActor (Bool) -> Void
     }
 
     private let journal: JournalSync
@@ -120,6 +121,9 @@ final class LibrarySync {
             states: loaded.states,
             snapshot: currentSnapshot
         )
+        if uploadedCount > 0 || loaded.waiting > 0 {
+            host.setTransferActive(true)
+        }
         let effectiveStates = uploadedCount > 0
             ? try await file.readPerArticleStatesAndCollections().states
             : loaded.states

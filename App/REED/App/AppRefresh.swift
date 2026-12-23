@@ -48,7 +48,7 @@ private struct AppRefresh: ViewModifier {
 
     @ViewBuilder
     private var syncIndicator: some View {
-        if library.syncState == .syncing || lifecycle.isCheckingImports {
+        if library.hasActiveTransfer {
             ProgressView()
                 #if targetEnvironment(macCatalyst)
                 .controlSize(.small)

@@ -117,13 +117,20 @@ struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
                             .monospacedDigit()
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if !empty {
-                        headerAccessory()
-                    }
                 }
                 .reedPageColumn(layout.pageWidth)
                 .padding(.top, REEDSpacing.sm)
                 .padding(.bottom, REEDSpacing.xs)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !empty {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    headerAccessory()
+                }
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.bottom, REEDSpacing.sm)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

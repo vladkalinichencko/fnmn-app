@@ -62,6 +62,7 @@ final class LibraryModel {
     private(set) var queries = LibraryQueries(LibrarySnapshot())
     private(set) var loadState = LoadState.idle
     private var pendingFileCount = 0
+    private(set) var hasActiveTransfer = false
 
     var syncState: LibrarySyncState {
         if folderSync.isRunning {
@@ -248,6 +249,10 @@ final class LibraryModel {
         dirtyProgressChanges = [:]
 
         do {
+            hasActiveTransfer = true
+            defer {
+                hasActiveTransfer = false
+            }
             try await file.persistProgress(progressSnapshot, changes: changesToPersist, snapshot: snapshot)
             try await journal.flush()
             if pendingProgressRevision == savedRevision {
@@ -325,9 +330,13 @@ final class LibraryModel {
                     return (LibrarySnapshot(), ReadingProgress())
                 }
                 return (self.snapshot, self.progress)
+            },
+            setTransferActive: { [weak self] active in
+                self?.hasActiveTransfer = active
             }
         )
         let latestOutcome = await sync.run(host: syncHost)
+        hasActiveTransfer = false
         await readOriginals()
 
         pendingFileCount = 0

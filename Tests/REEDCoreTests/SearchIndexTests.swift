@@ -56,6 +56,26 @@ struct SearchIndexTests {
         #expect(hits.count == 1)
     }
 
+    @Test func fastPlainTextStripsLatexAndMarkdownWithoutBreakingSpans() async {
+        let raw = "For $i = 1, \\dots, M$ do $h_i(0) \\leftarrow +1$ with $p(b_i^{(\\text{h})})$ and **bold** Hi!"
+        let cleaned = SearchIndex.fastPlainText(raw)
+        #expect(!cleaned.contains("$"))
+        #expect(!cleaned.contains("\\leftarrow"))
+        #expect(!cleaned.contains("\\text"))
+        #expect(!cleaned.contains("{"))
+        #expect(!cleaned.contains("**"))
+        #expect(cleaned.contains("bold"))
+        #expect(cleaned.contains("Hi!"))
+        #expect(cleaned.contains("h"))
+
+        let bodies = ["article:math": searchBody([raw], id: "article:math")]
+        let index = await SearchIndex.load(bodies: bodies, plainText: SearchIndex.fastPlainText)
+        let hits = await index.hits(query: "bold", articles: [], annotations: [], addedAt: [:])
+        let hit = hits.first
+        let span = hit?.span
+        #expect(span.map { (cleaned as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) } == "bold")
+    }
+
     @Test func aTranscriptHitKeepsItsSeconds() async throws {
         let package = ImportPackage(
             material: Material(id: "video:one", kind: .video, title: "Talk", sourceURL: URL(string: "https://youtu.be/x")),

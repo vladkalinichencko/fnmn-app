@@ -137,7 +137,7 @@ struct SearchResults: View {
             Image(systemName: "arrow.up.arrow.down")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 31, height: 31)
+                .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
         }
         .accessibilityLabel("Sort Search Results")
         .buttonStyle(.glass)

@@ -5,7 +5,7 @@ import SQLite3
 
 public struct SearchIndex: Sendable {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    private static let schemaVersion = "u61-v1"
+    private static let schemaVersion = "u61-v2"
     private static let maxTotalHits = 5_000
 
     private final class Database: @unchecked Sendable {
@@ -292,7 +292,15 @@ public struct SearchIndex: Sendable {
         markdown
             .replacing(/!\[([^\]]*)\]\([^)]*\)/) { $0.1 }
             .replacing(/\[([^\]]*)\]\([^)]*\)/) { $0.1 }
-            .replacing(/[*_~`#]/, with: "")
+            .replacing(/\\(?:text|mathrm|mathbf|mathit|mathcal|operatorname)\{([^}]*)\}/) { $0.1 }
+            .replacing(/\\(?:left|right|big|Big|bigg|Bigg)\b/, with: "")
+            .replacing(/\\[a-zA-Z]+\*?/, with: " ")
+            .replacing(/\$\$([^$]*)\$\$/) { $0.1 }
+            .replacing(/\$([^$]*)\$/) { $0.1 }
+            .replacing(/\\\[|\\\]|\\\(|\\\)/, with: " ")
+            .replacing(/[*_~`#{}^]/, with: "")
+            .replacing(/[ \t]{2,}/, with: " ")
+            .replacing(/[ ]*\n[ ]*/, with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
