@@ -400,13 +400,19 @@ private struct AnnotationCard: View {
     }
 
     private func note(_ text: String, alone: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
-        return Text(text)
+        Text(text)
             .font(.callout.weight(.semibold))
             .padding(REEDMetrics.cardPadding - 2)
-            .background(shape.fill(REEDColor.plateTint))
-            .overlay {
-                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
+            .background {
+                Rectangle()
+                    .fill(.thickMaterial)
+                    .overlay(REEDColor.canvas.opacity(0.85))
+                    .mask {
+                        RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
+                            .padding(30)
+                            .blur(radius: 12)
+                    }
+                    .padding(-24)
             }
             .frame(maxWidth: alone ? .infinity : nil, alignment: .leading)
     }

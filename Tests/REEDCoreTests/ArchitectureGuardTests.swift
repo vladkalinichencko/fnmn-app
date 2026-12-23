@@ -654,5 +654,14 @@ final class ArchitectureGuardTests: XCTestCase {
         } else {
             XCTFail("Missing HeadingView in BlockView.swift")
         }
+        if let noteStart = shelfSource.range(of: "private func note(") {
+            let noteSlice = shelfSource[noteStart.lowerBound...]
+            XCTAssertTrue(
+                noteSlice.prefix(600).contains(".fill(.thickMaterial)"),
+                "Shelf annotation comment must keep its blurred material background"
+            )
+        } else {
+            XCTFail("Missing note(_:alone:) in ShelfScreen.swift")
+        }
     }
 }
