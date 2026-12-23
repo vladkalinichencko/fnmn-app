@@ -45,6 +45,7 @@ struct SearchResults: View {
     var groups: @MainActor ([SearchHit]) -> [(title: String, hits: [SearchHit])] = SearchHit.groupedBySource
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
+    @AppStorage("searchSort") private var sort = GroupSort.standard
     @State private var state = SearchScreenState.idle
     @State private var collectionGroups: [SearchCollectionGroup] = []
     @State private var expandedArticleIDs: Set<String> = []
@@ -85,6 +86,8 @@ struct SearchResults: View {
             summary: summaryText,
             incomplete: library.searchIncomplete
         ) {
+            searchSortMenu
+        } content: {
             LazyVStack(alignment: .leading, spacing: REEDSpacing.section) {
                 ForEach(collectionGroups) { collectionGroup in
                     VStack(alignment: .leading, spacing: REEDSpacing.gap) {
@@ -112,6 +115,33 @@ struct SearchResults: View {
         .task(id: "\(library.searchRevision):\(query)") {
             await search()
         }
+        .onChange(of: sort) {
+            guard case .ready = state else {
+                return
+            }
+            withAnimation(REEDMotion.snappy) {
+                rebuildGroups()
+            }
+        }
+    }
+
+    private var searchSortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sort) {
+                ForEach(GroupSort.allCases, id: \.self) { sortOption in
+                    Text(sortOption.title).tag(sortOption)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 31, height: 31)
+        }
+        .accessibilityLabel("Sort Search Results")
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
     }
 
     @ViewBuilder
@@ -227,8 +257,11 @@ struct SearchResults: View {
         static func grouped(
             _ hits: [SearchHit],
             query: String,
+            sort: GroupSort = .standard,
             titleOf: (String) -> String,
-            collectionsOf: (String) -> [String]
+            collectionsOf: (String) -> [String],
+            addedAtOf: (String) -> Date? = { _ in nil },
+            openedAtOf: (String) -> Date? = { _ in nil }
         ) -> [SearchCollectionGroup] {
             var collectionOrder: [String] = []
             var articleOrderByCollection: [String: [String]] = [:]
@@ -249,7 +282,7 @@ struct SearchResults: View {
                 }
             }
 
-            return collectionOrder.map { collectionName in
+            let groups = collectionOrder.map { collectionName in
                 let articleIDs = articleOrderByCollection[collectionName] ?? []
                 let articles = articleIDs.map { itemID in
                     let articleHits = hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
@@ -277,11 +310,110 @@ struct SearchResults: View {
                         wells: wells
                     )
                 }
+                let orderedArticles = sortedArticles(
+                    articles,
+                    by: sort,
+                    titleOf: titleOf,
+                    addedAtOf: addedAtOf,
+                    openedAtOf: openedAtOf
+                )
                 return SearchCollectionGroup(
                     id: collectionName,
                     name: collectionName,
-                    articles: articles
+                    articles: orderedArticles
                 )
+            }
+
+            return sortedGroups(
+                groups,
+                by: sort,
+                addedAtOf: addedAtOf,
+                openedAtOf: openedAtOf
+            )
+        }
+
+        private static func sortedArticles(
+            _ articles: [SearchArticleGroup],
+            by sort: GroupSort,
+            titleOf: (String) -> String,
+            addedAtOf: (String) -> Date?,
+            openedAtOf: (String) -> Date?
+        ) -> [SearchArticleGroup] {
+            switch sort {
+            case .standard:
+                return articles
+            case .name:
+                return articles.sorted {
+                    titleOf($0.itemID).localizedStandardCompare(titleOf($1.itemID)) == .orderedAscending
+                }
+            case .size:
+                return articles.sorted {
+                    if $0.totalHits != $1.totalHits {
+                        return $0.totalHits > $1.totalHits
+                    }
+                    return titleOf($0.itemID).localizedStandardCompare(titleOf($1.itemID)) == .orderedAscending
+                }
+            case .recent:
+                return articles.sorted {
+                    let left = addedAtOf($0.itemID) ?? .distantPast
+                    let right = addedAtOf($1.itemID) ?? .distantPast
+                    if left != right {
+                        return left > right
+                    }
+                    return titleOf($0.itemID).localizedStandardCompare(titleOf($1.itemID)) == .orderedAscending
+                }
+            case .opened:
+                return articles.sorted {
+                    let left = openedAtOf($0.itemID) ?? .distantPast
+                    let right = openedAtOf($1.itemID) ?? .distantPast
+                    if left != right {
+                        return left > right
+                    }
+                    return titleOf($0.itemID).localizedStandardCompare(titleOf($1.itemID)) == .orderedAscending
+                }
+            }
+        }
+
+        private static func sortedGroups(
+            _ groups: [SearchCollectionGroup],
+            by sort: GroupSort,
+            addedAtOf: (String) -> Date?,
+            openedAtOf: (String) -> Date?
+        ) -> [SearchCollectionGroup] {
+            switch sort {
+            case .standard:
+                return groups
+            case .name:
+                return groups.sorted {
+                    $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+            case .size:
+                return groups.sorted {
+                    let leftTotal = $0.articles.reduce(0) { $0 + $1.totalHits }
+                    let rightTotal = $1.articles.reduce(0) { $0 + $1.totalHits }
+                    if leftTotal != rightTotal {
+                        return leftTotal > rightTotal
+                    }
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+            case .recent:
+                return groups.sorted {
+                    let left = $0.articles.compactMap { addedAtOf($0.itemID) }.max() ?? .distantPast
+                    let right = $1.articles.compactMap { addedAtOf($0.itemID) }.max() ?? .distantPast
+                    if left != right {
+                        return left > right
+                    }
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+            case .opened:
+                return groups.sorted {
+                    let left = $0.articles.compactMap { openedAtOf($0.itemID) }.max() ?? .distantPast
+                    let right = $1.articles.compactMap { openedAtOf($0.itemID) }.max() ?? .distantPast
+                    if left != right {
+                        return left > right
+                    }
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
             }
         }
     }
@@ -309,12 +441,19 @@ struct SearchResults: View {
         collectionGroups = SearchCollectionGroup.grouped(
             filteredHits,
             query: query,
+            sort: sort,
             titleOf: { itemID in
                 library.queries.item(itemID)?.title ?? itemID
             },
             collectionsOf: { itemID in
                 let albums = library.snapshot.albums(of: itemID)
                 return albums.isEmpty ? ["Unsorted"] : albums
+            },
+            addedAtOf: { itemID in
+                library.snapshot.addedAt[itemID]
+            },
+            openedAtOf: { itemID in
+                library.progress.readings[itemID]?.openedAt
             }
         )
     }

@@ -302,7 +302,7 @@ private extension LibraryGrouping {
     }
 }
 
-private extension GroupSort {
+extension GroupSort {
     var title: String {
         switch self {
         case .standard:

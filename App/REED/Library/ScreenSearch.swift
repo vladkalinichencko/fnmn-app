@@ -51,50 +51,79 @@ private struct SearchResultsOverlay<Results: View>: ViewModifier {
             if active, !trimmedQuery.isEmpty {
                 results(query)
                     .background {
-                        Rectangle()
-                            .fill(REEDColor.canvas)
-                            .ignoresSafeArea()
+                        ZStack {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                            Rectangle()
+                                .fill(REEDColor.canvas.opacity(0.45))
+                        }
+                        .ignoresSafeArea()
                     }
             }
         }
     }
 }
 
-struct SearchResultsList<Content: View>: View {
+struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
     let query: String
     let searching: Bool
     let empty: Bool
     var summary: String?
     var incomplete = false
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @ViewBuilder let headerAccessory: () -> HeaderAccessory
     @ViewBuilder let content: () -> Content
 
+    init(
+        query: String,
+        searching: Bool,
+        empty: Bool,
+        summary: String? = nil,
+        incomplete: Bool = false,
+        @ViewBuilder headerAccessory: @escaping () -> HeaderAccessory,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.query = query
+        self.searching = searching
+        self.empty = empty
+        self.summary = summary
+        self.incomplete = incomplete
+        self.headerAccessory = headerAccessory
+        self.content = content
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if searching {
-                REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
-                    .reedPageColumn(layout.pageWidth)
-                    .padding(.top, REEDSpacing.sm)
-                    .padding(.bottom, REEDSpacing.xs)
-            } else if let summary, !empty {
-                Text(summary)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(REEDColor.metaText)
-                    .monospacedDigit()
-                    .reedPageColumn(layout.pageWidth)
-                    .padding(.top, REEDSpacing.sm)
-                    .padding(.bottom, REEDSpacing.xs)
+        ScrollView {
+            VStack(alignment: .leading, spacing: REEDSpacing.section) {
+                content()
+                if incomplete, !searching, !empty {
+                    Text("Some texts couldn’t be searched.")
+                        .foregroundStyle(.secondary)
+                }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: REEDSpacing.section) {
-                    content()
-                    if incomplete, !searching, !empty {
-                        Text("Some texts couldn’t be searched.")
-                            .foregroundStyle(.secondary)
+            .reedPageColumn(layout.pageWidth)
+            .padding(.vertical, REEDSpacing.gap)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if searching || (summary != nil && !empty) {
+                HStack(alignment: .center, spacing: REEDSpacing.sm) {
+                    if searching {
+                        REEDStatusLine(text: "Searching…", isSpinning: true, tone: .active, lineLimit: 1)
+                    } else if let summary, !empty {
+                        Text(summary)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(REEDColor.metaText)
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !empty {
+                        headerAccessory()
                     }
                 }
                 .reedPageColumn(layout.pageWidth)
-                .padding(.vertical, REEDSpacing.gap)
+                .padding(.top, REEDSpacing.sm)
+                .padding(.bottom, REEDSpacing.xs)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,5 +138,28 @@ struct SearchResultsList<Content: View>: View {
                 }
             }
         }
+    }
+}
+
+extension SearchResultsList where HeaderAccessory == EmptyView {
+    init(
+        query: String,
+        searching: Bool,
+        empty: Bool,
+        summary: String? = nil,
+        incomplete: Bool = false,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            query: query,
+            searching: searching,
+            empty: empty,
+            summary: summary,
+            incomplete: incomplete,
+            headerAccessory: {
+                EmptyView()
+            },
+            content: content
+        )
     }
 }
