@@ -210,6 +210,7 @@ struct VideoReaderView: View {
     private var stage: some View {
         player
             .aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity)
             .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
             .reedSurface(.plate(cornerRadius: REEDRadius.plate))
     }
@@ -260,7 +261,6 @@ struct VideoReaderView: View {
                     video.send(.paused)
                 }
             )
-            .aspectRatio(16 / 9, contentMode: .fit)
         case .embed:
             ZStack {
                 switch playback {
@@ -289,7 +289,6 @@ struct VideoReaderView: View {
                                 video.send(.paused)
                             }
                         )
-                        .aspectRatio(16 / 9, contentMode: .fit)
                         .opacity(video.state.embed == .ready ? 1 : 0)
                     }
                 case let .stream(url):
@@ -310,7 +309,6 @@ struct VideoReaderView: View {
                             video.send(.paused)
                         }
                     )
-                    .aspectRatio(16 / 9, contentMode: .fit)
                 case .unavailable:
                     EmptyView()
                 }
@@ -363,7 +361,7 @@ struct VideoReaderView: View {
                 return .loading
             }
             guard server.connection != nil else {
-                return .failed("Connect the server in Settings to play here")
+                return .failed("Connect Companion in Settings to play here")
             }
             return video.state.embed
         case .stream:
@@ -538,6 +536,7 @@ private struct SystemPlayer: UIViewControllerRepresentable {
 
         let controller = AVPlayerViewController()
         controller.player = player
+        controller.videoGravity = .resizeAspect
         controller.allowsPictureInPicturePlayback = true
         context.coordinator.observe(player, seconds: onSeconds, paused: onPause)
         return controller
@@ -637,6 +636,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.scrollView.isScrollEnabled = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
         webView.backgroundColor = .clear
         return webView
@@ -772,7 +772,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <style>html,body{margin:0;background:#000;height:100%}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+        <style>html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
         </head><body>
         <iframe id="player" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
           src="https://www.youtube.com/embed/\(videoID)?enablejsapi=1&playsinline=1&rel=0&start=\(startAt)&origin=\(host)"></iframe>

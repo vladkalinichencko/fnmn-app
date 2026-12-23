@@ -11,14 +11,14 @@
 </g>
 <defs>
 <linearGradient id="paint0_linear_2024_38" x1="512" y1="0" x2="512" y2="283" gradientUnits="userSpaceOnUse">
-<stop stop-color="#1D1D1D"/>
-<stop offset="0.51" stop-color="#585858"/>
-<stop offset="0.52" stop-color="#414141"/>
-<stop offset="0.95"/>
+<stop stop-color="#1E1E1E"/>
+<stop offset="0.45" stop-color="#2F2F2F"/>
+<stop offset="0.55" stop-color="#242424"/>
+<stop offset="1" stop-color="#0E0E0E"/>
 </linearGradient>
 <linearGradient id="paint1_linear_2024_38" x1="512" y1="0" x2="512" y2="283" gradientUnits="userSpaceOnUse">
 <stop stop-color="#FF001A" stop-opacity="0"/>
-<stop offset="0.5" stop-color="#FFBE73" stop-opacity="0.1"/>
+<stop offset="0.5" stop-color="#FFBE73" stop-opacity="0.04"/>
 <stop offset="1" stop-color="#FF001A" stop-opacity="0"/>
 </linearGradient>
 </defs>

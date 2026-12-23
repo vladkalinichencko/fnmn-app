@@ -350,7 +350,7 @@ final class AudioNarrationPlayer {
             apply(
                 .progress(
                     requestID: requestID,
-                    stage: "Waiting for the server",
+                    stage: "Waiting for Companion",
                     done: nil,
                     total: nil,
                     jobID: jobID

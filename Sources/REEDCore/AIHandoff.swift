@@ -88,7 +88,7 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 public enum AIHandoff {
-    public static let defaultPrompt = "Explain this passage. Keep the formulas."
+    public static let defaultPrompt = "Explain this passage clearly and concisely in plain language. Unpack non-obvious terms and implicit steps using the author's definitions, preserve all formulas, and explain why each formula or operation is used here and when it applies."
     public static let providerKey = "reed.aiProvider"
     public static let promptKey = "reed.aiPromptTemplate"
 
@@ -109,7 +109,7 @@ public enum AIHandoff {
         let instruction = normalizedTemplate(template)
         if instruction == defaultPrompt, !context.isEmpty {
             return """
-            \(instruction) Use the author's definitions. Explain when the idea applies and why any formula is used.
+            \(instruction)
 
             \(title)
 

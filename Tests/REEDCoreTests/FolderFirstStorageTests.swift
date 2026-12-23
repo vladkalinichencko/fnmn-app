@@ -561,7 +561,7 @@ final class FolderFirstStorageTests: XCTestCase {
             detail: "Traceback (most recent call last):\n  File \"foo.py\", line 10",
             retryAction: .importJob
         )
-        XCTAssertEqual(tracebackIssue.summary, "The server hit an unexpected error.")
+        XCTAssertEqual(tracebackIssue.summary, "Companion hit an unexpected error.")
         XCTAssertTrue(tracebackIssue.detail.contains("foo.py"))
 
         let networkIssue = UserFacingIssue.from(error: URLError(.notConnectedToInternet), retryAction: .sync)

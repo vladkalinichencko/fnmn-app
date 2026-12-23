@@ -393,11 +393,11 @@ struct ServerClient: ServerPort {
 
         guard 200 ..< 300 ~= httpResponse.statusCode else {
             let serverDetail = (try? JSONDecoder().decode(FailureBody.self, from: data))?.detail
-            let errorMessage = serverDetail ?? "The server returned HTTP \(httpResponse.statusCode)."
+            let errorMessage = serverDetail ?? "Companion returned HTTP \(httpResponse.statusCode)."
             if httpResponse.statusCode == 404, httpResponse.url?.deletingLastPathComponent().lastPathComponent == "jobs" {
                 throw ServerError.failed(UserFacingIssue(
                     code: "job_missing",
-                    summary: "This import is no longer on the server.",
+                    summary: "This import is no longer on Companion.",
                     detail: errorMessage
                 ))
             }
@@ -491,7 +491,7 @@ private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Senda
         let fraction = Double(completedBytes) / Double(totalBytes)
         return switch direction {
         case .sending:
-            ImportStep(text: "Sending to the server \(formattedProgress)", fraction: fraction, symbol: "arrow.up.circle")
+            ImportStep(text: "Sending to Companion \(formattedProgress)", fraction: fraction, symbol: "arrow.up.circle")
         case .receiving:
             ImportStep(text: "Downloading \(formattedProgress)", fraction: fraction, symbol: "arrow.down.circle")
         }
@@ -509,7 +509,7 @@ enum ServerError: Error, LocalizedError, Equatable {
         case let .rejected(message), let .unavailable(message):
             return message
         case .timedOut:
-            return "The server took too long to finish this job."
+            return "Companion took too long to finish this job."
         case let .failed(issue):
             return issue.summary
         }

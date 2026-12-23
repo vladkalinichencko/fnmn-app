@@ -264,16 +264,11 @@ struct SettingsScreen: View {
                 .lineLimit(2 ... 5)
                 .padding(.vertical, REEDSpacing.xs)
 
-            HStack {
-                Spacer(minLength: 0)
-                Button {
+            if prompt.wrappedValue != AIHandoff.defaultPrompt {
+                Button("Reset to Default Prompt", systemImage: "arrow.counterclockwise") {
                     prompt.wrappedValue = AIHandoff.defaultPrompt
-                } label: {
-                    Label("Reset Prompt", systemImage: "arrow.counterclockwise")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(prompt.wrappedValue == AIHandoff.defaultPrompt)
+                .foregroundStyle(.primary)
             }
         } header: {
             Text("AI Assistant")
@@ -300,7 +295,7 @@ struct SettingsScreen: View {
                 .autocorrectionDisabled()
             SecureField("Token", text: $checker.token)
         } header: {
-            Text("Server")
+            Text("Companion")
         } footer: {
             connectionStatusView
         }

@@ -135,7 +135,7 @@ final class ServerClientTests: XCTestCase {
             XCTFail("Expected ServerError.timedOut")
         } catch let error as ServerError {
             XCTAssertEqual(error, .timedOut)
-            XCTAssertEqual(error.errorDescription, "The server took too long to finish this job.")
+            XCTAssertEqual(error.errorDescription, "Companion took too long to finish this job.")
         }
     }
 
@@ -215,7 +215,7 @@ final class ServerClientTests: XCTestCase {
         }
 
         XCTAssertEqual(result.phase, .done)
-        let reconnectStep = seenSteps.first { $0.text == "Reconnecting to server" }
+        let reconnectStep = seenSteps.first { $0.text == "Reconnecting to Companion" }
         XCTAssertNotNil(reconnectStep)
         XCTAssertEqual(reconnectStep?.fraction, 0.25)
     }

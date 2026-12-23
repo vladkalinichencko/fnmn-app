@@ -37,13 +37,13 @@ enum ServerConnectionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidAddress:
-            "Enter the HTTPS address of the server."
+            "Enter the HTTPS address of Companion."
         case .missingToken:
-            "Enter the server token."
+            "Enter the Companion token."
         case .notConfigured:
-            "Set up the server connection first."
+            "Set up the Companion connection first."
         case .keychain:
-            "Couldn't save the server token in Keychain."
+            "Couldn't save the Companion token in Keychain."
         }
     }
 }

@@ -143,7 +143,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost:
             return UserFacingIssue(
                 code: "server_unreachable",
-                summary: "Could not reach the server.",
+                summary: "Could not reach Companion.",
                 detail: detail,
                 retryAction: retryAction,
                 severity: severity
@@ -151,7 +151,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case .userAuthenticationRequired:
             return UserFacingIssue(
                 code: "unauthorized",
-                summary: "The server rejected your access token.",
+                summary: "Companion rejected your access token.",
                 detail: detail,
                 retryAction: retryAction,
                 severity: severity
@@ -242,7 +242,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case "timeout", "job_timeout", "server_timeout":
             return UserFacingIssue(
                 code: "timeout",
-                summary: "The server took too long to respond.",
+                summary: "Companion took too long to respond.",
                 detail: detail.isEmpty ? "Timed out waiting for server." : detail,
                 retryAction: fallbackRetry ?? .importJob,
                 severity: severity
@@ -250,7 +250,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case "dns_error", "network_error", "server_unreachable", "site_unavailable":
             return UserFacingIssue(
                 code: code,
-                summary: "Could not reach the source or server.",
+                summary: "Could not reach the source or Companion.",
                 detail: detail.isEmpty ? "Network connection failed." : detail,
                 retryAction: fallbackRetry ?? .importJob,
                 severity: severity
@@ -290,7 +290,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case "not_configured":
             return UserFacingIssue(
                 code: code,
-                summary: "Connect your REED server in Settings.",
+                summary: "Connect REED Companion in Settings.",
                 detail: detail.isEmpty ? "Server connection is not configured." : detail,
                 retryAction: nil,
                 severity: severity
@@ -298,7 +298,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case "unauthorized", "http_401":
             return UserFacingIssue(
                 code: "unauthorized",
-                summary: "The server rejected your access token.",
+                summary: "Companion rejected your access token.",
                 detail: detail.isEmpty ? "HTTP 401 Unauthorized." : detail,
                 retryAction: fallbackRetry,
                 severity: severity
@@ -322,7 +322,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         case "narration_unavailable":
             return UserFacingIssue(
                 code: code,
-                summary: "Audio narration is not available on this server.",
+                summary: "Audio narration is not available on Companion.",
                 detail: detail.isEmpty ? "Narration backend is unavailable." : detail,
                 retryAction: fallbackRetry ?? .narration,
                 severity: severity
@@ -374,7 +374,7 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? rawMessage
         let lowered = firstLine.lowercased()
         if lowered.contains("traceback") || lowered.contains("exception:") || lowered.contains("stack trace") {
-            return severity == .warning ? "Completed with a warning." : "The server hit an unexpected error."
+            return severity == .warning ? "Completed with a warning." : "Companion hit an unexpected error."
         }
         if firstLine.count > 120 {
             let cutIndex = firstLine.index(firstLine.startIndex, offsetBy: 119)

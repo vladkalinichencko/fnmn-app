@@ -135,7 +135,7 @@ private struct ContinueColumn: View {
             return 0
         }
         let chrome = CGFloat(headerCount) * (WidgetLayout.headerHeight + WidgetLayout.gap)
-        return (size.height - chrome - WidgetLayout.gap * CGFloat(rowUnits + 1)) / CGFloat(rowUnits + 2)
+        return max((size.height - chrome - WidgetLayout.gap * CGFloat(rowUnits + 1)) / CGFloat(rowUnits + 2), 0)
     }
 
     private var featuredHeight: CGFloat {
@@ -143,13 +143,13 @@ private struct ContinueColumn: View {
             return 0
         }
         if rowUnits == 0 {
-            return size.height - CGFloat(headerCount) * (WidgetLayout.headerHeight + WidgetLayout.gap)
+            return max(size.height - CGFloat(headerCount) * (WidgetLayout.headerHeight + WidgetLayout.gap), 0)
         }
-        return unit * 2 + WidgetLayout.gap
+        return max(unit * 2 + WidgetLayout.gap, 0)
     }
 
     var body: some View {
-        VStack(spacing: WidgetLayout.gap) {
+        VStack(alignment: .leading, spacing: WidgetLayout.gap) {
             WidgetSectionHeader(title: sectionTitle(othersStart: othersStart))
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                 switch cell {
@@ -167,6 +167,7 @@ private struct ContinueColumn: View {
                         cell.frame(height: unit)
                     } else {
                         cell
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
             }
@@ -213,8 +214,8 @@ private struct ContinueColumns: View {
         let chrome = CGFloat(headers) * WidgetLayout.headerHeight
             + WidgetLayout.gap * CGFloat(max(cells.count - 1, 0))
             + (featured ? WidgetLayout.gap : 0)
-        let unit = (size.height - chrome) / CGFloat(max(units, 1))
-        return VStack(spacing: WidgetLayout.gap) {
+        let unit = max((size.height - chrome) / CGFloat(max(units, 1)), 0)
+        return VStack(alignment: .leading, spacing: WidgetLayout.gap) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                 switch cell {
                 case .header(let title):
@@ -222,14 +223,14 @@ private struct ContinueColumns: View {
                 case .item(let index):
                     let cell = ItemCell(item: items[index], prominent: index == 0)
                     if index == 0 {
-                        cell.frame(width: columnWidth, height: unit * 2 + WidgetLayout.gap)
+                        cell.frame(width: columnWidth, height: max(unit * 2 + WidgetLayout.gap, 0))
                     } else {
                         cell.frame(height: unit)
                     }
                 }
             }
         }
-        .frame(width: columnWidth, alignment: .top)
+        .frame(width: columnWidth, height: size.height, alignment: .topLeading)
     }
 }
 
@@ -258,7 +259,7 @@ private struct ItemCell: View {
             Group {
                 if showsCover {
                     HStack(spacing: WidgetLayout.spacing) {
-                        WidgetCover(name: item.cover, width: min(geometry.size.width * 0.4, geometry.size.height))
+                        WidgetCover(name: item.cover, width: max(min(geometry.size.width * 0.36, geometry.size.height * 0.74), 0))
                         label
                     }
                 } else {
@@ -332,6 +333,7 @@ private struct WidgetCover: View {
                         Image(uiImage: image).resizable().scaledToFill()
                     }
                 }
+                .clipped()
                 .clipShape(.rect(cornerRadius: WidgetLayout.coverRadius, style: .continuous))
         }
     }

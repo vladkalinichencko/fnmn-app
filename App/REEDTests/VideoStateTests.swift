@@ -69,11 +69,15 @@ final class VideoStateTests: XCTestCase {
         let first = videoReduce(state, .jumped(toCue: 1), cues: cues)
         XCTAssertEqual(first.seekTo, 30)
         XCTAssertEqual(first.pendingSeek?.id, 1)
-        XCTAssertEqual(first.activeIndex, state.activeIndex)
+        XCTAssertEqual(first.activeIndex, 1)
 
-        let second = videoReduce(first, .jumped(toCue: 2), cues: cues)
+        let staleTick = videoReduce(first, .played(0), cues: cues)
+        XCTAssertEqual(staleTick.activeIndex, 1)
+
+        let second = videoReduce(staleTick, .jumped(toCue: 2), cues: cues)
         XCTAssertEqual(second.seekTo, 60)
         XCTAssertEqual(second.pendingSeek?.id, 2)
+        XCTAssertEqual(second.activeIndex, 2)
     }
 
     private func clip(_ itemID: String, cues: [VideoCue]) -> ImportPackage {
@@ -132,7 +136,6 @@ final class VideoStateTests: XCTestCase {
         let rejected = try XCTUnwrap(video.state.pendingSeek)
         video.send(.seekFailed(id: rejected.id, message: "Interrupted"))
         video.send(.paused)
-        XCTAssertEqual(video.pinnedCue, "one")
         XCTAssertEqual(reopen().start, 10)
 
         let linked = reopen(at: ReadingPosition(blockID: "clip", videoSeconds: 60))

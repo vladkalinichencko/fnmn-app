@@ -136,6 +136,9 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
 
     switch action {
     case let .played(playbackSeconds):
+        guard nextState.pendingSeek == nil else {
+            return nextState
+        }
         let cueIndex = activeCue(in: cues, at: playbackSeconds)
         guard cueIndex != nextState.activeIndex else {
             return nextState
@@ -157,6 +160,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         guard cues.indices.contains(cueIndex) else {
             return state
         }
+        nextState.activeIndex = cueIndex
         nextState.transcript = .synced
         nextState.pendingSeek = VideoSeek(id: nextState.nextSeekID, seconds: cues[cueIndex].startSeconds)
         nextState.nextSeekID += 1
