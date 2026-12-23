@@ -463,6 +463,7 @@ public extension View {
             .padding(.bottom, bottomCaptionPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
+            .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
             .padding(REEDMetrics.captionInset)
     }
 }
@@ -497,14 +498,6 @@ public struct REEDCollectionCaption: View {
                     .multilineTextAlignment(.leading)
             }
             .reedCaptionPill()
-            .background {
-                LinearGradient(
-                    stops: REEDTileGradient.fade,
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .allowsHitTesting(false)
-            }
         }
     }
 }

@@ -609,10 +609,13 @@ final class ArchitectureGuardTests: XCTestCase {
             encoding: .utf8
         )
         if let pillRange = componentsSource.range(of: "func reedCaptionPill(") {
-            let pillEnd = componentsSource.index(pillRange.lowerBound, offsetBy: min(450, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex)))
-            XCTAssertFalse(
+            let pillEnd = componentsSource.index(
+                pillRange.lowerBound,
+                offsetBy: min(700, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex))
+            )
+            XCTAssertTrue(
                 componentsSource[pillRange.lowerBound ..< pillEnd].contains(".glassEffect("),
-                "reedCaptionPill must stay a borderless gradient fade without a glass rounded rectangle"
+                "reedCaptionPill must keep its Liquid Glass effect for readability over card covers and excerpts"
             )
         } else {
             XCTFail("Missing reedCaptionPill definition in REEDComponents.swift")
