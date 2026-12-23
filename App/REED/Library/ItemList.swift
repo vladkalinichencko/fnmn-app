@@ -212,10 +212,14 @@ struct PreparingRow: View {
                 } label: {
                     Text(action.title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(REEDColor.onAccent)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
+                        .background {
+                            Capsule()
+                                .fill(REEDColor.accent)
+                        }
                         .glassEffect(.regular.tint(REEDColor.accent).interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)

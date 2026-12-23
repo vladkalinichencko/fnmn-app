@@ -469,10 +469,14 @@ struct PreparingTile: View {
                     } label: {
                         Text(action.title)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(REEDColor.onAccent)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
+                            .background {
+                                RoundedRectangle(cornerRadius: actionButtonRadius, style: .continuous)
+                                    .fill(REEDColor.accent)
+                            }
                             .glassEffect(
                                 .regular.tint(REEDColor.accent).interactive(),
                                 in: .rect(cornerRadius: actionButtonRadius, style: .continuous)

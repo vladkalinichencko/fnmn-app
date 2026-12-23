@@ -563,8 +563,7 @@ private struct SingleCardInSlotLayout: Layout {
         cache: inout ()
     ) -> CGSize {
         let slotWidth = proposal.width ?? 170
-        let cardWidth = REEDCollectionStack<EmptyView>.maxCardWidth(fitting: slotWidth, aspectRatio: aspectRatio)
-        return REEDCollectionStack<EmptyView>.cardSize(forWidth: cardWidth, aspectRatio: aspectRatio)
+        return REEDCollectionStack<EmptyView>.cardSize(forWidth: slotWidth, aspectRatio: aspectRatio)
     }
 
     func placeSubviews(

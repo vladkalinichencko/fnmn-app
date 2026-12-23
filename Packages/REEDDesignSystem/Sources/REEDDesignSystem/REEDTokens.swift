@@ -7,7 +7,24 @@ import AppKit
 #endif
 
 public enum REEDColor {
-    public static let accent = Color.red
+    public static let accent = Color.primary
+    public static var onAccent: Color {
+        #if canImport(UIKit)
+        Color(
+            uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark ? .black : .white
+            }
+        )
+        #elseif canImport(AppKit)
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+            }
+        )
+        #else
+        Color.white
+        #endif
+    }
     public static let metaText = Color.primary.opacity(0.72)
     public static let subtleCardFill = Color.primary.opacity(0.03)
     public static let hoverFill = Color.primary.opacity(0.06)

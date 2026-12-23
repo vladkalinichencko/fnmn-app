@@ -87,7 +87,7 @@ public struct REEDIconButton: View {
                 .glassEffect(.regular.interactive(), in: .circle)
         case .glassProminent:
             view
-                .foregroundStyle(.white)
+                .foregroundStyle(REEDColor.onAccent)
                 .background {
                     Circle()
                         .fill(REEDColor.accent)
@@ -95,7 +95,7 @@ public struct REEDIconButton: View {
                 .glassEffect(.regular.tint(REEDColor.accent).interactive(), in: .circle)
         case .solidAccent:
             view
-                .foregroundStyle(.white)
+                .foregroundStyle(REEDColor.onAccent)
                 .background(REEDColor.accent, in: .circle)
         case .plain:
             view

@@ -377,7 +377,7 @@ struct PlateView<Content: View>: View {
                     Text(markedReadThrough ? "Unmark" : "Read to Here")
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(REEDColor.onAccent)
                 .fixedSize()
                 .opacity(min(pull / 60, 1))
                 .scaleEffect(pull >= commit ? 1.06 : 1)

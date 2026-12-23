@@ -137,8 +137,8 @@ struct ServerMenuView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: REEDSpacing.xs)
-                REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
-                    REEDIconButton("Copy Address", systemImage: "doc.on.doc", size: .compact, variant: .glass) {
+                HStack(spacing: REEDSpacing.xxs) {
+                    REEDIconButton("Copy Address", systemImage: "doc.on.doc", size: .compact, variant: .plain) {
                         coordinator.copyServerAddress()
                     }
                     if !isFunnelHealthy {
@@ -146,7 +146,7 @@ struct ServerMenuView: View {
                             "Restart Funnel and Server",
                             systemImage: "arrow.trianglehead.2.clockwise",
                             size: .compact,
-                            variant: .glassProminent
+                            variant: .plain
                         ) {
                             coordinator.restartServer()
                         }
@@ -306,15 +306,15 @@ private struct CompanionJobRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
+            HStack(spacing: REEDSpacing.xxs) {
                 if isFailed, job.source.canRetry {
-                    REEDIconButton("Retry", systemImage: "arrow.clockwise", size: .compact, variant: .glass, action: onRetry)
+                    REEDIconButton("Retry", systemImage: "arrow.clockwise", size: .compact, variant: .plain, action: onRetry)
                 }
                 REEDIconButton(
                     isFailed ? "Remove" : "Cancel",
                     systemImage: "xmark",
                     size: .compact,
-                    variant: .glass,
+                    variant: .plain,
                     action: onCancel
                 )
             }
