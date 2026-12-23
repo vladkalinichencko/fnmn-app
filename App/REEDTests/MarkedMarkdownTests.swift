@@ -86,4 +86,29 @@ final class MarkedMarkdownTests: XCTestCase {
         let plain: @Sendable (String, URL?) -> String = MarkedMarkdown.plainText
         XCTAssertEqual(plain("A **bold** move", nil), "A bold move")
     }
+
+    func testPlainTextStripsObjectReplacementsAndSeparatesTableCells() {
+        let inlineMathText = MarkedMarkdown.plainText("Litmaps $^{10}$ is a tool.", baseURL: nil)
+        XCTAssertFalse(inlineMathText.contains("\u{FFFC}"), inlineMathText)
+        XCTAssertTrue(inlineMathText.contains("Litmaps"), inlineMathText)
+
+        let tableMarkdown = """
+        | Stage | Goal |
+        | --- | --- |
+        | Content | Check logic |
+        | Style | Keep clarity |
+        """
+        let tableText = MarkedMarkdown.plainText(tableMarkdown, baseURL: nil)
+        XCTAssertEqual(tableText, "Stage | Goal\nContent | Check logic\nStyle | Keep clarity")
+
+        let annotation = Annotation(
+            materialID: "article:test",
+            piece: 1,
+            text: "Elicit \u{FFFC}  searches papers.",
+            marks: [QuoteMark(quote: "Elicit \u{FFFC}  searches", mark: .highlight)]
+        )
+        let excerpt = annotation.excerpt()
+        XCTAssertEqual(excerpt.text, "Elicit searches papers.")
+        XCTAssertEqual(excerpt.runs.count, 1)
+    }
 }

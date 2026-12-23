@@ -256,17 +256,18 @@ private struct ItemCell: View {
 
     private var face: some View {
         GeometryReader { geometry in
+            let coverWidth = max(min(geometry.size.height * REEDMetrics.cardAspect, geometry.size.width * 0.34), 0)
             Group {
                 if showsCover {
-                    HStack(spacing: WidgetLayout.spacing) {
-                        WidgetCover(name: item.cover, width: max(min(geometry.size.width * 0.36, geometry.size.height * 0.74), 0))
+                    HStack(alignment: .center, spacing: WidgetLayout.gap) {
+                        WidgetCover(name: item.cover, width: coverWidth)
                         label
                     }
                 } else {
                     label
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
 
@@ -274,47 +275,49 @@ private struct ItemCell: View {
         Group {
             if adaptive {
                 ViewThatFits(in: .vertical) {
-                    content(lines: 6)
                     content(lines: 4)
                     content(lines: 3)
                     content(lines: 2)
                     content(lines: 1)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                     Text(item.title)
                         .font(titleFont)
-                        .lineLimit(prominent ? 6 : 2)
-                    Spacer(minLength: 0)
+                        .foregroundStyle(.primary)
+                        .lineLimit(prominent ? 4 : 2)
+                        .multilineTextAlignment(.leading)
                     meta
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .widgetAccentable()
     }
 
     private func content(lines: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             Text(item.title)
                 .font(titleFont)
+                .foregroundStyle(.primary)
                 .lineLimit(lines)
+                .multilineTextAlignment(.leading)
             meta
         }
     }
 
     private var meta: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             Text(item.source ?? item.kind.capitalized)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(REEDColor.metaText)
                 .lineLimit(1)
-            Spacer(minLength: 0)
             if item.progress > 0 {
                 ProgressLine(progress: item.progress)
-                    .frame(minWidth: 12, maxWidth: 72)
+                    .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -326,8 +329,7 @@ private struct WidgetCover: View {
         if let url = WidgetStore.cover(named: name) {
             Color.clear
                 .frame(width: width)
-                .frame(maxHeight: .infinity)
-                .background(Color.secondary.opacity(0.12))
+                .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
                 .overlay {
                     if let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image).resizable().scaledToFill()

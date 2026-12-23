@@ -10,8 +10,6 @@ struct ServerMenuView: View {
 
     @State private var showsPairingPopover = false
     @State private var jobsContentHeight: CGFloat = 0
-    @State private var didCopyAddress = false
-    @State private var copyResetTask: Task<Void, Never>?
 
     private static let maxVisibleRows = 10
     private static let estimatedRowHeight: CGFloat = 56
@@ -137,16 +135,12 @@ struct ServerMenuView: View {
                     .truncationMode(.middle)
                 Spacer(minLength: REEDSpacing.xs)
                 HStack(spacing: REEDSpacing.xxs) {
-                    Button(action: copyAddress) {
-                        Image(systemName: didCopyAddress ? "checkmark" : "doc.on.doc")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
-                            .contentShape(.circle)
+                    CopyIconButton(help: "Copy Address", systemImage: "doc.on.doc") {
+                        coordinator.copyServerAddress()
                     }
-                    .buttonStyle(.plain)
-                    .help("Copy Address")
+                    CopyIconButton(help: "Copy Token", systemImage: "key") {
+                        coordinator.copyToken()
+                    }
                     if !isFunnelHealthy {
                         REEDIconButton(
                             "Restart Funnel and Server",
@@ -160,23 +154,6 @@ struct ServerMenuView: View {
                 }
             }
             .padding(.horizontal, REEDSpacing.sm)
-        }
-    }
-
-    private func copyAddress() {
-        coordinator.copyServerAddress()
-        withAnimation(REEDMotion.snappy) {
-            didCopyAddress = true
-        }
-        copyResetTask?.cancel()
-        copyResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1500))
-            guard !Task.isCancelled else {
-                return
-            }
-            withAnimation(REEDMotion.snappy) {
-                didCopyAddress = false
-            }
         }
     }
 
@@ -291,6 +268,43 @@ struct ServerMenuView: View {
             cgImage: cgImage,
             size: NSSize(width: 164, height: 164)
         )
+    }
+}
+
+private struct CopyIconButton: View {
+    let help: String
+    let systemImage: String
+    let action: () -> Void
+
+    @State private var didCopy = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            action()
+            withAnimation(REEDMotion.snappy) {
+                didCopy = true
+            }
+            resetTask?.cancel()
+            resetTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else {
+                    return
+                }
+                withAnimation(REEDMotion.snappy) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            Image(systemName: didCopy ? "checkmark" : systemImage)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 

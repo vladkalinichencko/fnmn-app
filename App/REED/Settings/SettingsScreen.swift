@@ -265,7 +265,7 @@ struct SettingsScreen: View {
                 .padding(.vertical, REEDSpacing.xs)
 
             if prompt.wrappedValue != AIHandoff.defaultPrompt {
-                Button("Reset to Default Prompt", systemImage: "arrow.counterclockwise") {
+                Button("Reset to Default Prompt") {
                     prompt.wrappedValue = AIHandoff.defaultPrompt
                 }
                 .foregroundStyle(.primary)

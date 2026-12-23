@@ -226,9 +226,12 @@ public struct AnnotationExcerpt: Equatable, Sendable {
 
 extension Annotation {
     public func excerpt(limit: Int = 260) -> AnnotationExcerpt {
-        let trimmedParagraph = text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+        let rawText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = Self.strippingObjectReplacements(rawText)
+        let trimmedParagraph = cleaned.text as NSString
         let markRuns = marks.compactMap { quoteMark -> AnnotationExcerpt.Run? in
-            let quoteRange = trimmedParagraph.range(of: quoteMark.quote)
+            let quote = Self.strippingObjectReplacements(quoteMark.quote).text
+            let quoteRange = trimmedParagraph.range(of: quote)
             return quoteRange.location == NSNotFound
                 ? nil
                 : AnnotationExcerpt.Run(range: quoteRange, mark: quoteMark.mark)
@@ -278,5 +281,28 @@ extension Annotation {
             text: leadingEllipsis + trimmedParagraph.substring(with: windowRange) + trailingEllipsis,
             runs: shiftedRuns
         )
+    }
+
+    private static func strippingObjectReplacements(_ input: String) -> (text: String, removed: Int) {
+        guard input.contains("\u{FFFC}") else {
+            return (input, 0)
+        }
+        var output = ""
+        output.reserveCapacity(input.count)
+        var removed = 0
+        var previousWasSpace = false
+        for character in input {
+            if character == "\u{FFFC}" {
+                removed += 1
+                continue
+            }
+            if character == " " && previousWasSpace {
+                removed += 1
+                continue
+            }
+            output.append(character)
+            previousWasSpace = character == " "
+        }
+        return (output.trimmingCharacters(in: .whitespaces), removed)
     }
 }

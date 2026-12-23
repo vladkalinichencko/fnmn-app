@@ -443,11 +443,9 @@ final class ServerStateTests: XCTestCase {
 
         coordinator.copyToken()
         await waitUntil {
-            if case .info(_, "Server token copied") = coordinator.state.noticePhase {
-                return true
-            }
-            return false
+            await port.copiedStrings.contains("secret-reed-token")
         }
+        XCTAssertEqual(coordinator.state.noticePhase, .none)
 
         let copied = await port.copiedStrings
         XCTAssertEqual(copied, ["https://mac.tailnet.ts.net", "secret-reed-token"])

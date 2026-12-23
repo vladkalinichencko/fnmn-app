@@ -78,7 +78,65 @@ struct MarkedMarkdown: MarkupParser {
             return markdown
         }
         markEqualsHighlights(&attributedText)
-        return String(attributedText.characters)
+        return renderedPlainText(from: attributedText)
+    }
+
+    private static func renderedPlainText(from attributedText: AttributedString) -> String {
+        var result = ""
+        var previousRow: Int?
+        var previousColumn: Int?
+        var previousBlockIdentity: Int?
+
+        for run in attributedText.runs {
+            let intent = run.presentationIntent
+            let rowComponent = intent?.components.first { component in
+                switch component.kind {
+                case .tableRow, .tableHeaderRow:
+                    return true
+                default:
+                    return false
+                }
+            }
+            let cellComponent = intent?.components.first { component in
+                if case .tableCell = component.kind {
+                    return true
+                }
+                return false
+            }
+            let blockComponent = intent?.components.first { component in
+                switch component.kind {
+                case .paragraph, .header, .codeBlock, .listItem:
+                    return true
+                default:
+                    return false
+                }
+            }
+
+            if !result.isEmpty {
+                if let rowComponent, let cellComponent {
+                    if let previousRow, previousRow != rowComponent.identity {
+                        result.append("\n")
+                    } else if let previousColumn, previousColumn != cellComponent.identity {
+                        result.append(" | ")
+                    }
+                } else if let blockComponent, let previousBlockIdentity, previousBlockIdentity != blockComponent.identity {
+                    result.append("\n")
+                }
+            }
+
+            previousRow = rowComponent?.identity
+            previousColumn = cellComponent?.identity
+            previousBlockIdentity = blockComponent?.identity
+
+            let chunk = String(attributedText[run.range].characters)
+                .replacingOccurrences(of: "\u{FFFC}", with: "")
+            result.append(chunk)
+        }
+
+        return result
+            .replacing(/[ \t]{2,}/, with: " ")
+            .replacing(/[ ]*\n[ ]*/, with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func parse(_ markdown: String, baseURL: URL?) throws -> AttributedString {

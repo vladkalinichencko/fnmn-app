@@ -126,11 +126,11 @@ struct ItemTile: View {
 
     private func header(_ job: ImportJob?) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            if let addedDate = item.addedAt {
-                Text(addedDate.formatted(date: .numeric, time: .omitted))
-            } else if let materialSource = item.source {
+            if let materialSource = item.source {
                 Text(materialSource.name)
                     .lineLimit(1)
+            } else if let addedDate = item.addedAt {
+                Text(addedDate.formatted(date: .numeric, time: .omitted))
             }
         }
         .font(.subheadline.weight(.semibold))

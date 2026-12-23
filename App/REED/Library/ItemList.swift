@@ -150,11 +150,11 @@ struct ItemRow: View {
 
     private func meta(_ job: ImportJob?) -> some View {
         HStack(spacing: 6) {
-            if let addedDate = item.addedAt {
-                Text(addedDate.formatted(date: .numeric, time: .omitted))
-            } else if let materialSource = item.source {
+            if let materialSource = item.source {
                 Text(materialSource.name)
                     .lineLimit(1)
+            } else if let addedDate = item.addedAt {
+                Text(addedDate.formatted(date: .numeric, time: .omitted))
             }
             Spacer(minLength: 4)
             if job == nil, let badgeSymbol = item.kind.badge {

@@ -241,7 +241,6 @@ public final class ServerCoordinator {
             do {
                 let token = try await self.port.readToken()
                 await self.port.copyToPasteboard(token)
-                self.showInfoNotice("Server token copied")
             } catch {
                 let diagnostic = ServerControlError.from(
                     error,
