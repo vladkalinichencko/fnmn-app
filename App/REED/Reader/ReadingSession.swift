@@ -44,6 +44,9 @@ struct ReadingSession: View {
     @Environment(\.dismiss) private var dismiss
     let reader: ReaderCoordinator
     var narratedPiece: Int?
+    var isMeasuringHeadings = false
+    var hiddenHeadingPieces: Set<Int> = []
+    var onHeadingFrameChange: ((Int, CGRect) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @State private var bottomOverscroll: CGFloat = 0
@@ -231,6 +234,18 @@ struct ReadingSession: View {
             activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
         )
         .equatable()
+        .opacity(hiddenHeadingPieces.contains(pieceIndex) ? 0 : 1)
+        .overlay {
+            if isMeasuringHeadings, case .heading = document.blocks[pieceIndex] {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .global)
+                    } action: { frame in
+                        onHeadingFrameChange?(pieceIndex, frame)
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay {
             if narratedPiece == pieceIndex {
                 RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)

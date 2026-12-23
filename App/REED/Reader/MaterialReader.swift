@@ -13,78 +13,169 @@ struct MaterialReader: View {
     @State private var isContentsMounted = false
     @State private var contentsReveal: CGFloat = 0
     @State private var navTitleFrame: CGRect = .zero
-    @State private var contentsTitleFrame: CGRect = .zero
-    @State private var contentsTargetFontSize: CGFloat = 28
-    @State private var contentsTargetWeight: Font.Weight = .bold
+    @State private var visibleHeadingFrames: [Int: CGRect] = [:]
+    @State private var contentsHeadingFrames: [ContentsTitleTarget: CGRect] = [:]
+    @State private var contentsHeadingMeta: [ContentsTitleTarget: ContentsTitleMeta] = [:]
     @State private var flightOrigin: CGPoint = .zero
-    @State private var contentsTitleText = ""
 
     private static let contentsAnimation = Animation.smooth(duration: 0.38)
     private static let contentsMaxBlur: CGFloat = 12
     private static let contentsBackgroundOpacityDrop: CGFloat = 0.56
 
-    private var canFlyTitle: Bool {
-        isContentsMounted
-            && navTitleFrame.width > 1
-            && contentsTitleFrame.width > 1
-            && !contentsTitleText.isEmpty
+    private var navTitleTarget: ContentsTitleTarget {
+        if let passedHeading = reader.passedHeading {
+            return .heading(passedHeading.index)
+        }
+        return .articleTitle
     }
 
-    private var isTitleFlying: Bool {
-        canFlyTitle && contentsReveal < 0.999
+    private var activeTitleFlights: [TitleFlight] {
+        guard isContentsMounted else {
+            return []
+        }
+
+        var flights: [TitleFlight] = []
+        var claimedTargets: Set<ContentsTitleTarget> = []
+        let minimumBodyY = navTitleFrame.width > 1 ? navTitleFrame.maxY : 0
+
+        for heading in reader.document.headings {
+            guard let sourceFrame = visibleHeadingFrames[heading.piece],
+                  sourceFrame.width > 1,
+                  sourceFrame.height > 1,
+                  sourceFrame.maxY > minimumBodyY else {
+                continue
+            }
+            let target = ContentsTitleTarget.heading(heading.piece)
+            guard let destinationFrame = contentsHeadingFrames[target],
+                  destinationFrame.width > 1,
+                  let destinationMeta = contentsHeadingMeta[target] else {
+                continue
+            }
+            claimedTargets.insert(target)
+            flights.append(
+                TitleFlight(
+                    id: target,
+                    sourcePiece: heading.piece,
+                    title: destinationMeta.title,
+                    startFrame: sourceFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                    endFrame: destinationFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                    startFontSize: bodyHeadingFontSize(for: heading.level),
+                    startWeight: .bold,
+                    endFontSize: destinationMeta.fontSize,
+                    endWeight: destinationMeta.weight
+                )
+            )
+        }
+
+        let topTarget = navTitleTarget
+        if !claimedTargets.contains(topTarget),
+           navTitleFrame.width > 1,
+           let destinationFrame = contentsHeadingFrames[topTarget],
+           destinationFrame.width > 1,
+           let destinationMeta = contentsHeadingMeta[topTarget] {
+            flights.append(
+                TitleFlight(
+                    id: topTarget,
+                    sourcePiece: nil,
+                    title: destinationMeta.title,
+                    startFrame: navTitleFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                    endFrame: destinationFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                    startFontSize: 17,
+                    startWeight: .semibold,
+                    endFontSize: destinationMeta.fontSize,
+                    endWeight: destinationMeta.weight
+                )
+            )
+        }
+
+        return flights
+    }
+
+    private func bodyHeadingFontSize(for level: Int) -> CGFloat {
+        switch level {
+        case 1:
+            return 28
+        case 2:
+            return 22
+        case 3:
+            return 20
+        default:
+            return 17
+        }
     }
 
     var body: some View {
         let isNarrationActive = narration?.phase.isActive == true
+        let flights = activeTitleFlights
+        let isTitleFlying = isContentsMounted && !flights.isEmpty && contentsReveal < 0.999
+        let hiddenBodyHeadings = isTitleFlying
+            ? Set(flights.compactMap(\.sourcePiece))
+            : []
+        let hiddenContentsTargets = isTitleFlying
+            ? Set(flights.map(\.id))
+            : []
 
-        ReadingSession(reader: reader, narratedPiece: narration?.phase.activePiece)
-            .blur(radius: contentsReveal * Self.contentsMaxBlur)
-            .opacity(1 - contentsReveal * Self.contentsBackgroundOpacityDrop)
-            .allowsHitTesting(!showsContents)
-            .overlay {
-                if isContentsMounted {
-                    ContentsOverlay(
-                        reader: reader,
-                        isPresented: showsContents,
-                        revealProgress: contentsReveal,
-                        hideMatchedTarget: isTitleFlying,
-                        onTargetGeometryChange: { title, frame, fontSize, weight in
-                            contentsTitleText = title
-                            contentsTitleFrame = frame
-                            contentsTargetFontSize = fontSize
-                            contentsTargetWeight = weight
-                        },
-                        onOpenReady: beginContentsOpen,
-                        dismiss: { setContentsVisible(false) }
-                    )
-                    .allowsHitTesting(showsContents)
-                }
+        ReadingSession(
+            reader: reader,
+            narratedPiece: narration?.phase.activePiece,
+            isMeasuringHeadings: isContentsMounted,
+            hiddenHeadingPieces: hiddenBodyHeadings,
+            onHeadingFrameChange: { piece, frame in
+                visibleHeadingFrames[piece] = frame
             }
-            .overlay(alignment: .topLeading) {
-                if isContentsMounted {
-                    Color.clear
-                        .onGeometryChange(for: CGPoint.self) { proxy in
-                            proxy.frame(in: .global).origin
-                        } action: { origin in
-                            flightOrigin = origin
-                        }
-                        .overlay(alignment: .topLeading) {
-                            if isTitleFlying {
+        )
+        .blur(radius: contentsReveal * Self.contentsMaxBlur)
+        .opacity(1 - contentsReveal * Self.contentsBackgroundOpacityDrop)
+        .allowsHitTesting(!showsContents)
+        .overlay {
+            if isContentsMounted {
+                ContentsOverlay(
+                    reader: reader,
+                    isPresented: showsContents,
+                    revealProgress: contentsReveal,
+                    hiddenTargets: hiddenContentsTargets,
+                    onTargetGeometryChange: { target, title, frame, fontSize, weight in
+                        contentsHeadingFrames[target] = frame
+                        contentsHeadingMeta[target] = ContentsTitleMeta(
+                            title: title,
+                            fontSize: fontSize,
+                            weight: weight
+                        )
+                    },
+                    onOpenReady: beginContentsOpen,
+                    dismiss: { setContentsVisible(false) }
+                )
+                .allowsHitTesting(showsContents)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if isContentsMounted {
+                Color.clear
+                    .onGeometryChange(for: CGPoint.self) { proxy in
+                        proxy.frame(in: .global).origin
+                    } action: { origin in
+                        flightOrigin = origin
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if isTitleFlying {
+                            ForEach(flights) { flight in
                                 ContentsTitleFlight(
-                                    title: contentsTitleText,
-                                    startFrame: navTitleFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
-                                    endFrame: contentsTitleFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
-                                    startFontSize: 17,
-                                    endFontSize: contentsTargetFontSize,
-                                    endWeight: contentsTargetWeight,
+                                    title: flight.title,
+                                    startFrame: flight.startFrame,
+                                    endFrame: flight.endFrame,
+                                    startFontSize: flight.startFontSize,
+                                    startWeight: flight.startWeight,
+                                    endFontSize: flight.endFontSize,
+                                    endWeight: flight.endWeight,
                                     progress: contentsReveal
                                 )
                             }
                         }
-                        .allowsHitTesting(false)
-                        .ignoresSafeArea()
-                }
+                    }
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
             }
+        }
             .safeAreaBar(edge: .top, spacing: 0) {
                 if reader.state.find != nil {
                     FindBar(reader: reader)
@@ -116,10 +207,7 @@ struct MaterialReader: View {
                         reader: reader,
                         showsContents: showsContents,
                         isContentsMounted: isContentsMounted,
-                        onTitleFrameChange: { title, frame in
-                            if !isContentsMounted {
-                                contentsTitleText = title
-                            }
+                        onTitleFrameChange: { _, frame in
                             navTitleFrame = frame
                         },
                         toggleContents: { setContentsVisible(!showsContents) }
@@ -177,6 +265,9 @@ struct MaterialReader: View {
             } completion: {
                 if !showsContents {
                     isContentsMounted = false
+                    visibleHeadingFrames = [:]
+                    contentsHeadingFrames = [:]
+                    contentsHeadingMeta = [:]
                 }
             }
         }
@@ -266,6 +357,24 @@ private enum ContentsTitleTarget: Hashable {
     case heading(Int)
 }
 
+private struct ContentsTitleMeta {
+    let title: String
+    let fontSize: CGFloat
+    let weight: Font.Weight
+}
+
+private struct TitleFlight: Identifiable {
+    let id: ContentsTitleTarget
+    let sourcePiece: Int?
+    let title: String
+    let startFrame: CGRect
+    let endFrame: CGRect
+    let startFontSize: CGFloat
+    let startWeight: Font.Weight
+    let endFontSize: CGFloat
+    let endWeight: Font.Weight
+}
+
 private struct SectionTitle: View {
     let reader: ReaderCoordinator
     let showsContents: Bool
@@ -347,8 +456,8 @@ private struct ContentsOverlay: View {
     let reader: ReaderCoordinator
     let isPresented: Bool
     let revealProgress: CGFloat
-    let hideMatchedTarget: Bool
-    let onTargetGeometryChange: (String, CGRect, CGFloat, Font.Weight) -> Void
+    let hiddenTargets: Set<ContentsTitleTarget>
+    let onTargetGeometryChange: (ContentsTitleTarget, String, CGRect, CGFloat, Font.Weight) -> Void
     let onOpenReady: () -> Void
     let dismiss: () -> Void
 
@@ -430,7 +539,7 @@ private struct ContentsOverlay: View {
                 followAnchor: .center
             ) {
                 articleTitleHeader(
-                    isMatched: matchedTarget == .articleTitle,
+                    isMatched: hiddenTargets.contains(.articleTitle),
                     introShares: introPieces.map { pieceIndex in
                         readShare(
                             of: pieceIndex,
@@ -460,7 +569,7 @@ private struct ContentsOverlay: View {
                     )
                 }
                 let rowTarget = ContentsTitleTarget.heading(heading.piece)
-                let isMatched = rowTarget == matchedTarget
+                let isMatched = hiddenTargets.contains(rowTarget) || rowTarget == matchedTarget
 
                 VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                     Button {
@@ -576,17 +685,13 @@ private struct ContentsOverlay: View {
         fontSize: CGFloat,
         weight: Font.Weight
     ) -> some View {
-        if isMatched {
-            Text(title)
-                .opacity(hideMatchedTarget ? 0 : 1)
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .global)
-                } action: { frame in
-                    onTargetGeometryChange(title, frame, fontSize, weight)
-                }
-        } else {
-            Text(title)
-        }
+        Text(title)
+            .opacity(hiddenTargets.contains(target) ? 0 : 1)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                onTargetGeometryChange(target, title, frame, fontSize, weight)
+            }
     }
 
     private func headingFontSize(for depth: Int) -> CGFloat {
@@ -626,6 +731,7 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
     let startFrame: CGRect
     let endFrame: CGRect
     let startFontSize: CGFloat
+    let startWeight: Font.Weight
     let endFontSize: CGFloat
     let endWeight: Font.Weight
     var progress: CGFloat
@@ -645,7 +751,7 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
         let currentY = startFrame.minY + (endFrame.minY - startFrame.minY) * clamped
         let currentWidth = startFrame.width + (endFrame.width - startFrame.width) * clamped
         let currentFontSize = startFontSize + (endFontSize - startFontSize) * clamped
-        let weight: Font.Weight = clamped > 0.5 ? endWeight : .semibold
+        let weight: Font.Weight = clamped > 0.5 ? endWeight : startWeight
 
         Text(title)
             .font(.system(size: currentFontSize, weight: weight))
