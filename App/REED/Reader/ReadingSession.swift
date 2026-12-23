@@ -46,10 +46,15 @@ struct ReadingSession: View {
     var narratedPiece: Int?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
+    @State private var bottomOverscroll: CGFloat = 0
+    @State private var isNextArmed = false
+    @State private var didTriggerNext = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
+
+    private static let nextPullThreshold: CGFloat = 72
 
     var body: some View {
         let document = reader.document
@@ -83,6 +88,20 @@ struct ReadingSession: View {
             maxContentWidth: containerWidth > 0 ? column.width(in: containerWidth) : nil,
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
+            tracksTextLines: activeReadingLine != nil,
+            onScrollEnd: {
+                if isNextArmed, !didTriggerNext {
+                    didTriggerNext = true
+                    completeArticle(nextItem: nextContinueItem)
+                }
+            },
+            onBottomOverscrollChange: { overscroll in
+                bottomOverscroll = overscroll
+                let armed = overscroll >= Self.nextPullThreshold
+                if armed != isNextArmed {
+                    isNextArmed = armed
+                }
+            },
             onVisibleIDsChange: { visiblePieceIndices in
                 reader.shownChanged(visiblePieceIndices)
                 if let topPieceIndex = visiblePieceIndices.min() {
@@ -91,6 +110,9 @@ struct ReadingSession: View {
             },
             onContentWidthChange: { width in
                 columnWidth = width
+            },
+            onTextLinesChange: { lines in
+                reader.textLinesChanged(lines)
             },
             onProxyReady: { proxy in
                 reader.scroll = { proxy.scrollTo($0, anchor: .top) }
@@ -113,8 +135,7 @@ struct ReadingSession: View {
                 activeFind: activeFind
             )
         } footer: {
-            endOfArticleFooter(nextItem: nextContinueItem)
-                .padding(.top, REEDSpacing.gap)
+            EmptyView()
         } contentOverlay: {
             if activeReadingLine != nil {
                 ReadingLineView(reader: reader)
@@ -122,7 +143,12 @@ struct ReadingSession: View {
         }
 
         articleList
-        .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
+        .overlay(alignment: .bottom) {
+            nextArticleBubble(nextItem: nextContinueItem)
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isNextArmed) { _, armed in
+            armed
+        }
         .overlay(alignment: .bottomTrailing) {
             returnToReadingButton(returnTarget)
         }
@@ -249,37 +275,46 @@ struct ReadingSession: View {
         return reader.state.folded.contains(index) ? .closed(hidden: section.size) : .open
     }
 
-    private func endOfArticleFooter(nextItem: LibraryItem?) -> some View {
-        Button {
-            completeArticle(nextItem: nextItem)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(REEDColor.accent)
+    @ViewBuilder
+    private func nextArticleBubble(nextItem: LibraryItem?) -> some View {
+        let reveal = min(max(bottomOverscroll / Self.nextPullThreshold, 0), 1)
+        let dampedPull = bottomOverscroll <= Self.nextPullThreshold
+            ? bottomOverscroll * 0.45
+            : Self.nextPullThreshold * 0.45 + (bottomOverscroll - Self.nextPullThreshold) * 0.16
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(nextItem == nil ? "Mark Read & Go Back" : "Mark Read & Open Next")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    if let nextItem {
-                        Text(nextItem.title)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+        if bottomOverscroll > 6 {
+            Button {
+                completeArticle(nextItem: nextItem)
+            } label: {
+                HStack(spacing: REEDSpacing.sm) {
+                    Image(systemName: isNextArmed ? "checkmark.circle.fill" : "arrow.up.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isNextArmed ? REEDColor.onAccent : .primary)
+                    Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isNextArmed ? REEDColor.onAccent : .primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background {
+                    if isNextArmed {
+                        Capsule()
+                            .fill(REEDColor.accent)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: nextItem == nil ? "chevron.left" : "chevron.right")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                .glassEffect(
+                    isNextArmed ? .regular.tint(REEDColor.accent) : .regular,
+                    in: .capsule
+                )
             }
-            .padding(REEDMetrics.cardPadding)
-            .contentShape(.rect)
-            .reedSurface(.plate(cornerRadius: REEDRadius.plate))
+            .buttonStyle(.plain)
+            .scaleEffect(0.82 + 0.18 * reveal + (isNextArmed ? 0.05 : 0))
+            .opacity(Double(reveal))
+            .offset(y: max(24 - dampedPull, -24))
+            .padding(.bottom, REEDSpacing.gutter)
+            .animation(REEDMotion.snappy, value: isNextArmed)
         }
-        .buttonStyle(.plain)
     }
 
     private func completeArticle(nextItem: LibraryItem?) {
@@ -323,22 +358,6 @@ private struct RowFrameTracker: ViewModifier {
                 $0.frame(in: .named(ReadingSession.column))
             } action: {
                 reader.rowChanged(index, $0)
-            }
-        } else {
-            content
-        }
-    }
-}
-
-private struct TextLinesTracker: ViewModifier {
-    let active: Bool
-    let reader: ReaderCoordinator
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if active {
-            content.textual.onTextLinesChange {
-                reader.textLinesChanged($0)
             }
         } else {
             content

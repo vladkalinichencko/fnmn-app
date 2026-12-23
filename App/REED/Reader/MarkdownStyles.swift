@@ -20,16 +20,21 @@ private struct HairlineTable: StructuredText.TableStyle {
     @Environment(\.pixelLength) private var hairlineWidth
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .textual.tableCellSpacing(horizontal: hairlineWidth, vertical: hairlineWidth)
-            .textual.blockSpacing(.fontScaled(top: 1.2, bottom: 1.2))
-            .textual.tableOverlay { layout in
-                Canvas { context, _ in
-                    for divider in layout.dividers() {
-                        context.fill(Path(divider), with: .color(Color(uiColor: .separator)))
+        Overflow { _ in
+            configuration.label
+                .fixedSize(horizontal: true, vertical: true)
+                .textual.tableCellSpacing(horizontal: hairlineWidth, vertical: hairlineWidth)
+                .textual.tableOverlay { layout in
+                    Canvas { context, _ in
+                        for divider in layout.dividers() {
+                            context.fill(Path(divider), with: .color(Color(uiColor: .separator)))
+                        }
                     }
                 }
-            }
+                .padding(hairlineWidth)
+        }
+        .textual.overflowMode(.scroll)
+        .textual.blockSpacing(.fontScaled(top: 1.2, bottom: 1.2))
     }
 }
 

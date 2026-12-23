@@ -74,21 +74,33 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testReadingSessionAttachesTextLinesObserverConditionally() throws {
-        let source = try String(contentsOf: AppSources.file(named: "ReadingSession.swift"), encoding: .utf8)
-        let session = try XCTUnwrap(declarationBody("struct ReadingSession:", in: source))
+        let sessionSource = try String(contentsOf: AppSources.file(named: "ReadingSession.swift"), encoding: .utf8)
+        let listSource = try String(contentsOf: AppSources.file(named: "PlateScrollList.swift"), encoding: .utf8)
+        let session = try XCTUnwrap(declarationBody("struct ReadingSession:", in: sessionSource))
         let sessionBody = try XCTUnwrap(declarationBody("var body: some View", in: session))
 
         XCTAssertFalse(
             sessionBody.contains(".textual.onTextLinesChange"),
-            "ReadingSession.body must not attach .textual.onTextLinesChange unconditionally"
+            "ReadingSession.body must not attach .textual.onTextLinesChange outside PlateScrollList"
         )
         XCTAssertTrue(
-            source.contains(".textual.onTextLinesChange"),
-            "ReadingSession.swift no longer attaches .textual.onTextLinesChange"
+            sessionBody.contains("tracksTextLines: activeReadingLine != nil"),
+            "ReadingSession must gate text line tracking on activeReadingLine != nil"
         )
         XCTAssertTrue(
-            allOccurrencesGuardedByIf(".textual.onTextLinesChange", in: source, requiredCondition: "if active"),
-            ".textual.onTextLinesChange in ReadingSession.swift must be guarded by `if active`"
+            listSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
+            "PlateScrollList must pass isActive to onTextLinesChange so toggling preserves ScrollView identity"
+        )
+        let textLinesURL = try AppSources.file(named: "ReadingSession.swift")
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Vendor/Textual/Sources/Textual/Internal/TextLines.swift")
+        let textLinesSource = try String(contentsOf: textLinesURL, encoding: .utf8)
+        XCTAssertTrue(
+            allOccurrencesGuardedByIf("GeometryReader", in: textLinesSource, requiredCondition: "if isActive"),
+            "TextLines must guard its GeometryReader preference overlays with `if isActive`"
         )
     }
 

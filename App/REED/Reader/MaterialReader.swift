@@ -9,11 +9,24 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     @State private var narration: AudioNarrationPlayer?
+    @State private var showsContents = false
 
     var body: some View {
         let isNarrationActive = narration?.phase.isActive == true
 
         ReadingSession(reader: reader, narratedPiece: narration?.phase.activePiece)
+            .blur(radius: showsContents ? 16 : 0)
+            .overlay {
+                if showsContents {
+                    ContentsOverlay(reader: reader) {
+                        withAnimation(REEDMotion.smooth) {
+                            showsContents = false
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
+            }
+            .animation(REEDMotion.smooth, value: showsContents)
             .safeAreaBar(edge: .top, spacing: 0) {
                 if reader.state.find != nil {
                     FindBar(reader: reader)
@@ -41,7 +54,7 @@ struct MaterialReader: View {
             .toolbar {
                 #if !targetEnvironment(macCatalyst)
                 ToolbarItem(placement: .principal) {
-                    SectionTitle(reader: reader)
+                    SectionTitle(reader: reader, showsContents: $showsContents)
                 }
                 #endif
 
@@ -142,7 +155,7 @@ struct MaterialReader: View {
 
 private struct SectionTitle: View {
     let reader: ReaderCoordinator
-    @State private var showsContents = false
+    @Binding var showsContents: Bool
 
     private var passedHeading: (index: Int, title: String)? {
         reader.passedHeading
@@ -153,7 +166,9 @@ private struct SectionTitle: View {
             plainTitle
         } else {
             Button {
-                showsContents.toggle()
+                withAnimation(REEDMotion.smooth) {
+                    showsContents.toggle()
+                }
             } label: {
                 HStack(spacing: 5) {
                     titleText
@@ -167,12 +182,6 @@ private struct SectionTitle: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showsContents, arrowEdge: .top) {
-                ContentsPopover(reader: reader) {
-                    showsContents = false
-                }
-                .presentationCompactAdaptation(.popover)
-            }
         }
     }
 
@@ -209,7 +218,7 @@ private struct SectionTitle: View {
     }
 }
 
-private struct ContentsPopover: View {
+private struct ContentsOverlay: View {
     let reader: ReaderCoordinator
     let dismiss: () -> Void
 
@@ -221,51 +230,83 @@ private struct ContentsPopover: View {
         let activeHeadingPiece = reader.activeHeading
         let baseLevel = minimumHeadingLevel
 
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(reader.document.headings) { heading in
-                        let isCurrent = heading.piece == activeHeadingPiece
-                        let indent = CGFloat(max(heading.level - baseLevel, 0)) * 14
-                        let headingTitle = reader.headingTitle(at: heading.piece)
-                            ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+                .onTapGesture(perform: dismiss)
 
-                        Button {
-                            dismiss()
-                            reader.send(.jumpToHeading(heading.piece))
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(headingTitle)
-                                    .font(heading.level == baseLevel ? .subheadline.weight(.semibold) : .subheadline)
-                                    .foregroundStyle(isCurrent ? REEDColor.accent : .primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(REEDColor.accent)
-                                }
-                            }
-                            .padding(.leading, 12 + indent)
-                            .padding(.trailing, 12)
-                            .padding(.vertical, 8)
-                            .contentShape(.rect)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .center) {
+                            Text("Contents")
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            REEDIconButton("Close", systemImage: "xmark", size: .control, variant: .glass, action: dismiss)
                         }
-                        .buttonStyle(.plain)
-                        .id(heading.piece)
+                        .padding(.horizontal, REEDSpacing.gutter)
+                        .padding(.top, REEDSpacing.sm)
+                        .padding(.bottom, REEDSpacing.md)
+
+                        ForEach(reader.document.headings) { heading in
+                            let depth = max(heading.level - baseLevel, 0)
+                            let isCurrent = heading.piece == activeHeadingPiece
+                            let indent = CGFloat(depth) * 20
+                            let headingTitle = reader.headingTitle(at: heading.piece)
+                                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+
+                            Button {
+                                dismiss()
+                                reader.send(.jumpToHeading(heading.piece))
+                            } label: {
+                                HStack(spacing: REEDSpacing.sm) {
+                                    Text(headingTitle)
+                                        .font(headingFont(for: depth))
+                                        .foregroundStyle(isCurrent ? REEDColor.accent : (depth == 0 ? .primary : REEDColor.metaText))
+                                        .lineLimit(3)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(REEDColor.accent)
+                                    }
+                                }
+                                .padding(.leading, REEDSpacing.gutter + indent)
+                                .padding(.trailing, REEDSpacing.gutter)
+                                .padding(.vertical, depth == 0 ? 12 : 9)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .id(heading.piece)
+                        }
                     }
+                    .padding(.vertical, REEDSpacing.section)
+                    .frame(maxWidth: REEDMetrics.listMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.vertical, 8)
-            }
-            .onAppear {
-                if let activeHeadingPiece {
-                    proxy.scrollTo(activeHeadingPiece, anchor: .center)
+                .scrollEdgeEffectStyle(.soft, for: .all)
+                .onAppear {
+                    if let activeHeadingPiece {
+                        proxy.scrollTo(activeHeadingPiece, anchor: .center)
+                    }
                 }
             }
         }
-        .frame(width: 300)
-        .frame(maxHeight: 420)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func headingFont(for depth: Int) -> Font {
+        switch depth {
+        case 0:
+            return .title3.weight(.bold)
+        case 1:
+            return .headline.weight(.semibold)
+        default:
+            return .body
+        }
     }
 }

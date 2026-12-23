@@ -7,6 +7,7 @@ import SwiftUI
 // layout, so it gives its frame through `SidewaysTextKey` instead and counts as one tall line.
 
 struct TextLines: ViewModifier {
+  let isActive: Bool
   let action: ([ClosedRange<CGFloat>]) -> Void
   @State private var text: [ClosedRange<CGFloat>] = []
   @State private var sideways: [ClosedRange<CGFloat>] = []
@@ -14,24 +15,28 @@ struct TextLines: ViewModifier {
   func body(content: Content) -> some View {
     content
       .overlayPreferenceValue(TextualLayoutKey.self) { value in
-        GeometryReader { geometry in
-          Color.clear
-            .onChange(of: Self.lines(value, geometry: geometry), initial: true) { _, lines in
-              text = lines
-              action(text + sideways)
-            }
+        if isActive {
+          GeometryReader { geometry in
+            Color.clear
+              .onChange(of: Self.lines(value, geometry: geometry), initial: true) { _, lines in
+                text = lines
+                action(text + sideways)
+              }
+          }
+          .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
       }
       .overlayPreferenceValue(SidewaysTextKey.self) { anchors in
-        GeometryReader { geometry in
-          Color.clear
-            .onChange(of: anchors.map { geometry[$0] }.map { $0.minY...$0.maxY }, initial: true) { _, frames in
-              sideways = frames
-              action(text + sideways)
-            }
+        if isActive {
+          GeometryReader { geometry in
+            Color.clear
+              .onChange(of: anchors.map { geometry[$0] }.map { $0.minY...$0.maxY }, initial: true) { _, frames in
+                sideways = frames
+                action(text + sideways)
+              }
+          }
+          .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
       }
   }
 

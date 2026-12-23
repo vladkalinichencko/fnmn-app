@@ -413,7 +413,7 @@ struct ReaderMenu: View {
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
     private enum ReadingMode: Hashable {
-        case column, fast
+        case column, fast, listen
     }
 
     var body: some View {
@@ -424,6 +424,10 @@ struct ReaderMenu: View {
                     .tag(ReadingMode.column)
                 Label("Fast", systemImage: "bolt.fill")
                     .tag(ReadingMode.fast)
+                if onListen != nil {
+                    Label("Listen", systemImage: "waveform")
+                        .tag(ReadingMode.listen)
+                }
             }
             .pickerStyle(.palette)
 
@@ -440,14 +444,6 @@ struct ReaderMenu: View {
 
             if isColumn {
                 Section {
-                    if let onListen {
-                        Button(
-                            isListening ? "Stop Audio Narration" : "Listen (Audio Narration)",
-                            systemImage: isListening ? "waveform.slash" : "waveform"
-                        ) {
-                            onListen()
-                        }
-                    }
                     Button("Find in Text", systemImage: "magnifyingglass") {
                         reader.send(.find(true))
                     }
@@ -475,11 +471,30 @@ struct ReaderMenu: View {
     private var mode: Binding<ReadingMode> {
         Binding(
             get: {
-                reader.state.speedStart == nil ? .column : .fast
+                if reader.state.speedStart != nil {
+                    return .fast
+                }
+                return isListening ? .listen : .column
             },
             set: { selectedMode in
                 Task { @MainActor in
-                    reader.send(.speedReading(selectedMode == .fast))
+                    switch selectedMode {
+                    case .column:
+                        if isListening {
+                            onListen?()
+                        }
+                        reader.send(.speedReading(false))
+                    case .fast:
+                        if isListening {
+                            onListen?()
+                        }
+                        reader.send(.speedReading(true))
+                    case .listen:
+                        reader.send(.speedReading(false))
+                        if !isListening {
+                            onListen?()
+                        }
+                    }
                 }
             }
         )

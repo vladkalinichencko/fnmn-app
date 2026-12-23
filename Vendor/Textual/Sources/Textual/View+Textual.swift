@@ -162,9 +162,10 @@ extension TextualNamespace where Base: View {
   /// Calls `action` with the top and bottom of every line of ``InlineText`` and ``StructuredText`` in this view,
   /// in its own coordinates, whenever they move.
   @MainActor public func onTextLinesChange(
+    isActive: Bool = true,
     _ action: @escaping ([ClosedRange<CGFloat>]) -> Void
   ) -> some View {
-    base.modifier(TextLines(action: action))
+    base.modifier(TextLines(isActive: isActive, action: action))
   }
 
   /// Sets the spacing used between table cells in ``StructuredText``.

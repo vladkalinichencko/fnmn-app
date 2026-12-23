@@ -221,12 +221,18 @@ struct LiveCropWebView: UIViewRepresentable {
         static func script(selector: String?, generation: Int) -> String {
             let encodedSelector = (try? JSONEncoder().encode(selector)) ?? Data("null".utf8)
             let selectorLiteral = String(decoding: encodedSelector, as: UTF8.self)
+            let paddingPixels = Int(REEDMetrics.cardPadding)
             return """
             (function crop() {
               const selector = \(selectorLiteral);
               const generation = \(generation);
+              const pad = \(paddingPixels);
+              let lastHeight = -1;
               function report(height) {
-                window.webkit.messageHandlers.crop.postMessage({kind: "height", height: height, generation: generation});
+                const rounded = Math.ceil(height);
+                if (rounded <= 0 || Math.abs(rounded - lastHeight) < 1) return;
+                lastHeight = rounded;
+                window.webkit.messageHandlers.crop.postMessage({kind: "height", height: rounded, generation: generation});
               }
               if (!selector) {
                 if (location.protocol === "file:" && !document.querySelector('meta[name="viewport"]')) {
@@ -235,10 +241,15 @@ struct LiveCropWebView: UIViewRepresentable {
                   viewport.content = "width=device-width, initial-scale=1";
                   document.head.append(viewport);
                 }
+                if (location.protocol === "file:") {
+                  document.body.style.setProperty("box-sizing", "border-box", "important");
+                  document.body.style.setProperty("padding", pad + "px", "important");
+                  document.body.style.setProperty("margin", "0", "important");
+                }
                 if (location.protocol === "file:" && document.compatMode === "BackCompat") {
                   document.body.style.height = "fit-content";
                 }
-                const page = () => report(Math.ceil(document.body.getBoundingClientRect().height));
+                const page = () => report(document.body.getBoundingClientRect().height);
                 page();
                 if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);
                 return;
@@ -271,13 +282,15 @@ struct LiveCropWebView: UIViewRepresentable {
                 node.style.setProperty("min-height", "0", "important");
                 node = node.parentElement;
               }
+              document.body.style.setProperty("box-sizing", "border-box", "important");
+              document.body.style.setProperty("padding", pad + "px", "important");
               function fit() {
                 const box = target.getBoundingClientRect();
-                const available = document.documentElement.clientWidth || box.width;
+                const available = Math.max((document.documentElement.clientWidth || box.width) - pad * 2, 1);
                 const scale = box.width > available && box.width > 0 ? available / box.width : 1;
                 target.style.transformOrigin = "top left";
                 target.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
-                report(Math.ceil(target.getBoundingClientRect().height));
+                report(target.getBoundingClientRect().height + pad * 2);
               }
               fit();
               if (window.ResizeObserver) new ResizeObserver(fit).observe(target);

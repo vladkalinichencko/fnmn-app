@@ -1,5 +1,6 @@
 import REEDDesignSystem
 import SwiftUI
+import Textual
 
 struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View, Overlay: View>: View {
     let items: [Item]
@@ -13,9 +14,13 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var followID: ID?
     var followAnchor: UnitPoint = .center
     var tracksScrollTargets = false
+    var tracksTextLines = false
     var onScrollInteract: (() -> Void)?
+    var onScrollEnd: (() -> Void)?
+    var onBottomOverscrollChange: ((CGFloat) -> Void)?
     var onVisibleIDsChange: (([ID]) -> Void)?
     var onContentWidthChange: ((CGFloat) -> Void)?
+    var onTextLinesChange: (([ClosedRange<CGFloat>]) -> Void)?
     var onProxyReady: ((ScrollViewProxy) -> Void)?
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
@@ -40,6 +45,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 .padding(.bottom, bottomPadding)
                 .frame(maxWidth: maxContentWidth ?? .infinity)
                 .frame(maxWidth: .infinity)
+                .modifier(TextLinesListModifier(isActive: tracksTextLines, onChange: onTextLinesChange))
                 .overlay {
                     contentOverlay()
                 }
@@ -56,11 +62,15 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     proxy.scrollTo(targetID, anchor: followAnchor)
                 }
             }
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting {
+            .onScrollPhaseChange { previousPhase, nextPhase in
+                if nextPhase == .interacting {
                     onScrollInteract?()
                 }
+                if previousPhase == .interacting, nextPhase != .interacting {
+                    onScrollEnd?()
+                }
             }
+            .modifier(BottomOverscrollModifier(onChange: onBottomOverscrollChange))
             .modifier(VisibleIDsModifier(onChange: onVisibleIDsChange))
         }
     }
@@ -91,8 +101,11 @@ extension PlateScrollList where Item: Identifiable, ID == Item.ID, Header == Emp
             followAnchor: followAnchor,
             tracksScrollTargets: false,
             onScrollInteract: onScrollInteract,
+            onScrollEnd: nil,
+            onBottomOverscrollChange: nil,
             onVisibleIDsChange: nil,
             onContentWidthChange: nil,
+            onTextLinesChange: nil,
             onProxyReady: nil,
             header: {
                 EmptyView()
@@ -159,6 +172,44 @@ private struct VisibleIDsModifier<ID: Hashable>: ViewModifier {
         if let onChange {
             content.onScrollTargetVisibilityChange(idType: ID.self, threshold: 0.01) { ids in
                 onChange(ids)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct TextLinesListModifier: ViewModifier {
+    let isActive: Bool
+    let onChange: (([ClosedRange<CGFloat>]) -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onChange {
+            content.textual.onTextLinesChange(isActive: isActive) { lines in
+                onChange(lines)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct BottomOverscrollModifier: ViewModifier {
+    let onChange: ((CGFloat) -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onChange {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                let maxOffset = max(
+                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height,
+                    0
+                )
+                let currentOffset = geometry.contentOffset.y + geometry.contentInsets.top
+                return max(currentOffset - maxOffset, 0)
+            } action: { _, overscroll in
+                onChange(overscroll)
             }
         } else {
             content

@@ -1,3 +1,4 @@
+import REEDDesignSystem
 import WebKit
 import XCTest
 @testable import REED
@@ -29,7 +30,9 @@ final class WebPageIdentityTests: XCTestCase {
         for selector in [nil, "#missing"] {
             let received = expectation(description: selector ?? "local chart")
             received.assertForOverFulfill = false
-            let expected: CropPhase = selector == nil ? .shown(145) : .failed("The figure is not on this page.", source: nil)
+            let expected: CropPhase = selector == nil
+                ? .shown(145 + REEDMetrics.cardPadding * 2)
+                : .failed("The figure is not on this page.", source: nil)
             coordinator.onPhase = { phase in
                 XCTAssertEqual(phase, expected)
                 received.fulfill()
@@ -52,7 +55,7 @@ final class WebPageIdentityTests: XCTestCase {
     func testEveryCropMessageReportsItsGeneration() {
         let script = LiveCropWebView.Coordinator.script(selector: ".figure", generation: 7)
         XCTAssertTrue(script.contains("const generation = 7;"), script)
-        XCTAssertTrue(script.contains("height: height, generation: generation"), script)
+        XCTAssertTrue(script.contains("height: rounded, generation: generation"), script)
         XCTAssertTrue(script.contains("kind: \"missing\", generation: generation"), script)
     }
 
