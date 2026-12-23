@@ -97,6 +97,7 @@ struct ShelfScreen: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(REEDColor.accent)
+                .foregroundStyle(REEDColor.onAccent)
             }
         case .empty:
             ContentUnavailableView(
@@ -344,6 +345,7 @@ private struct AnnotationCard: View {
             Button("Delete", systemImage: "trash", role: .destructive) {
                 dialogs.sendAfterMenu(.confirmAnnotationDelete(annotation.id))
             }
+            .tint(REEDColor.destructive)
         }
     }
 

@@ -183,7 +183,9 @@ private struct SourceGrid: View {
                 if let hubItem = source.hubItem {
                     ItemActions(items: [hubItem])
                 } else if let url = source.url {
-                    Link("Open Site", destination: url)
+                    Link(destination: url) {
+                        Label("Open Site", systemImage: "arrow.up.right")
+                    }
                     Button("Copy Link", systemImage: "doc.on.doc") {
                         UIPasteboard.general.url = url
                     }
@@ -193,6 +195,7 @@ private struct SourceGrid: View {
                             await library.apply(.delete(itemID: source.id))
                         }
                     }
+                    .tint(REEDColor.destructive)
                 }
             }
         }

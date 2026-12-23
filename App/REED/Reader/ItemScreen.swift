@@ -67,12 +67,14 @@ private struct LinkScreen: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(REEDColor.accent)
+                .foregroundStyle(REEDColor.onAccent)
             } else if job == nil, item?.kind == .link, let original {
                 Button("Format for Reading", systemImage: "doc.text") {
                     format(original)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(REEDColor.accent)
+                .foregroundStyle(REEDColor.onAccent)
             }
 
             if let original {
@@ -85,6 +87,7 @@ private struct LinkScreen: View {
                     dialogs.send(.confirmDelete(itemIDs: [itemID]))
                 }
                 .buttonStyle(.bordered)
+                .tint(REEDColor.destructive)
             }
         }
         .task {

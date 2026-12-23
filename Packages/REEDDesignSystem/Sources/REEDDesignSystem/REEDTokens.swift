@@ -8,6 +8,7 @@ import AppKit
 
 public enum REEDColor {
     public static let accent = Color.primary
+    public static let destructive = Color.red
     public static var onAccent: Color {
         #if canImport(UIKit)
         Color(
@@ -235,6 +236,14 @@ public enum REEDMetrics {
 
     public static func readingWidth(in width: CGFloat) -> CGFloat {
         min(width, max(width * readingFraction, minReadingWidth))
+    }
+
+    public static func cardWidth(in slotWidth: CGFloat) -> CGFloat {
+        max(slotWidth, 0)
+    }
+
+    public static func captionWidth(in slotWidth: CGFloat) -> CGFloat {
+        cardWidth(in: slotWidth)
     }
 }
 

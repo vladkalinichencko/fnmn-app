@@ -499,4 +499,49 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
     }
+
+    func testDestructiveIconButtonsMatchTheirTintAndContextLinksCarryIcons() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appRoot = root.appending(path: "App/REED")
+        let enumerator = FileManager.default.enumerator(at: appRoot, includingPropertiesForKeys: nil)
+        var untintedDestructive: [String] = []
+        var iconlessLinks: [String] = []
+
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift" else {
+                continue
+            }
+            let lines = try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: "\n")
+            for index in lines.indices {
+                let line = lines[index]
+                if line.contains("role: .destructive"), line.contains("systemImage:") {
+                    let window = lines[index ..< min(index + 8, lines.count)].joined(separator: "\n")
+                    if !window.contains(".tint(REEDColor.destructive)") {
+                        untintedDestructive.append("\(fileURL.lastPathComponent):\(index + 1)")
+                    }
+                }
+                if line.trimmingCharacters(in: .whitespaces).hasPrefix("Link(\""),
+                   !line.contains("systemImage:") {
+                    let preceding = lines[max(0, index - 8) ... index].joined(separator: "\n")
+                    if preceding.contains(".contextMenu") {
+                        iconlessLinks.append("\(fileURL.lastPathComponent):\(index + 1)")
+                    }
+                }
+            }
+        }
+
+        XCTAssertEqual(
+            untintedDestructive,
+            [],
+            "Destructive buttons with icons must set .tint(REEDColor.destructive) so icon and text match"
+        )
+        XCTAssertEqual(
+            iconlessLinks,
+            [],
+            "Context-menu Links must render a Label with an icon"
+        )
+    }
 }

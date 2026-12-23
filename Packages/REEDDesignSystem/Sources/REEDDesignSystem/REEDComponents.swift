@@ -522,23 +522,20 @@ private struct CollectionCaptionLayout: Layout {
         guard let pill = subviews.first else {
             return
         }
-        let cardWidth = REEDCollectionStack<EmptyView>.maxCardWidth(
-            fitting: bounds.width,
-            aspectRatio: aspectRatio
-        )
+        let pillWidth = REEDMetrics.captionWidth(in: bounds.width)
         let cardHeight = REEDCollectionStack<EmptyView>.cardSize(
-            forWidth: cardWidth,
+            forWidth: pillWidth,
             aspectRatio: aspectRatio
         ).height
-        let pillSize = pill.sizeThatFits(ProposedViewSize(width: cardWidth, height: cardHeight))
+        let pillSize = pill.sizeThatFits(ProposedViewSize(width: pillWidth, height: min(cardHeight, bounds.height)))
         let origin = CGPoint(
-            x: bounds.midX - cardWidth / 2,
-            y: bounds.midY + cardHeight / 2 - pillSize.height
+            x: bounds.midX - pillWidth / 2,
+            y: bounds.maxY - pillSize.height
         )
         pill.place(
             at: origin,
             anchor: .topLeading,
-            proposal: ProposedViewSize(width: cardWidth, height: pillSize.height)
+            proposal: ProposedViewSize(width: pillWidth, height: pillSize.height)
         )
     }
 }
@@ -562,7 +559,7 @@ private struct SingleCardInSlotLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) -> CGSize {
-        let slotWidth = proposal.width ?? 170
+        let slotWidth = REEDMetrics.cardWidth(in: proposal.width ?? 170)
         return REEDCollectionStack<EmptyView>.cardSize(forWidth: slotWidth, aspectRatio: aspectRatio)
     }
 

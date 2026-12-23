@@ -164,6 +164,7 @@ public extension View {
         if prominent {
             buttonStyle(.glassProminent)
                 .tint(REEDColor.accent)
+                .foregroundStyle(REEDColor.onAccent)
         } else {
             buttonStyle(.glass)
         }

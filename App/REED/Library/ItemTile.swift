@@ -396,6 +396,7 @@ struct ItemActions: View {
             dialogs.sendAfterMenu(.confirmDelete(itemIDs: items.map(\.id)))
             finishBatch()
         }
+        .tint(REEDColor.destructive)
     }
 
     private func finishBatch() {
@@ -561,6 +562,7 @@ struct JobActions: View {
             Button("Cancel on Server", systemImage: "xmark.circle", role: .destructive) {
                 imports.send(.cancelOnServer(job.id))
             }
+            .tint(REEDColor.destructive)
         }
         if !job.isPreparing {
             Button("Dismiss", systemImage: "xmark") {

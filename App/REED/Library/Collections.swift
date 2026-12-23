@@ -316,6 +316,7 @@ private struct AlbumTileBehavior: ViewModifier {
                     Button("Delete Collection", systemImage: "trash", role: .destructive) {
                         dialogs.sendAfterMenu(.confirmAlbumDelete(album.name))
                     }
+                    .tint(REEDColor.destructive)
                 }
         } else {
             content
@@ -403,6 +404,7 @@ struct AlbumScreen: View {
                 Button("Delete Collection", systemImage: "trash", role: .destructive) {
                     dialogs.sendAfterMenu(.confirmAlbumDelete(name))
                 }
+                .tint(REEDColor.destructive)
             } label: {
                 Label("More", systemImage: "ellipsis")
                     .foregroundStyle(.primary)

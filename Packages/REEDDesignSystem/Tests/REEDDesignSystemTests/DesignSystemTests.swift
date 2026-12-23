@@ -27,6 +27,8 @@ struct DesignSystemTests {
         #expect(REEDMetrics.readingWidth(in: 390) == 390)
         #expect(REEDMetrics.readingWidth(in: 700) == 560)
         #expect(REEDMetrics.readingWidth(in: 1200) == 720)
+        #expect(REEDMetrics.cardWidth(in: 180) == 180)
+        #expect(REEDMetrics.captionWidth(in: 180) == REEDMetrics.cardWidth(in: 180))
         #expect(REEDCardColumns<SampleItem, EmptyView>.columns(forWidth: 360, idealWidth: 170, spacing: 14) == 2)
         let width = REEDCardColumns<SampleItem, EmptyView>.itemWidth(forWidth: 360, idealWidth: 170, spacing: 14)
         #expect(abs(width - 173) < 0.01)
