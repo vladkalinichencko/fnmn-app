@@ -124,27 +124,23 @@ private struct ContinueColumn: View {
         plan.featured && !items.isEmpty
     }
 
-    private var reservesCompactCoverSlot: Bool {
+    private var reservesCoverSlot: Bool {
         guard renderingMode == .fullColor else {
             return false
         }
-        let startIndex = featured ? 1 : 0
-        guard startIndex < items.count else {
-            return false
-        }
-        return items[startIndex...].contains { item in
+        return items.contains { item in
             WidgetStore.cover(named: item.cover) != nil
         }
     }
 
     private var compactCoverWidth: CGFloat {
         let count = max(items.count, 1)
-        let approximateRowHeight = max((size.height - WidgetLayout.headerHeight - WidgetLayout.gap * CGFloat(count)) / CGFloat(count + (featured ? 1 : 0)), 0)
+        let approximateRowHeight = max((size.height - WidgetLayout.headerHeight - REEDSpacing.md * CGFloat(count)) / CGFloat(count + (featured ? 1 : 0)), 0)
         return max(min(approximateRowHeight * REEDMetrics.cardAspect, size.width * 0.24), 0)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: WidgetLayout.gap) {
+        VStack(alignment: .leading, spacing: REEDSpacing.md) {
             WidgetSectionHeader(title: sectionTitle(othersStart: othersStart))
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                 switch cell {
@@ -156,8 +152,8 @@ private struct ContinueColumn: View {
                     ItemCell(
                         item: items[index],
                         prominent: isFeatured || plan.rows == 1,
-                        reserveCoverSlot: !isFeatured && reservesCompactCoverSlot,
-                        fixedCoverWidth: isFeatured ? nil : compactCoverWidth
+                        reserveCoverSlot: reservesCoverSlot,
+                        fixedCoverWidth: isFeatured ? (reservesCoverSlot ? compactCoverWidth : nil) : compactCoverWidth
                     )
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -176,39 +172,35 @@ private struct ContinueColumns: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var columnWidth: CGFloat {
-        (size.width - WidgetLayout.gap) / 2
+        (size.width - REEDSpacing.md) / 2
     }
 
-    private func reservesCoverSlot(in range: Range<Int>, skipFeatured: Bool) -> Bool {
-        guard renderingMode == .fullColor else {
+    private func reservesCoverSlot(in range: Range<Int>) -> Bool {
+        guard renderingMode == .fullColor, range.lowerBound < items.count else {
             return false
         }
-        let lower = skipFeatured ? range.lowerBound + 1 : range.lowerBound
-        guard lower < range.upperBound, lower < items.count else {
-            return false
-        }
-        return items[lower ..< min(range.upperBound, items.count)].contains { item in
+        return items[range.lowerBound ..< min(range.upperBound, items.count)].contains { item in
             WidgetStore.cover(named: item.cover) != nil
         }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: WidgetLayout.gap) {
-            column(range: 0 ..< 3, title: sectionTitle(othersStart: othersStart), skipFeatured: true)
-            column(range: 3 ..< 7, skipFeatured: false)
+        HStack(alignment: .top, spacing: REEDSpacing.md) {
+            column(range: 0 ..< 3, title: sectionTitle(othersStart: othersStart))
+            column(range: 3 ..< 7)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    private func column(range: Range<Int>, title: String? = nil, skipFeatured: Bool) -> some View {
+    private func column(range: Range<Int>, title: String? = nil) -> some View {
         var cells = continueCells(items: items, othersStart: othersStart, in: range)
         if let title {
             cells.insert(.header(title), at: 0)
         }
-        let reservesSlot = reservesCoverSlot(in: range, skipFeatured: skipFeatured)
+        let reservesSlot = reservesCoverSlot(in: range)
         let compactCoverWidth = max(min(columnWidth * 0.24, 48), 0)
 
-        return VStack(alignment: .leading, spacing: WidgetLayout.gap) {
+        return VStack(alignment: .leading, spacing: REEDSpacing.md) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                 switch cell {
                 case .header(let title):
@@ -219,8 +211,8 @@ private struct ContinueColumns: View {
                     ItemCell(
                         item: items[index],
                         prominent: isFeatured,
-                        reserveCoverSlot: !isFeatured && reservesSlot,
-                        fixedCoverWidth: isFeatured ? nil : compactCoverWidth
+                        reserveCoverSlot: reservesSlot,
+                        fixedCoverWidth: compactCoverWidth
                     )
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -284,7 +276,7 @@ private struct ItemCell: View {
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+        VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
             Text(item.source ?? item.kind.capitalized)
                 .font(REEDTypography.widgetMeta)
                 .foregroundStyle(REEDColor.metaText)
@@ -296,6 +288,7 @@ private struct ItemCell: View {
                 .multilineTextAlignment(.leading)
             ProgressLine(progress: item.progress)
                 .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
+                .padding(.top, REEDSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .widgetAccentable()

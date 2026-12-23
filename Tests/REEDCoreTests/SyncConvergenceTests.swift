@@ -212,3 +212,35 @@ private func mergeLibrary(_ events: [JournalEvent], into snapshot: LibrarySnapsh
     #expect(linkFlow.articles.first?.material.title == "Handcrafted")
     #expect(linkFlow.titles[linkID] == nil)
 }
+
+@Test func staleRemoteStateDoesNotOverwriteNewerLocalProgress() throws {
+    let itemID = "article:webxtract"
+    let older = Date(timeIntervalSinceReferenceDate: 1000)
+    let newer = Date(timeIntervalSinceReferenceDate: 5000)
+
+    var localProgress = ReadingProgress()
+    localProgress.readings[itemID] = MaterialReading(openedAt: newer, isRead: false, progress: 0.40)
+    localProgress.positions[itemID] = ReadingPosition(blockID: "piece:30", textOffset: 0)
+    localProgress.lines[itemID] = ReadingLine(piece: 31, fraction: 0)
+
+    let staleRemote = PerArticleState(
+        itemID: itemID,
+        position: ReadingPosition(blockID: "piece:1", textOffset: 0),
+        positionUpdatedAt: older,
+        progress: 0.025,
+        lastOpened: older,
+        lastOpenedUpdatedAt: older
+    )
+
+    let applied = PerArticleStateMigration.apply(
+        states: [itemID: staleRemote],
+        collections: CollectionsIndex(),
+        to: LibrarySnapshot(),
+        progress: localProgress
+    )
+
+    #expect(applied.progress.readings[itemID]?.progress == 0.40)
+    #expect(applied.progress.positions[itemID]?.pieceIndex == 30)
+    #expect(applied.progress.lines[itemID] == ReadingLine(piece: 31, fraction: 0))
+    #expect(applied.progress.readings[itemID]?.openedAt == newer)
+}

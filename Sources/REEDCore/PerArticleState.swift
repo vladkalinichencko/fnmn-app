@@ -803,27 +803,37 @@ public enum PerArticleStateMigration {
             if itemState.resetAt != nil {
                 nextProgress = nextProgress.applying(.reset(itemID: itemID))
             }
-            if itemState.position != nil || itemState.positionUpdatedAt != nil {
-                nextProgress.positions[itemID] = itemState.position
-            }
-            if itemState.readThrough != nil || itemState.readThroughUpdatedAt != nil {
-                nextProgress.readThrough[itemID] = itemState.readThrough
+            let localReading = nextProgress.readings[itemID]
+            let localOpenedTime = localReading?.openedAt ?? .distantPast
+            let remoteOpenedTime = itemState.lastOpenedUpdatedAt ?? itemState.lastOpened ?? .distantPast
+            let remotePositionTime = itemState.positionUpdatedAt ?? remoteOpenedTime
+            let localHasNewerSession = itemState.resetAt == nil
+                && localReading?.openedAt != nil
+                && localOpenedTime > max(remoteOpenedTime, remotePositionTime)
+
+            if !localHasNewerSession {
+                if itemState.position != nil || itemState.positionUpdatedAt != nil {
+                    nextProgress.positions[itemID] = itemState.position
+                }
+                if itemState.readThrough != nil || itemState.readThroughUpdatedAt != nil {
+                    nextProgress.readThrough[itemID] = itemState.readThrough
+                }
+                if itemState.readingLine != nil || itemState.readingLineUpdatedAt != nil {
+                    nextProgress.lines[itemID] = itemState.readingLine
+                }
             }
             if !itemState.folded.isEmpty || itemState.foldedUpdatedAt != nil {
                 nextProgress.folded[itemID] = itemState.folded.isEmpty ? nil : itemState.folded
             }
-            if itemState.readingLine != nil || itemState.readingLineUpdatedAt != nil {
-                nextProgress.lines[itemID] = itemState.readingLine
-            }
 
-            var reading = nextProgress.readings[itemID] ?? MaterialReading()
-            if itemState.lastOpened != nil || itemState.lastOpenedUpdatedAt != nil {
+            var reading = localReading ?? MaterialReading()
+            if !localHasNewerSession, itemState.lastOpened != nil || itemState.lastOpenedUpdatedAt != nil {
                 reading.openedAt = itemState.lastOpened
             }
             if itemState.isRead || itemState.isReadUpdatedAt != nil {
                 reading.isRead = itemState.isRead
             }
-            if itemState.progress != nil || itemState.positionUpdatedAt != nil {
+            if !localHasNewerSession, itemState.progress != nil || itemState.positionUpdatedAt != nil {
                 reading.progress = itemState.progress
             }
             nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading

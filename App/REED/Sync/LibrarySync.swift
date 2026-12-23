@@ -114,12 +114,21 @@ final class LibrarySync {
 
         let loaded = try await file.readPerArticleStatesAndCollections()
         _ = await file.runPassiveJournalAudit(states: loaded.states)
+        let (currentSnapshot, currentProgress) = host.currentSnapshotAndProgress()
+        let uploadedCount = try await file.backfillNewerLocalProgress(
+            from: currentProgress,
+            states: loaded.states,
+            snapshot: currentSnapshot
+        )
+        let effectiveStates = uploadedCount > 0
+            ? try await file.readPerArticleStatesAndCollections().states
+            : loaded.states
         var progressChanged = false
         try await host.write(true) { snapshot in
             var updated = snapshot
             host.mergeProgress { liveProgress in
                 let applied = PerArticleStateMigration.apply(
-                    states: loaded.states,
+                    states: effectiveStates,
                     collections: loaded.collections,
                     to: snapshot,
                     progress: liveProgress

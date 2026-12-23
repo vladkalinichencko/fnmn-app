@@ -829,6 +829,64 @@ public actor LibraryFile {
         _ = try PerArticleStateMigration.backfillDeletedTombstones(from: snapshot, into: store.cloudRoot)
     }
 
+    public func backfillNewerLocalProgress(
+        from progress: ReadingProgress,
+        states: [String: PerArticleState],
+        snapshot: LibrarySnapshot
+    ) throws -> Int {
+        guard let store = stateStore() else {
+            return 0
+        }
+        var updatedCount = 0
+        for (itemID, reading) in progress.readings where snapshot.deletedAt[itemID] == nil {
+            guard let localOpened = reading.openedAt else {
+                continue
+            }
+            let remote = states[itemID]
+            guard remote?.resetAt == nil else {
+                continue
+            }
+            let remoteOpened = remote?.lastOpenedUpdatedAt ?? remote?.lastOpened ?? .distantPast
+            let remotePosition = remote?.positionUpdatedAt ?? .distantPast
+            guard localOpened > max(remoteOpened, remotePosition) else {
+                continue
+            }
+            let position = progress.positions[itemID]
+            let readingLine = progress.lines[itemID]
+            let readThrough = progress.readThrough[itemID]
+            guard position != nil || reading.progress != nil || readingLine != nil || readThrough != nil else {
+                continue
+            }
+            var state = PerArticleState(itemID: itemID, addedAt: snapshot.addedAt[itemID])
+            state.lastOpened = localOpened
+            state.lastOpenedUpdatedAt = localOpened
+            if let position {
+                state.position = position
+                state.progress = reading.progress
+                state.positionUpdatedAt = localOpened
+            } else if let progressValue = reading.progress {
+                state.progress = progressValue
+                state.positionUpdatedAt = localOpened
+            }
+            if let readThrough {
+                state.readThrough = readThrough
+                state.readThroughUpdatedAt = localOpened
+            }
+            if let readingLine {
+                state.readingLine = readingLine
+                state.readingLineUpdatedAt = localOpened
+            }
+            if reading.isRead {
+                state.isRead = true
+                state.isReadUpdatedAt = localOpened
+            }
+            invalidateStateCache(at: store.stateFileURL(for: itemID))
+            try store.writeState(state)
+            updatedCount += 1
+        }
+        return updatedCount
+    }
+
     public func persistProgress(
         _ progress: ReadingProgress,
         changes: [String: [(ProgressChange, Date)]],
