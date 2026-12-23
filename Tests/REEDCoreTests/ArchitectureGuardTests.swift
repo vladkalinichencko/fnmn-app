@@ -861,8 +861,12 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must display the article title as the largest header"
         )
         XCTAssertTrue(
-            overlaySlice.contains("REEDColor.metaText"),
-            "ContentsOverlay must style paragraph counts with REEDColor.metaText"
+            overlaySlice.contains("ContentsChapterBars("),
+            "ContentsOverlay must render horizontal scrollable chapter read-progress bars instead of inline counts"
+        )
+        XCTAssertFalse(
+            overlaySlice.contains("format: .number"),
+            "ContentsOverlay must not render numeric paragraph counts next to headings"
         )
         XCTAssertTrue(
             overlaySlice.contains("matchedGeometryEffect("),

@@ -293,14 +293,13 @@ private struct SectionTitle: View {
 }
 
 private struct ContentsOverlay: View {
+    @Environment(LibraryModel.self) private var library
     let reader: ReaderCoordinator
     let isPresented: Bool
     let revealProgress: CGFloat
     let contentsTitleSpace: Namespace.ID
     let onOpenReady: () -> Void
     let dismiss: () -> Void
-
-    @ScaledMetric(relativeTo: .title3) private var digitColumnWidth: CGFloat = 14
 
     private static let maxWaveSteps = 10
     private static let leadRowsBeforeActive = 5
@@ -317,13 +316,30 @@ private struct ContentsOverlay: View {
         return .articleTitle
     }
 
-    private var countColumnWidth: CGFloat {
-        let maxCount = reader.document.headings.compactMap { reader.document.sections[$0.piece]?.size }.max() ?? 0
-        guard maxCount > 0 else {
-            return 0
+    private func pieceIndices(from startPiece: Int, upTo endPiece: Int) -> [Int] {
+        guard startPiece < endPiece else {
+            return []
         }
-        let digitCount = max(String(maxCount).count, 1)
-        return digitColumnWidth * CGFloat(digitCount) + REEDSpacing.xs
+        return (startPiece ..< endPiece).filter { pieceIndex in
+            guard reader.document.blocks.indices.contains(pieceIndex) else {
+                return false
+            }
+            if case .heading = reader.document.blocks[pieceIndex] {
+                return false
+            }
+            return true
+        }
+    }
+
+    private func readShare(
+        of pieceIndex: Int,
+        activeReadingLine: ReadingLine?,
+        currentPieceIndex: Int?
+    ) -> Double {
+        if let activeReadingLine {
+            return library.progress.readShare(of: pieceIndex, in: reader.materialID, line: activeReadingLine)
+        }
+        return library.progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0
     }
 
     var body: some View {
@@ -340,7 +356,10 @@ private struct ContentsOverlay: View {
         let waveCount = min(max(totalRowCount - waveStartIndex, 1), Self.maxWaveSteps)
         let baseLevel = minimumHeadingLevel
         let matchedTarget = titleTarget
-        let resolvedCountColumnWidth = countColumnWidth
+        let activeReadingLine = reader.state.showsLine ? reader.state.line : nil
+        let currentPieceIndex = reader.current(in: reader.visible)
+        let introEndPiece = headings.first?.piece ?? reader.document.blocks.count
+        let introPieces = pieceIndices(from: 0, upTo: introEndPiece)
 
         ZStack {
             Color.clear
@@ -361,6 +380,13 @@ private struct ContentsOverlay: View {
             ) {
                 articleTitleHeader(
                     isMatched: matchedTarget == .articleTitle,
+                    introShares: introPieces.map { pieceIndex in
+                        readShare(
+                            of: pieceIndex,
+                            activeReadingLine: activeReadingLine,
+                            currentPieceIndex: currentPieceIndex
+                        )
+                    },
                     waveCount: waveCount
                 )
             } row: { heading in
@@ -372,25 +398,36 @@ private struct ContentsOverlay: View {
                 let indent = CGFloat(depth) * Self.headingIndentStep
                 let headingTitle = reader.headingTitle(at: heading.piece)
                     ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
-                let sectionCount = reader.document.sections[heading.piece]?.size
+                let nextHeadingPiece = headingIndex + 1 < headings.count
+                    ? headings[headingIndex + 1].piece
+                    : reader.document.blocks.count
+                let sectionShares = pieceIndices(from: heading.piece + 1, upTo: nextHeadingPiece).map { pieceIndex in
+                    readShare(
+                        of: pieceIndex,
+                        activeReadingLine: activeReadingLine,
+                        currentPieceIndex: currentPieceIndex
+                    )
+                }
                 let rowTarget = ContentsTitleTarget.heading(heading.piece)
                 let isMatched = rowTarget == matchedTarget
 
-                Button {
-                    dismiss()
-                    reader.send(.jumpToHeading(heading.piece))
-                } label: {
-                    HStack(alignment: .lastTextBaseline, spacing: REEDSpacing.sm) {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    Button {
+                        dismiss()
+                        reader.send(.jumpToHeading(heading.piece))
+                    } label: {
                         matchedTitleText(
                             headingTitle,
                             target: rowTarget,
                             isMatched: isMatched
                         )
+                        .font(headingFont(for: depth))
                         .foregroundStyle(.primary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .opacity(isRead ? REEDColor.readOpacity : 1)
+                        .contentShape(.rect)
                         .modifier(
                             ContentsRevealRow(
                                 progress: revealProgress,
@@ -399,18 +436,15 @@ private struct ContentsOverlay: View {
                                 isPinned: isMatched
                             )
                         )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, REEDSpacing.gutter + indent)
+                    .padding(.trailing, REEDSpacing.gutter)
 
-                        if resolvedCountColumnWidth > 0 {
-                            ZStack(alignment: .leading) {
-                                if let sectionCount, sectionCount > 0 {
-                                    Text(sectionCount, format: .number)
-                                        .foregroundStyle(REEDColor.metaText)
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                }
-                            }
-                            .frame(width: resolvedCountColumnWidth, alignment: .leading)
-                            .opacity(isRead ? REEDColor.readOpacity : 1)
+                    if !sectionShares.isEmpty {
+                        ContentsChapterBars(shares: sectionShares)
+                            .padding(.leading, REEDSpacing.gutter + indent)
+                            .padding(.trailing, REEDSpacing.gutter)
                             .modifier(
                                 ContentsRevealRow(
                                     progress: revealProgress,
@@ -419,15 +453,9 @@ private struct ContentsOverlay: View {
                                     isPinned: false
                                 )
                             )
-                        }
                     }
-                    .font(headingFont(for: depth))
-                    .padding(.leading, REEDSpacing.gutter + indent)
-                    .padding(.trailing, REEDSpacing.gutter)
-                    .padding(.vertical, depth == 0 ? REEDSpacing.md : REEDSpacing.sm)
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .padding(.vertical, depth == 0 ? REEDSpacing.sm : REEDSpacing.xs)
             } footer: {
                 EmptyView()
             } contentOverlay: {
@@ -440,33 +468,49 @@ private struct ContentsOverlay: View {
 
     private func articleTitleHeader(
         isMatched: Bool,
+        introShares: [Double],
         waveCount: Int
     ) -> some View {
-        Button(action: dismiss) {
-            matchedTitleText(
-                reader.title,
-                target: .articleTitle,
-                isMatched: isMatched
-            )
-            .font(REEDTypography.sectionTitle)
-            .foregroundStyle(.primary)
-            .lineLimit(3)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, REEDSpacing.gutter)
-            .padding(.top, REEDSpacing.sm)
-            .padding(.bottom, REEDSpacing.md)
-            .contentShape(.rect)
-            .modifier(
-                ContentsRevealRow(
-                    progress: revealProgress,
-                    waveIndex: 0,
-                    waveCount: waveCount,
-                    isPinned: isMatched
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            Button(action: dismiss) {
+                matchedTitleText(
+                    reader.title,
+                    target: .articleTitle,
+                    isMatched: isMatched
                 )
-            )
+                .font(REEDTypography.sectionTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                .modifier(
+                    ContentsRevealRow(
+                        progress: revealProgress,
+                        waveIndex: 0,
+                        waveCount: waveCount,
+                        isPinned: isMatched
+                    )
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, REEDSpacing.gutter)
+
+            if !introShares.isEmpty {
+                ContentsChapterBars(shares: introShares)
+                    .padding(.horizontal, REEDSpacing.gutter)
+                    .modifier(
+                        ContentsRevealRow(
+                            progress: revealProgress,
+                            waveIndex: 0,
+                            waveCount: waveCount,
+                            isPinned: false
+                        )
+                    )
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.top, REEDSpacing.sm)
+        .padding(.bottom, REEDSpacing.md)
     }
 
     @ViewBuilder
@@ -502,6 +546,42 @@ private struct ContentsOverlay: View {
         default:
             return .body
         }
+    }
+}
+
+private struct ContentsChapterBars: View {
+    let shares: [Double]
+
+    private static let barWidth: CGFloat = 4
+    private static let barHeight: CGFloat = 14
+    private static let barCornerRadius: CGFloat = 1.5
+    private static let barSpacing: CGFloat = 4
+    private static let unreadOpacity: Double = 0.2
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: Self.barSpacing) {
+                ForEach(Array(shares.enumerated()), id: \.offset) { _, share in
+                    chapterBar(share: min(max(share, 0), 1))
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func chapterBar(share: Double) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.barCornerRadius, style: .continuous)
+        return shape
+            .fill(.primary.opacity(Self.unreadOpacity))
+            .overlay(alignment: .top) {
+                if share > 0 {
+                    shape
+                        .fill(.primary)
+                        .frame(height: Self.barHeight * share)
+                }
+            }
+            .frame(width: Self.barWidth, height: Self.barHeight)
+            .clipShape(shape)
     }
 }
 

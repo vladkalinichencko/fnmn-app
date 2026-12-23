@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import pymupdf
 
 from adapters import pdf as pdf_adapter
+from adapters import x as x_adapter
 from adapters import youtube
 from adapters.arxiv import paper_id, unpack_source
 from adapters.youtube import cues_from_timedtext
