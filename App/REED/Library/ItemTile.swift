@@ -59,10 +59,7 @@ struct ItemTile: View {
     private func unifiedTile(job: ImportJob?) -> some View {
         let displayedProgress = job?.fraction ?? progress
 
-        return REEDTile(
-            progress: displayedProgress,
-            progressColor: job == nil ? REEDColor.accent : .secondary
-        ) {
+        return REEDTile(progress: displayedProgress) {
             if let itemCover = item.cover {
                 CoverImage(cover: itemCover, cornerRadius: 0) {
                     excerptBackdrop
@@ -456,7 +453,7 @@ struct PreparingTile: View {
     }
 
     var body: some View {
-        TileCard(progress: job.fraction, color: .secondary) {
+        TileCard(progress: job.fraction) {
             VStack(alignment: .leading, spacing: 8) {
                 itemTitle(job.title)
                     .font(.title3.weight(.black))
@@ -559,7 +556,7 @@ struct JobActions: View {
             }
         }
         if job.serverJobID != nil {
-            Button("Cancel on Server", systemImage: "xmark.circle", role: .destructive) {
+            Button("Cancel on Companion", systemImage: "xmark.circle", role: .destructive) {
                 imports.send(.cancelOnServer(job.id))
             }
             .tint(REEDColor.destructive)

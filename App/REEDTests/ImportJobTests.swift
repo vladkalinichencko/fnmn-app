@@ -806,6 +806,57 @@ final class ImportJobTests: XCTestCase {
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 
+    func testStoppedJobStaysVisibleAcrossReattach() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "import-stop-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let fakePort = FakeServerPort()
+        let storage = FakeConnectionStorage()
+        storage.stored = try ServerConnection(address: "https://server.example.com", token: "tok")
+        let server = ServerLink(port: fakePort, storage: storage)
+        let library = LibraryModel(
+            storageURL: root.appending(path: "app"),
+            cacheURL: root.appending(path: "cache"),
+            storagePort: DevFolderStorage(platform: .mac, overrideRoot: cloud)
+        )
+        await library.load()
+
+        let file = root.appending(path: "Paused.pdf")
+        try Data("%PDF-paused".utf8).write(to: file)
+        let pausedDigest = String(try await library.storePlaceholder(for: .file(file)).dropFirst("file:".count))
+        let remote = ServerJob(
+            id: "srv-paused-pdf",
+            phase: .running,
+            stage: "ocr",
+            done: 1,
+            total: 10,
+            error: nil,
+            kind: "file",
+            url: "Paused.pdf",
+            digest: pausedDigest
+        )
+        fakePort.activeJobReplies = [remote]
+
+        let imports = ImportJobs(library: library, server: server)
+        await imports.reattachActiveJobs()
+        let attachedID = try XCTUnwrap(imports.jobs.first?.id)
+        imports.send(.stopWaiting(attachedID))
+        XCTAssertEqual(imports.jobs.first?.isStopped, true)
+
+        await imports.reattachActiveJobs()
+        XCTAssertEqual(imports.jobs.count, 1)
+        XCTAssertEqual(imports.jobs.first?.isStopped, true)
+
+        fakePort.activeJobReplies = []
+        await imports.reattachActiveJobs()
+        XCTAssertEqual(imports.jobs.count, 1)
+        XCTAssertEqual(imports.jobs.first?.isStopped, true)
+    }
+
     func testFormatAgainRefreshAttachesToCardAndUpdatesLibraryImmediately() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "refresh-\(UUID().uuidString)")
         let cloud = root.appending(path: "REED")

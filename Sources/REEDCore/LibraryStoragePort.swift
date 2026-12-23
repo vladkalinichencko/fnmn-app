@@ -421,7 +421,7 @@ private enum DirectoryChangeObserver {
             }
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: descriptor,
-                eventMask: [.write, .rename, .delete, .extend, .attrib],
+                eventMask: [.write, .rename, .delete, .extend],
                 queue: queue
             )
             source.setEventHandler(handler: onChange)
@@ -441,10 +441,60 @@ private enum DirectoryChangeObserver {
     }
 }
 
+public struct MetadataChangeSnapshot: Equatable, Sendable {
+    public let url: URL
+    public let contentChangeDate: Date?
+
+    public init(url: URL, contentChangeDate: Date?) {
+        self.url = url
+        self.contentChangeDate = contentChangeDate
+    }
+}
+
+public struct MetadataChangeTracker: Sendable {
+    private var datesByURL: [URL: Date?] = [:]
+
+    public init() {
+    }
+
+    public mutating func seed(with entries: [MetadataChangeSnapshot]) {
+        datesByURL = Dictionary(
+            entries.map { ($0.url, $0.contentChangeDate) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    public mutating func shouldNotify(
+        added: [MetadataChangeSnapshot],
+        removed: [URL],
+        changed: [MetadataChangeSnapshot]
+    ) -> Bool {
+        var didChange = false
+        for entry in added {
+            datesByURL[entry.url] = entry.contentChangeDate
+            didChange = true
+        }
+        for removedURL in removed {
+            if datesByURL.removeValue(forKey: removedURL) != nil {
+                didChange = true
+            }
+        }
+        for entry in changed {
+            if let existing = datesByURL[entry.url], existing == entry.contentChangeDate {
+                continue
+            }
+            datesByURL[entry.url] = entry.contentChangeDate
+            didChange = true
+        }
+        return didChange
+    }
+}
+
 @MainActor
 private final class MetadataQueryBox {
     private var query: NSMetadataQuery?
     private var tokens: [NSObjectProtocol] = []
+    private var tracker = MetadataChangeTracker()
 
     func start(onChange: @escaping @Sendable () -> Void) {
         let metadataQuery = NSMetadataQuery()
@@ -455,19 +505,65 @@ private final class MetadataQueryBox {
             forName: .NSMetadataQueryDidUpdate,
             object: metadataQuery,
             queue: .main
-        ) { _ in
-            onChange()
+        ) { [weak self] notification in
+            let added = Self.snapshots(from: notification.userInfo?[NSMetadataQueryUpdateAddedItemsKey])
+            let changed = Self.snapshots(from: notification.userInfo?[NSMetadataQueryUpdateChangedItemsKey])
+            let removed = Self.urls(from: notification.userInfo?[NSMetadataQueryUpdateRemovedItemsKey])
+            MainActor.assumeIsolated {
+                guard let self, let activeQuery = self.query else {
+                    return
+                }
+                activeQuery.disableUpdates()
+                activeQuery.enableUpdates()
+                if self.tracker.shouldNotify(added: added, removed: removed, changed: changed) {
+                    onChange()
+                }
+            }
         }
         let finishToken = center.addObserver(
             forName: .NSMetadataQueryDidFinishGathering,
             object: metadataQuery,
             queue: .main
-        ) { _ in
-            onChange()
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let activeQuery = self.query else {
+                    return
+                }
+                activeQuery.disableUpdates()
+                let initialEntries = Self.snapshots(from: activeQuery.results)
+                activeQuery.enableUpdates()
+                self.tracker.seed(with: initialEntries)
+            }
         }
         query = metadataQuery
         tokens = [updateToken, finishToken]
         metadataQuery.start()
+    }
+
+    private nonisolated static func snapshots(from rawItems: Any?) -> [MetadataChangeSnapshot] {
+        guard let items = rawItems as? [Any] else {
+            return []
+        }
+        return items.compactMap { rawItem in
+            guard let metadataItem = rawItem as? NSMetadataItem,
+                  let itemURL = metadataItem.value(forAttribute: NSMetadataItemURLKey) as? URL else {
+                return nil
+            }
+            let contentDate = metadataItem.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date
+            return MetadataChangeSnapshot(url: itemURL, contentChangeDate: contentDate)
+        }
+    }
+
+    private nonisolated static func urls(from rawItems: Any?) -> [URL] {
+        guard let items = rawItems as? [Any] else {
+            return []
+        }
+        return items.compactMap { rawItem in
+            guard let metadataItem = rawItem as? NSMetadataItem else {
+                return nil
+            }
+            return metadataItem.value(forAttribute: NSMetadataItemURLKey) as? URL
+        }
     }
 
     func stop() {

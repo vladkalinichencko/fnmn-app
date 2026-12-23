@@ -151,7 +151,7 @@ func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
         let place = ImportJob.Place.card(itemID)
         let attachedPhase: ImportJob.Phase
         if serverJob.phase == .failed || serverJob.error != nil {
-            let summary = serverJob.error ?? "Server could not complete this import."
+            let summary = serverJob.error ?? "Companion could not complete this import."
             let issue = UserFacingIssue.from(
                 code: serverJob.errorCode,
                 message: summary,
@@ -338,7 +338,9 @@ final class ImportJobs {
 
         let remoteIDs = Set(remoteJobs.map(\.id))
         for localJob in jobs {
-            if !localJob.isPreparing, case let .serverJob(remote, _) = localJob.input,
+            if !localJob.isPreparing,
+               !localJob.isStopped,
+               case let .serverJob(remote, _) = localJob.input,
                !remoteIDs.contains(remote.id) {
                 send(.dismiss(localJob.id))
             }
@@ -357,7 +359,7 @@ final class ImportJobs {
                 continue
             }
             guard let item = library.queries.item(itemID),
-                  !jobs.contains(where: { $0.serverJobID == remote.id || ($0.itemID == itemID && $0.isPreparing) }) else {
+                  !jobs.contains(where: { $0.serverJobID == remote.id || ($0.itemID == itemID && ($0.isPreparing || $0.isStopped)) }) else {
                 continue
             }
             let failed = remote.phase == .failed || remote.error != nil
@@ -581,6 +583,13 @@ extension ImportJob {
         }
         return false
     }
+
+    var isStopped: Bool {
+        if case .stopped = phase {
+            return true
+        }
+        return false
+    }
 }
 
 extension ImportJob.Input {
@@ -632,15 +641,15 @@ extension ImportJob.Input {
 }
 
 extension ImportStep {
-    static let sending = ImportStep(text: "Sending to the server", fraction: nil, symbol: "arrow.up.circle")
-    static let resuming = ImportStep(text: "Checking server progress", fraction: nil, symbol: "arrow.clockwise")
+    static let sending = ImportStep(text: "Sending to Companion", fraction: nil, symbol: "arrow.up.circle")
+    static let resuming = ImportStep(text: "Checking Companion progress", fraction: nil, symbol: "arrow.clockwise")
     static let fetchingCaptions = ImportStep(text: "Fetching captions", fraction: nil, symbol: "captions.bubble")
     static let saving = ImportStep(text: "Saving", fraction: nil, symbol: "tray.and.arrow.down")
     static let downloadingFromCloud = ImportStep(text: "Downloading from iCloud", fraction: nil, symbol: "icloud.and.arrow.down")
     static let readingLibraryFolder = ImportStep(text: "Reading the REED folder", fraction: nil, symbol: "folder")
 
     static func reconnecting(preserving step: ImportStep) -> ImportStep {
-        ImportStep(text: "Reconnecting to server", fraction: step.fraction, symbol: "wifi.exclamationmark")
+        ImportStep(text: "Reconnecting to Companion", fraction: step.fraction, symbol: "wifi.exclamationmark")
     }
 
     static func reading(_ done: Int, of count: Int) -> ImportStep {

@@ -110,12 +110,9 @@ struct ItemRow: View {
                             .lineLimit(2)
                     }
                     if let displayedProgress = activeImportJob?.fraction ?? progress, displayedProgress > 0 {
-                        REEDProgressLine(
-                            progress: displayedProgress,
-                            color: activeImportJob == nil ? REEDColor.accent : .secondary
-                        )
-                        .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
-                        .padding(.top, REEDSpacing.xxs)
+                        REEDProgressLine(progress: displayedProgress)
+                            .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
+                            .padding(.top, REEDSpacing.xxs)
                     }
                 }
             }
@@ -160,7 +157,7 @@ struct ItemRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let badgeSymbol = job?.symbol ?? item.kind.badge {
+            if job == nil, let badgeSymbol = item.kind.badge {
                 Image(systemName: badgeSymbol)
             }
         }
@@ -188,11 +185,6 @@ struct PreparingRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: job.symbol)
-                .font(.title3)
-                .foregroundStyle(REEDColor.metaText)
-                .frame(width: 48, height: 48)
-                .background(.quaternary, in: .rect(cornerRadius: WidgetLayout.coverRadius))
             VStack(alignment: .leading, spacing: 4) {
                 itemTitle(job.title)
                     .font(.headline)
@@ -200,7 +192,7 @@ struct PreparingRow: View {
                     .multilineTextAlignment(.leading)
                 JobStatus(phase: job.phase)
                 if let importFraction = job.fraction, importFraction > 0 {
-                    ProgressLine(progress: importFraction, color: .secondary)
+                    ProgressLine(progress: importFraction)
                         .frame(maxWidth: ProgressLine.rowMaxWidth, alignment: .leading)
                         .padding(.top, 2)
                 }

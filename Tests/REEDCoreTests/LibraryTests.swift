@@ -68,6 +68,51 @@ private let article = ImportPackage(
     #expect(named.contains("Quantum Kernels"))
 }
 
+@Test func metadataChangeTrackerIgnoresUnchangedProgressChurn() {
+    let url = URL(fileURLWithPath: "/cloud/deliveries/a.tar")
+    let initialDate = Date(timeIntervalSince1970: 100)
+    let updatedDate = Date(timeIntervalSince1970: 200)
+    var tracker = MetadataChangeTracker()
+    tracker.seed(with: [MetadataChangeSnapshot(url: url, contentChangeDate: initialDate)])
+
+    #expect(
+        tracker.shouldNotify(
+            added: [],
+            removed: [],
+            changed: [MetadataChangeSnapshot(url: url, contentChangeDate: initialDate)]
+        ) == false
+    )
+    #expect(
+        tracker.shouldNotify(
+            added: [],
+            removed: [],
+            changed: [MetadataChangeSnapshot(url: url, contentChangeDate: updatedDate)]
+        ) == true
+    )
+    let addedURL = URL(fileURLWithPath: "/cloud/deliveries/b.tar")
+    #expect(
+        tracker.shouldNotify(
+            added: [MetadataChangeSnapshot(url: addedURL, contentChangeDate: updatedDate)],
+            removed: [],
+            changed: []
+        ) == true
+    )
+    #expect(
+        tracker.shouldNotify(
+            added: [],
+            removed: [addedURL],
+            changed: []
+        ) == true
+    )
+    #expect(
+        tracker.shouldNotify(
+            added: [],
+            removed: [URL(fileURLWithPath: "/cloud/deliveries/unknown.tar")],
+            changed: []
+        ) == false
+    )
+}
+
 func libraryFile(_ root: URL) async -> LibraryFile {
     let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
     await file.useCloudFolder(root.appending(path: "REED"))
