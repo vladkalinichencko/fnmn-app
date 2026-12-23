@@ -404,41 +404,26 @@ private struct CaptionsList: View {
         let plateMode = video.plateMode
         let annotationsByCue = library.queries.annotations(for: itemID)
 
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: REEDSpacing.gap) {
-                    ForEach(video.cues) { cue in
-                        CuePlateRow(
-                            cue: cue,
-                            itemID: itemID,
-                            isCurrent: cue.index == activeCueIndex,
-                            isPast: cue.index < activeCueIndex,
-                            isNoting: plateMode == .noting(cue.index),
-                            annotations: annotationsByCue[cue.index] ?? [],
-                            readerFont: readerFont
-                        )
-                        .equatable()
-                        .id(cue.id)
-                    }
-                }
-                .padding(.horizontal, REEDSpacing.gutter)
-                .padding(.vertical, REEDSpacing.gap)
+        PlateScrollList(
+            items: video.cues,
+            followID: followCueID,
+            followAnchor: .center,
+            onScrollInteract: {
+                video.send(.scrolledByHand)
             }
-            .environment(video)
-            .onChange(of: followCueID, initial: true) { _, targetID in
-                guard let targetID else {
-                    return
-                }
-                withAnimation(.snappy(duration: 0.3)) {
-                    proxy.scrollTo(targetID, anchor: .center)
-                }
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting {
-                    video.send(.scrolledByHand)
-                }
-            }
+        ) { cue in
+            CuePlateRow(
+                cue: cue,
+                itemID: itemID,
+                isCurrent: cue.index == activeCueIndex,
+                isPast: cue.index < activeCueIndex,
+                isNoting: plateMode == .noting(cue.index),
+                annotations: annotationsByCue[cue.index] ?? [],
+                readerFont: readerFont
+            )
+            .equatable()
         }
+        .environment(video)
     }
 }
 

@@ -175,3 +175,83 @@ public struct ServerJob: Decodable, Equatable, Sendable {
         )
     }
 }
+
+public struct ServerJobStageDisplay: Equatable, Sendable {
+    public let text: String
+    public let symbol: String
+    public let fraction: Double?
+
+    public init(text: String, symbol: String, fraction: Double? = nil) {
+        self.text = text
+        self.symbol = symbol
+        self.fraction = fraction
+    }
+
+    public static func describe(
+        isQueued: Bool,
+        stage: String?,
+        done: Int?,
+        total: Int?
+    ) -> ServerJobStageDisplay {
+        let progressFraction = total.flatMap { totalCount in
+            done.map { completedCount in
+                totalCount > 0 ? Double(completedCount) / Double(totalCount) : 0
+            }
+        }
+        let progressSuffix = total.map { totalCount in
+            " \(done ?? 0) of \(totalCount)"
+        } ?? ""
+
+        let stageKey = isQueued ? "queued" : (stage ?? "")
+        let text: String
+        let symbol: String
+        switch stageKey {
+        case "queued":
+            text = "Waiting for the server"
+            symbol = "clock"
+        case "fetchingPage":
+            text = "Fetching the page"
+            symbol = "globe"
+        case "fetchingAssets":
+            text = "Downloading files" + progressSuffix
+            symbol = "arrow.down.circle"
+        case "waitingForOCR":
+            text = "Waiting for another PDF to finish"
+            symbol = "clock"
+        case "ocr":
+            text = "Reading page" + progressSuffix
+            symbol = "doc.text.viewfinder"
+        case "assembly":
+            text = "Joining OCR with the PDF text"
+            symbol = "doc.on.doc"
+        case "footnotes":
+            text = "Re-reading footnotes" + progressSuffix
+            symbol = "doc.text.viewfinder"
+        case "formulas":
+            text = "Re-reading formulas" + progressSuffix
+            symbol = "function"
+        case "export":
+            text = "Checking the result"
+            symbol = "checkmark.seal"
+        case "downloadingVideo":
+            let megabyteSuffix = total.map { totalMegabytes in
+                " \(done ?? 0) of \(totalMegabytes) MB"
+            } ?? ""
+            text = "Downloading the video" + megabyteSuffix
+            symbol = "arrow.down.circle"
+        case "captions":
+            text = "Fetching captions"
+            symbol = "captions.bubble"
+        case "narration", "narrating":
+            text = "Generating narration" + progressSuffix
+            symbol = "waveform"
+        case "":
+            text = "Working"
+            symbol = "gearshape"
+        case let customStage:
+            text = customStage
+            symbol = "gearshape"
+        }
+        return ServerJobStageDisplay(text: text, symbol: symbol, fraction: progressFraction)
+    }
+}

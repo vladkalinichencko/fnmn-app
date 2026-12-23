@@ -128,51 +128,13 @@ extension ServerJob {
     }
 
     var step: ImportStep {
-        let progressFraction = total.flatMap { totalCount in
-            done.map { completedCount in
-                totalCount > 0 ? Double(completedCount) / Double(totalCount) : 0
-            }
-        }
-        let (stepText, symbolName) = described
-        return ImportStep(text: stepText, fraction: progressFraction, symbol: symbolName)
-    }
-
-    private var described: (text: String, symbol: String) {
-        let progressSuffix = total.map { totalCount in
-            " \(done ?? 0) of \(totalCount)"
-        } ?? ""
-
-        switch phase == .queued ? "queued" : stage ?? "" {
-        case "queued":
-            return ("Waiting for the server", "clock")
-        case "fetchingPage":
-            return ("Fetching the page", "globe")
-        case "fetchingAssets":
-            return ("Downloading files" + progressSuffix, "arrow.down.circle")
-        case "waitingForOCR":
-            return ("Waiting for another PDF to finish", "clock")
-        case "ocr":
-            return ("Reading page" + progressSuffix, "doc.text.viewfinder")
-        case "assembly":
-            return ("Joining OCR with the PDF text", "doc.on.doc")
-        case "footnotes":
-            return ("Re-reading footnotes" + progressSuffix, "doc.text.viewfinder")
-        case "formulas":
-            return ("Re-reading formulas" + progressSuffix, "function")
-        case "export":
-            return ("Checking the result", "checkmark.seal")
-        case "downloadingVideo":
-            let megabyteSuffix = total.map { totalMegabytes in
-                " \(done ?? 0) of \(totalMegabytes) MB"
-            } ?? ""
-            return ("Downloading the video" + megabyteSuffix, "arrow.down.circle")
-        case "captions":
-            return ("Fetching captions", "captions.bubble")
-        case "narration", "narrating":
-            return ("Generating narration" + progressSuffix, "waveform")
-        case let customStage:
-            return (customStage, "gearshape")
-        }
+        let display = ServerJobStageDisplay.describe(
+            isQueued: phase == .queued,
+            stage: stage,
+            done: done,
+            total: total
+        )
+        return ImportStep(text: display.text, fraction: display.fraction, symbol: display.symbol)
     }
 }
 

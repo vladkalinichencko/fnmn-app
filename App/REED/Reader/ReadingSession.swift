@@ -73,119 +73,74 @@ struct ReadingSession: View {
             .continueItems(library.progress)
             .first { $0.id != reader.materialID && $0.kind != .link && $0.kind != .hub }
 
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let leadIndex = document.lead,
-                       case let .image(_, imagePath) = document.blocks[leadIndex] {
-                        let coverImageURL = reader.baseURL.appending(path: imagePath)
-                        LeadImage(url: coverImageURL)
-                            .opensMedia(coverImageURL)
-                            .padding(.bottom, REEDSpacing.gap)
-                    }
-
-                    MaterialHeader(title: reader.title, source: reader.source)
-                        .padding(.bottom, 2 * REEDSpacing.gap)
-
-                    ForEach(visibleIndices, id: \.self) { pieceIndex in
-                        let readShare = activeReadingLine.map {
-                            progress.readShare(of: pieceIndex, in: reader.materialID, line: $0)
-                        } ?? (progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0)
-
-                        BlockView(
-                            block: document.blocks[pieceIndex],
-                            index: pieceIndex,
-                            baseURL: reader.baseURL,
-                            isNoting: reader.state.mode == .noting(pieceIndex),
-                            readShare: readShare,
-                            markedReadThrough: markedReadThroughPiece == pieceIndex,
-                            annotations: annotationsByPiece[pieceIndex] ?? [],
-                            fold: fold(of: pieceIndex, in: document),
-                            finds: findsByPiece[pieceIndex] ?? [],
-                            activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
-                        )
-                        .equatable()
-                        .overlay {
-                            if narratedPiece == pieceIndex {
-                                RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
-                                    .strokeBorder(REEDColor.accent.opacity(0.65), lineWidth: 2)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .padding(.bottom, REEDSpacing.gap)
-                        .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
-                        .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
-                        .id(pieceIndex)
-                    }
-
-                    endOfArticleFooter(nextItem: nextContinueItem)
-                        .padding(.top, REEDSpacing.gap)
-                }
-                .scrollTargetLayout()
-                .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.width
-                } action: {
-                    columnWidth = $0
-                }
-                .padding(.horizontal, REEDSpacing.gutter)
-                .padding(.bottom, 80)
-                .frame(maxWidth: containerWidth > 0 ? column.width(in: containerWidth) : .infinity)
-                .frame(maxWidth: .infinity)
-                .overlay {
-                    if activeReadingLine != nil {
-                        ReadingLineView(reader: reader)
-                    }
-                }
-                .coordinateSpace(.named(Self.column))
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if let returnTarget {
-                    Button {
-                        withAnimation(.smooth(duration: 0.3)) {
-                            proxy.scrollTo(returnTarget.piece, anchor: .top)
-                        }
-                    } label: {
-                        Image(
-                            systemName: returnTarget.direction == .up
-                                ? "chevron.up"
-                                : "chevron.down"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Return to Reading Place")
-                    .padding(.trailing, REEDSpacing.gutter)
-                    .padding(.bottom, REEDSpacing.gutter)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.22), value: returnTarget)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                containerWidth = $0
-            }
-            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { visiblePieceIndices in
+        let articleList = PlateScrollList(
+            items: visibleIndices,
+            id: \.self,
+            spacing: 0,
+            horizontalPadding: REEDSpacing.gutter,
+            topPadding: 0,
+            bottomPadding: 80,
+            maxContentWidth: containerWidth > 0 ? column.width(in: containerWidth) : nil,
+            coordinateSpaceName: Self.column,
+            tracksScrollTargets: true,
+            onVisibleIDsChange: { visiblePieceIndices in
                 reader.shownChanged(visiblePieceIndices)
                 if let topPieceIndex = visiblePieceIndices.min() {
                     reader.send(.scrolled(topPieceIndex))
                 }
-            }
-            .onChange(of: showsLine) {
-                reader.send(.showLine(showsLine))
-            }
-            .animation(.easeOut(duration: 0.3)) {
-                $0.opacity(reader.state.hidesColumn ? 0 : 1)
-            }
-            .task(id: ObjectIdentifier(reader)) {
+            },
+            onContentWidthChange: { width in
+                columnWidth = width
+            },
+            onProxyReady: { proxy in
                 reader.scroll = { proxy.scrollTo($0, anchor: .top) }
-                await Task.yield()
-                reader.send(.opened)
             }
+        ) {
+            articleHeader(document: document)
+        } row: { pieceIndex in
+            let readShare = activeReadingLine.map {
+                progress.readShare(of: pieceIndex, in: reader.materialID, line: $0)
+            } ?? (progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0)
+
+            articleRow(
+                pieceIndex: pieceIndex,
+                document: document,
+                activeReadingLine: activeReadingLine,
+                readShare: readShare,
+                markedReadThroughPiece: markedReadThroughPiece,
+                annotationsByPiece: annotationsByPiece,
+                findsByPiece: findsByPiece,
+                activeFind: activeFind
+            )
+        } footer: {
+            endOfArticleFooter(nextItem: nextContinueItem)
+                .padding(.top, REEDSpacing.gap)
+        } contentOverlay: {
+            if activeReadingLine != nil {
+                ReadingLineView(reader: reader)
+            }
+        }
+
+        articleList
+        .modifier(TextLinesTracker(active: activeReadingLine != nil, reader: reader))
+        .overlay(alignment: .bottomTrailing) {
+            returnToReadingButton(returnTarget)
+        }
+        .animation(.snappy(duration: 0.22), value: returnTarget)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            containerWidth = $0
+        }
+        .onChange(of: showsLine) {
+            reader.send(.showLine(showsLine))
+        }
+        .animation(.easeOut(duration: 0.3)) {
+            $0.opacity(reader.state.hidesColumn ? 0 : 1)
+        }
+        .task(id: ObjectIdentifier(reader)) {
+            await Task.yield()
+            reader.send(.opened)
         }
         .environment(reader)
         .presentsMedia(mediaPresenter)
@@ -211,6 +166,81 @@ struct ReadingSession: View {
     }
 
     nonisolated static let column = "column"
+
+    @ViewBuilder
+    private func articleHeader(document: ReaderDocument) -> some View {
+        if let leadIndex = document.lead,
+           case let .image(_, imagePath) = document.blocks[leadIndex] {
+            let coverImageURL = reader.baseURL.appending(path: imagePath)
+            LeadImage(url: coverImageURL)
+                .opensMedia(coverImageURL)
+                .padding(.bottom, REEDSpacing.gap)
+        }
+
+        MaterialHeader(title: reader.title, source: reader.source)
+            .padding(.bottom, 2 * REEDSpacing.gap)
+    }
+
+    private func articleRow(
+        pieceIndex: Int,
+        document: ReaderDocument,
+        activeReadingLine: ReadingLine?,
+        readShare: Double,
+        markedReadThroughPiece: Int?,
+        annotationsByPiece: [Int: [Annotation]],
+        findsByPiece: [Int: [TextSpan]],
+        activeFind: TextMatch?
+    ) -> some View {
+        BlockView(
+            block: document.blocks[pieceIndex],
+            index: pieceIndex,
+            baseURL: reader.baseURL,
+            isNoting: reader.state.mode == .noting(pieceIndex),
+            readShare: readShare,
+            markedReadThrough: markedReadThroughPiece == pieceIndex,
+            annotations: annotationsByPiece[pieceIndex] ?? [],
+            fold: fold(of: pieceIndex, in: document),
+            finds: findsByPiece[pieceIndex] ?? [],
+            activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
+        )
+        .equatable()
+        .overlay {
+            if narratedPiece == pieceIndex {
+                RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
+                    .strokeBorder(REEDColor.accent.opacity(0.65), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.bottom, REEDSpacing.gap)
+        .modifier(RowFrameTracker(active: activeReadingLine != nil, index: pieceIndex, reader: reader))
+        .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
+    }
+
+    @ViewBuilder
+    private func returnToReadingButton(_ returnTarget: ReturnTarget?) -> some View {
+        if let returnTarget {
+            Button {
+                withAnimation(.smooth(duration: 0.3)) {
+                    reader.scroll(returnTarget.piece)
+                }
+            } label: {
+                Image(
+                    systemName: returnTarget.direction == .up
+                        ? "chevron.up"
+                        : "chevron.down"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Return to Reading Place")
+            .padding(.trailing, REEDSpacing.gutter)
+            .padding(.bottom, REEDSpacing.gutter)
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
+        }
+    }
 
     private func fold(of index: Int, in document: ReaderDocument) -> HeadingFold {
         guard document.holdsBlocks(index), let section = document.sections[index] else {
