@@ -348,6 +348,16 @@ public final class ServerCoordinator {
         }
     }
 
+    public func quitAndStopServer(completion: @escaping @MainActor () -> Void) {
+        stopAllTasks()
+        Task { [weak self] in
+            if let self {
+                try? await self.port.stopServer()
+            }
+            completion()
+        }
+    }
+
     public func installNarration() {
         guard !isInstallingNarration else {
             return
