@@ -302,6 +302,7 @@ enum ReaderAppearance {
     static let columnKey = "readerColumn"
     static let lineKey = "readerLine"
     static let lineSideKey = "readerLineSide"
+    static let lineAutoScrollKey = "readerLineAutoScroll"
     static let wordStartsKey = "readerWordStarts"
     static let speedKey = "readerSpeedWordsPerMinute"
     static let speedWordsKey = "readerSpeedWordsPerFrame"

@@ -80,7 +80,7 @@ enum ReaderAction {
     case readThrough(Int?)
     case showLine(Bool)
     case moveLine(ReadingLine)
-    case settleLine
+    case settleLine(scrollToTop: Bool)
     case ask(String, piece: Int)
     case copyPrompt(String, piece: Int)
     case speedReading(Bool)
@@ -709,7 +709,7 @@ final class ReaderCoordinator {
                 library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
             }
 
-        case .settleLine:
+        case .settleLine(let scrollToTop):
             let shouldScroll = movedLineSinceSettle
             movedLineSinceSettle = false
             if nextState.folded != previousState.folded {
@@ -719,7 +719,7 @@ final class ReaderCoordinator {
                 library.apply(.line(nextState.line, itemID: materialID))
                 savePlace(nextState.place)
             }
-            if shouldScroll, let activeLine = nextState.line {
+            if shouldScroll, scrollToTop, let activeLine = nextState.line {
                 let targetPiece = activeLine.fraction >= 1
                     ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
                     : activeLine.piece

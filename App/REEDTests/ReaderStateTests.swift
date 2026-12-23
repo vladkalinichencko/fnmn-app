@@ -287,7 +287,7 @@ final class ReaderStateTests: XCTestCase {
         state.showsLine = true
         state.line = ReadingLine(piece: 2, fraction: 0)
 
-        let settled = readerReduce(state, .settleLine, document: nested)
+        let settled = readerReduce(state, .settleLine(scrollToTop: false), document: nested)
         XCTAssertFalse(settled.folded.contains(2))
         XCTAssertTrue(settled.folded.contains(3))
     }
@@ -481,18 +481,22 @@ final class ReaderStateTests: XCTestCase {
         coordinator.send(.opened)
         scrolls.removeAll()
 
-        coordinator.send(.settleLine)
+        coordinator.send(.settleLine(scrollToTop: true))
+        XCTAssertTrue(scrolls.isEmpty)
+
+        coordinator.send(.moveLine(ReadingLine(piece: 2, fraction: 0)))
+        coordinator.send(.settleLine(scrollToTop: false))
         XCTAssertTrue(scrolls.isEmpty)
 
         coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 0)))
-        coordinator.send(.settleLine)
+        coordinator.send(.settleLine(scrollToTop: true))
         XCTAssertEqual(scrolls, [3])
 
-        coordinator.send(.settleLine)
+        coordinator.send(.settleLine(scrollToTop: true))
         XCTAssertEqual(scrolls, [3])
 
         coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 1)))
-        coordinator.send(.settleLine)
+        coordinator.send(.settleLine(scrollToTop: true))
         XCTAssertEqual(scrolls, [3, 4])
     }
 }

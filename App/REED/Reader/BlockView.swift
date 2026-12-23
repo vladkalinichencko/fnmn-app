@@ -331,9 +331,7 @@ struct PlateView<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            if offset > 0 {
-                readButton
-            }
+            readButton
 
             if open || offset < 0 {
                 MarginNote(

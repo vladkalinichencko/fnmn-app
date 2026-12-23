@@ -179,6 +179,7 @@ struct SettingsScreen: View {
     @State private var checker = ServerConnectionChecker()
 
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
+    @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
     @State private var templates = Dictionary(uniqueKeysWithValues: AIProvider.allCases.map { ($0, $0.template()) })
@@ -239,10 +240,11 @@ struct SettingsScreen: View {
                 }
             }
             .pickerStyle(.segmented)
+            Toggle("Scroll Line to Top", isOn: $autoScrollsLine)
         } header: {
-            Text("Reading Line Handle")
+            Text("Reading Line")
         } footer: {
-            Text("The edge of the screen where you drag the red reading line from.")
+            Text("Choose the edge for the red reading line handle and whether letting go scrolls that paragraph to the top.")
         }
 
         Section {

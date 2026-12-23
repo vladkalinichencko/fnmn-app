@@ -51,6 +51,7 @@ struct ReadingLineView: View {
     @State private var dragStartOffset: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
+    @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
 
     private static let pinSize = CGSize(width: 22, height: 9)
     private static let gripSize: CGFloat = 44
@@ -110,7 +111,7 @@ struct ReadingLineView: View {
             }
             .onEnded { _ in
                 dragStartOffset = nil
-                reader.send(.settleLine)
+                reader.send(.settleLine(scrollToTop: autoScrollsLine))
             }
     }
 }

@@ -721,6 +721,22 @@ final class ArchitectureGuardTests: XCTestCase {
             XCTFail("Missing grayed(_:) in BlockView.swift")
         }
 
+        XCTAssertFalse(
+            blockSource.contains("if offset > 0 {\n                readButton"),
+            "PlateView must keep readButton mounted so releasing a swipe collapses it smoothly with the plate spring"
+        )
+
+        let settingsSource = try String(contentsOf: root.appending(path: "App/REED/Settings/SettingsScreen.swift"), encoding: .utf8)
+        let lineSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReadingLineView.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            settingsSource.contains("ReaderAppearance.lineAutoScrollKey"),
+            "SettingsScreen must expose the Scroll Line to Top toggle"
+        )
+        XCTAssertTrue(
+            lineSource.contains("ReaderAppearance.lineAutoScrollKey"),
+            "ReadingLineView must gate auto-scroll on ReaderAppearance.lineAutoScrollKey"
+        )
+
         if let animationStart = coordinatorSource.range(of: "private func animation(for action: ReaderAction)") {
             let animationSlice = coordinatorSource[animationStart.lowerBound...]
             let nilCase = try XCTUnwrap(animationSlice.range(of: "case .toggleSection"))
