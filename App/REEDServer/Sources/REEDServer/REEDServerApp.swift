@@ -18,7 +18,6 @@ struct REEDServerApp: App {
             ServerMenuView(coordinator: coordinator)
         } label: {
             Image(nsImage: CompanionMenuBarIcon.image(for: ServerSelectors.menuBarIconKind(for: coordinator.state)))
-                .renderingMode(.template)
                 .accessibilityLabel(ServerSelectors.statusTitle(for: coordinator.state))
         }
         .menuBarExtraStyle(.window)
@@ -45,7 +44,7 @@ enum CompanionMenuBarIcon {
                 return false
             }
             let center = CGPoint(x: rect.midX, y: rect.midY)
-            let scale: CGFloat = kind == .offline ? 0.38 : 1.0
+            let alphaScale: CGFloat = kind == .offline ? 0.45 : 1.0
             let circleRect = CGRect(
                 x: center.x - markRadius,
                 y: center.y - markRadius,
@@ -57,12 +56,12 @@ enum CompanionMenuBarIcon {
             context.addEllipse(in: circleRect)
             context.clip()
             let colors = [
-                CGColor(gray: 0, alpha: 0.52 * scale),
-                CGColor(gray: 0, alpha: 0.0),
-                CGColor(gray: 0, alpha: 0.56 * scale),
-                CGColor(gray: 0, alpha: 1.0 * scale),
+                CGColor(gray: 0.60, alpha: 0.90 * alphaScale),
+                CGColor(gray: 0.84, alpha: 0.65 * alphaScale),
+                CGColor(gray: 0.48, alpha: 0.85 * alphaScale),
+                CGColor(gray: 0.30, alpha: 0.95 * alphaScale),
             ] as CFArray
-            let locations: [CGFloat] = [0.10, 0.50, 0.51, 0.90]
+            let locations: [CGFloat] = [0.08, 0.50, 0.51, 0.92]
             if let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceGray(),
                 colors: colors,
@@ -95,12 +94,18 @@ enum CompanionMenuBarIcon {
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = false
         return image
     }
 
     private static func drawBadgeDot(in context: CGContext, center: CGPoint, radius: CGFloat) {
-        let cutoutRadius = radius + 1.2
+        let dotRect = CGRect(
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        )
+        let cutoutRadius = radius + 1.1
         context.saveGState()
         context.setBlendMode(.clear)
         context.fillEllipse(
@@ -112,15 +117,11 @@ enum CompanionMenuBarIcon {
             )
         )
         context.setBlendMode(.normal)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fillEllipse(
-            in: CGRect(
-                x: center.x - radius,
-                y: center.y - radius,
-                width: radius * 2,
-                height: radius * 2
-            )
-        )
+        context.setFillColor(CGColor(gray: 0.90, alpha: 1))
+        context.fillEllipse(in: dotRect)
+        context.setStrokeColor(CGColor(gray: 0.25, alpha: 0.7))
+        context.setLineWidth(0.5)
+        context.strokeEllipse(in: dotRect.insetBy(dx: 0.25, dy: 0.25))
         context.restoreGState()
     }
 }

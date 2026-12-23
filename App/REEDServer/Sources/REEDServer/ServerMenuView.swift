@@ -8,7 +8,6 @@ import SwiftUI
 struct ServerMenuView: View {
     let coordinator: ServerCoordinator
 
-    @State private var showsFunnelDetails = false
     @State private var showsPairingPopover = false
     @State private var jobsContentHeight: CGFloat = 0
 
@@ -40,11 +39,9 @@ struct ServerMenuView: View {
             noticeSection
 
             if !visibleJobs.isEmpty {
-                sectionDivider
                 jobsSection
             }
 
-            sectionDivider
             footerSection
         }
         .padding(REEDSpacing.gap)
@@ -129,61 +126,34 @@ struct ServerMenuView: View {
                 }
                 return false
             }()
-            let displayHost = formattedHost(snapshot.preferredAddress)
 
-            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                Button {
-                    withAnimation(REEDMotion.snappy) {
-                        showsFunnelDetails.toggle()
+            HStack(spacing: REEDSpacing.sm) {
+                Circle()
+                    .fill(isFunnelHealthy ? Color.primary.opacity(0.65) : REEDColor.accent)
+                    .frame(width: 6, height: 6)
+                Text(isFunnelHealthy ? formattedHost(snapshot.preferredAddress) : "Funnel offline")
+                    .font(.subheadline)
+                    .foregroundStyle(isFunnelHealthy ? .secondary : REEDColor.accent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: REEDSpacing.xs)
+                REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
+                    REEDIconButton("Copy Address", systemImage: "doc.on.doc", size: .compact, variant: .glass) {
+                        coordinator.copyServerAddress()
                     }
-                } label: {
-                    HStack(spacing: REEDSpacing.xs) {
-                        Circle()
-                            .fill(isFunnelHealthy ? Color.primary.opacity(0.65) : REEDColor.accent)
-                            .frame(width: 6, height: 6)
-                        Text(isFunnelHealthy ? displayHost : "Funnel offline")
-                            .font(.subheadline)
-                            .foregroundStyle(isFunnelHealthy ? .secondary : REEDColor.accent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: REEDSpacing.xs)
-                        REEDDisclosureChevron(open: showsFunnelDetails, width: 14)
-                    }
-                    .padding(.horizontal, REEDSpacing.sm)
-                    .padding(.vertical, REEDSpacing.xs)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .reedHoverRow()
-                .help("Show Funnel and hostname details")
-
-                if showsFunnelDetails {
-                    HStack(spacing: REEDSpacing.xs) {
-                        Text(snapshot.preferredAddress)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: REEDSpacing.xs)
-                        REEDIconButton("Copy Address", systemImage: "doc.on.doc", size: .compact, variant: .plain) {
-                            coordinator.copyServerAddress()
-                        }
-                        if !isFunnelHealthy {
-                            REEDIconButton(
-                                "Restart Funnel and Server",
-                                systemImage: "arrow.trianglehead.2.clockwise",
-                                size: .compact,
-                                variant: .glassProminent
-                            ) {
-                                coordinator.restartServer()
-                            }
+                    if !isFunnelHealthy {
+                        REEDIconButton(
+                            "Restart Funnel and Server",
+                            systemImage: "arrow.trianglehead.2.clockwise",
+                            size: .compact,
+                            variant: .glassProminent
+                        ) {
+                            coordinator.restartServer()
                         }
                     }
-                    .padding(.horizontal, REEDSpacing.sm)
-                    .padding(.vertical, REEDSpacing.xs)
-                    .reedSurface(.subtle(cornerRadius: REEDRadius.row))
                 }
             }
+            .padding(.horizontal, REEDSpacing.sm)
         }
     }
 
@@ -247,74 +217,35 @@ struct ServerMenuView: View {
 
     private var footerSection: some View {
         HStack(spacing: REEDSpacing.sm) {
-            Button {
+            REEDIconButton("Pair Device", systemImage: "qrcode", size: .compact, variant: .glass) {
                 showsPairingPopover.toggle()
-            } label: {
-                Label("Pair Device", systemImage: "qrcode")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, REEDSpacing.sm)
-                    .padding(.vertical, REEDMetrics.listRowSpacing)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .reedHoverRow()
-            .help("Show pairing QR code")
             .popover(isPresented: $showsPairingPopover, arrowEdge: .bottom) {
                 pairingPopoverContent
             }
 
             Spacer(minLength: REEDSpacing.sm)
         }
+        .padding(.horizontal, REEDSpacing.sm)
     }
 
+    @ViewBuilder
     private var pairingPopoverContent: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.md) {
-            Text("Pair Device")
-                .font(.headline)
-
-            if let link = coordinator.pairingLink, let qrImage = Self.makeQRCode(from: link) {
-                Image(nsImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 148, height: 148)
-                    .padding(REEDSpacing.sm)
-                    .background {
-                        RoundedRectangle(cornerRadius: REEDRadius.qr)
-                            .fill(Color.white)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                HStack(spacing: REEDSpacing.sm) {
-                    Button {
-                        if let url = URL(string: link) {
-                            NSWorkspace.shared.open(url)
-                        }
-                    } label: {
-                        Text("Open in REED")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .reedSystemButton(prominent: true)
-                    .help("Open pairing link in REED on this Mac")
-
-                    REEDIconButton("Copy Setup Link", systemImage: "doc.on.doc", size: .control, variant: .glass) {
-                        coordinator.copyPairingLink()
-                    }
+        if let link = coordinator.pairingLink, let qrImage = Self.makeQRCode(from: link) {
+            Image(nsImage: qrImage)
+                .interpolation(.none)
+                .resizable()
+                .frame(width: 164, height: 164)
+                .padding(REEDSpacing.md)
+                .background {
+                    RoundedRectangle(cornerRadius: REEDRadius.qr)
+                        .fill(Color.white)
                 }
-            } else {
-                Text("Start the server to generate a pairing code.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+                .padding(REEDSpacing.sm)
+        } else {
+            ProgressView()
+                .padding(REEDSpacing.section)
         }
-        .padding(REEDSpacing.gap)
-        .frame(width: 240)
-    }
-
-    private var sectionDivider: some View {
-        Divider()
-            .opacity(0.5)
-            .padding(.horizontal, REEDSpacing.sm)
     }
 
     private func formattedHost(_ address: String) -> String {
@@ -344,7 +275,7 @@ struct ServerMenuView: View {
         }
         return NSImage(
             cgImage: cgImage,
-            size: NSSize(width: 148, height: 148)
+            size: NSSize(width: 164, height: 164)
         )
     }
 }
@@ -375,22 +306,21 @@ private struct CompanionJobRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: REEDSpacing.xxs) {
+            REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
                 if isFailed, job.source.canRetry {
-                    REEDIconButton("Retry", systemImage: "arrow.clockwise", size: .compact, variant: .plain, action: onRetry)
+                    REEDIconButton("Retry", systemImage: "arrow.clockwise", size: .compact, variant: .glass, action: onRetry)
                 }
                 REEDIconButton(
                     isFailed ? "Remove" : "Cancel",
                     systemImage: "xmark",
                     size: .compact,
-                    variant: .plain,
+                    variant: .glass,
                     action: onCancel
                 )
             }
         }
         .padding(.horizontal, REEDSpacing.sm)
         .padding(.vertical, REEDSpacing.sm)
-        .reedHoverRow()
     }
 
     @ViewBuilder
