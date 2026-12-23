@@ -57,8 +57,8 @@ final class ServerStateTests: XCTestCase {
             .refreshSucceeded(requestID: secondID, snapshot: offlineSnapshot)
         )
         XCTAssertEqual(offline.serverPhase, .offline(offlineSnapshot))
-        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: offline), .offline)
-        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: offline), "bolt.slash.circle")
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: offline), .idle)
+        XCTAssertEqual(ServerSelectors.menuBarSymbolName(for: offline), "circle.fill")
         XCTAssertTrue(ServerSelectors.canStartServer(in: offline))
         XCTAssertFalse(ServerSelectors.canStopServer(in: offline))
 
@@ -437,11 +437,9 @@ final class ServerStateTests: XCTestCase {
 
         coordinator.copyServerAddress()
         await waitUntil {
-            if case .info(_, "Server address copied") = coordinator.state.noticePhase {
-                return true
-            }
-            return false
+            await port.copiedStrings.contains("https://mac.tailnet.ts.net")
         }
+        XCTAssertEqual(coordinator.state.noticePhase, .none)
 
         coordinator.copyToken()
         await waitUntil {

@@ -283,7 +283,6 @@ private func phaseSortRank(_ phase: JobPhase) -> Int {
 public enum MenuBarIconKind: Equatable, Sendable {
     case idle
     case active
-    case offline
     case attention
 }
 
@@ -315,9 +314,7 @@ public enum ServerSelectors {
             return activeJobs(in: state).isEmpty ? .idle : .active
         case .failed:
             return .attention
-        case .offline:
-            return .offline
-        case .idle:
+        case .offline, .idle:
             return .idle
         case .running:
             if !activeJobs(in: state).isEmpty {
@@ -336,8 +333,6 @@ public enum ServerSelectors {
             return "circle.fill"
         case .active:
             return "arrow.down.circle.fill"
-        case .offline:
-            return "bolt.slash.circle"
         case .attention:
             return "exclamationmark.circle.fill"
         }

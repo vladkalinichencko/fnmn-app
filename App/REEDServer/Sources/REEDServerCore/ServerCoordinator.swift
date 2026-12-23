@@ -230,7 +230,6 @@ public final class ServerCoordinator {
                 return
             }
             await self.port.copyToPasteboard(address)
-            self.showInfoNotice("Server address copied")
         }
     }
 

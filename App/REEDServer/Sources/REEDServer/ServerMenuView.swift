@@ -10,6 +10,8 @@ struct ServerMenuView: View {
 
     @State private var showsPairingPopover = false
     @State private var jobsContentHeight: CGFloat = 0
+    @State private var didCopyAddress = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     private static let maxVisibleRows = 10
     private static let estimatedRowHeight: CGFloat = 56
@@ -67,8 +69,8 @@ struct ServerMenuView: View {
                     .font(.headline)
                     .foregroundStyle(.primary)
                 Text(ServerSelectors.statusTitle(for: state))
-                    .font(.subheadline)
-                    .foregroundStyle(statusColor)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
             }
 
             Spacer(minLength: REEDSpacing.sm)
@@ -128,19 +130,23 @@ struct ServerMenuView: View {
             }()
 
             HStack(spacing: REEDSpacing.sm) {
-                Circle()
-                    .fill(isFunnelHealthy ? Color.primary.opacity(0.65) : REEDColor.accent)
-                    .frame(width: 6, height: 6)
                 Text(isFunnelHealthy ? formattedHost(snapshot.preferredAddress) : "Funnel offline")
-                    .font(.subheadline)
-                    .foregroundStyle(isFunnelHealthy ? .secondary : REEDColor.accent)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: REEDSpacing.xs)
                 HStack(spacing: REEDSpacing.xxs) {
-                    REEDIconButton("Copy Address", systemImage: "doc.on.doc", size: .compact, variant: .plain) {
-                        coordinator.copyServerAddress()
+                    Button(action: copyAddress) {
+                        Image(systemName: didCopyAddress ? "checkmark" : "doc.on.doc")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
+                            .contentShape(.circle)
                     }
+                    .buttonStyle(.plain)
+                    .help("Copy Address")
                     if !isFunnelHealthy {
                         REEDIconButton(
                             "Restart Funnel and Server",
@@ -154,6 +160,23 @@ struct ServerMenuView: View {
                 }
             }
             .padding(.horizontal, REEDSpacing.sm)
+        }
+    }
+
+    private func copyAddress() {
+        coordinator.copyServerAddress()
+        withAnimation(REEDMotion.snappy) {
+            didCopyAddress = true
+        }
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else {
+                return
+            }
+            withAnimation(REEDMotion.snappy) {
+                didCopyAddress = false
+            }
         }
     }
 
@@ -252,15 +275,6 @@ struct ServerMenuView: View {
         URL(string: address)?.host() ?? address
     }
 
-    private var statusColor: Color {
-        switch state.serverPhase {
-        case .failed:
-            return REEDColor.accent
-        case .running, .refreshing, .changing, .offline, .idle:
-            return .secondary
-        }
-    }
-
     private static func makeQRCode(from text: String) -> NSImage? {
         let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
@@ -297,11 +311,8 @@ private struct CompanionJobRow: View {
                 statusLine
 
                 if let progressFraction {
-                    REEDProgressLine(
-                        progress: progressFraction,
-                        color: .secondary
-                    )
-                    .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
+                    REEDProgressLine(progress: progressFraction)
+                        .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

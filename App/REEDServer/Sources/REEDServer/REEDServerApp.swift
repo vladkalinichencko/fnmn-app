@@ -30,7 +30,6 @@ enum CompanionMenuBarIcon {
     private static let cachedImages: [MenuBarIconKind: NSImage] = [
         .idle: makeImage(for: .idle),
         .active: makeImage(for: .active),
-        .offline: makeImage(for: .offline),
         .attention: makeImage(for: .attention),
     ]
 
@@ -44,7 +43,6 @@ enum CompanionMenuBarIcon {
                 return false
             }
             let center = CGPoint(x: rect.midX, y: rect.midY)
-            let alphaScale: CGFloat = kind == .offline ? 0.45 : 1.0
             let circleRect = CGRect(
                 x: center.x - markRadius,
                 y: center.y - markRadius,
@@ -52,16 +50,17 @@ enum CompanionMenuBarIcon {
                 height: markRadius * 2
             )
 
+            let softAlpha: CGFloat = 1.0 - (0x24 / 255.0)
             context.saveGState()
             context.addEllipse(in: circleRect)
             context.clip()
             let colors = [
-                CGColor(gray: 0.60, alpha: 0.90 * alphaScale),
-                CGColor(gray: 0.84, alpha: 0.65 * alphaScale),
-                CGColor(gray: 0.48, alpha: 0.85 * alphaScale),
-                CGColor(gray: 0.30, alpha: 0.95 * alphaScale),
+                CGColor(gray: 0.0, alpha: 1.0),
+                CGColor(gray: 0.0, alpha: softAlpha),
+                CGColor(gray: 0.0, alpha: 1.0),
+                CGColor(gray: 0.0, alpha: softAlpha),
             ] as CFArray
-            let locations: [CGFloat] = [0.08, 0.50, 0.51, 0.92]
+            let locations: [CGFloat] = [0.10, 0.48, 0.49, 0.90]
             if let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceGray(),
                 colors: colors,
@@ -77,7 +76,7 @@ enum CompanionMenuBarIcon {
             context.restoreGState()
 
             switch kind {
-            case .idle, .offline:
+            case .idle:
                 break
             case .active:
                 drawBadgeDot(
@@ -94,7 +93,7 @@ enum CompanionMenuBarIcon {
             }
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = true
         return image
     }
 
@@ -117,11 +116,8 @@ enum CompanionMenuBarIcon {
             )
         )
         context.setBlendMode(.normal)
-        context.setFillColor(CGColor(gray: 0.90, alpha: 1))
+        context.setFillColor(CGColor(gray: 0.0, alpha: 1.0))
         context.fillEllipse(in: dotRect)
-        context.setStrokeColor(CGColor(gray: 0.25, alpha: 0.7))
-        context.setLineWidth(0.5)
-        context.strokeEllipse(in: dotRect.insetBy(dx: 0.25, dy: 0.25))
         context.restoreGState()
     }
 }
