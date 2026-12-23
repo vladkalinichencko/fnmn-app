@@ -45,27 +45,37 @@ enum CompanionMenuBarIcon {
                 return false
             }
             let center = CGPoint(x: rect.midX, y: rect.midY)
-            let peakAlpha: CGFloat = kind == .offline ? 0.38 : 1.0
-            drawSemicircleGradient(
-                in: context,
-                center: center,
-                radius: markRadius,
-                startAngle: 0,
-                endAngle: .pi,
-                gradientStart: CGPoint(x: center.x, y: center.y + markRadius),
-                gradientEnd: CGPoint(x: center.x, y: center.y),
-                peakAlpha: peakAlpha
+            let scale: CGFloat = kind == .offline ? 0.38 : 1.0
+            let circleRect = CGRect(
+                x: center.x - markRadius,
+                y: center.y - markRadius,
+                width: markRadius * 2,
+                height: markRadius * 2
             )
-            drawSemicircleGradient(
-                in: context,
-                center: center,
-                radius: markRadius,
-                startAngle: .pi,
-                endAngle: .pi * 2,
-                gradientStart: CGPoint(x: center.x, y: center.y),
-                gradientEnd: CGPoint(x: center.x, y: center.y - markRadius),
-                peakAlpha: peakAlpha
-            )
+
+            context.saveGState()
+            context.addEllipse(in: circleRect)
+            context.clip()
+            let colors = [
+                CGColor(gray: 0, alpha: 0.294 * scale),
+                CGColor(gray: 0, alpha: 0.0),
+                CGColor(gray: 0, alpha: 0.506 * scale),
+                CGColor(gray: 0, alpha: 1.0 * scale),
+            ] as CFArray
+            let locations: [CGFloat] = [0.10, 0.51, 0.52, 0.90]
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceGray(),
+                colors: colors,
+                locations: locations
+            ) {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: center.x, y: circleRect.maxY),
+                    end: CGPoint(x: center.x, y: circleRect.minY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            context.restoreGState()
 
             switch kind {
             case .idle, .offline:
@@ -87,40 +97,6 @@ enum CompanionMenuBarIcon {
         }
         image.isTemplate = true
         return image
-    }
-
-    private static func drawSemicircleGradient(
-        in context: CGContext,
-        center: CGPoint,
-        radius: CGFloat,
-        startAngle: CGFloat,
-        endAngle: CGFloat,
-        gradientStart: CGPoint,
-        gradientEnd: CGPoint,
-        peakAlpha: CGFloat
-    ) {
-        context.saveGState()
-        context.beginPath()
-        context.move(to: center)
-        context.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
-        context.closePath()
-        context.clip()
-
-        let colorSpace = CGColorSpaceCreateDeviceGray()
-        let colors = [
-            CGColor(gray: 0, alpha: 0),
-            CGColor(gray: 0, alpha: peakAlpha),
-        ] as CFArray
-        let locations: [CGFloat] = [0, 1]
-        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) {
-            context.drawLinearGradient(
-                gradient,
-                start: gradientStart,
-                end: gradientEnd,
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-        }
-        context.restoreGState()
     }
 
     private static func drawBadgeDot(in context: CGContext, center: CGPoint, radius: CGFloat) {
