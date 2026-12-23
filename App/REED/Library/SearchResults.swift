@@ -45,7 +45,7 @@ struct SearchResults: View {
     var groups: @MainActor ([SearchHit]) -> [(title: String, hits: [SearchHit])] = SearchHit.groupedBySource
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
-    @AppStorage("searchSort") private var sort = GroupSort.standard
+    @AppStorage("collectionSort") private var sort = GroupSort.standard
     @State private var state = SearchScreenState.idle
     @State private var collectionGroups: [SearchCollectionGroup] = []
     @State private var expandedArticleIDs: Set<String> = []

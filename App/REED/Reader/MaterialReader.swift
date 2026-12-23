@@ -231,10 +231,14 @@ private struct ContentsOverlay: View {
         let baseLevel = minimumHeadingLevel
 
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
-                .onTapGesture(perform: dismiss)
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                Rectangle()
+                    .fill(REEDColor.canvas.opacity(0.45))
+            }
+            .ignoresSafeArea()
+            .onTapGesture(perform: dismiss)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -253,6 +257,7 @@ private struct ContentsOverlay: View {
                         ForEach(reader.document.headings) { heading in
                             let depth = max(heading.level - baseLevel, 0)
                             let isCurrent = heading.piece == activeHeadingPiece
+                            let isRead = activeHeadingPiece.map { heading.piece < $0 } ?? false
                             let indent = CGFloat(depth) * 20
                             let headingTitle = reader.headingTitle(at: heading.piece)
                                 ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
@@ -264,7 +269,8 @@ private struct ContentsOverlay: View {
                                 HStack(spacing: REEDSpacing.sm) {
                                     Text(headingTitle)
                                         .font(headingFont(for: depth))
-                                        .foregroundStyle(isCurrent ? REEDColor.accent : (depth == 0 ? .primary : REEDColor.metaText))
+                                        .foregroundStyle(.primary)
+                                        .opacity(isRead ? REEDColor.readOpacity : 1)
                                         .lineLimit(3)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)

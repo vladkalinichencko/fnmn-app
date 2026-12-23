@@ -14,6 +14,7 @@ struct MarkedMarkdown: MarkupParser {
     func attributedString(for input: String) throws -> AttributedString {
         var attributedText = try Self.parse(input, baseURL: baseURL)
         Self.placePictures(&attributedText, within: width)
+        Self.styleFootnoteLinks(&attributedText)
         Self.markEqualsHighlights(&attributedText)
 
         for mark in marks {
@@ -172,6 +173,26 @@ struct MarkedMarkdown: MarkupParser {
             attributedText[run.range].textual.attachment = AnyAttachment(picture)
             attributedText[run.range].imageURL = nil
             attributedText[run.range].link = imageURL
+        }
+    }
+
+    private static func styleFootnoteLinks(_ attributedText: inout AttributedString) {
+        let footnoteRuns = attributedText.runs.compactMap { run -> (Range<AttributedString.Index>, String)? in
+            guard let link = run.link,
+                  let fragment = link.fragment?.lowercased(),
+                  fragment.hasPrefix("fn") || fragment.hasPrefix("footnote") || fragment.hasPrefix("note") || fragment.hasPrefix("ref") else {
+                return nil
+            }
+            let text = String(attributedText[run.range].characters).trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty, text.count <= 4, text.allSatisfy(\.isNumber) else {
+                return nil
+            }
+            return (run.range, text)
+        }
+        for (range, _) in footnoteRuns.reversed() {
+            attributedText[range].font = .caption2.weight(.semibold)
+            attributedText[range].baselineOffset = 5
+            attributedText[range].underlineStyle = nil
         }
     }
 
