@@ -4,8 +4,17 @@
     {
       "layers" : [
         {
-          "image-name" : "Mask group light 2.svg",
-          "name" : "Mask group light",
+          "glass-specializations" : [
+            {
+              "value" : false
+            },
+            {
+              "appearance" : "tinted",
+              "value" : true
+            }
+          ],
+          "image-name" : "Mask group light 4.svg",
+          "name" : "Mask group light 4",
           "opacity-specializations" : [
             {
               "appearance" : "dark",
@@ -18,10 +27,9 @@
           ]
         },
         {
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "Mask group.svg",
-          "name" : "Mask group",
+          "glass" : false,
+          "image-name" : "Mask group 3.svg",
+          "name" : "Mask group 3",
           "opacity-specializations" : [
             {
               "value" : 0
@@ -35,18 +43,6 @@
               "value" : 1
             }
           ]
-        }
-      ],
-      "position-specializations" : [
-        {
-          "idiom" : "watchOS",
-          "value" : {
-            "scale" : 1.07,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
         }
       ],
       "shadow" : {
