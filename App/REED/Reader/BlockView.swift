@@ -60,11 +60,7 @@ struct BlockView: View, Equatable {
 extension View {
     @ViewBuilder
     func grayed(_ readShare: Double) -> some View {
-        if readShare <= 0 {
-            self
-        } else if readShare >= 1 {
-            opacity(REEDColor.readOpacity)
-        } else {
+        if readShare > 0 && readShare < 1 {
             let clamped = min(max(readShare, 0), 1)
             mask {
                 LinearGradient(
@@ -79,6 +75,8 @@ extension View {
                 )
                 .transaction(value: clamped) { $0.animation = nil }
             }
+        } else {
+            opacity(readShare >= 1 ? REEDColor.readOpacity : 1)
         }
     }
 }

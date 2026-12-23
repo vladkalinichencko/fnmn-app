@@ -684,4 +684,53 @@ final class ArchitectureGuardTests: XCTestCase {
             XCTFail("Missing note(_:alone:) in ShelfScreen.swift")
         }
     }
+
+    func testAnnotationCardFollowsReaderFontAndReadSwipeKeepsSmoothIdentity() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let shelfSource = try String(contentsOf: root.appending(path: "App/REED/Shelf/ShelfScreen.swift"), encoding: .utf8)
+        let blockSource = try String(contentsOf: root.appending(path: "App/REED/Reader/BlockView.swift"), encoding: .utf8)
+        let coordinatorSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderCoordinator.swift"), encoding: .utf8)
+
+        XCTAssertTrue(
+            shelfSource.contains("@AppStorage(ReaderAppearance.fontKey)"),
+            "AnnotationCard must read ReaderAppearance.fontKey so Shelf annotations follow the reader font"
+        )
+        XCTAssertFalse(
+            shelfSource.contains(".font(.system(.callout, design: .serif))"),
+            "AnnotationCard must not hardcode a serif font instead of the selected reader font"
+        )
+        XCTAssertTrue(
+            shelfSource.contains(".font(readerFont.font(.callout))"),
+            "AnnotationCard quote must apply readerFont.font(.callout)"
+        )
+        XCTAssertTrue(
+            shelfSource.contains(".font(readerFont.font(.callout).weight(.semibold))"),
+            "AnnotationCard note must apply readerFont.font(.callout).weight(.semibold)"
+        )
+
+        if let grayedStart = blockSource.range(of: "func grayed(") {
+            let grayedSlice = blockSource[grayedStart.lowerBound...]
+            XCTAssertFalse(
+                grayedSlice.prefix(900).contains("else if readShare >= 1"),
+                "grayed(_:) must keep readShare 0 and 1 in the same opacity branch so view identity stays stable during read swipes"
+            )
+        } else {
+            XCTFail("Missing grayed(_:) in BlockView.swift")
+        }
+
+        if let animationStart = coordinatorSource.range(of: "private func animation(for action: ReaderAction)") {
+            let animationSlice = coordinatorSource[animationStart.lowerBound...]
+            let nilCase = try XCTUnwrap(animationSlice.range(of: "case .toggleSection"))
+            let animatedCases = String(animationSlice[..<nilCase.lowerBound])
+            XCTAssertTrue(
+                animatedCases.contains("case .readThrough:"),
+                "ReaderCoordinator must animate .readThrough instead of overriding the swipe spring with nil"
+            )
+        } else {
+            XCTFail("Missing animation(for:) in ReaderCoordinator.swift")
+        }
+    }
 }

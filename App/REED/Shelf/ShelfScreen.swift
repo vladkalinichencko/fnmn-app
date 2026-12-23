@@ -307,6 +307,7 @@ private struct AnnotationCard: View {
     var showsTitle = true
     @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
+    @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
     @State private var quoteHeight: CGFloat = 0
 
     var body: some View {
@@ -363,7 +364,7 @@ private struct AnnotationCard: View {
     private func quote(_ annotation: Annotation) -> some View {
         let shape = RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
         return Text(Self.marked(annotation))
-            .font(.system(.callout, design: .serif))
+            .font(readerFont.font(.callout))
             .padding(REEDMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
@@ -401,7 +402,7 @@ private struct AnnotationCard: View {
 
     private func note(_ text: String, alone: Bool) -> some View {
         Text(text)
-            .font(.callout.weight(.semibold))
+            .font(readerFont.font(.callout).weight(.semibold))
             .padding(REEDMetrics.cardPadding - 2)
             .background {
                 Rectangle()

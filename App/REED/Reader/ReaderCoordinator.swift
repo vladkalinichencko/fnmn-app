@@ -275,6 +275,7 @@ final class ReaderCoordinator {
     @ObservationIgnored private var textLines: [ClosedRange<Double>] = []
     @ObservationIgnored private var textLinesByPiece: [Int: [ClosedRange<Double>]] = [:]
     @ObservationIgnored private var stopsByPiece: [Int: BlockStops] = [:]
+    @ObservationIgnored private var movedLineSinceSettle = false
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private lazy var searchableText = Task.detached(priority: .userInitiated) { [document, plainText] in
@@ -358,6 +359,10 @@ final class ReaderCoordinator {
         let previousMatches = previousState.find?.matches ?? []
         if nextMatches != previousMatches {
             findsByPiece = Self.indexMatches(nextMatches)
+        }
+
+        if case .moveLine = action, nextState != previousState {
+            movedLineSinceSettle = true
         }
 
         if nextState != previousState {
@@ -639,14 +644,16 @@ final class ReaderCoordinator {
 
     private func animation(for action: ReaderAction) -> Animation? {
         switch action {
-        case .plate: .snappy
+        case .plate:
+            .snappy
+        case .readThrough:
+            REEDMotion.smooth
         case .toggleSection,
              .jumpToHeading,
              .foldAll,
              .opened,
              .scrolled,
              .mark,
-             .readThrough,
              .showLine,
              .moveLine,
              .settleLine,
@@ -685,7 +692,9 @@ final class ReaderCoordinator {
                 }
                 library.apply(.line(nextState.line, itemID: materialID))
             } else {
-                library.apply(.readThrough(piece: piece, itemID: materialID))
+                withAnimation(REEDMotion.smooth) {
+                    library.apply(.readThrough(piece: piece, itemID: materialID))
+                }
             }
             savePlace(nextState.place)
 
@@ -701,14 +710,23 @@ final class ReaderCoordinator {
             }
 
         case .settleLine:
+            let shouldScroll = movedLineSinceSettle
+            movedLineSinceSettle = false
             if nextState.folded != previousState.folded {
                 library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
             }
-            guard nextState.line != library.progress.lines[materialID] else {
-                return
+            if nextState.line != library.progress.lines[materialID] {
+                library.apply(.line(nextState.line, itemID: materialID))
+                savePlace(nextState.place)
             }
-            library.apply(.line(nextState.line, itemID: materialID))
-            savePlace(nextState.place)
+            if shouldScroll, let activeLine = nextState.line {
+                let targetPiece = activeLine.fraction >= 1
+                    ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
+                    : activeLine.piece
+                withAnimation(REEDMotion.smooth) {
+                    scroll(targetPiece)
+                }
+            }
 
         case let .ask(passage, piece):
             ChatGPTHandoff.copyAndOpen(title: title, passage: passage, context: document.promptContext(at: piece))

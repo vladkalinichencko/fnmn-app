@@ -448,4 +448,51 @@ final class ReaderStateTests: XCTestCase {
         coordinator.send(.scrolled(6))
         XCTAssertEqual(coordinator.returnTarget(), ReturnTarget(piece: 1, direction: .up))
     }
+
+    @MainActor
+    func testSettlingAfterMovingLineScrollsToTopAndSkipsScrollWithoutMove() {
+        let longDocument = ReaderDocument(
+            markdown: "# Book\n\nP1.\n\nP2.\n\nP3.\n\nP4.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-settle-scroll-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: longDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        var scrolls: [Int] = []
+        coordinator.scroll = { piece in
+            scrolls.append(piece)
+        }
+        coordinator.send(.opened)
+        scrolls.removeAll()
+
+        coordinator.send(.settleLine)
+        XCTAssertTrue(scrolls.isEmpty)
+
+        coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 0)))
+        coordinator.send(.settleLine)
+        XCTAssertEqual(scrolls, [3])
+
+        coordinator.send(.settleLine)
+        XCTAssertEqual(scrolls, [3])
+
+        coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 1)))
+        coordinator.send(.settleLine)
+        XCTAssertEqual(scrolls, [3, 4])
+    }
 }
