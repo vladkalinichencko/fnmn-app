@@ -215,7 +215,10 @@ public enum REEDCatalog {
             VStack(alignment: .leading, spacing: REEDMetrics.widgetGap) {
                 REEDWidgetSectionHeader(title: "Continue")
                 Text("Scaling Laws for Neural Language Models")
-                    .font(.callout.weight(.semibold))
+                    .font(REEDTypography.widgetTitle)
+                Text("OpenAI")
+                    .font(REEDTypography.widgetMeta)
+                    .foregroundStyle(REEDColor.metaText)
                 REEDProgressLine(progress: 0.55)
             }
             .padding(REEDSpacing.md)

@@ -588,6 +588,31 @@ final class ArchitectureGuardTests: XCTestCase {
             widgetSource.contains("REEDCardThumbnail("),
             "ContinueWidget must reuse REEDCardThumbnail instead of reimplementing card cover geometry"
         )
+        XCTAssertTrue(
+            widgetSource.contains("REEDRow("),
+            "ContinueWidget must reuse REEDRow for cover and label layout"
+        )
+        XCTAssertTrue(
+            widgetSource.contains("REEDTypography.widgetTitle"),
+            "ContinueWidget must reuse REEDTypography widget tokens"
+        )
+        XCTAssertTrue(
+            widgetSource.contains("REEDTypography.widgetMeta"),
+            "ContinueWidget must reuse REEDTypography.widgetMeta"
+        )
+        let componentsSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+            encoding: .utf8
+        )
+        if let pillRange = componentsSource.range(of: "func reedCaptionPill(") {
+            let pillEnd = componentsSource.index(pillRange.lowerBound, offsetBy: min(450, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex)))
+            XCTAssertFalse(
+                componentsSource[pillRange.lowerBound ..< pillEnd].contains(".glassEffect("),
+                "reedCaptionPill must stay a borderless gradient fade without a glass rounded rectangle"
+            )
+        } else {
+            XCTFail("Missing reedCaptionPill definition in REEDComponents.swift")
+        }
         XCTAssertEqual(
             violations,
             [],

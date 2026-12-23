@@ -205,6 +205,9 @@ public enum REEDTypography {
     public static let rowTitle = Font.headline
     public static let meta = Font.subheadline.weight(.semibold)
     public static let widgetHeader = Font.caption2.weight(.medium)
+    public static let widgetMeta = Font.caption2.weight(.medium)
+    public static let widgetTitle = Font.callout.weight(.semibold)
+    public static let widgetTitleCompact = Font.footnote.weight(.semibold)
     public static let timestamp = Font.footnote.monospacedDigit()
 }
 

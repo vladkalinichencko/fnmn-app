@@ -127,20 +127,19 @@ struct ServerMenuView: View {
                 return false
             }()
 
-            HStack(spacing: REEDSpacing.sm) {
-                Text(isFunnelHealthy ? formattedHost(snapshot.preferredAddress) : "Funnel offline")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: REEDSpacing.xs)
-                HStack(spacing: REEDSpacing.xxs) {
-                    CopyIconButton(help: "Copy Address", systemImage: "doc.on.doc") {
-                        coordinator.copyServerAddress()
-                    }
-                    CopyIconButton(help: "Copy Token", systemImage: "key") {
-                        coordinator.copyToken()
-                    }
+            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                HStack(spacing: REEDSpacing.sm) {
+                    Text("Address")
+                        .font(.subheadline)
+                        .foregroundStyle(REEDColor.metaText)
+                        .frame(width: 56, alignment: .leading)
+                    Text(isFunnelHealthy ? formattedHost(snapshot.preferredAddress) : "Funnel offline")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(isFunnelHealthy ? "Server address: \(snapshot.preferredAddress)" : "Tailscale Funnel is offline")
+                    Spacer(minLength: REEDSpacing.xs)
                     if !isFunnelHealthy {
                         REEDIconButton(
                             "Restart Funnel and Server",
@@ -150,6 +149,24 @@ struct ServerMenuView: View {
                         ) {
                             coordinator.restartServer()
                         }
+                    }
+                    CopyIconButton(help: "Copy server address", systemImage: "doc.on.doc") {
+                        coordinator.copyServerAddress()
+                    }
+                }
+
+                HStack(spacing: REEDSpacing.sm) {
+                    Text("Token")
+                        .font(.subheadline)
+                        .foregroundStyle(REEDColor.metaText)
+                        .frame(width: 56, alignment: .leading)
+                    Text("••••••••••••")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(REEDColor.metaText)
+                        .help("Access token for manual device setup")
+                    Spacer(minLength: REEDSpacing.xs)
+                    CopyIconButton(help: "Copy access token", systemImage: "doc.on.doc") {
+                        coordinator.copyToken()
                     }
                 }
             }

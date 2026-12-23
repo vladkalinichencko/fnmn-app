@@ -246,7 +246,7 @@ private struct ItemCell: View {
     }
 
     private var titleFont: Font {
-        prominent ? .callout.weight(.semibold) : .footnote.weight(.semibold)
+        prominent ? REEDTypography.widgetTitle : REEDTypography.widgetTitleCompact
     }
 
     var body: some View {
@@ -259,8 +259,14 @@ private struct ItemCell: View {
             let coverWidth = max(min(geometry.size.height * REEDMetrics.cardAspect, geometry.size.width * 0.34), 0)
             Group {
                 if showsCover {
-                    HStack(alignment: .center, spacing: WidgetLayout.gap) {
+                    REEDRow(
+                        alignment: .center,
+                        spacing: WidgetLayout.gap,
+                        horizontalPadding: 0,
+                        verticalPadding: 0
+                    ) {
                         WidgetCover(name: item.cover, width: coverWidth)
+                    } content: {
                         label
                     }
                 } else {
@@ -309,7 +315,7 @@ private struct ItemCell: View {
     private var meta: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             Text(item.source ?? item.kind.capitalized)
-                .font(.caption2.weight(.medium))
+                .font(REEDTypography.widgetMeta)
                 .foregroundStyle(REEDColor.metaText)
                 .lineLimit(1)
             if item.progress > 0 {
