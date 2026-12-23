@@ -89,6 +89,92 @@ enum VideoSource: Equatable {
     }
 }
 
+struct VideoStageLayout: Equatable {
+    static let defaultAspectRatio: CGFloat = 16.0 / 9.0
+
+    let isSideBySide: Bool
+    let stageColumnWidth: CGFloat
+    let captionsColumnWidth: CGFloat
+    let stageSize: CGSize
+    let portraitHeaderHeight: CGFloat
+
+    static func normalizedAspectRatio(_ rawRatio: CGFloat?) -> CGFloat {
+        guard let rawRatio, rawRatio.isFinite, rawRatio > 0 else {
+            return defaultAspectRatio
+        }
+        return rawRatio
+    }
+
+    static func fit(aspectRatio: CGFloat, in bounds: CGSize) -> CGSize {
+        let safeWidth = max(bounds.width, 0)
+        let safeHeight = max(bounds.height, 0)
+        guard safeWidth > 0, safeHeight > 0 else {
+            return .zero
+        }
+
+        let ratio = normalizedAspectRatio(aspectRatio)
+        let widthFromHeight = safeHeight * ratio
+        if widthFromHeight <= safeWidth {
+            return CGSize(width: widthFromHeight, height: safeHeight)
+        }
+        return CGSize(width: safeWidth, height: safeWidth / ratio)
+    }
+
+    static func compute(
+        containerSize: CGSize,
+        aspectRatio: CGFloat?,
+        showsCaptions: Bool,
+        gutter: CGFloat
+    ) -> VideoStageLayout {
+        let width = max(containerSize.width, 0)
+        let height = max(containerSize.height, 0)
+        let safeGutter = max(gutter, 0)
+        let padding = safeGutter * 2
+        let ratio = normalizedAspectRatio(aspectRatio)
+        let isSideBySide = width > height
+
+        if isSideBySide {
+            let maxStageColumnWidth = showsCaptions ? width * 0.58 : width
+            let maxStageBounds = CGSize(
+                width: max(maxStageColumnWidth - padding, 0),
+                height: max(height - padding, 0)
+            )
+            let fittedSize = fit(aspectRatio: ratio, in: maxStageBounds)
+            let stageColumnWidth: CGFloat
+            let captionsColumnWidth: CGFloat
+            if showsCaptions {
+                let idealColumnWidth = min(maxStageColumnWidth, fittedSize.width + padding)
+                stageColumnWidth = min(max(idealColumnWidth, 0), width)
+                captionsColumnWidth = max(width - stageColumnWidth, 0)
+            } else {
+                stageColumnWidth = width
+                captionsColumnWidth = 0
+            }
+            return VideoStageLayout(
+                isSideBySide: true,
+                stageColumnWidth: stageColumnWidth,
+                captionsColumnWidth: captionsColumnWidth,
+                stageSize: fittedSize,
+                portraitHeaderHeight: 0
+            )
+        }
+
+        let maxStageHeight = showsCaptions ? height * 0.55 : max(height - padding, 0)
+        let maxStageBounds = CGSize(
+            width: max(width - padding, 0),
+            height: max(maxStageHeight, 0)
+        )
+        let fittedSize = fit(aspectRatio: ratio, in: maxStageBounds)
+        return VideoStageLayout(
+            isSideBySide: false,
+            stageColumnWidth: width,
+            captionsColumnWidth: showsCaptions ? width : 0,
+            stageSize: fittedSize,
+            portraitHeaderHeight: fittedSize.height
+        )
+    }
+}
+
 struct VideoState: Equatable {
     var activeIndex: Int
     var transcript = TranscriptPosition.synced
@@ -98,6 +184,7 @@ struct VideoState: Equatable {
     var embedRetryToken = 0
     var seekError: UserFacingIssue?
     var showsCaptions = true
+    var aspectRatio: CGFloat?
 
     var seekTo: Double? {
         pendingSeek?.seconds
@@ -128,6 +215,7 @@ enum VideoAction {
     case embed(EmbedPhase)
     case retryEmbed
     case showCaptions(Bool)
+    case aspectRatio(CGFloat)
     case left
 }
 
@@ -207,6 +295,14 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
     case let .showCaptions(shows):
         nextState.transcript = .synced
         nextState.showsCaptions = shows
+    case let .aspectRatio(rawRatio):
+        guard rawRatio.isFinite, rawRatio > 0 else {
+            return nextState
+        }
+        if let currentRatio = nextState.aspectRatio, abs(currentRatio - rawRatio) <= 0.005 {
+            return nextState
+        }
+        nextState.aspectRatio = rawRatio
     case .paused:
         break
     case .left:
@@ -357,7 +453,7 @@ final class VideoCoordinator {
             Task {
                 await library.saveProgress()
             }
-        case .plate(.done), .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions:
+        case .plate(.done), .seekFailed, .resumeFollowing, .pinned, .embed, .retryEmbed, .showCaptions, .aspectRatio:
             break
         }
     }

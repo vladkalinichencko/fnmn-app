@@ -804,4 +804,73 @@ final class ArchitectureGuardTests: XCTestCase {
             "SettingsScreen must present the binary Layout choice as a segmented control matching Reading Line Handle"
         )
     }
+
+    func testVideoStageHugsFittedAspectRatioFromLiveGeometry() throws {
+        let source = try contents(of: "VideoReaderView.swift")
+        XCTAssertFalse(
+            source.contains(".aspectRatio(16 / 9"),
+            "VideoReaderView.swift must size the stage from VideoStageLayout and reported video aspect ratio, not hardcoded 16 / 9"
+        )
+        XCTAssertTrue(
+            source.contains("VideoStageLayout.compute("),
+            "VideoReaderView.swift must compute layout synchronously from GeometryReader via VideoStageLayout"
+        )
+        XCTAssertFalse(
+            source.contains("@State private var containerSize"),
+            "VideoReaderView.swift must not cache containerSize in @State across rotations"
+        )
+        XCTAssertFalse(
+            source.contains("@State private var stageHeight"),
+            "VideoReaderView.swift must not cache stageHeight in @State across rotations"
+        )
+        XCTAssertTrue(
+            source.contains("GeometryReader"),
+            "VideoReaderView.swift must drive stage and captions geometry directly from GeometryReader"
+        )
+    }
+
+    func testContentsOverlayStaysTranslucentWithTrailingCountsAndTitleMorph() throws {
+        let source = try contents(of: "MaterialReader.swift")
+        let sectionTitleStart = try XCTUnwrap(source.range(of: "private struct SectionTitle:"))
+        let overlayStart = try XCTUnwrap(source.range(of: "private struct ContentsOverlay:"))
+        let revealStart = try XCTUnwrap(source.range(of: "private struct ContentsRevealRow:"))
+
+        let sectionTitleSlice = String(source[sectionTitleStart.lowerBound ..< overlayStart.lowerBound])
+        let overlaySlice = String(source[overlayStart.lowerBound ..< revealStart.lowerBound])
+
+        XCTAssertFalse(
+            overlaySlice.contains("ultraThinMaterial"),
+            "ContentsOverlay must keep blurred article text visible instead of an opaque frosted backdrop"
+        )
+        XCTAssertFalse(
+            overlaySlice.contains("checkmark"),
+            "ContentsOverlay must not render a checkmark next to the active heading"
+        )
+        XCTAssertFalse(
+            overlaySlice.contains(".move(edge: .top)"),
+            "ContentsOverlay must use progressive top-to-bottom reveal instead of a top-slide transition"
+        )
+        let contentsMountSlice = try XCTUnwrap(source.range(of: "if isContentsMounted")).upperBound
+        let findBarSlice = try XCTUnwrap(source.range(of: "if reader.state.find != nil")).lowerBound
+        XCTAssertFalse(
+            String(source[contentsMountSlice ..< findBarSlice]).contains(".move(edge: .top)"),
+            "MaterialReader must mount ContentsOverlay without a top-slide transition"
+        )
+        XCTAssertTrue(
+            overlaySlice.contains("REEDTypography.sectionTitle"),
+            "ContentsOverlay must display the article title as the largest header"
+        )
+        XCTAssertTrue(
+            overlaySlice.contains("REEDColor.metaText"),
+            "ContentsOverlay must style paragraph counts with REEDColor.metaText"
+        )
+        XCTAssertTrue(
+            overlaySlice.contains("matchedGeometryEffect("),
+            "ContentsOverlay must morph the active title into its destination position"
+        )
+        XCTAssertTrue(
+            sectionTitleSlice.contains("matchedGeometryEffect("),
+            "SectionTitle must pair matchedGeometryEffect with ContentsOverlay using ContentsTitleTarget"
+        )
+    }
 }

@@ -15,8 +15,6 @@ struct VideoReaderView: View {
     @Environment(ImportJobs.self) private var imports
     @Environment(\.scenePhase) private var scenePhase
     let video: VideoCoordinator
-    @State private var stageHeight: CGFloat = 0
-    @State private var containerSize: CGSize = .zero
     private var hasCaptions: Bool {
         !video.cues.isEmpty
     }
@@ -57,54 +55,55 @@ struct VideoReaderView: View {
     }
 
     var body: some View {
-        let isSideBySide = containerSize.width > containerSize.height
         let showsCaptions = hasCaptions && video.state.showsCaptions
 
-        Group {
-            if isSideBySide {
-                HStack(spacing: 0) {
-                    stage
-                        .padding(REEDSpacing.gutter)
+        GeometryReader { proxy in
+            let containerSize = CGSize(
+                width: max(proxy.size.width, 0),
+                height: max(proxy.size.height, 0)
+            )
+            let layout = VideoStageLayout.compute(
+                containerSize: containerSize,
+                aspectRatio: video.state.aspectRatio,
+                showsCaptions: showsCaptions,
+                gutter: REEDSpacing.gutter
+            )
+
+            ZStack(alignment: .topLeading) {
+                if showsCaptions {
+                    captions
+                        .contentMargins(
+                            .top,
+                            layout.isSideBySide ? 0 : layout.portraitHeaderHeight + REEDSpacing.gap,
+                            for: .scrollContent
+                        )
+                        .contentMargins(
+                            .top,
+                            layout.isSideBySide ? 0 : layout.portraitHeaderHeight,
+                            for: .scrollIndicators
+                        )
                         .frame(
-                            width: showsCaptions ? containerSize.width * 0.58 : containerSize.width,
+                            width: layout.captionsColumnWidth,
                             height: containerSize.height
                         )
-                    if showsCaptions {
-                        captions
-                            .frame(width: containerSize.width * 0.42, height: containerSize.height)
-                            .transition(.opacity)
-                    }
+                        .padding(.leading, layout.isSideBySide ? layout.stageColumnWidth : 0)
+                        .transition(.opacity)
                 }
-            } else {
-                ZStack(alignment: showsCaptions ? .top : .center) {
-                    if showsCaptions {
-                        captions
-                            .contentMargins(.top, stageHeight + REEDSpacing.gap, for: .scrollContent)
-                            .contentMargins(.top, stageHeight, for: .scrollIndicators)
-                            .transition(.opacity)
-                    }
-                    stage
-                        .padding(.horizontal, REEDSpacing.gutter)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            stageHeight = $0
-                        }
-                }
-                .frame(
-                    maxWidth: .infinity,
-                    maxHeight: .infinity,
-                    alignment: showsCaptions ? .top : .center
-                )
+
+                stage(size: layout.stageSize)
+                    .frame(
+                        width: layout.stageColumnWidth,
+                        height: layout.isSideBySide || !showsCaptions
+                            ? containerSize.height
+                            : layout.portraitHeaderHeight,
+                        alignment: .center
+                    )
             }
+            .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
+            .animation(REEDMotion.smooth, value: video.state.aspectRatio)
+            .animation(REEDMotion.smooth, value: showsCaptions)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGSize.self) {
-            $0.size
-        } action: {
-            containerSize = $0
-        }
-        .animation(.smooth, value: showsCaptions)
         .modifier(ReaderAppearanceModifier())
         .navigationTitle(library.queries.item(package.material.id)?.title ?? package.material.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -139,6 +138,21 @@ struct VideoReaderView: View {
         .task {
             _ = server.savedConnection()
         }
+        .task(id: youTubeAspectTaskID) {
+            guard let videoID = youTubeAspectTaskID else {
+                return
+            }
+            if let aspectRatio = await YouTubeEmbedView.fetchAspectRatio(videoID: videoID) {
+                video.send(.aspectRatio(aspectRatio))
+            }
+        }
+    }
+
+    private var youTubeAspectTaskID: String? {
+        guard source == .embed, case let .youTube(videoID) = playback else {
+            return nil
+        }
+        return videoID
     }
 
     @ViewBuilder
@@ -207,10 +221,9 @@ struct VideoReaderView: View {
         }
     }
 
-    private var stage: some View {
+    private func stage(size: CGSize) -> some View {
         player
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
+            .frame(width: size.width, height: size.height)
             .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))
             .reedSurface(.plate(cornerRadius: REEDRadius.plate))
     }
@@ -259,6 +272,9 @@ struct VideoReaderView: View {
                 },
                 onPause: {
                     video.send(.paused)
+                },
+                onAspectRatio: { aspectRatio in
+                    video.send(.aspectRatio(aspectRatio))
                 }
             )
         case .embed:
@@ -307,6 +323,9 @@ struct VideoReaderView: View {
                         },
                         onPause: {
                             video.send(.paused)
+                        },
+                        onAspectRatio: { aspectRatio in
+                            video.send(.aspectRatio(aspectRatio))
                         }
                     )
                 case .unavailable:
@@ -489,11 +508,11 @@ private struct CueRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(cue.formattedTime)
-                .font(.caption.monospacedDigit())
+                .font(current ? .caption.monospacedDigit().bold() : .caption.monospacedDigit())
                 .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 .frame(minWidth: 36, alignment: .trailing)
             Text(cue.text)
-                .font(readerFont.font(.body))
+                .font(current ? readerFont.font(.body).bold() : readerFont.font(.body))
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -506,7 +525,7 @@ private struct VideoPlaceholder<Content: View>: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(content: content)
     }
 }
@@ -519,6 +538,7 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let onSeekFailed: @MainActor (Int, String) -> Void
     let onSeconds: @MainActor (Double) -> Void
     let onPause: @MainActor () -> Void
+    let onAspectRatio: @MainActor (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -538,7 +558,13 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         controller.player = player
         controller.videoGravity = .resizeAspect
         controller.allowsPictureInPicturePlayback = true
-        context.coordinator.observe(player, seconds: onSeconds, paused: onPause)
+        controller.view.backgroundColor = .clear
+        context.coordinator.observe(
+            player,
+            seconds: onSeconds,
+            paused: onPause,
+            aspectRatio: onAspectRatio
+        )
         return controller
     }
 
@@ -576,11 +602,14 @@ private struct SystemPlayer: UIViewControllerRepresentable {
         var lastDispatchedSeekID: Int?
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
+        private var presentationSizeObserver: NSKeyValueObservation?
+        private var aspectRatioTask: Task<Void, Never>?
 
         func observe(
             _ player: AVPlayer,
             seconds: @escaping @MainActor (Double) -> Void,
-            paused: @escaping @MainActor () -> Void
+            paused: @escaping @MainActor () -> Void,
+            aspectRatio: @escaping @MainActor (CGFloat) -> Void
         ) {
             timeObserver = player.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -598,9 +627,49 @@ private struct SystemPlayer: UIViewControllerRepresentable {
                     paused()
                 }
             }
+            presentationSizeObserver = player.currentItem?.observe(
+                \.presentationSize,
+                options: [.initial, .new]
+            ) { observedItem, _ in
+                let size = observedItem.presentationSize
+                guard size.width > 0, size.height > 0 else {
+                    return
+                }
+                let ratio = size.width / size.height
+                Task { @MainActor in
+                    aspectRatio(ratio)
+                }
+            }
+            aspectRatioTask?.cancel()
+            aspectRatioTask = Task {
+                guard let asset = player.currentItem?.asset,
+                      let videoTracks = try? await asset.loadTracks(withMediaType: .video),
+                      let videoTrack = videoTracks.first,
+                      !Task.isCancelled,
+                      let naturalSize = try? await videoTrack.load(.naturalSize),
+                      let preferredTransform = try? await videoTrack.load(.preferredTransform),
+                      !Task.isCancelled else {
+                    return
+                }
+                if let item = player.currentItem,
+                   item.presentationSize.width > 0,
+                   item.presentationSize.height > 0 {
+                    return
+                }
+                let orientedSize = naturalSize.applying(preferredTransform)
+                let orientedWidth = abs(orientedSize.width)
+                let orientedHeight = abs(orientedSize.height)
+                guard orientedWidth > 0, orientedHeight > 0 else {
+                    return
+                }
+                aspectRatio(orientedWidth / orientedHeight)
+            }
         }
 
         func stop(_ player: AVPlayer?) {
+            aspectRatioTask?.cancel()
+            aspectRatioTask = nil
+            presentationSizeObserver = nil
             if let timeObserver {
                 player?.removeTimeObserver(timeObserver)
             }
@@ -763,6 +832,46 @@ struct YouTubeEmbedView: UIViewRepresentable {
             }
             onPhase?(.failed(error.localizedDescription))
         }
+    }
+
+    private struct OEmbedDimensions: Decodable {
+        let width: Double?
+        let height: Double?
+    }
+
+    static func aspectRatio(fromOEmbedData data: Data) -> CGFloat? {
+        guard let dimensions = try? JSONDecoder().decode(OEmbedDimensions.self, from: data),
+              let width = dimensions.width,
+              let height = dimensions.height,
+              width > 0,
+              height > 0 else {
+            return nil
+        }
+        let ratio = CGFloat(width / height)
+        guard ratio.isFinite, ratio > 0 else {
+            return nil
+        }
+        if abs(ratio - VideoStageLayout.defaultAspectRatio) < 0.01 {
+            return VideoStageLayout.defaultAspectRatio
+        }
+        return ratio
+    }
+
+    static func fetchAspectRatio(videoID: String) async -> CGFloat? {
+        guard var components = URLComponents(string: "https://www.youtube.com/oembed") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoID)"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              let httpResponse = response as? HTTPURLResponse,
+              (200..<300).contains(httpResponse.statusCode) else {
+            return nil
+        }
+        return aspectRatio(fromOEmbedData: data)
     }
 
     static func page(videoID: String, origin: URL, start: Double, generation: Int) -> String {

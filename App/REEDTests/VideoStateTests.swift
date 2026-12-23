@@ -216,4 +216,100 @@ final class VideoStateTests: XCTestCase {
         XCTAssertEqual(videoReduce(state, .jumped(toCue: cues.count), cues: cues), state)
         XCTAssertEqual(videoReduce(state, .jumped(toCue: 0), cues: []), state)
     }
+
+    func testAspectRatioUpdatesIgnoreInvalidValuesAndSmallJitter() {
+        let initial = videoReduce(state, .aspectRatio(0), cues: cues)
+        XCTAssertNil(initial.aspectRatio)
+        XCTAssertNil(videoReduce(state, .aspectRatio(-1), cues: cues).aspectRatio)
+        XCTAssertNil(videoReduce(state, .aspectRatio(.nan), cues: cues).aspectRatio)
+        XCTAssertNil(videoReduce(state, .aspectRatio(.infinity), cues: cues).aspectRatio)
+
+        let fourByThree = videoReduce(state, .aspectRatio(4.0 / 3.0), cues: cues)
+        XCTAssertEqual(fourByThree.aspectRatio ?? 0, 4.0 / 3.0, accuracy: 0.0001)
+
+        let jitter = videoReduce(fourByThree, .aspectRatio(4.0 / 3.0 + 0.001), cues: cues)
+        XCTAssertEqual(jitter.aspectRatio, fourByThree.aspectRatio)
+
+        let portrait = videoReduce(fourByThree, .aspectRatio(9.0 / 16.0), cues: cues)
+        XCTAssertEqual(portrait.aspectRatio ?? 0, 9.0 / 16.0, accuracy: 0.0001)
+    }
+
+    func testStageLayoutHugsVideoAspectRatioInLandscapeWithoutMargins() {
+        let landscapeSize = CGSize(width: 844, height: 330)
+        let gutter: CGFloat = 16
+        let ratios: [CGFloat] = [4.0 / 3.0, 16.0 / 9.0, 1.0, 9.0 / 16.0, 21.0 / 9.0]
+
+        for showsCaptions in [false, true] {
+            for ratio in ratios {
+                let layout = VideoStageLayout.compute(
+                    containerSize: landscapeSize,
+                    aspectRatio: ratio,
+                    showsCaptions: showsCaptions,
+                    gutter: gutter
+                )
+                XCTAssertTrue(layout.isSideBySide)
+                XCTAssertEqual(layout.stageColumnWidth + layout.captionsColumnWidth, landscapeSize.width, accuracy: 0.01)
+                XCTAssertLessThanOrEqual(layout.stageSize.width + gutter * 2, layout.stageColumnWidth + 0.01)
+                XCTAssertLessThanOrEqual(layout.stageSize.height + gutter * 2, landscapeSize.height + 0.01)
+                XCTAssertEqual(layout.stageSize.width / layout.stageSize.height, ratio, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testStageLayoutKeepsPortraitBoundsAndCaptionRoomAcrossAspects() {
+        let portraitSize = CGSize(width: 390, height: 750)
+        let gutter: CGFloat = 16
+        let ratios: [CGFloat] = [4.0 / 3.0, 16.0 / 9.0, 1.0, 9.0 / 16.0]
+
+        for ratio in ratios {
+            let withCaptions = VideoStageLayout.compute(
+                containerSize: portraitSize,
+                aspectRatio: ratio,
+                showsCaptions: true,
+                gutter: gutter
+            )
+            XCTAssertFalse(withCaptions.isSideBySide)
+            XCTAssertEqual(withCaptions.stageColumnWidth, portraitSize.width)
+            XCTAssertEqual(withCaptions.captionsColumnWidth, portraitSize.width)
+            XCTAssertEqual(withCaptions.portraitHeaderHeight, withCaptions.stageSize.height)
+            XCTAssertLessThanOrEqual(withCaptions.stageSize.width + gutter * 2, portraitSize.width + 0.01)
+            XCTAssertLessThanOrEqual(withCaptions.stageSize.height, portraitSize.height * 0.55 + 0.01)
+            XCTAssertEqual(withCaptions.stageSize.width / withCaptions.stageSize.height, ratio, accuracy: 0.001)
+
+            let withoutCaptions = VideoStageLayout.compute(
+                containerSize: portraitSize,
+                aspectRatio: ratio,
+                showsCaptions: false,
+                gutter: gutter
+            )
+            XCTAssertFalse(withoutCaptions.isSideBySide)
+            XCTAssertEqual(withoutCaptions.captionsColumnWidth, 0)
+            XCTAssertLessThanOrEqual(withoutCaptions.stageSize.height + gutter * 2, portraitSize.height + 0.01)
+            XCTAssertEqual(withoutCaptions.stageSize.width / withoutCaptions.stageSize.height, ratio, accuracy: 0.001)
+        }
+    }
+
+    func testYouTubeOEmbedAspectRatioParsesFourByThreeAndSnapsRoundedSixteenByNine() {
+        let fourByThreeJSON = Data("{\"width\":200,\"height\":150}".utf8)
+        XCTAssertEqual(YouTubeEmbedView.aspectRatio(fromOEmbedData: fourByThreeJSON) ?? 0, 4.0 / 3.0, accuracy: 0.0001)
+
+        let roundedWideJSON = Data("{\"width\":200,\"height\":113}".utf8)
+        XCTAssertEqual(YouTubeEmbedView.aspectRatio(fromOEmbedData: roundedWideJSON) ?? 0, 16.0 / 9.0, accuracy: 0.0001)
+
+        let invalidJSON = Data("{\"width\":0,\"height\":150}".utf8)
+        XCTAssertNil(YouTubeEmbedView.aspectRatio(fromOEmbedData: invalidJSON))
+    }
+
+    func testStageLayoutHandlesZeroContainerSizeSafely() {
+        let layout = VideoStageLayout.compute(
+            containerSize: .zero,
+            aspectRatio: nil,
+            showsCaptions: true,
+            gutter: 16
+        )
+        XCTAssertEqual(layout.stageSize, .zero)
+        XCTAssertEqual(layout.stageColumnWidth, 0)
+        XCTAssertEqual(layout.captionsColumnWidth, 0)
+        XCTAssertEqual(layout.portraitHeaderHeight, 0)
+    }
 }

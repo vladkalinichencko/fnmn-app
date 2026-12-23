@@ -11,12 +11,13 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  guards:
-    name: guards
+  fast-checks:
+    name: fast-checks
     runs-on: xcode-27
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,5 +29,55 @@ jobs:
         run: brew install swiftlint
       - name: Install the server's Python packages
         run: python3 -m pip install -r server/requirements.txt ruff pyright
-      - name: Run the guards
-        run: python3 scripts/guards.py --app --base "origin/${{ github.base_ref || 'master' }}"
+      - name: Run fast checks
+        run: python3 scripts/guards.py --only fast --keep-going --base "origin/${{ github.base_ref || 'master' }}"
+
+  core-and-build:
+    name: core-and-build
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Run core tests and app builds
+        run: python3 scripts/guards.py --only core build --keep-going --base "origin/${{ github.base_ref || 'master' }}"
+
+  app-tests:
+    name: app-tests
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Run simulator unit tests
+        run: python3 scripts/guards.py --only app-tests --keep-going --base "origin/${{ github.base_ref || 'master' }}"
+
+  design-snapshots:
+    name: design-snapshots
+    runs-on: xcode-27
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Run design system snapshot tests
+        run: python3 scripts/guards.py --only snapshots --keep-going --base "origin/${{ github.base_ref || 'master' }}"
+      - name: Check design snapshot diffs
+        id: diffs
+        if: always()
+        run: |
+          DIFF_DIR="$HOME/Library/Application Support/REED/design-diffs"
+          if [ -d "$DIFF_DIR" ] && [ -n "$(ls -A "$DIFF_DIR")" ]; then
+            echo "path=$DIFF_DIR" >> "$GITHUB_OUTPUT"
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload design snapshot diffs
+        if: always() && steps.diffs.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-snapshot-diffs
+          path: ${{ steps.diffs.outputs.path }}
+          if-no-files-found: ignore
