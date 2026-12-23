@@ -189,18 +189,10 @@ struct SearchResults: View {
                 navigation.open(.item(articleGroup.itemID))
             }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                Text(articleGroup.highlightedTitle ?? AttributedString(title))
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text(articleGroup.totalHits, format: .number)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(REEDColor.metaText)
-                    .monospacedDigit()
-                Spacer(minLength: 0)
-            }
+            REEDCountTitle(
+                articleGroup.highlightedTitle ?? AttributedString(title),
+                count: articleGroup.totalHits
+            )
         }
         .buttonStyle(.plain)
         .contextMenu {

@@ -231,18 +231,7 @@ private struct AnnotationGroupSection: View {
             Button {
                 navigation.open(.item(group.item.id))
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
-                    Text(group.item.title)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(group.annotations.count, format: .number)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(REEDColor.metaText)
-                        .monospacedDigit()
-                    Spacer(minLength: 0)
-                }
+                REEDCountTitle(group.item.title, count: group.annotations.count)
             }
             .buttonStyle(.plain)
 

@@ -619,4 +619,40 @@ final class ArchitectureGuardTests: XCTestCase {
             "Card width and scaled corner radius must come from REEDMetrics.cardIdealWidth and REEDRadius.scaledTile(forWidth:)"
         )
     }
+
+    func testTitleCountsReuseREEDCountTitleWithSingleAxisColorHierarchy() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let searchSource = try String(contentsOf: root.appending(path: "App/REED/Library/SearchResults.swift"), encoding: .utf8)
+        let shelfSource = try String(contentsOf: root.appending(path: "App/REED/Shelf/ShelfScreen.swift"), encoding: .utf8)
+        let blockSource = try String(contentsOf: root.appending(path: "App/REED/Reader/BlockView.swift"), encoding: .utf8)
+
+        XCTAssertTrue(
+            searchSource.contains("REEDCountTitle("),
+            "SearchResults must reuse REEDCountTitle for title and hit count headers"
+        )
+        XCTAssertTrue(
+            shelfSource.contains("REEDCountTitle("),
+            "ShelfScreen must reuse REEDCountTitle for title and annotation count headers"
+        )
+        XCTAssertFalse(
+            searchSource.contains("format: .number"),
+            "SearchResults must not hand-roll inline numeric counts outside REEDCountTitle"
+        )
+        XCTAssertFalse(
+            shelfSource.contains("format: .number"),
+            "ShelfScreen must not hand-roll inline numeric counts outside REEDCountTitle"
+        )
+        if let headingStart = blockSource.range(of: "struct HeadingView:") {
+            let headingSlice = blockSource[headingStart.lowerBound...]
+            XCTAssertFalse(
+                headingSlice.prefix(1200).contains(".font(.subheadline.monospacedDigit())"),
+                "HeadingView folded count must match the heading font and vary only color"
+            )
+        } else {
+            XCTFail("Missing HeadingView in BlockView.swift")
+        }
+    }
 }

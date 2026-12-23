@@ -898,6 +898,51 @@ public struct REEDStatusLine: View {
     }
 }
 
+public struct REEDCountTitle: View {
+    public let title: AttributedString
+    public let count: Int
+    public var font: Font
+    public var lineLimit: Int
+
+    public init(
+        _ title: String,
+        count: Int,
+        font: Font = REEDTypography.groupTitle,
+        lineLimit: Int = 2
+    ) {
+        self.title = AttributedString(title)
+        self.count = count
+        self.font = font
+        self.lineLimit = lineLimit
+    }
+
+    public init(
+        _ title: AttributedString,
+        count: Int,
+        font: Font = REEDTypography.groupTitle,
+        lineLimit: Int = 2
+    ) {
+        self.title = title
+        self.count = count
+        self.font = font
+        self.lineLimit = lineLimit
+    }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
+            Text(title)
+                .foregroundStyle(.primary)
+                .lineLimit(lineLimit)
+                .multilineTextAlignment(.leading)
+            Text(count, format: .number)
+                .foregroundStyle(REEDColor.metaText)
+                .monospacedDigit()
+            Spacer(minLength: 0)
+        }
+        .font(font)
+    }
+}
+
 public struct REEDWidgetSectionHeader: View {
     public let title: String
 

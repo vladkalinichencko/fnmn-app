@@ -127,8 +127,9 @@ struct HeadingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if case let .closed(hidden) = fold, hidden > 0 {
                 Text(hidden, format: .number)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(font)
+                    .monospacedDigit()
+                    .foregroundStyle(REEDColor.metaText)
                     .transition(.blurReplace)
             }
             if fold != .none {

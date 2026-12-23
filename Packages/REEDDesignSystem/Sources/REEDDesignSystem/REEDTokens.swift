@@ -201,6 +201,7 @@ public enum REEDRadius {
 
 public enum REEDTypography {
     public static let sectionTitle = Font.title.bold()
+    public static let groupTitle = Font.title3.weight(.bold)
     public static let cardTitle = Font.title3.weight(.black)
     public static let rowTitle = Font.headline
     public static let meta = Font.subheadline.weight(.semibold)
