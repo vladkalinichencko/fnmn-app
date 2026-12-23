@@ -15,18 +15,18 @@ struct MaterialReader: View {
         let isNarrationActive = narration?.phase.isActive == true
 
         ReadingSession(reader: reader, narratedPiece: narration?.phase.activePiece)
-            .blur(radius: showsContents ? 16 : 0)
+            .blur(radius: showsContents ? 10 : 0)
             .overlay {
                 if showsContents {
                     ContentsOverlay(reader: reader) {
-                        withAnimation(REEDMotion.smooth) {
+                        withAnimation(REEDMotion.snappy) {
                             showsContents = false
                         }
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(REEDMotion.smooth, value: showsContents)
+            .animation(REEDMotion.snappy, value: showsContents)
             .safeAreaBar(edge: .top, spacing: 0) {
                 if reader.state.find != nil {
                     FindBar(reader: reader)
@@ -235,7 +235,7 @@ private struct ContentsOverlay: View {
                 Rectangle()
                     .fill(.ultraThinMaterial)
                 Rectangle()
-                    .fill(REEDColor.canvas.opacity(0.45))
+                    .fill(REEDColor.canvas.opacity(0.28))
             }
             .ignoresSafeArea()
             .onTapGesture(perform: dismiss)
@@ -243,24 +243,15 @@ private struct ContentsOverlay: View {
             PlateScrollList(
                 items: reader.document.headings,
                 id: \.id,
-                spacing: 2,
+                spacing: REEDSpacing.xxs,
                 horizontalPadding: 0,
-                topPadding: REEDSpacing.section,
+                topPadding: REEDSpacing.sm,
                 bottomPadding: REEDSpacing.section,
                 maxContentWidth: REEDMetrics.listMaxWidth,
                 followID: activeHeadingPiece,
                 followAnchor: .center
             ) {
-                HStack(alignment: .center) {
-                    Text("Contents")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.primary)
-                    Spacer(minLength: 0)
-                    REEDIconButton("Close", systemImage: "xmark", size: .control, variant: .glass, action: dismiss)
-                }
-                .padding(.horizontal, REEDSpacing.gutter)
-                .padding(.top, REEDSpacing.sm)
-                .padding(.bottom, REEDSpacing.md)
+                EmptyView()
             } row: { heading in
                 let depth = max(heading.level - baseLevel, 0)
                 let isCurrent = heading.piece == activeHeadingPiece
@@ -268,19 +259,20 @@ private struct ContentsOverlay: View {
                 let indent = CGFloat(depth) * 20
                 let headingTitle = reader.headingTitle(at: heading.piece)
                     ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+                let sectionCount = reader.document.sections[heading.piece]?.size
 
                 Button {
                     dismiss()
                     reader.send(.jumpToHeading(heading.piece))
                 } label: {
-                    HStack(spacing: REEDSpacing.sm) {
-                        Text(headingTitle)
-                            .font(headingFont(for: depth))
-                            .foregroundStyle(.primary)
-                            .opacity(isRead ? REEDColor.readOpacity : 1)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .lastTextBaseline, spacing: REEDSpacing.sm) {
+                        REEDCountTitle(
+                            headingTitle,
+                            count: sectionCount,
+                            font: headingFont(for: depth),
+                            lineLimit: 3
+                        )
+                        .opacity(isRead ? REEDColor.readOpacity : 1)
 
                         if isCurrent {
                             Image(systemName: "checkmark")
@@ -290,7 +282,7 @@ private struct ContentsOverlay: View {
                     }
                     .padding(.leading, REEDSpacing.gutter + indent)
                     .padding(.trailing, REEDSpacing.gutter)
-                    .padding(.vertical, depth == 0 ? 12 : 9)
+                    .padding(.vertical, depth == 0 ? REEDSpacing.md : REEDSpacing.sm)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

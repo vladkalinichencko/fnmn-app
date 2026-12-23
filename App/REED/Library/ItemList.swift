@@ -60,10 +60,17 @@ struct ItemList: View {
     var album: String?
     var query = ""
     var dimmed = false
+    var showsEmptyProgress = false
 
     var body: some View {
         CardList(items: items) { libraryItem in
-            ItemRow(item: libraryItem, album: album, query: query, dimmed: dimmed)
+            ItemRow(
+                item: libraryItem,
+                album: album,
+                query: query,
+                dimmed: dimmed,
+                showsEmptyProgress: showsEmptyProgress
+            )
         }
     }
 }
@@ -73,6 +80,7 @@ struct ItemRow: View {
     var album: String?
     var query = ""
     var dimmed = false
+    var showsEmptyProgress = false
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
@@ -109,7 +117,8 @@ struct ItemRow: View {
                             .foregroundStyle(REEDColor.metaText)
                             .lineLimit(2)
                     }
-                    if let displayedProgress = activeImportJob?.fraction ?? progress, displayedProgress > 0 {
+                    let displayedProgress = activeImportJob?.fraction ?? progress
+                    if showsEmptyProgress || (displayedProgress ?? 0) > 0 {
                         REEDProgressLine(progress: displayedProgress)
                             .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
                             .padding(.top, REEDSpacing.xxs)

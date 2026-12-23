@@ -55,11 +55,12 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
             .onAppear {
                 onProxyReady?(proxy)
             }
-            .onChange(of: followID, initial: true) { _, targetID in
-                guard let targetID else {
+            .task(id: followID) {
+                guard let targetID = followID else {
                     return
                 }
-                withAnimation(.snappy(duration: 0.3)) {
+                await Task.yield()
+                withAnimation(.snappy(duration: 0.25)) {
                     proxy.scrollTo(targetID, anchor: followAnchor)
                 }
             }

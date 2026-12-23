@@ -71,9 +71,9 @@ struct LibraryScreen: View {
             if !continueItems.isEmpty {
                 LibrarySection("Continue") {
                     if layout == .grid {
-                        ItemGrid(items: continueItems)
+                        ItemGrid(items: continueItems, showsEmptyProgress: true)
                     } else {
-                        ItemList(items: continueItems)
+                        ItemList(items: continueItems, showsEmptyProgress: true)
                     }
                 }
             }

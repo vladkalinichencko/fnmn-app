@@ -8,10 +8,17 @@ struct ItemGrid: View {
     var album: String?
     var query = ""
     var dimmed = false
+    var showsEmptyProgress = false
 
     var body: some View {
         REEDCardColumns(items: items, idealWidth: REEDMetrics.cardIdealWidth) { item in
-            ItemTile(item: item, album: album, query: query, dimmed: dimmed)
+            ItemTile(
+                item: item,
+                album: album,
+                query: query,
+                dimmed: dimmed,
+                showsEmptyProgress: showsEmptyProgress
+            )
         }
     }
 }
@@ -21,6 +28,7 @@ struct ItemTile: View {
     var album: String?
     var query = ""
     var dimmed = false
+    var showsEmptyProgress = false
     var collectionLabel: String?
     var matchedExcerpt: String?
     var matchedSpans: [TextSpan] = []
@@ -59,7 +67,7 @@ struct ItemTile: View {
     private func unifiedTile(job: ImportJob?) -> some View {
         let displayedProgress = job?.fraction ?? progress
 
-        return REEDTile(progress: displayedProgress) {
+        return REEDTile(progress: displayedProgress, showsEmptyProgress: showsEmptyProgress) {
             if let itemCover = item.cover {
                 CoverImage(cover: itemCover, cornerRadius: 0) {
                     excerptBackdrop

@@ -75,7 +75,7 @@ struct SearchResults: View {
         }
         let articleLabel = articleIDs.count == 1 ? "1 item" : "\(articleIDs.count) items"
         let matchLabel = totalMatches == 1 ? "1 match" : "\(totalMatches) matches"
-        return "\(articleLabel), \(matchLabel)"
+        return "\(articleLabel) → \(matchLabel)"
     }
 
     var body: some View {

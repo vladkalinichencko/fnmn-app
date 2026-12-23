@@ -604,14 +604,27 @@ final class ArchitectureGuardTests: XCTestCase {
             widgetSource.contains("alignment: .center"),
             "ContinueWidget rows must align to the top of each slot like ItemRow"
         )
+        XCTAssertFalse(
+            widgetSource.contains("if item.progress > 0"),
+            "ContinueWidget must show a progress bar for every Continue item including 0%"
+        )
+        let readerSource = try String(contentsOf: root.appending(path: "App/REED/Reader/MaterialReader.swift"), encoding: .utf8)
+        XCTAssertFalse(
+            readerSource.contains("Text(\"Contents\")"),
+            "ContentsOverlay must not duplicate a Contents header beneath the navigation title"
+        )
         let componentsSource = try String(
             contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
             encoding: .utf8
         )
+        XCTAssertTrue(
+            componentsSource.contains("HStack(alignment: .lastTextBaseline"),
+            "REEDCountTitle must align counts to the last line baseline of wrapped titles"
+        )
         if let pillRange = componentsSource.range(of: "func reedCaptionPill(") {
             let pillEnd = componentsSource.index(
                 pillRange.lowerBound,
-                offsetBy: min(700, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex))
+                offsetBy: min(900, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex))
             )
             XCTAssertTrue(
                 componentsSource[pillRange.lowerBound ..< pillEnd].contains(".glassEffect("),

@@ -73,10 +73,11 @@ public extension View {
     func reedProgressLine(
         _ progress: Double?,
         cornerRadius: CGFloat,
-        color: Color = REEDColor.accent
+        color: Color = REEDColor.accent,
+        showsEmpty: Bool = false
     ) -> some View {
         overlay(alignment: .bottom) {
-            if let progress, progress > 0 {
+            if showsEmpty || (progress ?? 0) > 0 {
                 REEDProgressLine(progress: progress, color: color)
                     .padding(.horizontal, cornerRadius)
                     .padding(.bottom, REEDMetrics.progressInset)
@@ -363,6 +364,7 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
     public var aspectRatio: CGFloat
     public var progress: Double?
     public var progressColor: Color
+    public var showsEmptyProgress: Bool
     public var showsFade: Bool
     private let backdrop: Backdrop
     private let caption: Caption
@@ -371,6 +373,7 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
         aspectRatio: CGFloat = REEDMetrics.cardAspect,
         progress: Double? = nil,
         progressColor: Color = REEDColor.accent,
+        showsEmptyProgress: Bool = false,
         showsFade: Bool = true,
         @ViewBuilder backdrop: () -> Backdrop,
         @ViewBuilder caption: () -> Caption
@@ -378,6 +381,7 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
         self.aspectRatio = aspectRatio
         self.progress = progress
         self.progressColor = progressColor
+        self.showsEmptyProgress = showsEmptyProgress
         self.showsFade = showsFade
         self.backdrop = backdrop()
         self.caption = caption()
@@ -403,7 +407,11 @@ public struct REEDTile<Backdrop: View, Caption: View>: View {
                 }
                 .overlay(alignment: .bottom) {
                     caption
-                        .reedCaptionPill(progress: progress, progressColor: progressColor)
+                        .reedCaptionPill(
+                            progress: progress,
+                            progressColor: progressColor,
+                            showsEmptyProgress: showsEmptyProgress
+                        )
                 }
                 .reedCardShell(in: tileShape)
         }
@@ -453,16 +461,22 @@ public struct REEDMatchWell<Content: View>: View {
 public extension View {
     func reedCaptionPill(
         progress: Double? = nil,
-        progressColor: Color = REEDColor.accent
+        progressColor: Color = REEDColor.accent,
+        showsEmptyProgress: Bool = false
     ) -> some View {
-        let bottomCaptionPadding = (progress ?? 0) > 0
+        let bottomCaptionPadding = (showsEmptyProgress || (progress ?? 0) > 0)
             ? REEDMetrics.progressClearance - (REEDMetrics.cardPadding - 2)
             : 0
 
         return padding(REEDMetrics.cardPadding - 2)
             .padding(.bottom, bottomCaptionPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .reedProgressLine(progress, cornerRadius: REEDRadius.caption, color: progressColor)
+            .reedProgressLine(
+                progress,
+                cornerRadius: REEDRadius.caption,
+                color: progressColor,
+                showsEmpty: showsEmptyProgress
+            )
             .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
             .padding(REEDMetrics.captionInset)
     }
@@ -893,13 +907,13 @@ public struct REEDStatusLine: View {
 
 public struct REEDCountTitle: View {
     public let title: AttributedString
-    public let count: Int
+    public let count: Int?
     public var font: Font
     public var lineLimit: Int
 
     public init(
         _ title: String,
-        count: Int,
+        count: Int?,
         font: Font = REEDTypography.groupTitle,
         lineLimit: Int = 2
     ) {
@@ -911,7 +925,7 @@ public struct REEDCountTitle: View {
 
     public init(
         _ title: AttributedString,
-        count: Int,
+        count: Int?,
         font: Font = REEDTypography.groupTitle,
         lineLimit: Int = 2
     ) {
@@ -922,14 +936,16 @@ public struct REEDCountTitle: View {
     }
 
     public var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: REEDSpacing.sm) {
+        HStack(alignment: .lastTextBaseline, spacing: REEDSpacing.sm) {
             Text(title)
                 .foregroundStyle(.primary)
                 .lineLimit(lineLimit)
                 .multilineTextAlignment(.leading)
-            Text(count, format: .number)
-                .foregroundStyle(REEDColor.metaText)
-                .monospacedDigit()
+            if let count, count > 0 {
+                Text(count, format: .number)
+                    .foregroundStyle(REEDColor.metaText)
+                    .monospacedDigit()
+            }
             Spacer(minLength: 0)
         }
         .font(font)
