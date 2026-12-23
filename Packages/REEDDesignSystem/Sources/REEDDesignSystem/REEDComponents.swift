@@ -471,13 +471,13 @@ public extension View {
         return padding(REEDMetrics.cardPadding - 2)
             .padding(.bottom, bottomCaptionPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
             .reedProgressLine(
                 progress,
                 cornerRadius: REEDRadius.caption,
                 color: progressColor,
                 showsEmpty: showsEmptyProgress
             )
-            .glassEffect(.regular, in: .rect(cornerRadius: REEDRadius.caption))
             .padding(REEDMetrics.captionInset)
     }
 }

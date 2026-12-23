@@ -664,7 +664,6 @@ private struct ContentsChapterBars: View {
     private static let barHeight: CGFloat = 14
     private static let barCornerRadius: CGFloat = 1.5
     private static let barSpacing: CGFloat = 4
-    private static let unreadOpacity: Double = 0.2
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -679,17 +678,18 @@ private struct ContentsChapterBars: View {
 
     private func chapterBar(share: Double) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.barCornerRadius, style: .continuous)
-        return shape
-            .fill(.primary.opacity(Self.unreadOpacity))
-            .overlay(alignment: .top) {
-                if share > 0 {
-                    shape
-                        .fill(.primary)
-                        .frame(height: Self.barHeight * share)
-                }
+        return VStack(spacing: 0) {
+            if share > 0 {
+                Color.primary.opacity(REEDColor.readOpacity)
+                    .frame(height: Self.barHeight * share)
             }
-            .frame(width: Self.barWidth, height: Self.barHeight)
-            .clipShape(shape)
+            if share < 1 {
+                Color.primary
+                    .frame(height: Self.barHeight * (1 - share))
+            }
+        }
+        .frame(width: Self.barWidth, height: Self.barHeight)
+        .clipShape(shape)
     }
 }
 

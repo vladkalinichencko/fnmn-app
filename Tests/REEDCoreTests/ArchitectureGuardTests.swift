@@ -626,10 +626,19 @@ final class ArchitectureGuardTests: XCTestCase {
                 pillRange.lowerBound,
                 offsetBy: min(900, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex))
             )
+            let pillSlice = componentsSource[pillRange.lowerBound ..< pillEnd]
             XCTAssertTrue(
-                componentsSource[pillRange.lowerBound ..< pillEnd].contains(".glassEffect("),
+                pillSlice.contains(".glassEffect("),
                 "reedCaptionPill must keep its Liquid Glass effect for readability over card covers and excerpts"
             )
+            if let glassRange = pillSlice.range(of: ".glassEffect("),
+               let progressRange = pillSlice.range(of: ".reedProgressLine(") {
+                XCTAssertLessThan(
+                    glassRange.lowerBound,
+                    progressRange.lowerBound,
+                    "reedCaptionPill must apply .glassEffect before .reedProgressLine so Liquid Glass vibrancy does not mute the progress bar"
+                )
+            }
         } else {
             XCTFail("Missing reedCaptionPill definition in REEDComponents.swift")
         }
@@ -863,6 +872,12 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertTrue(
             overlaySlice.contains("ContentsChapterBars("),
             "ContentsOverlay must render horizontal scrollable chapter read-progress bars instead of inline counts"
+        )
+        let barsStart = try XCTUnwrap(source.range(of: "private struct ContentsChapterBars:"))
+        let barsSlice = String(source[barsStart.lowerBound ..< revealStart.lowerBound])
+        XCTAssertTrue(
+            barsSlice.contains("REEDColor.readOpacity"),
+            "ContentsChapterBars must dim read bars using REEDColor.readOpacity while keeping unread bars bright"
         )
         XCTAssertFalse(
             overlaySlice.contains("format: .number"),
