@@ -248,7 +248,7 @@ struct SettingsScreen: View {
         }
 
         Section {
-            LayoutPicker(selection: $layout)
+            LayoutPicker(selection: $layout, presentation: .segmented)
         } header: {
             Text("Layout")
         } footer: {

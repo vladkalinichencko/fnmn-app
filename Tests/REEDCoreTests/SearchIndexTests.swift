@@ -37,6 +37,37 @@ struct SearchIndexTests {
         #expect(hits.map(\.source) == [.material, .text, .annotation])
     }
 
+    @Test func yieldsOneArticleAtATimeMergingMaterialWithBodyAndAnnotations() async {
+        let bodies = [
+            "article:body": searchBody(["A paragraph about entropy."], id: "article:body"),
+        ]
+        let index = await SearchIndex.load(bodies: bodies, plainText: identity)
+        let articles = [
+            articleEntry("Entropy title only", id: "article:title"),
+            articleEntry("Entropy in text", id: "article:body"),
+        ]
+        let annotations = [
+            Annotation(materialID: "article:body", piece: 0, text: "Entropy", note: ""),
+        ]
+        var batches: [[SearchHit]] = []
+        _ = await index.hits(
+            query: "entropy",
+            articles: articles,
+            annotations: annotations,
+            addedAt: [:]
+        ) { batch in
+            batches.append(batch)
+        }
+
+        #expect(batches.count == 3)
+        #expect(batches.allSatisfy { Set($0.map(\.itemID)).count == 1 })
+        #expect(batches[0].map(\.itemID) == ["article:body", "article:body"])
+        #expect(Set(batches[0].map(\.source)) == Set([.material, .text]))
+        #expect(batches[1].map(\.source) == [.annotation])
+        #expect(batches[2].map(\.itemID) == ["article:title"])
+        #expect(batches[2].map(\.source) == [.material])
+    }
+
     @Test func aTextHitSpansTheWordsTheReaderSees() async {
         let bodies = ["article:one": searchBody(["Some **bold** entropy here."], id: "article:one")]
         let index = await SearchIndex.load(bodies: bodies) { $0.replacingOccurrences(of: "**", with: "") }
@@ -172,7 +203,8 @@ struct SearchIndexTests {
             addedAt: [:]
         ) { yields.append($0) }
         #expect(yields.count >= 2)
-        #expect(yields.first?.first?.source == .material)
+        #expect(yields.allSatisfy { Set($0.map(\.itemID)).count == 1 })
+        #expect(yields.first?.contains(where: { $0.source == .text }) == true)
         #expect(Set(yields.flatMap(\.self).map(\.id)) == Set(found.map(\.id)))
     }
 

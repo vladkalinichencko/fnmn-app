@@ -329,20 +329,19 @@ public struct SearchIndex: Sendable {
         }
 
         let foldedQuery = TextFold.folded(query)
-        var collectedHits: [SearchHit] = articles.compactMap { article in
+        let materialHits: [SearchHit] = articles.compactMap { article in
             guard !ReadingSearch.spans(of: query, in: article.searchText, wholeWords: true).isEmpty else {
                 return nil
             }
             let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
             return SearchHit(itemID: article.material.id, source: .material, text: summaryText)
         }
-
-        if !collectedHits.isEmpty {
-            await yield(collectedHits)
+        var materialHitsByItemID: [String: [SearchHit]] = [:]
+        for hit in materialHits {
+            materialHitsByItemID[hit.itemID, default: []].append(hit)
         }
-        guard !Task.isCancelled else {
-            return []
-        }
+        var collectedHits = materialHits
+        var yieldedItemIDs: Set<String> = []
 
         if let database {
             database.cancelFlag.withLock { $0 = false }
@@ -358,7 +357,23 @@ public struct SearchIndex: Sendable {
             }
             if !bodyHits.isEmpty {
                 collectedHits += bodyHits
-                await yield(bodyHits)
+                var bodyOrder: [String] = []
+                var bodyByItemID: [String: [SearchHit]] = [:]
+                for hit in bodyHits {
+                    if bodyByItemID[hit.itemID] == nil {
+                        bodyOrder.append(hit.itemID)
+                        bodyByItemID[hit.itemID] = []
+                    }
+                    bodyByItemID[hit.itemID]?.append(hit)
+                }
+                for itemID in bodyOrder {
+                    guard !Task.isCancelled else {
+                        return []
+                    }
+                    let combined = (materialHitsByItemID[itemID] ?? []) + (bodyByItemID[itemID] ?? [])
+                    yieldedItemIDs.insert(itemID)
+                    await yield(combined)
+                }
             }
         }
 
@@ -396,7 +411,31 @@ public struct SearchIndex: Sendable {
         }
         if !annotationHits.isEmpty {
             collectedHits += annotationHits
-            await yield(annotationHits)
+            var annotationOrder: [String] = []
+            var annotationByItemID: [String: [SearchHit]] = [:]
+            for hit in annotationHits {
+                if annotationByItemID[hit.itemID] == nil {
+                    annotationOrder.append(hit.itemID)
+                    annotationByItemID[hit.itemID] = []
+                }
+                annotationByItemID[hit.itemID]?.append(hit)
+            }
+            for itemID in annotationOrder {
+                guard !Task.isCancelled else {
+                    return []
+                }
+                let materialPrefix = yieldedItemIDs.contains(itemID) ? [] : (materialHitsByItemID[itemID] ?? [])
+                yieldedItemIDs.insert(itemID)
+                await yield(materialPrefix + (annotationByItemID[itemID] ?? []))
+            }
+        }
+
+        for hit in materialHits where !yieldedItemIDs.contains(hit.itemID) {
+            guard !Task.isCancelled else {
+                return []
+            }
+            yieldedItemIDs.insert(hit.itemID)
+            await yield(materialHitsByItemID[hit.itemID] ?? [hit])
         }
 
         let sourceOrder = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })

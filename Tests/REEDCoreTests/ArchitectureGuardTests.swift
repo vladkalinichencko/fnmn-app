@@ -749,4 +749,59 @@ final class ArchitectureGuardTests: XCTestCase {
             XCTFail("Missing animation(for:) in ReaderCoordinator.swift")
         }
     }
+
+    func testContinueWidgetRestoresTwoQuarterLeadAndSkipsLeadCoverSlot() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let widgetSource = try String(contentsOf: root.appending(path: "App/Activity/ContinueWidget.swift"), encoding: .utf8)
+
+        XCTAssertTrue(
+            widgetSource.contains("unit * 2 + REEDSpacing.md"),
+            "Featured Continue widget row must take two row units (2/4 of the large widget)"
+        )
+        XCTAssertTrue(
+            widgetSource.contains("reserveCoverSlot: !isFeatured && reservesCompactCoverSlot"),
+            "Featured Continue widget row must not reserve an empty cover slot when it has no cover"
+        )
+        XCTAssertTrue(
+            widgetSource.contains("skipFeatured: true"),
+            "Extra-large Continue widget left column must exclude the featured row from compact cover-slot reservation"
+        )
+    }
+
+    func testSearchStreamsWithoutDuplicatingMaterialHeadersAndBinarySettingsMatch() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let searchSource = try String(contentsOf: root.appending(path: "App/REED/Library/SearchResults.swift"), encoding: .utf8)
+        let settingsSource = try String(contentsOf: root.appending(path: "App/REED/Settings/SettingsScreen.swift"), encoding: .utf8)
+
+        if let articleSectionStart = searchSource.range(of: "private func articleSection(") {
+            let sectionSlice = searchSource[articleSectionStart.lowerBound...]
+            let emptyBranch = try XCTUnwrap(sectionSlice.range(of: "if visibleWells.isEmpty"))
+            let elseBranch = try XCTUnwrap(sectionSlice.range(of: "} else {"))
+            XCTAssertFalse(
+                sectionSlice[..<emptyBranch.lowerBound].contains("articleHeader(articleGroup)"),
+                "SearchResults must not draw articleHeader above a bare ItemTile card"
+            )
+            XCTAssertTrue(
+                sectionSlice[elseBranch.upperBound...].prefix(200).contains("articleHeader(articleGroup)"),
+                "SearchResults must draw articleHeader only when match wells are shown"
+            )
+        } else {
+            XCTFail("Missing articleSection in SearchResults.swift")
+        }
+
+        XCTAssertTrue(
+            searchSource.contains("library.search(activeQuery) { incomingHits in"),
+            "SearchResults must pass a streaming yield closure to library.search"
+        )
+        XCTAssertTrue(
+            settingsSource.contains("LayoutPicker(selection: $layout, presentation: .segmented)"),
+            "SettingsScreen must present the binary Layout choice as a segmented control matching Reading Line Handle"
+        )
+    }
 }

@@ -153,7 +153,6 @@ struct SearchResults: View {
         let hasMore = articleGroup.wells.count > visibleWells.count
 
         VStack(alignment: .leading, spacing: REEDSpacing.sm) {
-            articleHeader(articleGroup)
             if visibleWells.isEmpty {
                 if let item = library.queries.item(articleGroup.itemID) {
                     REEDCardColumns(items: [item], idealWidth: REEDMetrics.cardIdealWidth) { libraryItem in
@@ -161,6 +160,7 @@ struct SearchResults: View {
                     }
                 }
             } else {
+                articleHeader(articleGroup)
                 REEDCardColumns(items: visibleWells, idealWidth: REEDMetrics.cardIdealWidth) { well in
                     matchWellButton(well)
                 }
@@ -461,9 +461,18 @@ struct SearchResults: View {
         guard !Task.isCancelled else {
             return
         }
-        state = .searching(query, [])
+        let activeQuery = query
+        state = .searching(activeQuery, [])
         collectionGroups = []
-        let searchHits = await library.search(query)
+        let searchHits = await library.search(activeQuery) { incomingHits in
+            guard !Task.isCancelled else {
+                return
+            }
+            state.absorb(incomingHits, needle: activeQuery)
+            withAnimation(REEDMotion.snappy) {
+                rebuildGroups()
+            }
+        }
 
         guard !Task.isCancelled else {
             return

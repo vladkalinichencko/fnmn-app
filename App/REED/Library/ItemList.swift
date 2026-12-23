@@ -25,16 +25,32 @@ enum ItemLayout: String, CaseIterable {
 }
 
 struct LayoutPicker: View {
+    enum Presentation {
+        case inline
+        case segmented
+    }
+
     @Binding var selection: ItemLayout
+    var presentation: Presentation = .inline
 
     var body: some View {
+        switch presentation {
+        case .inline:
+            picker
+                .pickerStyle(.inline)
+                .labelsHidden()
+        case .segmented:
+            picker
+                .pickerStyle(.segmented)
+        }
+    }
+
+    private var picker: some View {
         Picker("Layout", selection: $selection) {
             ForEach(ItemLayout.allCases, id: \.self) { layoutOption in
                 Text(layoutOption.title).tag(layoutOption)
             }
         }
-        .pickerStyle(.inline)
-        .labelsHidden()
     }
 }
 

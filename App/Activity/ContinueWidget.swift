@@ -120,23 +120,59 @@ private struct ContinueColumn: View {
         continueCells(items: items, othersStart: othersStart, in: 0 ..< items.count)
     }
 
+    private var headerCount: Int {
+        cells.count - items.count + 1
+    }
+
     private var featured: Bool {
         plan.featured && !items.isEmpty
     }
 
-    private var reservesCoverSlot: Bool {
+    private var rowUnits: Int {
+        items.count - (featured ? 1 : 0)
+    }
+
+    private var unit: CGFloat {
+        guard featured, rowUnits > 0 else {
+            return 0
+        }
+        let chrome = CGFloat(headerCount) * (WidgetLayout.headerHeight + REEDSpacing.md)
+        return max((size.height - chrome - REEDSpacing.md * CGFloat(rowUnits + 1)) / CGFloat(rowUnits + 2), 0)
+    }
+
+    private var featuredHeight: CGFloat {
+        guard featured else {
+            return 0
+        }
+        if rowUnits == 0 {
+            let chrome = CGFloat(headerCount) * (WidgetLayout.headerHeight + REEDSpacing.md)
+            return max(size.height - chrome, 0)
+        }
+        return max(unit * 2 + REEDSpacing.md, 0)
+    }
+
+    private var reservesCompactCoverSlot: Bool {
         guard renderingMode == .fullColor else {
             return false
         }
-        return items.contains { item in
+        let startIndex = featured ? 1 : 0
+        guard startIndex < items.count else {
+            return false
+        }
+        return items[startIndex...].contains { item in
             WidgetStore.cover(named: item.cover) != nil
         }
     }
 
     private var compactCoverWidth: CGFloat {
-        let count = max(items.count, 1)
-        let approximateRowHeight = max((size.height - WidgetLayout.headerHeight - REEDSpacing.md * CGFloat(count)) / CGFloat(count + (featured ? 1 : 0)), 0)
-        return max(min(approximateRowHeight * REEDMetrics.cardAspect, size.width * 0.24), 0)
+        let baseHeight = featured
+            ? unit
+            : max((size.height - WidgetLayout.headerHeight - REEDSpacing.md * CGFloat(max(items.count, 1))) / CGFloat(max(items.count, 1)), 0)
+        return max(min(baseHeight * REEDMetrics.cardAspect, size.width * 0.24), 0)
+    }
+
+    private var featuredCoverWidth: CGFloat {
+        max(min(featuredHeight * REEDMetrics.cardAspect, size.width * 0.34), 0)
     }
 
     var body: some View {
@@ -149,16 +185,24 @@ private struct ContinueColumn: View {
                         .padding(.top, REEDSpacing.xs)
                 case .item(let index):
                     let isFeatured = featured && index == 0
-                    ItemCell(
+                    let itemCell = ItemCell(
                         item: items[index],
                         prominent: isFeatured || plan.rows == 1,
-                        reserveCoverSlot: reservesCoverSlot,
-                        fixedCoverWidth: isFeatured ? (reservesCoverSlot ? compactCoverWidth : nil) : compactCoverWidth
+                        reserveCoverSlot: !isFeatured && reservesCompactCoverSlot,
+                        fixedCoverWidth: isFeatured ? featuredCoverWidth : compactCoverWidth
                     )
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    if isFeatured {
+                        itemCell
+                            .frame(width: size.width, height: featuredHeight, alignment: .topLeading)
+                    } else if featured {
+                        itemCell
+                            .frame(width: size.width, height: unit, alignment: .topLeading)
+                    } else {
+                        itemCell
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
                 }
             }
-            Spacer(minLength: 0)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
@@ -175,30 +219,52 @@ private struct ContinueColumns: View {
         (size.width - REEDSpacing.md) / 2
     }
 
-    private func reservesCoverSlot(in range: Range<Int>) -> Bool {
-        guard renderingMode == .fullColor, range.lowerBound < items.count else {
+    private func reservesCoverSlot(in range: Range<Int>, skipFeatured: Bool) -> Bool {
+        guard renderingMode == .fullColor else {
             return false
         }
-        return items[range.lowerBound ..< min(range.upperBound, items.count)].contains { item in
+        let lower = skipFeatured ? range.lowerBound + 1 : range.lowerBound
+        guard lower < range.upperBound, lower < items.count else {
+            return false
+        }
+        return items[lower ..< min(range.upperBound, items.count)].contains { item in
             WidgetStore.cover(named: item.cover) != nil
         }
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: REEDSpacing.md) {
-            column(range: 0 ..< 3, title: sectionTitle(othersStart: othersStart))
-            column(range: 3 ..< 7)
+            column(range: 0 ..< 3, title: sectionTitle(othersStart: othersStart), skipFeatured: true)
+            column(range: 3 ..< 7, skipFeatured: false)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    private func column(range: Range<Int>, title: String? = nil) -> some View {
+    private func column(range: Range<Int>, title: String? = nil, skipFeatured: Bool) -> some View {
         var cells = continueCells(items: items, othersStart: othersStart, in: range)
         if let title {
             cells.insert(.header(title), at: 0)
         }
-        let reservesSlot = reservesCoverSlot(in: range)
-        let compactCoverWidth = max(min(columnWidth * 0.24, 48), 0)
+        var headers = 0
+        var units = 0
+        var hasFeatured = false
+        for cell in cells {
+            switch cell {
+            case .header:
+                headers += 1
+            case .item(let index):
+                units += index == 0 ? 2 : 1
+                hasFeatured = hasFeatured || index == 0
+            }
+        }
+        let chrome = CGFloat(headers) * WidgetLayout.headerHeight
+            + REEDSpacing.md * CGFloat(max(cells.count - 1, 0))
+            + (hasFeatured ? REEDSpacing.md : 0)
+        let unit = max((size.height - chrome) / CGFloat(max(units, 1)), 0)
+        let featuredHeight = max(unit * 2 + REEDSpacing.md, 0)
+        let reservesSlot = reservesCoverSlot(in: range, skipFeatured: skipFeatured)
+        let compactCoverWidth = max(min(unit * REEDMetrics.cardAspect, columnWidth * 0.24), 0)
+        let featuredCoverWidth = max(min(featuredHeight * REEDMetrics.cardAspect, columnWidth * 0.34), 0)
 
         return VStack(alignment: .leading, spacing: REEDSpacing.md) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
@@ -208,16 +274,21 @@ private struct ContinueColumns: View {
                         .padding(.top, title == sectionTitle(othersStart: othersStart) ? 0 : REEDSpacing.xs)
                 case .item(let index):
                     let isFeatured = index == 0
-                    ItemCell(
+                    let itemCell = ItemCell(
                         item: items[index],
                         prominent: isFeatured,
-                        reserveCoverSlot: reservesSlot,
-                        fixedCoverWidth: compactCoverWidth
+                        reserveCoverSlot: !isFeatured && reservesSlot,
+                        fixedCoverWidth: isFeatured ? featuredCoverWidth : compactCoverWidth
                     )
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    if isFeatured {
+                        itemCell
+                            .frame(width: columnWidth, height: featuredHeight, alignment: .topLeading)
+                    } else {
+                        itemCell
+                            .frame(width: columnWidth, height: unit, alignment: .topLeading)
+                    }
                 }
             }
-            Spacer(minLength: 0)
         }
         .frame(width: columnWidth, height: size.height, alignment: .topLeading)
     }
