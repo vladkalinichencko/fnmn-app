@@ -57,12 +57,12 @@ enum CompanionMenuBarIcon {
             context.addEllipse(in: circleRect)
             context.clip()
             let colors = [
-                CGColor(gray: 0, alpha: 0.14 * scale),
-                CGColor(gray: 0, alpha: 0.86 * scale),
-                CGColor(gray: 0, alpha: 0.14 * scale),
-                CGColor(gray: 0, alpha: 0.86 * scale),
+                CGColor(gray: 0, alpha: 0.52 * scale),
+                CGColor(gray: 0, alpha: 0.0),
+                CGColor(gray: 0, alpha: 0.56 * scale),
+                CGColor(gray: 0, alpha: 1.0 * scale),
             ] as CFArray
-            let locations: [CGFloat] = [0.06, 0.50, 0.505, 0.94]
+            let locations: [CGFloat] = [0.10, 0.50, 0.51, 0.90]
             if let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceGray(),
                 colors: colors,
