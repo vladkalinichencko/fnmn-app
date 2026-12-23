@@ -818,12 +818,15 @@ public actor LibraryFile {
     }
 
     public func migrateLegacyStateIfNeeded(snapshot: LibrarySnapshot, progress: ReadingProgress) throws {
-        guard let store = stateStore(),
-              !snapshot.articles.isEmpty || !snapshot.albums.isEmpty || !snapshot.annotations.isEmpty,
-              try store.allStateFiles().isEmpty else {
+        guard let store = stateStore() else {
             return
         }
-        _ = try PerArticleStateMigration.migrate(snapshot: snapshot, progress: progress, into: store.cloudRoot)
+        if (!snapshot.articles.isEmpty || !snapshot.albums.isEmpty || !snapshot.annotations.isEmpty || !snapshot.deletedAt.isEmpty),
+           try store.allStateFiles().isEmpty {
+            _ = try PerArticleStateMigration.migrate(snapshot: snapshot, progress: progress, into: store.cloudRoot)
+            return
+        }
+        _ = try PerArticleStateMigration.backfillDeletedTombstones(from: snapshot, into: store.cloudRoot)
     }
 
     public func persistProgress(

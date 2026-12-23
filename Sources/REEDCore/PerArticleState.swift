@@ -666,7 +666,8 @@ public enum PerArticleStateMigration {
             collectionsUpdatedAt: collections != nil ? timestamp : nil,
             customTitle: customTitle,
             customTitleUpdatedAt: customTitle != nil ? timestamp : nil,
-            addedAt: snapshot.addedAt[itemID]
+            addedAt: snapshot.addedAt[itemID],
+            deletedAt: snapshot.deletedAt[itemID]
         )
     }
 
@@ -682,6 +683,7 @@ public enum PerArticleStateMigration {
         itemIDs.formUnion(snapshot.archived)
         itemIDs.formUnion(snapshot.titles.keys)
         itemIDs.formUnion(snapshot.annotations.map(\.materialID))
+        itemIDs.formUnion(snapshot.deletedAt.keys)
         itemIDs.formUnion(progress.readings.keys)
         itemIDs.formUnion(progress.positions.keys)
 
@@ -702,6 +704,29 @@ public enum PerArticleStateMigration {
             migratedItemCount: itemIDs.count,
             migratedCollectionCount: snapshot.albums.count
         )
+    }
+
+    @discardableResult
+    public static func backfillDeletedTombstones(
+        from snapshot: LibrarySnapshot,
+        into cloudRoot: URL
+    ) throws -> Int {
+        guard !snapshot.deletedAt.isEmpty else {
+            return 0
+        }
+        let store = PerArticleStateStore(cloudRoot: cloudRoot)
+        var writtenCount = 0
+        for (itemID, deletedDate) in snapshot.deletedAt.sorted(by: { $0.key < $1.key }) {
+            let existing = try store.readState(for: itemID)
+            if let existingDeleted = existing?.deletedAt, existingDeleted >= deletedDate {
+                continue
+            }
+            var nextState = existing ?? PerArticleState(itemID: itemID)
+            nextState.deletedAt = deletedDate
+            try store.writeState(nextState)
+            writtenCount += 1
+        }
+        return writtenCount
     }
 
     public static func apply(

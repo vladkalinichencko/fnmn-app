@@ -646,4 +646,35 @@ final class FolderFirstStorageTests: XCTestCase {
         let afterDelete = try await libraryFile.readPerArticleStatesAndCollections()
         XCTAssertNil(afterDelete.states["article:a"])
     }
+
+    func testMigrationAndBackfillWriteDeletedTombstones() throws {
+        let root = try makeTempRoot("tombstone-backfill")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+
+        let deletedID = "link:https://minjunes.ai/posts/sleep/index.html"
+        let deletedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var snapshot = LibrarySnapshot()
+        snapshot.deletedAt[deletedID] = deletedDate
+
+        let migrated = try PerArticleStateMigration.migrate(
+            snapshot: snapshot,
+            progress: ReadingProgress(),
+            into: cloud,
+            at: deletedDate
+        )
+        XCTAssertEqual(migrated.migratedItemCount, 1)
+
+        let store = PerArticleStateStore(cloudRoot: cloud)
+        XCTAssertEqual(try store.readState(for: deletedID)?.deletedAt, deletedDate)
+
+        let secondDeletedID = "link:https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key"
+        snapshot.deletedAt[secondDeletedID] = deletedDate.addingTimeInterval(60)
+        let written = try PerArticleStateMigration.backfillDeletedTombstones(from: snapshot, into: cloud)
+        XCTAssertEqual(written, 1)
+        XCTAssertEqual(try store.readState(for: secondDeletedID)?.deletedAt, deletedDate.addingTimeInterval(60))
+
+        let repeated = try PerArticleStateMigration.backfillDeletedTombstones(from: snapshot, into: cloud)
+        XCTAssertEqual(repeated, 0)
+    }
 }
