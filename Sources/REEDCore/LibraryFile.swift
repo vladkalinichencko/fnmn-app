@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -1068,31 +1069,53 @@ public actor LibraryFile {
         var waitingCount = 0
         var statesByID: [String: PerArticleState] = [:]
         var updatedStates: [URL: CachedArticleState] = [:]
+        let itemsPath = store.itemsDirectory.path
+        let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: itemsPath)) ?? []
+        let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
+        var fileStat = stat()
 
-        let stateFiles = try store.allStateFiles()
-        for stateURL in stateFiles {
-            if !CloudFolder.isLocal(stateURL) {
+        for folderName in folderNames {
+            let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
+            let stateURL = folderURL.appending(path: "state.json")
+            let statePath = stateURL.path
+            let statStatus = lstat(statePath, &fileStat)
+
+            if statStatus != 0 {
+                let placeholderURL = folderURL.appending(path: ".state.json.icloud")
+                if FileManager.default.fileExists(atPath: placeholderURL.path) {
+                    try? await CloudFolder.requestDownload(stateURL)
+                    waitingCount += 1
+                }
+                continue
+            }
+
+            if (fileStat.st_flags & UInt32(SF_DATALESS)) != 0 {
                 try? await CloudFolder.requestDownload(stateURL)
                 waitingCount += 1
                 continue
             }
-            let values = try? stateURL.resourceValues(forKeys: resourceKeys)
-            let hasConflicts = values?.ubiquitousItemHasUnresolvedConflicts == true
-            let modified = values?.contentModificationDate
-            let size = values?.fileSize
+
+            let modified = Date(
+                timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
+                    + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
+            )
+            let size = Int(fileStat.st_size)
             let loadedState: PerArticleState?
-            if !hasConflicts,
-               let modified,
-               let size,
-               let cached = cachedStates[stateURL],
+
+            if let cached = cachedStates[stateURL],
                cached.modified == modified,
                cached.size == size {
                 loadedState = cached.state
                 updatedStates[stateURL] = cached
             } else {
-                loadedState = try store.readState(at: stateURL)
-                if !hasConflicts, let modified, let size, let loadedState {
-                    updatedStates[stateURL] = CachedArticleState(modified: modified, size: size, state: loadedState)
+                let hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
+                if hasConflicts {
+                    loadedState = try store.readState(at: stateURL)
+                } else {
+                    loadedState = try store.readStateFast(at: stateURL)
+                    if let loadedState {
+                        updatedStates[stateURL] = CachedArticleState(modified: modified, size: size, state: loadedState)
+                    }
                 }
             }
             if let loadedState {

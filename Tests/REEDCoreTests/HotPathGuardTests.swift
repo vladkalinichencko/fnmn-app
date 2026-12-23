@@ -253,6 +253,28 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertFalse(method.contains(".link(webURL)"))
     }
 
+    func testScanPerArticleStatesUsesLstatAndSkipsPerItemCloudQueriesOnCacheHit() throws {
+        let root = try repoRoot()
+        let libraryFileURL = root.appending(path: "Sources/REEDCore/LibraryFile.swift")
+        let source = try String(contentsOf: libraryFileURL, encoding: .utf8)
+        let method = try XCTUnwrap(declarationBody("private nonisolated static func scanPerArticleStates(", in: source))
+        let collectionsRange = try XCTUnwrap(method.range(of: "var collections = CollectionsIndex()"))
+        let itemScan = String(method[..<collectionsRange.lowerBound])
+
+        XCTAssertTrue(itemScan.contains("lstat("), "scanPerArticleStates must stat state.json via POSIX lstat")
+        XCTAssertTrue(itemScan.contains("SF_DATALESS"), "scanPerArticleStates must detect dataless files via SF_DATALESS")
+        XCTAssertTrue(itemScan.contains("store.readStateFast("), "scanPerArticleStates must decode non-conflicted files via readStateFast")
+        XCTAssertFalse(itemScan.contains("store.allStateFiles()"), "scanPerArticleStates must not enumerate folders via URL resource properties")
+        XCTAssertFalse(itemScan.contains("CloudFolder.isLocal("), "scanPerArticleStates must not call CloudFolder.isLocal per item")
+        XCTAssertFalse(itemScan.contains(".ubiquitousItemDownloadingStatusKey"), "scanPerArticleStates must not query ubiquitousItemDownloadingStatusKey per item")
+
+        let cacheBranch = try XCTUnwrap(itemScan.range(of: "if let cached = cachedStates[stateURL]"))
+        let afterCacheCheck = String(itemScan[cacheBranch.lowerBound...])
+        let elseRange = try XCTUnwrap(afterCacheCheck.range(of: "} else {"))
+        let hitBranch = String(afterCacheCheck[..<elseRange.lowerBound])
+        XCTAssertFalse(hitBranch.contains("resourceValues("), "cache hits in scanPerArticleStates must not query URL resourceValues")
+    }
+
     private func repoRoot() throws -> URL {
         let testFile = URL(fileURLWithPath: #filePath)
         return try XCTUnwrap(

@@ -509,6 +509,11 @@ public struct PerArticleStateStore: Sendable {
         try read(at: stateURL, merging: PerArticleState.merged)
     }
 
+    public func readStateFast(at stateURL: URL) throws -> PerArticleState? {
+        let data = try Data(contentsOf: stateURL)
+        return try JSONDecoder().decode(PerArticleState.self, from: data)
+    }
+
     public func writeState(_ state: PerArticleState) throws {
         let stateURL = stateFileURL(for: state.itemID)
         let finalState: PerArticleState
