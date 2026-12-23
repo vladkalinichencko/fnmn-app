@@ -89,6 +89,7 @@ struct ReadingSession: View {
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
             tracksTextLines: activeReadingLine != nil,
+            disablesScrollToTop: true,
             onScrollEnd: {
                 if isNextArmed, !didTriggerNext {
                     didTriggerNext = true

@@ -1,6 +1,7 @@
 import REEDDesignSystem
 import SwiftUI
 import Textual
+import UIKit
 
 struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View, Overlay: View>: View {
     let items: [Item]
@@ -15,6 +16,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var followAnchor: UnitPoint = .center
     var tracksScrollTargets = false
     var tracksTextLines = false
+    var disablesScrollToTop = false
     var onScrollInteract: (() -> Void)?
     var onScrollEnd: (() -> Void)?
     var onBottomOverscrollChange: ((CGFloat) -> Void)?
@@ -52,6 +54,13 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 .modifier(CoordinateSpaceModifier(name: coordinateSpaceName))
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
+            .background {
+                if disablesScrollToTop {
+                    ScrollToTopDisabler()
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+            }
             .onAppear {
                 onProxyReady?(proxy)
             }
@@ -207,6 +216,39 @@ extension View {
                         onChange(frame)
                     }
                     .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct ScrollToTopDisabler: UIViewRepresentable {
+    func makeUIView(context: Context) -> DisablerView {
+        DisablerView()
+    }
+
+    func updateUIView(_ uiView: DisablerView, context: Context) {
+        uiView.disableScrollToTop()
+    }
+
+    final class DisablerView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            disableScrollToTop()
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            disableScrollToTop()
+        }
+
+        func disableScrollToTop() {
+            var ancestor = superview
+            while let current = ancestor {
+                if let scrollView = current as? UIScrollView {
+                    scrollView.scrollsToTop = false
+                    return
+                }
+                ancestor = current.superview
             }
         }
     }

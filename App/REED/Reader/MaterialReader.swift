@@ -12,11 +12,27 @@ struct MaterialReader: View {
     @State private var showsContents = false
     @State private var isContentsMounted = false
     @State private var contentsReveal: CGFloat = 0
-    @Namespace private var contentsTitleSpace
+    @State private var navTitleFrame: CGRect = .zero
+    @State private var contentsTitleFrame: CGRect = .zero
+    @State private var contentsTargetFontSize: CGFloat = 28
+    @State private var contentsTargetWeight: Font.Weight = .bold
+    @State private var flightOrigin: CGPoint = .zero
+    @State private var contentsTitleText = ""
 
     private static let contentsAnimation = Animation.smooth(duration: 0.38)
     private static let contentsMaxBlur: CGFloat = 12
     private static let contentsBackgroundOpacityDrop: CGFloat = 0.56
+
+    private var canFlyTitle: Bool {
+        isContentsMounted
+            && navTitleFrame.width > 1
+            && contentsTitleFrame.width > 1
+            && !contentsTitleText.isEmpty
+    }
+
+    private var isTitleFlying: Bool {
+        canFlyTitle && contentsReveal < 0.999
+    }
 
     var body: some View {
         let isNarrationActive = narration?.phase.isActive == true
@@ -31,11 +47,42 @@ struct MaterialReader: View {
                         reader: reader,
                         isPresented: showsContents,
                         revealProgress: contentsReveal,
-                        contentsTitleSpace: contentsTitleSpace,
+                        hideMatchedTarget: isTitleFlying,
+                        onTargetGeometryChange: { title, frame, fontSize, weight in
+                            contentsTitleText = title
+                            contentsTitleFrame = frame
+                            contentsTargetFontSize = fontSize
+                            contentsTargetWeight = weight
+                        },
                         onOpenReady: beginContentsOpen,
                         dismiss: { setContentsVisible(false) }
                     )
                     .allowsHitTesting(showsContents)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if isContentsMounted {
+                    Color.clear
+                        .onGeometryChange(for: CGPoint.self) { proxy in
+                            proxy.frame(in: .global).origin
+                        } action: { origin in
+                            flightOrigin = origin
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if isTitleFlying {
+                                ContentsTitleFlight(
+                                    title: contentsTitleText,
+                                    startFrame: navTitleFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                                    endFrame: contentsTitleFrame.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y),
+                                    startFontSize: 17,
+                                    endFontSize: contentsTargetFontSize,
+                                    endWeight: contentsTargetWeight,
+                                    progress: contentsReveal
+                                )
+                            }
+                        }
+                        .allowsHitTesting(false)
+                        .ignoresSafeArea()
                 }
             }
             .safeAreaBar(edge: .top, spacing: 0) {
@@ -68,7 +115,13 @@ struct MaterialReader: View {
                     SectionTitle(
                         reader: reader,
                         showsContents: showsContents,
-                        contentsTitleSpace: contentsTitleSpace,
+                        isContentsMounted: isContentsMounted,
+                        onTitleFrameChange: { title, frame in
+                            if !isContentsMounted {
+                                contentsTitleText = title
+                            }
+                            navTitleFrame = frame
+                        },
                         toggleContents: { setContentsVisible(!showsContents) }
                     )
                 }
@@ -133,9 +186,15 @@ struct MaterialReader: View {
         guard isContentsMounted, !showsContents else {
             return
         }
-        withAnimation(Self.contentsAnimation) {
-            showsContents = true
-            contentsReveal = 1
+        Task { @MainActor in
+            await Task.yield()
+            guard isContentsMounted, !showsContents else {
+                return
+            }
+            withAnimation(Self.contentsAnimation) {
+                showsContents = true
+                contentsReveal = 1
+            }
         }
     }
 
@@ -210,10 +269,11 @@ private enum ContentsTitleTarget: Hashable {
 private struct SectionTitle: View {
     let reader: ReaderCoordinator
     let showsContents: Bool
-    let contentsTitleSpace: Namespace.ID
+    let isContentsMounted: Bool
+    let onTitleFrameChange: (String, CGRect) -> Void
     let toggleContents: () -> Void
 
-    private static let ghostTitleOpacity = 0.32
+    private static let ghostTitleOpacity = 0.28
     private static let ghostChevronOpacity = 0.65
 
     private var passedHeading: (index: Int, title: String)? {
@@ -241,37 +301,27 @@ private struct SectionTitle: View {
         } else {
             Button(action: toggleContents) {
                 HStack(spacing: 5) {
-                    ZStack(alignment: .leading) {
-                        Text(headingLabel)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .opacity(showsContents ? Self.ghostTitleOpacity : 0)
-
-                        if !showsContents {
-                            Text(headingLabel)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .matchedGeometryEffect(
-                                    id: titleTarget,
-                                    in: contentsTitleSpace,
-                                    properties: .position,
-                                    anchor: .topLeading
-                                )
+                    Text(headingLabel)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .opacity(isContentsMounted ? Self.ghostTitleOpacity : 1)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { frame in
+                            onTitleFrameChange(headingLabel, frame)
                         }
-                    }
-                    .id(titleTarget)
-                    .transition(.blurReplace)
-                    .animation(.smooth(duration: 0.35), value: titleTarget)
 
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary.opacity(showsContents ? Self.ghostChevronOpacity : 1))
                         .rotationEffect(.degrees(showsContents ? 180 : 0))
                 }
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .animation(.smooth(duration: 0.3), value: showsContents)
         }
     }
 
@@ -297,7 +347,8 @@ private struct ContentsOverlay: View {
     let reader: ReaderCoordinator
     let isPresented: Bool
     let revealProgress: CGFloat
-    let contentsTitleSpace: Namespace.ID
+    let hideMatchedTarget: Bool
+    let onTargetGeometryChange: (String, CGRect, CGFloat, Font.Weight) -> Void
     let onOpenReady: () -> Void
     let dismiss: () -> Void
 
@@ -419,7 +470,9 @@ private struct ContentsOverlay: View {
                         matchedTitleText(
                             headingTitle,
                             target: rowTarget,
-                            isMatched: isMatched
+                            isMatched: isMatched,
+                            fontSize: headingFontSize(for: depth),
+                            weight: headingFontWeight(for: depth)
                         )
                         .font(headingFont(for: depth))
                         .foregroundStyle(.primary)
@@ -476,7 +529,9 @@ private struct ContentsOverlay: View {
                 matchedTitleText(
                     reader.title,
                     target: .articleTitle,
-                    isMatched: isMatched
+                    isMatched: isMatched,
+                    fontSize: 28,
+                    weight: .bold
                 )
                 .font(REEDTypography.sectionTitle)
                 .foregroundStyle(.primary)
@@ -517,23 +572,40 @@ private struct ContentsOverlay: View {
     private func matchedTitleText(
         _ title: String,
         target: ContentsTitleTarget,
-        isMatched: Bool
+        isMatched: Bool,
+        fontSize: CGFloat,
+        weight: Font.Weight
     ) -> some View {
         if isMatched {
-            if isPresented {
-                Text(title)
-                    .matchedGeometryEffect(
-                        id: target,
-                        in: contentsTitleSpace,
-                        properties: .position,
-                        anchor: .topLeading
-                    )
-            } else {
-                Text(title)
-                    .hidden()
-            }
+            Text(title)
+                .opacity(hideMatchedTarget ? 0 : 1)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    onTargetGeometryChange(title, frame, fontSize, weight)
+                }
         } else {
             Text(title)
+        }
+    }
+
+    private func headingFontSize(for depth: Int) -> CGFloat {
+        switch depth {
+        case 0:
+            return 20
+        default:
+            return 17
+        }
+    }
+
+    private func headingFontWeight(for depth: Int) -> Font.Weight {
+        switch depth {
+        case 0:
+            return .bold
+        case 1:
+            return .semibold
+        default:
+            return .regular
         }
     }
 
@@ -546,6 +618,42 @@ private struct ContentsOverlay: View {
         default:
             return .body
         }
+    }
+}
+
+private struct ContentsTitleFlight: View, @preconcurrency Animatable {
+    let title: String
+    let startFrame: CGRect
+    let endFrame: CGRect
+    let startFontSize: CGFloat
+    let endFontSize: CGFloat
+    let endWeight: Font.Weight
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get {
+            progress
+        }
+        set {
+            progress = newValue
+        }
+    }
+
+    var body: some View {
+        let clamped = min(max(progress, 0), 1)
+        let currentX = startFrame.minX + (endFrame.minX - startFrame.minX) * clamped
+        let currentY = startFrame.minY + (endFrame.minY - startFrame.minY) * clamped
+        let currentWidth = startFrame.width + (endFrame.width - startFrame.width) * clamped
+        let currentFontSize = startFontSize + (endFontSize - startFontSize) * clamped
+        let weight: Font.Weight = clamped > 0.5 ? endWeight : .semibold
+
+        Text(title)
+            .font(.system(size: currentFontSize, weight: weight))
+            .foregroundStyle(.primary)
+            .lineLimit(clamped > 0.35 ? 3 : 1)
+            .multilineTextAlignment(.leading)
+            .frame(width: max(currentWidth, 1), alignment: .topLeading)
+            .offset(x: currentX, y: currentY)
     }
 }
 

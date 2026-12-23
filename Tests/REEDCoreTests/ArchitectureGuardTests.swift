@@ -869,12 +869,21 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must not render numeric paragraph counts next to headings"
         )
         XCTAssertTrue(
+            overlaySlice.contains("onGeometryChange(for: CGRect.self)"),
+            "ContentsOverlay must measure its destination title frame in global coordinates for cross-bar title flight"
+        )
+        XCTAssertFalse(
             overlaySlice.contains("matchedGeometryEffect("),
-            "ContentsOverlay must morph the active title into its destination position"
+            "ContentsOverlay must not rely on matchedGeometryEffect across the UIKit navigation bar boundary"
         )
         XCTAssertTrue(
-            sectionTitleSlice.contains("matchedGeometryEffect("),
-            "SectionTitle must pair matchedGeometryEffect with ContentsOverlay using ContentsTitleTarget"
+            sectionTitleSlice.contains("onGeometryChange(for: CGRect.self)"),
+            "SectionTitle must measure its source title frame in global coordinates for cross-bar title flight"
+        )
+        let sessionSource = try contents(of: "ReadingSession.swift")
+        XCTAssertTrue(
+            sessionSource.contains("disablesScrollToTop: true"),
+            "ReadingSession must disable UIKit scrollsToTop so taps near the navigation bar title never jump to the top"
         )
     }
 }
