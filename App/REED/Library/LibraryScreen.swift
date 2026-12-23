@@ -84,7 +84,7 @@ struct LibraryScreen: View {
                 CollectionOptions(grouping: $grouping, sort: $sort)
             } content: {
                 if layout == .grid {
-                    REEDCardColumns(items: collectionGroups, idealWidth: 170) { collectionGroup in
+                    REEDCardColumns(items: collectionGroups, idealWidth: REEDMetrics.cardIdealWidth) { collectionGroup in
                         AlbumTile(album: collectionGroup)
                     }
                 } else {
@@ -130,7 +130,7 @@ private struct InProgressSection: View {
         if !activeJobs.isEmpty {
             LibrarySection("In Progress") {
                 if layout == .grid {
-                    REEDCardColumns(items: activeJobs, idealWidth: 170) { importJob in
+                    REEDCardColumns(items: activeJobs, idealWidth: REEDMetrics.cardIdealWidth) { importJob in
                         PreparingTile(job: importJob)
                     }
                 } else {

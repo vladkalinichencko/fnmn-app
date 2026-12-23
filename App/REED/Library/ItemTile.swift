@@ -10,7 +10,7 @@ struct ItemGrid: View {
     var dimmed = false
 
     var body: some View {
-        REEDCardColumns(items: items, idealWidth: 170) { item in
+        REEDCardColumns(items: items, idealWidth: REEDMetrics.cardIdealWidth) { item in
             ItemTile(item: item, album: album, query: query, dimmed: dimmed)
         }
     }

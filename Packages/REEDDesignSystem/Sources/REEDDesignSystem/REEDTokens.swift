@@ -170,13 +170,16 @@ public enum REEDSpacing {
 public enum REEDRadius {
     public static let control: CGFloat = 10
     public static let row: CGFloat = 10
-    public static let cover: CGFloat = 10
     public static let floatingBar: CGFloat = 24
     public static let plate: CGFloat = 28
     public static let tile: CGFloat = 38
 
     public static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat {
         max(outer - inset, 0)
+    }
+
+    public static func scaledTile(forWidth width: CGFloat) -> CGFloat {
+        tile * (max(width, 0) / REEDMetrics.cardIdealWidth)
     }
 
     public static var caption: CGFloat {
@@ -206,6 +209,7 @@ public enum REEDTypography {
 }
 
 public enum REEDMetrics {
+    public static let cardIdealWidth: CGFloat = 170
     public static let cardAspect: CGFloat = 0.74
     public static let cardPadding: CGFloat = 16
     public static let captionInset: CGFloat = 8

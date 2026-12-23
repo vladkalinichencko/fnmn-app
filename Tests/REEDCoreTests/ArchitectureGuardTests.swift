@@ -544,4 +544,54 @@ final class ArchitectureGuardTests: XCTestCase {
             "Context-menu Links must render a Label with an icon"
         )
     }
+
+    func testCardsReuseDesignSystemWidthAndScaledThumbnail() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scanRoots = [
+            root.appending(path: "App/REED"),
+            root.appending(path: "App/Activity"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources"),
+        ]
+        let forbiddenTokens = [
+            "idealWidth: 170",
+            "width / 170",
+            "?? 170",
+            "REEDRadius.cover",
+            "coverRadius",
+        ]
+        var violations: [String] = []
+
+        for scanRoot in scanRoots {
+            let enumerator = FileManager.default.enumerator(at: scanRoot, includingPropertiesForKeys: nil)
+            while let fileURL = enumerator?.nextObject() as? URL {
+                guard fileURL.pathExtension == "swift" else {
+                    continue
+                }
+                let lines = try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: "\n")
+                for index in lines.indices {
+                    let line = lines[index]
+                    for token in forbiddenTokens where line.contains(token) {
+                        violations.append("\(fileURL.lastPathComponent):\(index + 1): \(token)")
+                    }
+                }
+            }
+        }
+
+        let widgetSource = try String(
+            contentsOf: root.appending(path: "App/Activity/ContinueWidget.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            widgetSource.contains("REEDCardThumbnail("),
+            "ContinueWidget must reuse REEDCardThumbnail instead of reimplementing card cover geometry"
+        )
+        XCTAssertEqual(
+            violations,
+            [],
+            "Card width and scaled corner radius must come from REEDMetrics.cardIdealWidth and REEDRadius.scaledTile(forWidth:)"
+        )
+    }
 }

@@ -45,7 +45,7 @@ struct ShelfScreen: View {
         let rowCount = sizeClass == .compact ? 2 : 1
         let archiveColumns = REEDCardColumns<LibraryItem, EmptyView>.columns(
             forWidth: contentWidth,
-            idealWidth: 170,
+            idealWidth: REEDMetrics.cardIdealWidth,
             spacing: REEDSpacing.gap
         )
         let archiveLimit = max(archiveColumns * rowCount, 1)

@@ -55,7 +55,7 @@ struct SearchResults: View {
         max(
             REEDCardColumns<PreparedMatchWell, EmptyView>.columns(
                 forWidth: contentWidth,
-                idealWidth: 170,
+                idealWidth: REEDMetrics.cardIdealWidth,
                 spacing: REEDSpacing.gap
             ),
             1
@@ -156,12 +156,12 @@ struct SearchResults: View {
             articleHeader(articleGroup)
             if visibleWells.isEmpty {
                 if let item = library.queries.item(articleGroup.itemID) {
-                    REEDCardColumns(items: [item], idealWidth: 170) { libraryItem in
+                    REEDCardColumns(items: [item], idealWidth: REEDMetrics.cardIdealWidth) { libraryItem in
                         ItemTile(item: libraryItem, query: query)
                     }
                 }
             } else {
-                REEDCardColumns(items: visibleWells, idealWidth: 170) { well in
+                REEDCardColumns(items: visibleWells, idealWidth: REEDMetrics.cardIdealWidth) { well in
                     matchWellButton(well)
                 }
                 if hasMore {

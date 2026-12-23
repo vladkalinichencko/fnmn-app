@@ -24,6 +24,9 @@ struct DesignSystemTests {
     func layoutMathAndCatalogAreValid() {
         #expect(REEDRadius.concentric(38, inset: 8) == 30)
         #expect(REEDRadius.concentric(8, inset: 16) == 0)
+        #expect(REEDRadius.scaledTile(forWidth: REEDMetrics.cardIdealWidth) == REEDRadius.tile)
+        #expect(REEDRadius.scaledTile(forWidth: REEDMetrics.cardIdealWidth / 2) == REEDRadius.tile / 2)
+        #expect(REEDRadius.scaledTile(forWidth: 0) == 0)
         #expect(REEDMetrics.readingWidth(in: 390) == 390)
         #expect(REEDMetrics.readingWidth(in: 700) == 560)
         #expect(REEDMetrics.readingWidth(in: 1200) == 720)

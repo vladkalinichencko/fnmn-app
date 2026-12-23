@@ -551,6 +551,37 @@ private extension View {
     }
 }
 
+public struct REEDCardThumbnail<Content: View>: View {
+    public let width: CGFloat
+    public var aspectRatio: CGFloat
+    private let content: Content
+
+    public init(
+        width: CGFloat,
+        aspectRatio: CGFloat = REEDMetrics.cardAspect,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.width = width
+        self.aspectRatio = aspectRatio
+        self.content = content()
+    }
+
+    public var body: some View {
+        let cardSize = REEDCollectionStack<EmptyView>.cardSize(
+            forWidth: width,
+            aspectRatio: aspectRatio
+        )
+        let tileShape = RoundedRectangle(
+            cornerRadius: REEDRadius.scaledTile(forWidth: width),
+            style: .continuous
+        )
+
+        content
+            .frame(width: cardSize.width, height: cardSize.height)
+            .reedCardShell(in: tileShape)
+    }
+}
+
 private struct SingleCardInSlotLayout: Layout {
     let aspectRatio: CGFloat
 
@@ -559,7 +590,7 @@ private struct SingleCardInSlotLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) -> CGSize {
-        let slotWidth = REEDMetrics.cardWidth(in: proposal.width ?? 170)
+        let slotWidth = REEDMetrics.cardWidth(in: proposal.width ?? REEDMetrics.cardIdealWidth)
         return REEDCollectionStack<EmptyView>.cardSize(forWidth: slotWidth, aspectRatio: aspectRatio)
     }
 
@@ -811,7 +842,7 @@ private struct CollectionFanLayout: Layout {
                 chosenWidth = explicitCardWidth
             }
         } else {
-            chosenWidth = fittingWidth ?? 170
+            chosenWidth = fittingWidth ?? REEDMetrics.cardIdealWidth
         }
         return REEDCollectionStack<EmptyView>.cardSize(forWidth: chosenWidth, aspectRatio: aspectRatio)
     }

@@ -40,9 +40,9 @@ struct LayoutPicker: View {
 
 enum ListThumbMetrics {
     static let width: CGFloat = 40
-    static let height: CGFloat = width / REEDMetrics.cardAspect
-    static let cornerRadius: CGFloat = REEDRadius.tile * (width / 170)
-    static let size = CGSize(width: width, height: height)
+    static let size = REEDCollectionStack<EmptyView>.cardSize(forWidth: width)
+    static let height: CGFloat = size.height
+    static let cornerRadius: CGFloat = REEDRadius.scaledTile(forWidth: width)
 }
 
 struct CardList<Item: Identifiable, Content: View>: View {
@@ -131,16 +131,18 @@ struct ItemRow: View {
     private var thumb: some View {
         Group {
             if let itemCover = item.cover {
-                CoverImage(
-                    cover: itemCover,
-                    cornerRadius: ListThumbMetrics.cornerRadius,
-                    size: ListThumbMetrics.size,
-                    showsVignette: false
-                ) {
-                    Color.clear
+                REEDCardThumbnail(width: ListThumbMetrics.width) {
+                    CoverImage(
+                        cover: itemCover,
+                        cornerRadius: 0,
+                        size: ListThumbMetrics.size,
+                        showsVignette: false
+                    ) {
+                        Color.clear
+                    }
+                    .saturation(dimmed ? 0.4 : 1)
+                    .opacity(dimmed ? 0.78 : 1)
                 }
-                .saturation(dimmed ? 0.4 : 1)
-                .opacity(dimmed ? 0.78 : 1)
             } else {
                 Color.clear
             }

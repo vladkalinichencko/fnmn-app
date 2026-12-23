@@ -9,7 +9,6 @@ enum WidgetLayout {
     static let spacing: CGFloat = REEDMetrics.widgetSpacing
     static let gap: CGFloat = REEDMetrics.widgetGap
     static let headerHeight: CGFloat = REEDMetrics.widgetHeaderHeight
-    static let coverRadius: CGFloat = REEDRadius.cover
 
     struct ContinuePlan: Equatable {
         var featured: Bool

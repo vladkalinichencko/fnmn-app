@@ -243,13 +243,11 @@ private struct AlbumRowStack: View {
     }
 
     private func rowCard(_ item: LibraryItem) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-
-        return Group {
+        REEDCardThumbnail(width: ListThumbMetrics.width) {
             if let itemCover = item.cover {
                 CoverImage(
                     cover: itemCover,
-                    cornerRadius: Self.cornerRadius,
+                    cornerRadius: 0,
                     size: ListThumbMetrics.size,
                     showsVignette: false
                 ) {
@@ -258,11 +256,6 @@ private struct AlbumRowStack: View {
             } else {
                 frontTitleFace(item)
             }
-        }
-        .frame(width: Self.cardWidth, height: Self.cardHeight)
-        .clipShape(shape)
-        .overlay {
-            shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
         }
     }
 
@@ -426,7 +419,7 @@ struct AlbumPicker: View {
             ScrollView {
                 Group {
                     if layout == .grid {
-                        REEDCardColumns(items: allAlbums, idealWidth: 170) { albumSummary in
+                        REEDCardColumns(items: allAlbums, idealWidth: REEDMetrics.cardIdealWidth) { albumSummary in
                             AlbumTile(
                                 album: albumSummary,
                                 membership: membership(of: albumSummary)

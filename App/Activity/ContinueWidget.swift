@@ -327,16 +327,13 @@ private struct WidgetCover: View {
 
     var body: some View {
         if let url = WidgetStore.cover(named: name) {
-            Color.clear
-                .frame(width: width)
-                .aspectRatio(REEDMetrics.cardAspect, contentMode: .fit)
-                .overlay {
-                    if let image = UIImage(contentsOfFile: url.path) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    }
+            REEDCardThumbnail(width: width) {
+                if let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
                 }
-                .clipped()
-                .clipShape(.rect(cornerRadius: WidgetLayout.coverRadius, style: .continuous))
+            }
         }
     }
 }
