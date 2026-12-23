@@ -27,7 +27,7 @@ protocol NarrationAudioEngine: AnyObject {
 }
 
 @MainActor
-final class AVAudioPlayerEngine: NSObject, NarrationAudioEngine, @preconcurrency AVAudioPlayerDelegate {
+final class AVAudioPlayerEngine: NSObject, NarrationAudioEngine, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     var onFinish: ((Bool) -> Void)?
 

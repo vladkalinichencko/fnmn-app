@@ -223,6 +223,7 @@ struct SearchResults: View {
         let name: String
         let articles: [SearchArticleGroup]
 
+        @MainActor
         static func grouped(
             _ hits: [SearchHit],
             query: String,

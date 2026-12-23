@@ -8,7 +8,7 @@ enum CropPhase: Equatable {
     case shown(CGFloat)
     case failed(String, source: URL?)
 
-    @ViewBuilder var notice: some View {
+    @MainActor @ViewBuilder var notice: some View {
         switch self {
         case .loading:
             REEDLoadingView()
