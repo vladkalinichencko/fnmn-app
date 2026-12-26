@@ -8,7 +8,7 @@ struct WidgetItem: Codable, Equatable, Sendable, Identifiable {
     var piece: Int?
     var cover: String?
     var kind: String
-    var excerpt: String?
+    var excerpt: String? = nil
 }
 
 struct WidgetSnapshot: Codable, Equatable, Sendable {

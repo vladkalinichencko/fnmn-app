@@ -120,7 +120,8 @@ final class WidgetSnapshotTests: XCTestCase {
             progress: 0.4,
             piece: 5,
             coverMaterialID: "article:1",
-            kind: "article"
+            kind: "article",
+            excerpt: nil
         )
         let now = Date(timeIntervalSince1970: 10_000)
 
@@ -165,7 +166,8 @@ final class WidgetSnapshotTests: XCTestCase {
             progress: 0.65,
             piece: 9,
             coverMaterialID: "article:1",
-            kind: "article"
+            kind: "article",
+            excerpt: nil
         )
         let thirdChanged = await WidgetSnapshotBuilder.writeSnapshotIfChanged(
             existing: io.readSnapshot(),
