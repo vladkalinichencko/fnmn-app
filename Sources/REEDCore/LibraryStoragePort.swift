@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -338,37 +339,38 @@ public enum LibraryStorageFactory {
 
 public enum StorageEntryScanner {
     public static func scan(folder: URL) throws -> [StorageEntry] {
-        guard FileManager.default.fileExists(atPath: folder.path) else {
+        let folderPath = folder.path
+        var folderStat = stat()
+        guard lstat(folderPath, &folderStat) == 0,
+              (folderStat.st_mode & S_IFMT) == S_IFDIR else {
             return []
         }
-        let keys: [URLResourceKey] = [
-            .isDirectoryKey,
-            .contentModificationDateKey,
-            .isUbiquitousItemKey,
-            .ubiquitousItemDownloadingStatusKey
-        ]
-        let rawURLs = try FileManager.default.contentsOfDirectory(
-            at: folder,
-            includingPropertiesForKeys: keys
-        )
+        let rawNames = try FileManager.default.contentsOfDirectory(atPath: folderPath)
         var entriesByID: [String: StorageEntry] = [:]
-        for rawURL in rawURLs {
+        var entryStat = stat()
+        for rawName in rawNames {
+            let rawURL = folder.appending(path: rawName)
             let isPlaceholderName = CloudFolder.isPlaceholder(rawURL)
             let decodedURL = CloudFolder.decodedURL(of: rawURL)
             let decodedName = decodedURL.lastPathComponent
             if !isPlaceholderName && decodedName.hasPrefix(".") {
                 continue
             }
-            let values = try? rawURL.resourceValues(forKeys: Set(keys))
-            let isEvicted = values?.isUbiquitousItem == true
-                && values?.ubiquitousItemDownloadingStatus == .notDownloaded
-            let isPlaceholder = isPlaceholderName || isEvicted
+            let statStatus = lstat(rawURL.path, &entryStat)
+            let isDataless = statStatus == 0 && (entryStat.st_flags & UInt32(SF_DATALESS)) != 0
+            let isDirectory = statStatus == 0 && (entryStat.st_mode & S_IFMT) == S_IFDIR
+            let modificationDate: Date? = statStatus == 0
+                ? Date(
+                    timeIntervalSince1970: Double(entryStat.st_mtimespec.tv_sec)
+                        + Double(entryStat.st_mtimespec.tv_nsec) / 1_000_000_000
+                )
+                : nil
             let entry = StorageEntry(
                 id: decodedName,
                 url: decodedURL,
-                isPlaceholder: isPlaceholder,
-                isDirectory: values?.isDirectory ?? false,
-                modificationDate: values?.contentModificationDate
+                isPlaceholder: isPlaceholderName || isDataless,
+                isDirectory: isDirectory,
+                modificationDate: modificationDate
             )
             if let existing = entriesByID[entry.id] {
                 if existing.isPlaceholder && !entry.isPlaceholder {

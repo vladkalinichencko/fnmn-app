@@ -392,6 +392,9 @@ struct ItemActions: View {
         Button(menuPlan.archive ? "Archive" : "Unarchive", systemImage: "archivebox") {
             Task {
                 for libraryItem in items {
+                    if !menuPlan.archive {
+                        library.apply(.setRead(false, itemID: libraryItem.id))
+                    }
                     await library.apply(.setArchived(menuPlan.archive, itemID: libraryItem.id))
                 }
                 finishBatch()

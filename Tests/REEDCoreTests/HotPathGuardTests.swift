@@ -273,6 +273,14 @@ final class HotPathGuardTests: XCTestCase {
         let elseRange = try XCTUnwrap(afterCacheCheck.range(of: "} else {"))
         let hitBranch = String(afterCacheCheck[..<elseRange.lowerBound])
         XCTAssertFalse(hitBranch.contains("resourceValues("), "cache hits in scanPerArticleStates must not query URL resourceValues")
+
+        let portURL = root.appending(path: "Sources/REEDCore/LibraryStoragePort.swift")
+        let portSource = try String(contentsOf: portURL, encoding: .utf8)
+        let scannerBody = try XCTUnwrap(declarationBody("public enum StorageEntryScanner", in: portSource))
+        XCTAssertTrue(scannerBody.contains("lstat("), "StorageEntryScanner.scan must use POSIX lstat")
+        XCTAssertTrue(scannerBody.contains("SF_DATALESS"), "StorageEntryScanner.scan must detect dataless files via SF_DATALESS")
+        XCTAssertFalse(scannerBody.contains(".ubiquitousItemDownloadingStatusKey"), "StorageEntryScanner.scan must not query ubiquitousItemDownloadingStatusKey per file")
+        XCTAssertFalse(scannerBody.contains(".isUbiquitousItemKey"), "StorageEntryScanner.scan must not query isUbiquitousItemKey per file")
     }
 
     private func repoRoot() throws -> URL {

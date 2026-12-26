@@ -892,6 +892,16 @@ final class ArchitectureGuardTests: XCTestCase {
             sessionSource.contains(".setArchived(true, itemID:"),
             "ReadingSession.completeArticle must archive items alongside marking them read"
         )
+        let itemTileSource = try contents(of: "ItemTile.swift")
+        if let archiveButton = itemTileSource.range(of: "Button(menuPlan.archive ? \"Archive\" : \"Unarchive\"") {
+            let archiveSlice = itemTileSource[archiveButton.lowerBound...].prefix(450)
+            XCTAssertTrue(
+                archiveSlice.contains(".setRead(false, itemID:"),
+                "Unarchiving an item must clear isRead so unfinished articles return to Continue immediately"
+            )
+        } else {
+            XCTFail("Missing Archive/Unarchive button in ItemTile.swift")
+        }
         XCTAssertFalse(
             overlaySlice.contains("format: .number"),
             "ContentsOverlay must not render numeric paragraph counts next to headings"
