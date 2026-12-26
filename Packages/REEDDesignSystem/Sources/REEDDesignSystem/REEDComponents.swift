@@ -920,7 +920,8 @@ public struct REEDStatusLine: View {
                     .frame(width: 16, height: 16)
             } else if let symbolName {
                 Image(systemName: symbolName)
-                    .foregroundStyle(tone == .failed ? REEDColor.accent : REEDColor.metaText)
+                    .imageScale(.small)
+                    .foregroundStyle(REEDColor.metaText)
                     .frame(width: 16, height: 16)
             }
             Text(text)
