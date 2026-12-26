@@ -220,6 +220,14 @@ python3 scripts/guards.py --app   # diff checks, source checks, ruff, pyright, s
 
 Without `--app` the build and the app unit tests are skipped. CI runs the same command with `--app` on each pull request.
 
+For token-efficient visual and animation QA on the iOS simulator (writes outside the repo to `~/Library/Application Support/REED/ui-qa/`):
+
+```sh
+python3 scripts/ui-qa.py tour --build   # seeds a deterministic fixture, captures Library/Shelf/Read/Annotations/Settings/Reader PNGs, records an MP4 transition, and emits one compact horizontal contact-sheet PNG
+```
+
+The simulator debug hook reads `REED_UI_QA_FOLDER` and `REED_UI_QA_ROUTE` (`#if DEBUG && targetEnvironment(simulator)` only), so no iCloud sign-in or document picker interaction is needed.
+
 ## Guard register
 
 Each defect below is closed by the check in the last column.

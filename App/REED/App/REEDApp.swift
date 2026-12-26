@@ -200,6 +200,9 @@ private struct WindowRoot: View {
             navigation.resolvePending(phase: phase) {
                 continuedRoute()
             }
+            #if DEBUG && targetEnvironment(simulator)
+            applyLaunchQARouteIfNeeded()
+            #endif
         }
         .onChange(of: library.snapshotRevision) {
             imports.cancelDeletedCards()
@@ -256,7 +259,65 @@ private struct WindowRoot: View {
         } else if let sharedURL = CaptureHandoff.sharedURL(from: incomingURL) {
             dialogs.send(.addLink(sharedURL.absoluteString))
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if incomingURL.scheme == "reed", incomingURL.host == "qa" {
+            handleQARoute(incomingURL)
+        }
+        #endif
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func applyLaunchQARouteIfNeeded() {
+        guard let rawRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"],
+              !rawRoute.isEmpty,
+              let qaURL = URL(string: "reed://qa?route=\(rawRoute)") else {
+            return
+        }
+        let delayMs = rawRoute == "continue-delayed" ? 1800 : 200
+        Task {
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            if rawRoute == "continue-delayed" {
+                navigation.enqueueContinue(phase: library.phase) {
+                    continuedRoute()
+                }
+            } else {
+                handleQARoute(qaURL)
+            }
+        }
+    }
+
+    private func handleQARoute(_ incomingURL: URL) {
+        let queryItems = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let target = queryItems.first { $0.name == "route" }?.value
+        switch target {
+        case "library":
+            navigation.tab = .library
+            navigation.library = []
+        case "shelf":
+            navigation.tab = .shelf
+            navigation.shelf = []
+        case "read":
+            navigation.tab = .shelf
+            navigation.shelf = [.read]
+        case "annotations":
+            navigation.tab = .shelf
+            navigation.shelf = [.annotations]
+        case "continue":
+            navigation.enqueueContinue(phase: library.phase) {
+                continuedRoute()
+            }
+        case "album":
+            if let name = queryItems.first(where: { $0.name == "name" })?.value {
+                navigation.tab = .library
+                navigation.library = [.album(name)]
+            }
+        case "settings":
+            dialogs.send(.openSettings)
+        default:
+            break
+        }
+    }
+    #endif
 
     private func continuedRoute() -> Route? {
         guard let continuedItemID = library.snapshot.continuedID(library.progress) else {

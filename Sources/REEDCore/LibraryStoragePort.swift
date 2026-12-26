@@ -325,6 +325,14 @@ public enum LibraryStorageFactory {
             FileManager.default.url(forUbiquityContainerIdentifier: identifier)
         }
     ) -> any LibraryStoragePort {
+        #if DEBUG && targetEnvironment(simulator)
+        if let qaFolder = ProcessInfo.processInfo.environment["REED_UI_QA_FOLDER"], !qaFolder.isEmpty {
+            return DevFolderStorage(
+                platform: platform,
+                overrideRoot: URL(fileURLWithPath: qaFolder, isDirectory: true)
+            )
+        }
+        #endif
         if !isDebugBuild, ubiquityURLProvider(nil) != nil {
             return UbiquityContainerStorage(urlProvider: ubiquityURLProvider)
         }
