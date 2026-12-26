@@ -128,6 +128,7 @@ private struct ImageViewer: View {
                     Button("Retry") {
                         attempt += 1
                     }
+                    .reedSystemButton(prominent: true)
                 }
             }
         }

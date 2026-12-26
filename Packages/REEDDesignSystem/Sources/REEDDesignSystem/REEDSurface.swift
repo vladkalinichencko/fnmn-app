@@ -95,7 +95,10 @@ private struct REEDSurfaceModifier: ViewModifier {
             content
                 .padding(.horizontal, REEDSpacing.gap)
                 .padding(.vertical, REEDSpacing.md)
-                .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+                .background {
+                    Color.clear
+                        .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+                }
                 .padding(.horizontal, REEDSpacing.gutter)
                 .padding(.vertical, REEDSpacing.sm)
         case .floatingCapsule:

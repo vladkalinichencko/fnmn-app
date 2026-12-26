@@ -109,6 +109,37 @@ public struct REEDProgressRing: View {
     }
 }
 
+public struct REEDCornerBadge: View {
+    public let systemImage: String
+    public var foregroundStyle: Color
+    public var showsBacking: Bool
+
+    public init(
+        systemImage: String,
+        foregroundStyle: Color = REEDColor.accent,
+        showsBacking: Bool = true
+    ) {
+        self.systemImage = systemImage
+        self.foregroundStyle = foregroundStyle
+        self.showsBacking = showsBacking
+    }
+
+    public var body: some View {
+        let icon = Image(systemName: systemImage)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(foregroundStyle)
+
+        if showsBacking {
+            icon
+                .padding(7)
+                .background(.ultraThinMaterial, in: .circle)
+                .padding(6)
+        } else {
+            icon
+        }
+    }
+}
+
 public enum REEDNoticeTone: Equatable, Sendable {
     case info
     case error
@@ -308,14 +339,11 @@ public struct REEDJobRow<ExpandedContent: View>: View {
             case .none:
                 EmptyView()
             case .indeterminate:
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(REEDColor.accent)
+                REEDProgressLine(progress: nil)
                     .padding(.leading, contentLeadingInset)
             case let .determinate(done, total):
-                ProgressView(value: Double(min(done, total)), total: Double(max(total, 1)))
-                    .progressViewStyle(.linear)
-                    .tint(REEDColor.accent)
+                let fraction = Double(min(done, total)) / Double(max(total, 1))
+                REEDProgressLine(progress: fraction)
                     .padding(.leading, contentLeadingInset)
             }
 

@@ -1,3 +1,4 @@
+import REEDDesignSystem
 import SwiftUI
 
 @MainActor @Observable
@@ -70,7 +71,7 @@ private struct ItemSelectionModifier: ViewModifier {
             .toolbar {
                 if selection.isSelecting, !selectedItems.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Menu("Actions", systemImage: "ellipsis.circle") {
+                        Menu("Actions", systemImage: "ellipsis") {
                             ItemActions(items: selectedItems, album: album)
                         }
                     }
@@ -92,21 +93,11 @@ struct SelectionMark: View {
 
     var body: some View {
         if let selection, selection.isSelecting {
-            Group {
-                if selection.contains(itemID) {
-                    mark("checkmark.circle.fill").foregroundStyle(.tint)
-                } else {
-                    mark("circle").foregroundStyle(.secondary)
-                }
+            if selection.contains(itemID) {
+                REEDCornerBadge(systemImage: "checkmark.circle.fill", foregroundStyle: REEDColor.accent)
+            } else {
+                REEDCornerBadge(systemImage: "circle", foregroundStyle: .secondary)
             }
         }
-    }
-
-    private func mark(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.title3.weight(.semibold))
-            .padding(7)
-            .background(.ultraThinMaterial, in: .circle)
-            .padding(6)
     }
 }

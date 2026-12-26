@@ -165,6 +165,7 @@ private struct WindowRoot: View {
                             await library.load()
                         }
                     }
+                    .reedSystemButton(prominent: true)
                 }
             case .needsFolder:
                 LibraryFolderScreen()

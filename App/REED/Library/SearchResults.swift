@@ -126,22 +126,11 @@ struct SearchResults: View {
     }
 
     private var searchSortMenu: some View {
-        Menu {
-            Picker("Sort By", selection: $sort) {
-                ForEach(GroupSort.allCases, id: \.self) { sortOption in
-                    Text(sortOption.title).tag(sortOption)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
-        }
-        .accessibilityLabel("Sort Search Results")
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        ViewOptionsMenu(
+            title: "Sort Search Results",
+            sort: $sort,
+            sortTitle: \.title
+        )
     }
 
     @ViewBuilder

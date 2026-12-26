@@ -95,9 +95,7 @@ struct ShelfScreen: View {
                 Button("Retry") {
                     lifecycle.requestSync()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(REEDColor.accent)
-                .foregroundStyle(REEDColor.onAccent)
+                .reedSystemButton(prominent: true)
             }
         case .empty:
             ContentUnavailableView(
