@@ -247,7 +247,7 @@ struct ServerMenuView: View {
                 Button("Rotate Token", role: .destructive) {
                     coordinator.confirmTokenRotation()
                 }
-                .buttonStyle(.borderedProminent)
+                .reedSystemButton(prominent: true)
                 .tint(REEDColor.destructive)
                 .controlSize(.small)
             }

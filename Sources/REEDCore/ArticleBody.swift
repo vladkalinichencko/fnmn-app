@@ -145,6 +145,12 @@ public enum ArticleBody {
             guard let firstCharacter = trimmedBlock.first, !"#!`$|<>".contains(firstCharacter) else {
                 continue
             }
+            let isBareURL = !trimmedBlock.contains(where: \.isWhitespace)
+                && (trimmedBlock.hasPrefix("http://") || trimmedBlock.hasPrefix("https://"))
+            let isStandaloneLink = trimmedBlock.wholeMatch(of: /\[[^\]]+\]\([^)]+\)/) != nil
+            if isBareURL || isStandaloneLink {
+                continue
+            }
             let prosePrefix = trimmedBlock.components(separatedBy: "$").first ?? trimmedBlock
             let plainText = prosePrefix
                 .replacing(/!\[([^\]]*)\]\([^)]*\)/) { $0.1 }

@@ -58,6 +58,20 @@ import Testing
     #expect(formula.last?.text?.contains("$$\nE = mc^2\n\nmore\n$$") == true)
 }
 
+@Test func excerptSkipsBareURLsAndStandaloneLinks() {
+    let markdown = """
+    https://x.com/i/article/2089772224790319104
+
+    The actual opening paragraph of the saved essay goes right here.
+
+    [article on X](https://x.com/i/article/2089772224790319104)
+    """
+    #expect(
+        ArticleBody.excerpt(markdown)
+            == "The actual opening paragraph of the saved essay goes right here."
+    )
+}
+
 @Test func aRuleUnderALineOfTextIsThatLinesMark() {
     #expect(ArticleBody.blocks(in: "Title\n---\n\nNext") == [.text("Title\n---"), .text("Next")])
 }
