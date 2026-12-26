@@ -94,6 +94,17 @@ struct ReadingSession: View {
             tracksTextLines: activeReadingLine != nil,
             disablesScrollToTop: true,
             onScrollViewReady: { resolvedScrollView in
+                reader.viewportHeight = { [weak resolvedScrollView] in
+                    guard let resolvedScrollView else {
+                        return 0
+                    }
+                    return max(
+                        resolvedScrollView.bounds.height
+                            - resolvedScrollView.adjustedContentInset.top
+                            - resolvedScrollView.adjustedContentInset.bottom,
+                        0
+                    )
+                }
                 reader.scrollToY = { targetY in
                     let minOffsetY = -resolvedScrollView.adjustedContentInset.top
                     let maxOffsetY = max(
@@ -189,6 +200,7 @@ struct ReadingSession: View {
         .environment(\.mediaPresenter, mediaPresenter)
         .environment(\.plateTextWidth, columnWidth > 0 ? columnWidth - 2 * REEDMetrics.cardPadding : nil)
         .environment(\.openURL, OpenURLAction { destinationURL in
+            reader.suppressTapAdvance()
             guard destinationURL.isFileURL, ImageFiles.headerSize(of: destinationURL) != nil else {
                 return .systemAction
             }

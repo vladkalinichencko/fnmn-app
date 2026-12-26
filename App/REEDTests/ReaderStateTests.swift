@@ -499,4 +499,203 @@ final class ReaderStateTests: XCTestCase {
         coordinator.send(.settleLine(scrollToTop: true))
         XCTAssertEqual(scrolls, [3, 4])
     }
+
+    @MainActor
+    func testTapAdvanceShiftsExactlyOneVisualLineDown() {
+        let twoParagraphDocument = ReaderDocument(
+            markdown: "# Book\n\nFirst line.\n\nSecond line.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-tap-advance-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: twoParagraphDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.rowChanged(2, CGRect(x: 0, y: 120, width: 320, height: 100))
+        coordinator.shownChanged([1, 2])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
+
+        var visitedYs: [CGFloat] = []
+        if let startLine = coordinator.state.line, let startY = coordinator.y(of: startLine) {
+            visitedYs.append(startY)
+        }
+        XCTAssertEqual(coordinator.state.line, ReadingLine(piece: 1, fraction: 0))
+
+        for _ in 0 ..< 4 {
+            coordinator.send(.advanceLine)
+            if let line = coordinator.state.line, let lineY = coordinator.y(of: line) {
+                visitedYs.append(lineY)
+            }
+        }
+
+        XCTAssertEqual(visitedYs.count, 5)
+        XCTAssertEqual(visitedYs, [-7, 31, 113, 151, 213])
+        XCTAssertEqual(coordinator.state.line, ReadingLine(piece: 2, fraction: 1))
+    }
+
+    @MainActor
+    func testTapAdvanceClampsCleanlyAtEndOfArticle() {
+        let shortDocument = ReaderDocument(
+            markdown: "# Book\n\nOnly paragraph.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-tap-clamp-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: shortDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        var scrollTargets: [CGFloat] = []
+        coordinator.viewportHeight = { 600 }
+        coordinator.scrollToY = { targetY in
+            scrollTargets.append(targetY)
+        }
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.shownChanged([1])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52])
+
+        coordinator.send(.advanceLine)
+        coordinator.send(.advanceLine)
+        let endLine = coordinator.state.line
+        let endScrollCount = scrollTargets.count
+        XCTAssertEqual(endLine, ReadingLine(piece: 1, fraction: 1))
+
+        coordinator.send(.advanceLine)
+        coordinator.send(.advanceLine)
+        XCTAssertEqual(coordinator.state.line, endLine)
+        XCTAssertEqual(scrollTargets.count, endScrollCount)
+    }
+
+    @MainActor
+    func testTapAdvanceScrollsLineToQuarterViewportHeight() {
+        let twoParagraphDocument = ReaderDocument(
+            markdown: "# Book\n\nFirst line.\n\nSecond line.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-tap-scroll-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: twoParagraphDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        var scrollTargets: [CGFloat] = []
+        coordinator.viewportHeight = { 800 }
+        coordinator.scrollToY = { targetY in
+            scrollTargets.append(targetY)
+        }
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.rowChanged(2, CGRect(x: 0, y: 120, width: 320, height: 100))
+        coordinator.shownChanged([1, 2])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
+
+        coordinator.send(.advanceLine)
+        XCTAssertEqual(scrollTargets, [31 - 200])
+
+        coordinator.send(.advanceLine)
+        XCTAssertEqual(scrollTargets, [31 - 200, 113 - 200])
+
+        XCTAssertEqual(
+            ReaderCoordinator.scrollTargetY(forLineY: 400, viewportHeight: 800, viewportFraction: 0.25),
+            200
+        )
+        XCTAssertEqual(
+            ReaderCoordinator.scrollTargetY(forLineY: 400, viewportHeight: 0, viewportFraction: 0.25),
+            400
+        )
+    }
+
+    @MainActor
+    func testManualDragDoesNotForceQuarterTapAdvanceJump() {
+        let twoParagraphDocument = ReaderDocument(
+            markdown: "# Book\n\nFirst line.\n\nSecond line.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-manual-drag-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: twoParagraphDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        var scrollTargets: [CGFloat] = []
+        coordinator.viewportHeight = { 800 }
+        coordinator.scrollToY = { targetY in
+            scrollTargets.append(targetY)
+        }
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.rowChanged(2, CGRect(x: 0, y: 120, width: 320, height: 100))
+        coordinator.shownChanged([1, 2])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
+
+        coordinator.send(.moveLine(ReadingLine(piece: 2, fraction: 0)))
+        coordinator.send(.settleLine(scrollToTop: false))
+        XCTAssertTrue(scrollTargets.isEmpty)
+
+        coordinator.send(.moveLine(ReadingLine(piece: 1, fraction: 0)))
+        coordinator.send(.settleLine(scrollToTop: true))
+        XCTAssertEqual(scrollTargets, [-7])
+
+        coordinator.send(.advanceLine)
+        XCTAssertEqual(scrollTargets, [-7, 31 - 200])
+
+        coordinator.send(.settleLine(scrollToTop: true))
+        XCTAssertEqual(scrollTargets, [-7, 31 - 200])
+    }
 }
