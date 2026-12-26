@@ -526,6 +526,121 @@ class AdapterTests(unittest.TestCase):
         delivery = import_link("https://x.com/kepano/status/2089785345240129576", [], fakes.web(lambda url: json.dumps(post), lambda url: b""))
         self.assertIn("Read this.", delivery.package["body"])
         self.assertIn("https://x.com/i/article/2089772224790319104", delivery.package["body"])
+        self.assertIn("[article on X](https://x.com/i/article/2089772224790319104)", delivery.package["body"])
+
+    def test_expand_urls_strips_raw_x_article_urls_and_keeps_other_urls(self):
+        article_url = "https://x.com/i/article/2089772224790319104"
+        post = {
+            "id_str": "2089785345240129576",
+            "text": "Read this. https://t.co/ciKubFvBK8",
+            "entities": {"urls": [{"url": "https://t.co/ciKubFvBK8", "expanded_url": article_url}]},
+        }
+        self.assertEqual(x_adapter.expand_urls(article_url, {"entities": {"urls": []}}), "")
+        self.assertEqual(x_adapter.expand_urls(post["text"], post), "Read this.")
+        self.assertEqual(
+            x_adapter.expand_urls(
+                "Lead paragraph http://twitter.com/i/article/2089772224790319104?s=20 continues.",
+                {"entities": {"urls": []}},
+            ),
+            "Lead paragraph continues.",
+        )
+        self.assertEqual(
+            x_adapter.expand_urls(
+                "First line\n\nhttps://mobile.x.com/i/article/2089772224790319104#top\n\nSecond line",
+                {"entities": {"urls": []}},
+            ),
+            "First line\n\nSecond line",
+        )
+        kept = "See https://x.com/ravfogel/status/2117642301442752692 and https://example.org/i/article/123"
+        self.assertEqual(x_adapter.expand_urls(kept, {"entities": {"urls": []}}), kept)
+        linked = f"[Read the article]({article_url})"
+        self.assertEqual(x_adapter.expand_urls(linked, {"entities": {"urls": []}}), linked)
+
+    def test_url_only_x_article_tweet_imports_article_body_without_raw_url(self):
+        markup = (Path(__file__).parent / "fixtures" / "x-article-dom.html").read_text(encoding="utf-8")
+        browser = MagicMock()
+        tab = browser.return_value.__enter__.return_value
+        tab.render.return_value = markup
+        tab.fetch.return_value = b"img"
+        cases = (
+            {
+                "__typename": "Tweet",
+                "id_str": "2094833633983107384",
+                "text": "https://t.co/aaaa",
+                "created_at": "2026-09-01T00:00:00.000Z",
+                "user": {"name": "deep Manifold"},
+                "entities": {"urls": [{"url": "https://t.co/aaaa", "expanded_url": "https://x.com/i/article/2094832549705179136"}]},
+            },
+            {
+                "__typename": "Tweet",
+                "id_str": "2094833633983107385",
+                "text": "https://x.com/i/article/2094832549705179136",
+                "created_at": "2026-09-01T00:00:00.000Z",
+                "user": {"name": "deep Manifold"},
+                "entities": {"urls": []},
+            },
+        )
+        for post in cases:
+            with self.subTest(id=post["id_str"]):
+                delivery = import_link(
+                    f"https://x.com/betatomorrow/status/{post['id_str']}",
+                    [],
+                    fakes.web(lambda url, payload=post: json.dumps(payload), browser=browser),
+                )
+                self.assertEqual(delivery.package["material"]["title"], "The Myth of Overparameterization")
+                self.assertIn("Modern neural networks are commonly described as overparameterized", delivery.package["body"])
+                self.assertNotIn("https://x.com/i/article/", delivery.package["body"])
+
+    def test_post_with_prose_and_raw_x_article_url_strips_url_from_prose_and_quote(self):
+        post = {
+            "__typename": "Tweet",
+            "id_str": "2089785345240129576",
+            "text": "https://x.com/i/article/2089772224790319104\n\nNotes on building durable tools.",
+            "created_at": "2026-08-18T00:00:00.000Z",
+            "user": {"name": "kepano", "screen_name": "kepano"},
+            "entities": {"urls": []},
+            "quoted_tweet": {
+                "__typename": "Tweet",
+                "id_str": "2089785345240129577",
+                "text": "https://x.com/i/article/2089772224790319105",
+                "user": {"name": "other", "screen_name": "other"},
+                "entities": {"urls": []},
+            },
+        }
+        delivery = import_link("https://x.com/kepano/status/2089785345240129576", [], fakes.web(lambda url: json.dumps(post), lambda url: b""))
+        body = delivery.package["body"]
+        paragraphs = body.split("\n\n")
+        self.assertEqual(paragraphs[1], "Notes on building durable tools.")
+        self.assertNotIn("> \n", body)
+        self.assertNotIn("2089772224790319105", body)
+        self.assertIn("[article on X](https://x.com/i/article/2089772224790319104)", body)
+
+    def test_article_parts_and_continuations_strip_raw_x_article_urls(self):
+        article_html = (
+            "<div>"
+            "<h1>Sample</h1>"
+            "<p>Author @author</p>"
+            '<div data-testid="twitterArticleRichTextView">'
+            '<div class="public-DraftStyleDefault-block">https://x.com/i/article/2094832549705179136</div>'
+            '<div class="public-DraftStyleDefault-block">Opening prose https://x.com/i/article/2094832549705179136 here.</div>'
+            "</div>"
+            "</div>"
+        )
+        _, _, paragraphs, _ = x_adapter._article_parts(article_html)
+        self.assertEqual(paragraphs, ["Opening prose here."])
+
+        thread_html = (
+            '<article data-testid="tweet">'
+            '<a href="/author/status/2">time</a>'
+            '<div data-testid="tweetText">https://x.com/i/article/2094832549705179136</div>'
+            "</article>"
+            '<article data-testid="tweet">'
+            '<a href="/author/status/3">time</a>'
+            '<div data-testid="tweetText">Follow up https://x.com/i/article/2094832549705179136 text.</div>'
+            "</article>"
+        )
+        sections = x_adapter._continuations(thread_html, "author", "1", lambda url: b"", Document(""))
+        self.assertEqual(sections, ["Follow up text."])
 
     def test_x_profile_becomes_a_hub_and_reserved_paths_stop(self):
         delivered = import_link("https://x.com/ada", [], fakes.web(lambda url: "", lambda url: b""))

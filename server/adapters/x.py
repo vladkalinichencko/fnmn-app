@@ -17,12 +17,14 @@ from lxml import html
 
 from net.web import Web
 from package import Document, Hub, ImportFailure, Report, UserIssue, asset_path
+from sources import source_kind
 
 SYNDICATION = "https://cdn.syndication.twimg.com/tweet-result"
 FXTWITTER = "https://api.fxtwitter.com/i/status"
 HOME = "https://x.com"
 _STATUS = re.compile(r"/status(?:es)?/(\d+)")
 _ARTICLE = re.compile(r"/i/article/(\d+)")
+_RAW_URL = re.compile(r"(?<!\]\()https?://[^\s<>()\"'\]]+", re.IGNORECASE)
 _TRAILING_LINK = re.compile(r"(?:\s*https://t\.co/\w+)+\s*$")
 _RESERVED_PATHS = {"home", "explore", "notifications", "messages", "search", "settings", "compose", "i", "login", "intent", "share"}
 _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
@@ -100,13 +102,28 @@ def permalink(post: dict) -> str:
     return f"{HOME}/{handle}/status/{post['id_str']}"
 
 
+def _is_article_url(url: str) -> bool:
+    return source_kind(url) == "x" and _ARTICLE.search(urlparse(url).path) is not None
+
+
+def strip_article_urls(text: str) -> str:
+    cleaned = _RAW_URL.sub(lambda match: "" if _is_article_url(match.group(0)) else match.group(0), text)
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n[ \t]+", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def expand_urls(text: str, post: dict) -> str:
     for entity in (post.get("entities") or {}).get("urls") or []:
         raw_url = entity.get("url") or ""
         if not raw_url:
             continue
         text = text.replace(raw_url, entity.get("expanded_url") or raw_url)
-    return _TRAILING_LINK.sub("", text).strip()
+    return strip_article_urls(_TRAILING_LINK.sub("", text).strip())
 
 
 def plain_text(post: dict) -> str:
@@ -157,14 +174,29 @@ def read(url: str, web: Web, report: Report) -> Document | Hub:
     return _thread(post, web, report)
 
 
-def _article_link(post: dict) -> str | None:
-    """A post that is only an article card: its whole content is an https://x.com/i/article/… link."""
+def _article_urls(post: dict) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
     for entity in (post.get("entities") or {}).get("urls") or []:
         expanded = entity.get("expanded_url") or ""
-        if _ARTICLE.search(urlparse(expanded).path):
-            remainder = plain_text(post).replace(expanded, "").replace(entity.get("url") or "", "").strip(" 🧵")
-            if not remainder:
-                return expanded
+        if expanded and _is_article_url(expanded) and expanded not in seen:
+            seen.add(expanded)
+            found.append(expanded)
+    for match in _RAW_URL.finditer(post.get("text") or ""):
+        candidate = match.group(0).rstrip(".,;:!?")
+        if _is_article_url(candidate) and candidate not in seen:
+            seen.add(candidate)
+            found.append(candidate)
+    return found
+
+
+def _article_link(post: dict) -> str | None:
+    """A post that is only an article card: its whole content is an https://x.com/i/article/… link."""
+    article_urls = _article_urls(post)
+    if not article_urls:
+        return None
+    if not plain_text(post).strip(" 🧵"):
+        return article_urls[0]
     return None
 
 
@@ -209,7 +241,7 @@ def _article_parts(markup: str) -> tuple[str, str | None, list[str], list[str]]:
     byline = header[1].text_content().strip() if len(header) > 1 else ""
     author = byline.split("@")[0].strip(" ·") or None
     blocks = view.xpath('.//div[contains(@class,"public-DraftStyleDefault-block")]')
-    paragraphs = [block.text_content().strip() for block in blocks]
+    paragraphs = [strip_article_urls(block.text_content()) for block in blocks]
     images = [src for src in view.xpath('.//img[contains(@src,"/media/")]/@src')]
     return title, author, [p for p in paragraphs if p], images
 
@@ -226,10 +258,14 @@ def _thread(post: dict, web: Web, report: Report) -> Document:
     messages.append(_message_markdown(post, web, document, report))
     quoted = post.get("quoted_tweet")
     if quoted:
-        messages.append(f"> {plain_text(quoted)}")
+        quoted_text = plain_text(quoted)
+        if quoted_text:
+            messages.append(f"> {quoted_text}")
     messages += _read_continuation(post, handle, web, document)
     root = ancestors[0] if ancestors else post
     body = "# " + name + "\n\n" + "\n\n".join(part for part in messages if part)
+    for article_url in _article_urls(post):
+        body += f"\n\n[article on X]({article_url})"
     body += f"\n\n[thread on X]({permalink(root)})\n"
     document.markdown = body
     return document
@@ -291,7 +327,7 @@ def _conversation(markup: str) -> list[dict]:
         messages.append({
             "handle": match.group(1),
             "id": match.group(2),
-            "text": texts[0].text_content().strip() if texts else None,
+            "text": strip_article_urls(texts[0].text_content()) if texts else None,
             "images": [src for src in article.xpath('.//img[contains(@src,"/media/")]/@src')],
         })
     return messages
