@@ -8,6 +8,7 @@ struct WidgetItem: Codable, Equatable, Sendable, Identifiable {
     var piece: Int?
     var cover: String?
     var kind: String
+    var excerpt: String?
 }
 
 struct WidgetSnapshot: Codable, Equatable, Sendable {
@@ -117,7 +118,7 @@ extension WidgetSnapshot {
     static var placeholder: WidgetSnapshot {
         WidgetSnapshot(
             items: [
-                WidgetItem(id: "article:one", title: "A Talk on Representation Learning", source: "Distill", progress: 0.42, piece: 12, cover: nil, kind: "article"),
+                WidgetItem(id: "article:one", title: "A Talk on Representation Learning", source: "Distill", progress: 0.42, piece: 12, cover: nil, kind: "article", excerpt: "Visualizing high-dimensional representations reveals how early layers organize structure before classification."),
                 WidgetItem(id: "article:two", title: "Why Momentum Really Works", source: "Distill", progress: 0.18, piece: 4, cover: nil, kind: "article"),
                 WidgetItem(id: "article:three", title: "Attention Is All You Need", source: "arXiv", progress: 0.66, piece: 30, cover: nil, kind: "article"),
             ],

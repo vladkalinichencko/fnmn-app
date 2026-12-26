@@ -735,11 +735,11 @@ final class ArchitectureGuardTests: XCTestCase {
             "PlateView must keep readButton mounted so releasing a swipe collapses it smoothly with the plate spring"
         )
 
-        let settingsSource = try String(contentsOf: root.appending(path: "App/REED/Settings/SettingsScreen.swift"), encoding: .utf8)
+        let readerSettingsSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderSettings.swift"), encoding: .utf8)
         let lineSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReadingLineView.swift"), encoding: .utf8)
         XCTAssertTrue(
-            settingsSource.contains("ReaderAppearance.lineAutoScrollKey"),
-            "SettingsScreen must expose the Scroll Line to Top toggle"
+            readerSettingsSource.contains("ReaderAppearance.lineAutoScrollKey"),
+            "ReaderMenu must expose the Scroll Line to Top toggle inside the reader"
         )
         XCTAssertTrue(
             lineSource.contains("ReaderAppearance.lineAutoScrollKey"),
@@ -876,8 +876,21 @@ final class ArchitectureGuardTests: XCTestCase {
         let barsStart = try XCTUnwrap(source.range(of: "private struct ContentsChapterBars:"))
         let barsSlice = String(source[barsStart.lowerBound ..< revealStart.lowerBound])
         XCTAssertTrue(
-            barsSlice.contains("REEDColor.readOpacity"),
-            "ContentsChapterBars must dim read bars using REEDColor.readOpacity while keeping unread bars bright"
+            barsSlice.contains("Circle()"),
+            "ContentsChapterBars must render circular chapter progress dots"
+        )
+        XCTAssertTrue(
+            overlaySlice.contains("disablesScrollToTop: true"),
+            "ContentsOverlay must disable UIKit scrollsToTop inside its own scroll list"
+        )
+        XCTAssertTrue(
+            overlaySlice.contains("followAnimates: false"),
+            "ContentsOverlay must jump instantly to the active heading before flying titles"
+        )
+        let sessionSource = try contents(of: "ReadingSession.swift")
+        XCTAssertTrue(
+            sessionSource.contains(".setArchived(true, itemID:"),
+            "ReadingSession.completeArticle must archive items alongside marking them read"
         )
         XCTAssertFalse(
             overlaySlice.contains("format: .number"),
@@ -895,7 +908,6 @@ final class ArchitectureGuardTests: XCTestCase {
             sectionTitleSlice.contains("onGeometryChange(for: CGRect.self)"),
             "SectionTitle must measure its source title frame in global coordinates for cross-bar title flight"
         )
-        let sessionSource = try contents(of: "ReadingSession.swift")
         XCTAssertTrue(
             sessionSource.contains("disablesScrollToTop: true"),
             "ReadingSession must disable UIKit scrollsToTop so taps near the navigation bar title never jump to the top"

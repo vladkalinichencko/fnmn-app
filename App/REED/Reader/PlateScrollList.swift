@@ -14,9 +14,11 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var coordinateSpaceName: String?
     var followID: ID?
     var followAnchor: UnitPoint = .center
+    var followAnimates = true
     var tracksScrollTargets = false
     var tracksTextLines = false
     var disablesScrollToTop = false
+    var onScrollViewReady: ((UIScrollView) -> Void)?
     var onScrollInteract: (() -> Void)?
     var onScrollEnd: (() -> Void)?
     var onBottomOverscrollChange: ((CGFloat) -> Void)?
@@ -55,10 +57,13 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .background {
-                if disablesScrollToTop {
-                    ScrollToTopDisabler()
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
+                if disablesScrollToTop || onScrollViewReady != nil {
+                    ScrollToTopDisabler(
+                        disablesScrollToTop: disablesScrollToTop,
+                        onScrollViewReady: onScrollViewReady
+                    )
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
                 }
             }
             .onAppear {
@@ -69,8 +74,16 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     return
                 }
                 await Task.yield()
-                withAnimation(.snappy(duration: 0.25)) {
-                    proxy.scrollTo(targetID, anchor: followAnchor)
+                if followAnimates {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        proxy.scrollTo(targetID, anchor: followAnchor)
+                    }
+                } else {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        proxy.scrollTo(targetID, anchor: followAnchor)
+                    }
                 }
             }
             .onScrollPhaseChange { previousPhase, nextPhase in
@@ -222,30 +235,45 @@ extension View {
 }
 
 private struct ScrollToTopDisabler: UIViewRepresentable {
+    let disablesScrollToTop: Bool
+    let onScrollViewReady: ((UIScrollView) -> Void)?
+
     func makeUIView(context: Context) -> DisablerView {
         DisablerView()
     }
 
     func updateUIView(_ uiView: DisablerView, context: Context) {
-        uiView.disableScrollToTop()
+        uiView.disablesScrollToTop = disablesScrollToTop
+        uiView.onScrollViewReady = onScrollViewReady
+        uiView.configureScrollView()
     }
 
     final class DisablerView: UIView {
+        var disablesScrollToTop = false
+        var onScrollViewReady: ((UIScrollView) -> Void)?
+        private weak var configuredScrollView: UIScrollView?
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            disableScrollToTop()
+            configureScrollView()
         }
 
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
-            disableScrollToTop()
+            configureScrollView()
         }
 
-        func disableScrollToTop() {
+        func configureScrollView() {
             var ancestor = superview
             while let current = ancestor {
                 if let scrollView = current as? UIScrollView {
-                    scrollView.scrollsToTop = false
+                    if disablesScrollToTop {
+                        scrollView.scrollsToTop = false
+                    }
+                    if configuredScrollView !== scrollView {
+                        configuredScrollView = scrollView
+                        onScrollViewReady?(scrollView)
+                    }
                     return
                 }
                 ancestor = current.superview

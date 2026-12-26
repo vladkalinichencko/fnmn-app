@@ -188,6 +188,7 @@ private struct ContinueColumn: View {
                     let itemCell = ItemCell(
                         item: items[index],
                         prominent: isFeatured || plan.rows == 1,
+                        showsExcerpt: isFeatured,
                         reserveCoverSlot: !isFeatured && reservesCompactCoverSlot,
                         fixedCoverWidth: isFeatured ? featuredCoverWidth : compactCoverWidth
                     )
@@ -277,6 +278,7 @@ private struct ContinueColumns: View {
                     let itemCell = ItemCell(
                         item: items[index],
                         prominent: isFeatured,
+                        showsExcerpt: isFeatured,
                         reserveCoverSlot: !isFeatured && reservesSlot,
                         fixedCoverWidth: isFeatured ? featuredCoverWidth : compactCoverWidth
                     )
@@ -297,6 +299,7 @@ private struct ContinueColumns: View {
 private struct ItemCell: View {
     let item: WidgetItem
     var prominent: Bool = false
+    var showsExcerpt: Bool = false
     var reserveCoverSlot: Bool = false
     var fixedCoverWidth: CGFloat?
 
@@ -357,6 +360,13 @@ private struct ItemCell: View {
                 .foregroundStyle(.primary)
                 .lineLimit(titleLineLimit)
                 .multilineTextAlignment(.leading)
+            if showsExcerpt, let excerpt = item.excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(REEDTypography.widgetMeta)
+                    .foregroundStyle(REEDColor.metaText)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
             ProgressLine(progress: item.progress)
                 .frame(maxWidth: REEDMetrics.progressRowMaxWidth, alignment: .leading)
                 .padding(.top, REEDSpacing.xs)

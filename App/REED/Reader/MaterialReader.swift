@@ -279,6 +279,7 @@ struct MaterialReader: View {
         }
         Task { @MainActor in
             await Task.yield()
+            await Task.yield()
             guard isContentsMounted, !showsContents else {
                 return
             }
@@ -536,7 +537,9 @@ private struct ContentsOverlay: View {
                 bottomPadding: REEDSpacing.section,
                 maxContentWidth: REEDMetrics.listMaxWidth,
                 followID: activeHeadingPiece,
-                followAnchor: .center
+                followAnchor: .center,
+                followAnimates: false,
+                disablesScrollToTop: true
             ) {
                 articleTitleHeader(
                     isMatched: hiddenTargets.contains(.articleTitle),
@@ -766,36 +769,34 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
 private struct ContentsChapterBars: View {
     let shares: [Double]
 
-    private static let barWidth: CGFloat = 4
-    private static let barHeight: CGFloat = 14
-    private static let barCornerRadius: CGFloat = 1.5
-    private static let barSpacing: CGFloat = 4
+    private static let dotSize: CGFloat = 6
+    private static let dotSpacing: CGFloat = 5
+    private static let readDotOpacity: Double = 0.18
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: Self.barSpacing) {
+            HStack(spacing: Self.dotSpacing) {
                 ForEach(Array(shares.enumerated()), id: \.offset) { _, share in
-                    chapterBar(share: min(max(share, 0), 1))
+                    chapterDot(share: min(max(share, 0), 1))
                 }
             }
         }
         .scrollIndicators(.hidden)
     }
 
-    private func chapterBar(share: Double) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Self.barCornerRadius, style: .continuous)
-        return VStack(spacing: 0) {
+    private func chapterDot(share: Double) -> some View {
+        VStack(spacing: 0) {
             if share > 0 {
-                Color.primary.opacity(REEDColor.readOpacity)
-                    .frame(height: Self.barHeight * share)
+                Color.primary.opacity(Self.readDotOpacity)
+                    .frame(height: Self.dotSize * share)
             }
             if share < 1 {
                 Color.primary
-                    .frame(height: Self.barHeight * (1 - share))
+                    .frame(height: Self.dotSize * (1 - share))
             }
         }
-        .frame(width: Self.barWidth, height: Self.barHeight)
-        .clipShape(shape)
+        .frame(width: Self.dotSize, height: Self.dotSize)
+        .clipShape(Circle())
     }
 }
 

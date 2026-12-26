@@ -411,6 +411,7 @@ struct ReaderMenu: View {
     var isListening = false
     var onListen: (() -> Void)?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
+    @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
     private enum ReadingMode: Hashable {
@@ -439,6 +440,9 @@ struct ReaderMenu: View {
             Section {
                 if isColumn {
                     Toggle("Reading Line", systemImage: "ruler", isOn: $showsLine)
+                    if showsLine {
+                        Toggle("Scroll Line to Top", systemImage: "arrow.up.to.line", isOn: $autoScrollsLine)
+                    }
                 }
                 Toggle("Bold Word Starts", systemImage: "bold", isOn: $boldsWordStarts)
             }

@@ -48,6 +48,7 @@ enum WidgetSnapshotBuilder {
         let piece: Int?
         let coverMaterialID: String?
         let kind: String
+        let excerpt: String?
     }
 
     private struct PlannedItem: Sendable {
@@ -189,7 +190,8 @@ enum WidgetSnapshotBuilder {
             progress: library.progress.readings[material.id]?.progress ?? 0,
             piece: library.position(of: material.id)?.pieceIndex,
             coverMaterialID: coverMaterialID,
-            kind: kindName
+            kind: kindName,
+            excerpt: material.excerpt
         )
     }
 
@@ -206,7 +208,8 @@ enum WidgetSnapshotBuilder {
             progress: input.progress,
             piece: input.piece,
             cover: coverPlan?.name,
-            kind: input.kind
+            kind: input.kind,
+            excerpt: input.excerpt
         )
         return PlannedItem(item: item, sourceCoverURL: coverPlan?.sourceURL)
     }

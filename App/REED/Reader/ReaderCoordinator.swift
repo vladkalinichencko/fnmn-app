@@ -269,6 +269,7 @@ final class ReaderCoordinator {
     private(set) var findsByPiece: [Int: [TextSpan]] = [:]
     private(set) var lineLayoutTick = 0
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
+    @ObservationIgnored var scrollToY: ((CGFloat) -> Void)?
     @ObservationIgnored private(set) var revealed: Set<Int> = []
     @ObservationIgnored private(set) var rows: [Int: CGRect] = [:]
     @ObservationIgnored private(set) var shown: Set<Int> = []
@@ -720,11 +721,15 @@ final class ReaderCoordinator {
                 savePlace(nextState.place)
             }
             if shouldScroll, scrollToTop, let activeLine = nextState.line {
-                let targetPiece = activeLine.fraction >= 1
-                    ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
-                    : activeLine.piece
-                withAnimation(REEDMotion.smooth) {
-                    scroll(targetPiece)
+                if let scrollToY, let lineY = y(of: activeLine) {
+                    scrollToY(lineY)
+                } else {
+                    let targetPiece = activeLine.fraction >= 1
+                        ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
+                        : activeLine.piece
+                    withAnimation(REEDMotion.smooth) {
+                        scroll(targetPiece)
+                    }
                 }
             }
 

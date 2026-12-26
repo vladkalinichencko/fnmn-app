@@ -93,6 +93,17 @@ struct ReadingSession: View {
             tracksScrollTargets: true,
             tracksTextLines: activeReadingLine != nil,
             disablesScrollToTop: true,
+            onScrollViewReady: { resolvedScrollView in
+                reader.scrollToY = { targetY in
+                    let minOffsetY = -resolvedScrollView.adjustedContentInset.top
+                    let maxOffsetY = max(
+                        resolvedScrollView.contentSize.height + resolvedScrollView.adjustedContentInset.bottom - resolvedScrollView.bounds.height,
+                        minOffsetY
+                    )
+                    let clampedOffsetY = min(max(targetY - resolvedScrollView.adjustedContentInset.top, minOffsetY), maxOffsetY)
+                    resolvedScrollView.setContentOffset(CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY), animated: true)
+                }
+            },
             onScrollEnd: {
                 if isNextArmed, !didTriggerNext {
                     didTriggerNext = true
@@ -336,8 +347,10 @@ struct ReadingSession: View {
     }
 
     private func completeArticle(nextItem: LibraryItem?) {
-        library.apply(.setRead(true, itemID: reader.materialID))
+        let itemID = reader.materialID
+        library.apply(.setRead(true, itemID: itemID))
         Task {
+            await library.apply(.setArchived(true, itemID: itemID))
             await library.saveProgress()
         }
 
