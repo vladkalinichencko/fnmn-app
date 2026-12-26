@@ -134,4 +134,64 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(SpeedText.pivot(of: "") == 0)
 }
 
+@Test func rampFactorEasesSmoothlyFromStartToFullSpeed() {
+    let start = SpeedText.rampFactor(elapsed: 0)
+    let midpoint = SpeedText.rampFactor(elapsed: SpeedText.rampDuration / 2)
+    let full = SpeedText.rampFactor(elapsed: SpeedText.rampDuration)
+    let pastFull = SpeedText.rampFactor(elapsed: SpeedText.rampDuration * 2)
+    #expect(start == SpeedText.rampStartFactor)
+    #expect(midpoint > start && midpoint < 1)
+    #expect(full == 1)
+    #expect(pastFull == 1)
+
+    let text = SpeedText(tokens: SpeedText.tokens(in: .text("word"), at: 0))
+    let pauses = SpeedPauseProfile(.off)
+    let startDuration = text.duration(of: 0..<1, wordsPerMinute: 300, pauses: pauses, rampElapsed: 0)
+    let steadyDuration = text.duration(of: 0..<1, wordsPerMinute: 300, pauses: pauses)
+    #expect(startDuration > steadyDuration)
+}
+
+@Test func clampedIndexStaysInsideTokenBounds() {
+    let text = SpeedText(tokens: SpeedText.tokens(in: .text("One two three"), at: 0))
+    #expect(text.clampedIndex(-5) == 0)
+    #expect(text.clampedIndex(1) == 1)
+    #expect(text.clampedIndex(99) == 2)
+
+    let empty = SpeedText(tokens: [])
+    #expect(empty.clampedIndex(0) == 0)
+    #expect(empty.clampedIndex(5) == 0)
+}
+
+@Test func chapterProgressTracksEachSectionIndependently() {
+    let markdown = """
+    # Book
+
+    ## One
+
+    First paragraph.
+
+    Second paragraph.
+
+    $$x^2$$
+
+    ## Two
+
+    Only paragraph.
+    """
+    let document = ReaderDocument(markdown: markdown, title: "Book")
+    #expect(SpeedText.chapterProgress(at: 2, share: 0, in: document) == 0)
+    #expect(SpeedText.chapterProgress(at: 2, share: 0.5, in: document) == 0.25)
+    #expect(SpeedText.chapterProgress(at: 2, share: 1, in: document) == 0.5)
+    #expect(SpeedText.chapterProgress(at: 3, share: 0.5, in: document) == 0.75)
+    #expect(SpeedText.chapterProgress(at: 3, share: 1, in: document) == 1)
+    #expect(SpeedText.chapterProgress(at: 6, share: 0.5, in: document) == 0.5)
+    #expect(SpeedText.chapterProgress(at: 6, share: 1, in: document) == 1)
+}
+
+@Test func chapterProgressHandlesDocumentsWithoutHeadings() {
+    let document = ReaderDocument(markdown: "Alpha.\n\nBeta.", title: "Note")
+    #expect(SpeedText.chapterProgress(at: 0, share: 0.5, in: document) == 0.25)
+    #expect(SpeedText.chapterProgress(at: 1, share: 1, in: document) == 1)
+}
+
 

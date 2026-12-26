@@ -91,9 +91,57 @@ public struct SpeedText: Sendable {
         return index..<frameEnd
     }
 
-    public func duration(of frame: Range<Int>, wordsPerMinute: Int, pauses: SpeedPauseProfile) -> Double {
+    public static let rampStartFactor = 0.6
+    public static let rampDuration = 0.4
+
+    public static func rampFactor(elapsed: Double) -> Double {
+        guard elapsed > 0 else {
+            return rampStartFactor
+        }
+        let progress = min(elapsed / rampDuration, 1)
+        let eased = 1 - pow(1 - progress, 2)
+        return rampStartFactor + (1 - rampStartFactor) * eased
+    }
+
+    public static func chapterProgress(
+        at block: Int,
+        share: Double,
+        in document: ReaderDocument
+    ) -> Double {
+        let clampedShare = min(max(share, 0), 1)
+        let sectionStart = document.headings.last { $0.piece <= block }.map { $0.piece + 1 } ?? 0
+        let sectionEnd = document.headings.first { $0.piece > block }?.piece ?? document.blocks.count
+        let chapterPlates = document.plates.filter { plateIndex in
+            plateIndex >= sectionStart
+                && plateIndex < sectionEnd
+                && isReadablePlate(document.blocks[plateIndex])
+        }
+        guard !chapterPlates.isEmpty else {
+            return 0
+        }
+        guard let position = chapterPlates.firstIndex(of: block) else {
+            return 0
+        }
+        return min(max((Double(position) + clampedShare) / Double(chapterPlates.count), 0), 1)
+    }
+
+    public func clampedIndex(_ index: Int) -> Int {
+        guard !tokens.isEmpty else {
+            return 0
+        }
+        return min(max(index, 0), tokens.count - 1)
+    }
+
+    public func duration(
+        of frame: Range<Int>,
+        wordsPerMinute: Int,
+        pauses: SpeedPauseProfile,
+        rampElapsed: Double? = nil
+    ) -> Double {
         let beats = tokens[frame].reduce(0) { $0 + 1 + $1.extraBeats(pauses) }
-        return beats * 60 / Double(max(wordsPerMinute, 1))
+        let factor = rampElapsed.map(Self.rampFactor(elapsed:)) ?? 1
+        let effectiveWordsPerMinute = Double(max(wordsPerMinute, 1)) * factor
+        return beats * 60 / effectiveWordsPerMinute
     }
 
     public func sentenceStart(before index: Int) -> Int {
@@ -249,6 +297,17 @@ public struct SpeedText: Sendable {
             extractedWords[lastIndex].pause = .paragraph
         }
         return extractedWords
+    }
+
+    private static func isReadablePlate(_ block: DocumentBlock) -> Bool {
+        switch block {
+        case let .text(markdown):
+            return segments(of: markdown).contains { segment in
+                !isRich(segment) && segment.contains { $0.isLetter || $0.isNumber }
+            }
+        case .heading, .image, .video, .interactive:
+            return false
+        }
     }
 
     private static let closing = CharacterSet(charactersIn: "\"'”’»)]*_")
