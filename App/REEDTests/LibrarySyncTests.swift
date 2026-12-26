@@ -57,7 +57,7 @@ final class LibrarySyncTests: XCTestCase {
     private func assertSameLibrary(_ first: LibraryModel, _ second: LibraryModel, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(first.snapshot.albums, second.snapshot.albums, file: file, line: line)
         XCTAssertEqual(first.snapshot.placements, second.snapshot.placements, file: file, line: line)
-        XCTAssertEqual(first.snapshot.archived, second.snapshot.archived, file: file, line: line)
+        XCTAssertEqual(first.progress.readIDs, second.progress.readIDs, file: file, line: line)
         XCTAssertEqual(first.snapshot.deletedAt, second.snapshot.deletedAt, file: file, line: line)
         XCTAssertEqual(Set(first.snapshot.articles.map(\.material.id)), Set(second.snapshot.articles.map(\.material.id)), file: file, line: line)
     }
@@ -143,29 +143,29 @@ final class LibrarySyncTests: XCTestCase {
         try store.writeState(
             PerArticleState(
                 itemID: itemID,
-                archivedAt: nil,
-                archivedAtUpdatedAt: earlier
+                isRead: false,
+                isReadUpdatedAt: earlier
             )
         )
 
         let writer = LibraryFile(url: pair.root.appending(path: "writer-app"), cache: pair.root.appending(path: "writer-cache"))
         await writer.useCloudFolder(pair.cloud)
         try await writer.appendJournal(
-            [JournalEvent(time: later, change: .library(.setArchived(true, itemID: itemID)))],
+            [JournalEvent(time: later, change: .progress(.setRead(true, itemID: itemID)))],
             device: "other-device"
         )
 
         await pair.pad.syncWithOtherDevices()
 
         await pair.pad.syncWithOtherDevices()
-        XCTAssertFalse(pair.pad.snapshot.isArchived(itemID))
+        XCTAssertFalse(pair.pad.progress.status(of: itemID).isRead)
         let catalogCache = pair.root.appending(path: "pad-cache/catalog.sqlite")
         XCTAssertFalse(FileManager.default.fileExists(atPath: catalogCache.path))
         let logURL = pair.pad.storageURL.appending(path: "contradictions.log")
         XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
         let logContent = try String(contentsOf: logURL, encoding: .utf8)
         XCTAssertTrue(logContent.contains(itemID))
-        XCTAssertTrue(logContent.contains("field=archivedAt"))
+        XCTAssertTrue(logContent.contains("field=isRead"))
         XCTAssertEqual(logContent.split(separator: "\n").count, 1)
     }
 

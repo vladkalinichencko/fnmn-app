@@ -75,7 +75,7 @@ final class PendingRouteTests: XCTestCase {
     func testPendingContinueWithNoTargetReturnsToLibraryRoot() {
         let navigation = WindowNavigation()
         navigation.tab = .shelf
-        navigation.library = [.archive]
+        navigation.library = [.read]
         navigation.enqueueContinue(phase: .loading) {
             nil
         }

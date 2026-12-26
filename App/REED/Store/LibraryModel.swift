@@ -219,10 +219,14 @@ final class LibraryModel {
             places.append(change)
         default:
             foldPlaces()
+            let previousReadIDs = progress.readIDs
             let updatedProgress = progress.applying(change)
             if updatedProgress != progress {
                 progress = updatedProgress
                 progressRevision += 1
+                if updatedProgress.readIDs != previousReadIDs {
+                    refreshQueries()
+                }
             }
         }
 
@@ -318,8 +322,12 @@ final class LibraryModel {
                     }
                 }
                 if merged != self.progress {
+                    let readChanged = merged.readIDs != self.progress.readIDs
                     self.progress = merged
                     self.progressRevision += 1
+                    if readChanged {
+                        self.refreshQueries()
+                    }
                 }
             },
             saveProgress: { [weak self] in
@@ -459,7 +467,7 @@ final class LibraryModel {
     }
 
     private func refreshQueries() {
-        queries = LibraryQueries(snapshot)
+        queries = LibraryQueries(snapshot, readIDs: progress.readIDs)
     }
 
     @discardableResult

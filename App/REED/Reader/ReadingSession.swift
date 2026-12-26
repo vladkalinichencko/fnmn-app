@@ -350,7 +350,6 @@ struct ReadingSession: View {
         let itemID = reader.materialID
         library.apply(.setRead(true, itemID: itemID))
         Task {
-            await library.apply(.setArchived(true, itemID: itemID))
             await library.saveProgress()
         }
 

@@ -14,7 +14,7 @@ enum Route: Hashable {
     case source(String)
     case group(LibraryGrouping, String)
     case annotations
-    case archive
+    case read
 
     init(itemID: String, piece: Int?, seconds: Double?) {
         let target = seconds.map { ReadingPosition(blockID: itemID, videoSeconds: $0) }
@@ -266,8 +266,8 @@ struct RouteScreen: View {
                 .modifier(ZoomDestinationModifier(id: route))
         case .annotations:
             AnnotationsScreen()
-        case .archive:
-            ArchiveScreen()
+        case .read:
+            ReadScreen()
         }
     }
 }

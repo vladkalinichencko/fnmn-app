@@ -425,8 +425,8 @@ final class ImportJobTests: XCTestCase {
         }
         XCTAssertEqual(imports.jobs.map(\.id), [secondID])
         XCTAssertEqual(library.snapshot.location(of: itemID), "Research · Theory")
-        await library.apply(.setArchived(true, itemID: itemID))
-        XCTAssertEqual(library.snapshot.location(of: itemID), "Archive")
+        library.apply(.setRead(true, itemID: itemID))
+        XCTAssertEqual(library.snapshot.location(of: itemID, isRead: library.progress.status(of: itemID).isRead), "Read")
         XCTAssertEqual(library.snapshot.articles.count, 1)
         XCTAssertEqual(fakePort.startJobCalls, 0)
     }

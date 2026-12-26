@@ -3,7 +3,7 @@ import Foundation
 public struct LibraryQueries: Sendable {
     public let allItems: [LibraryItem]
     public let items: [LibraryItem]
-    public let archivedItems: [LibraryItem]
+    public let readItems: [LibraryItem]
     public let unsortedItems: [LibraryItem]
     public let hubItems: [LibraryItem]
     public let sources: [SourceSummary]
@@ -11,7 +11,7 @@ public struct LibraryQueries: Sendable {
     public let albumSummaries: [AlbumSummary]
     public private(set) var annotationGroups: [AnnotationGroup]
     public private(set) var annotatedIDs: Set<String>
-    public let archivedIDs: Set<String>
+    public let readIDs: Set<String>
     public let storedJobIDs: Set<String>
     private var snapshot: LibrarySnapshot
     private let byID: [String: LibraryItem]
@@ -19,27 +19,21 @@ public struct LibraryQueries: Sendable {
     private let bySource: [String: [LibraryItem]]
     private var annotationsByMaterial: [String: [Int: [Annotation]]]
 
-    public init(_ snapshot: LibrarySnapshot) {
+    public init(_ snapshot: LibrarySnapshot, readIDs: Set<String> = []) {
         let collectedItems = Self.collect(snapshot)
         let itemsByID = Dictionary(collectedItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         self.snapshot = snapshot
         allItems = collectedItems
-        let archivedIndexByID = Dictionary(
-            snapshot.archived.enumerated().map { ($0.element, $0.offset) },
-            uniquingKeysWith: { _, last in last }
-        )
-        items = collectedItems.filter { archivedIndexByID[$0.id] == nil }
-        archivedItems = collectedItems
-            .filter { archivedIndexByID[$0.id] != nil }
-            .sorted { (archivedIndexByID[$0.id] ?? -1) > (archivedIndexByID[$1.id] ?? -1) }
+        items = collectedItems.filter { !readIDs.contains($0.id) }
+        readItems = collectedItems.filter { readIDs.contains($0.id) }
 
         hubItems = items.filter { $0.kind == .hub }
         unsortedItems = items.filter { $0.kind != .hub && snapshot.albums(of: $0.id).isEmpty }
         albumSummaries = Self.albumSummaries(items: items, snapshot: snapshot)
         annotationGroups = Self.annotationGroups(snapshot: snapshot, itemsByID: itemsByID)
         annotatedIDs = Set(snapshot.annotations.map(\.materialID))
-        archivedIDs = Set(archivedItems.map(\.id))
+        self.readIDs = Set(readItems.map(\.id))
         byID = itemsByID
         entryIndices = Dictionary(
             snapshot.articles.enumerated().map { ($0.element.material.id, $0.offset) },
@@ -105,8 +99,8 @@ public struct LibraryQueries: Sendable {
         return indexed
     }
 
-    public func archivedItems(_ progress: ReadingProgress) -> [LibraryItem] {
-        archivedItems.sorted { leftItem, rightItem in
+    public func readItems(_ progress: ReadingProgress) -> [LibraryItem] {
+        readItems.sorted { leftItem, rightItem in
             let leftOpenedAt = progress.readings[leftItem.id]?.openedAt ?? .distantPast
             let rightOpenedAt = progress.readings[rightItem.id]?.openedAt ?? .distantPast
             return leftOpenedAt > rightOpenedAt

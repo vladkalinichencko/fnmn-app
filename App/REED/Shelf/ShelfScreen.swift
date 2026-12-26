@@ -35,20 +35,20 @@ struct ShelfScreen: View {
     @ViewBuilder
     private var shelfContent: some View {
         let annotationGroups = library.queries.annotationGroups
-        let archivedItems = library.queries.archivedItems(library.progress)
+        let readItems = library.queries.readItems(library.progress)
         let currentPhase = Self.phase(
-            hasContent: !annotationGroups.isEmpty || !archivedItems.isEmpty,
+            hasContent: !annotationGroups.isEmpty || !readItems.isEmpty,
             settling: settling,
             waiting: waiting
         )
 
         let rowCount = sizeClass == .compact ? 2 : 1
-        let archiveColumns = REEDCardColumns<LibraryItem, EmptyView>.columns(
+        let readColumns = REEDCardColumns<LibraryItem, EmptyView>.columns(
             forWidth: contentWidth,
             idealWidth: REEDMetrics.cardIdealWidth,
             spacing: REEDSpacing.gap
         )
-        let archiveLimit = max(archiveColumns * rowCount, 1)
+        let readLimit = max(readColumns * rowCount, 1)
 
         switch currentPhase {
         case .content:
@@ -65,12 +65,12 @@ struct ShelfScreen: View {
                             }
                         }
                     }
-                    if !archivedItems.isEmpty {
-                        ShelfSection("Archive", route: .archive) {
+                    if !readItems.isEmpty {
+                        ShelfSection("Read", route: .read) {
                             if layout == .grid {
-                                ItemGrid(items: Array(archivedItems.prefix(archiveLimit)), dimmed: true)
+                                ItemGrid(items: Array(readItems.prefix(readLimit)), dimmed: true)
                             } else {
-                                ItemList(items: Array(archivedItems.prefix(archiveLimit)), dimmed: true)
+                                ItemList(items: Array(readItems.prefix(readLimit)), dimmed: true)
                             }
                         }
                     }
@@ -103,7 +103,7 @@ struct ShelfScreen: View {
             ContentUnavailableView(
                 "Nothing on the shelf",
                 systemImage: "bookmark",
-                description: Text("Highlights, notes and archived items appear here.")
+                description: Text("Highlights, notes and read items appear here.")
             )
         }
     }
@@ -126,7 +126,7 @@ struct ShelfScreen: View {
         case .annotation:
             library.queries.annotatedIDs.contains(hit.itemID)
         case .material:
-            library.queries.archivedIDs.contains(hit.itemID)
+            library.queries.readIDs.contains(hit.itemID)
         case .text, .transcript:
             false
         }
@@ -136,12 +136,12 @@ struct ShelfScreen: View {
         let annotationHits = hits.filter { hit in
             hit.source == .annotation
         }
-        let archivedMaterialHits = hits.filter { hit in
+        let readMaterialHits = hits.filter { hit in
             hit.source == .material
         }
         return [
             (title: "Annotations", hits: annotationHits),
-            (title: "Archive", hits: archivedMaterialHits)
+            (title: "Read", hits: readMaterialHits)
         ]
         .filter { section in
             !section.hits.isEmpty
@@ -250,33 +250,33 @@ private struct AnnotationGroupSection: View {
     }
 }
 
-struct ArchiveScreen: View {
+struct ReadScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
     @State private var debouncedQuery = ""
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
-        let filteredArchivedItems = library.queries.search(
+        let filteredReadItems = library.queries.search(
             debouncedQuery,
-            in: library.queries.archivedItems(library.progress)
+            in: library.queries.readItems(library.progress)
         )
 
         ScrollView {
             Group {
                 if layout == .grid {
-                    ItemGrid(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
+                    ItemGrid(items: filteredReadItems, query: debouncedQuery, dimmed: true)
                 } else {
-                    ItemList(items: filteredArchivedItems, query: debouncedQuery, dimmed: true)
+                    ItemList(items: filteredReadItems, query: debouncedQuery, dimmed: true)
                 }
             }
             .reedPageColumn(layout.pageWidth)
         }
         .background(REEDColor.canvas)
-        .noResults(for: debouncedQuery, when: filteredArchivedItems.isEmpty)
+        .noResults(for: debouncedQuery, when: filteredReadItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle("Archive")
+        .navigationTitle("Read")
         .itemSelection()
     }
 }

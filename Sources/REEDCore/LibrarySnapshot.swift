@@ -6,7 +6,6 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public var albums: [String] = []
     public var placements: [String: [String]] = [:]
     public var annotations: [Annotation] = []
-    public var archived: [String] = []
     public var addedAt: [String: Date] = [:]
     public var articleRevisions: [String: String] = [:]
     public var deletedAt: [String: Date] = [:]
@@ -22,24 +21,19 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         albums = try container.decodeIfPresent([String].self, forKey: .albums) ?? []
         placements = try container.decodeIfPresent([String: [String]].self, forKey: .placements) ?? [:]
         annotations = try container.decodeIfPresent([Annotation].self, forKey: .annotations) ?? []
-        archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
         addedAt = try container.decodeIfPresent([String: Date].self, forKey: .addedAt) ?? [:]
         articleRevisions = try container.decodeIfPresent([String: String].self, forKey: .articleRevisions) ?? [:]
         deletedAt = try container.decodeIfPresent([String: Date].self, forKey: .deletedAt) ?? [:]
         titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
     }
 
-    public func isArchived(_ materialID: String) -> Bool {
-        archived.contains(materialID)
-    }
-
     public func albums(of materialID: String) -> [String] {
         placements[materialID] ?? []
     }
 
-    public func location(of materialID: String) -> String {
-        if isArchived(materialID) {
-            return "Archive"
+    public func location(of materialID: String, isRead: Bool = false) -> String {
+        if isRead {
+            return "Read"
         }
         let collections = albums(of: materialID)
         return collections.isEmpty ? "Unsorted" : collections.joined(separator: " · ")
@@ -116,9 +110,6 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         place(materialID, in: albums(of: linkID))
         if placements[materialID] == nil, placements[linkID]?.isEmpty == true {
             placements[materialID] = []
-        }
-        if isArchived(linkID), !isArchived(materialID) {
-            archived.append(materialID)
         }
         addedAt[materialID] = addedAt[materialID] ?? addedAt[linkID]
         titles[materialID] = titles[materialID] ?? titles[linkID]

@@ -8,8 +8,6 @@ public struct PerArticleState: Codable, Equatable, Sendable {
     public var progress: Double?
     public var lastOpened: Date?
     public var lastOpenedUpdatedAt: Date?
-    public var archivedAt: Date?
-    public var archivedAtUpdatedAt: Date?
     public var readThrough: Int?
     public var readThroughUpdatedAt: Date?
     public var isRead: Bool
@@ -28,6 +26,34 @@ public struct PerArticleState: Codable, Equatable, Sendable {
     public var resetAt: Date?
     public var deletedAt: Date?
 
+    private enum CodingKeys: String, CodingKey {
+        case itemID
+        case position
+        case positionUpdatedAt
+        case progress
+        case lastOpened
+        case lastOpenedUpdatedAt
+        case archivedAt
+        case archivedAtUpdatedAt
+        case readThrough
+        case readThroughUpdatedAt
+        case isRead
+        case isReadUpdatedAt
+        case folded
+        case foldedUpdatedAt
+        case readingLine
+        case readingLineUpdatedAt
+        case annotations
+        case deletedAnnotationTimestamps
+        case collections
+        case collectionsUpdatedAt
+        case customTitle
+        case customTitleUpdatedAt
+        case addedAt
+        case resetAt
+        case deletedAt
+    }
+
     public init(
         itemID: String,
         position: ReadingPosition? = nil,
@@ -35,8 +61,6 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         progress: Double? = nil,
         lastOpened: Date? = nil,
         lastOpenedUpdatedAt: Date? = nil,
-        archivedAt: Date? = nil,
-        archivedAtUpdatedAt: Date? = nil,
         readThrough: Int? = nil,
         readThroughUpdatedAt: Date? = nil,
         isRead: Bool = false,
@@ -61,8 +85,6 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         self.progress = progress
         self.lastOpened = lastOpened
         self.lastOpenedUpdatedAt = lastOpenedUpdatedAt
-        self.archivedAt = archivedAt
-        self.archivedAtUpdatedAt = archivedAtUpdatedAt
         self.readThrough = readThrough
         self.readThroughUpdatedAt = readThroughUpdatedAt
         self.isRead = isRead
@@ -82,8 +104,67 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         self.deletedAt = deletedAt
     }
 
-    public var isArchived: Bool {
-        archivedAt != nil
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        itemID = try container.decode(String.self, forKey: .itemID)
+        position = try container.decodeIfPresent(ReadingPosition.self, forKey: .position)
+        positionUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .positionUpdatedAt)
+        progress = try container.decodeIfPresent(Double.self, forKey: .progress)
+        lastOpened = try container.decodeIfPresent(Date.self, forKey: .lastOpened)
+        lastOpenedUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .lastOpenedUpdatedAt)
+        readThrough = try container.decodeIfPresent(Int.self, forKey: .readThrough)
+        readThroughUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .readThroughUpdatedAt)
+        var decodedIsRead = try container.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+        var decodedIsReadUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .isReadUpdatedAt)
+        let legacyArchivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
+        let legacyArchivedAtUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAtUpdatedAt)
+        if let legacyArchivedTime = legacyArchivedAtUpdatedAt ?? legacyArchivedAt,
+           legacyArchivedTime > (decodedIsReadUpdatedAt ?? .distantPast) {
+            decodedIsRead = legacyArchivedAt != nil
+            decodedIsReadUpdatedAt = legacyArchivedTime
+        }
+        isRead = decodedIsRead
+        isReadUpdatedAt = decodedIsReadUpdatedAt
+        folded = try container.decodeIfPresent([Int].self, forKey: .folded) ?? []
+        foldedUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .foldedUpdatedAt)
+        readingLine = try container.decodeIfPresent(ReadingLine.self, forKey: .readingLine)
+        readingLineUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .readingLineUpdatedAt)
+        annotations = try container.decodeIfPresent([Annotation].self, forKey: .annotations) ?? []
+        deletedAnnotationTimestamps = try container.decodeIfPresent([UUID: Date].self, forKey: .deletedAnnotationTimestamps) ?? [:]
+        collections = try container.decodeIfPresent([String].self, forKey: .collections)
+        collectionsUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .collectionsUpdatedAt)
+        customTitle = try container.decodeIfPresent(String.self, forKey: .customTitle)
+        customTitleUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .customTitleUpdatedAt)
+        addedAt = try container.decodeIfPresent(Date.self, forKey: .addedAt)
+        resetAt = try container.decodeIfPresent(Date.self, forKey: .resetAt)
+        deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(itemID, forKey: .itemID)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encodeIfPresent(positionUpdatedAt, forKey: .positionUpdatedAt)
+        try container.encodeIfPresent(progress, forKey: .progress)
+        try container.encodeIfPresent(lastOpened, forKey: .lastOpened)
+        try container.encodeIfPresent(lastOpenedUpdatedAt, forKey: .lastOpenedUpdatedAt)
+        try container.encodeIfPresent(readThrough, forKey: .readThrough)
+        try container.encodeIfPresent(readThroughUpdatedAt, forKey: .readThroughUpdatedAt)
+        try container.encode(isRead, forKey: .isRead)
+        try container.encodeIfPresent(isReadUpdatedAt, forKey: .isReadUpdatedAt)
+        try container.encode(folded, forKey: .folded)
+        try container.encodeIfPresent(foldedUpdatedAt, forKey: .foldedUpdatedAt)
+        try container.encodeIfPresent(readingLine, forKey: .readingLine)
+        try container.encodeIfPresent(readingLineUpdatedAt, forKey: .readingLineUpdatedAt)
+        try container.encode(annotations, forKey: .annotations)
+        try container.encode(deletedAnnotationTimestamps, forKey: .deletedAnnotationTimestamps)
+        try container.encodeIfPresent(collections, forKey: .collections)
+        try container.encodeIfPresent(collectionsUpdatedAt, forKey: .collectionsUpdatedAt)
+        try container.encodeIfPresent(customTitle, forKey: .customTitle)
+        try container.encodeIfPresent(customTitleUpdatedAt, forKey: .customTitleUpdatedAt)
+        try container.encodeIfPresent(addedAt, forKey: .addedAt)
+        try container.encodeIfPresent(resetAt, forKey: .resetAt)
+        try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
     }
 
     public static func merged(_ local: PerArticleState, with remote: PerArticleState) -> PerArticleState {
@@ -144,16 +225,6 @@ public struct PerArticleState: Codable, Equatable, Sendable {
             result.isReadUpdatedAt = remote.isReadUpdatedAt
         } else if remoteIsReadTime == localIsReadTime {
             result.isRead = local.isRead || remote.isRead
-        }
-
-        let localArchivedTime = local.archivedAtUpdatedAt ?? local.archivedAt ?? .distantPast
-        let remoteArchivedTime = remote.archivedAtUpdatedAt ?? remote.archivedAt ?? .distantPast
-        if remoteArchivedTime > localArchivedTime {
-            result.archivedAt = remote.archivedAt
-            result.archivedAtUpdatedAt = remote.archivedAtUpdatedAt ?? remote.archivedAt
-        } else if remoteArchivedTime == localArchivedTime && local.archivedAt == nil && remote.archivedAt != nil {
-            result.archivedAt = remote.archivedAt
-            result.archivedAtUpdatedAt = remote.archivedAtUpdatedAt ?? remote.archivedAt
         }
 
         let localFoldedTime = local.foldedUpdatedAt ?? .distantPast
@@ -637,7 +708,6 @@ public enum PerArticleStateMigration {
         at timestamp: Date = .now
     ) -> PerArticleState {
         let reading = progress.readings[itemID]
-        let isArchived = snapshot.isArchived(itemID)
         let annotations = snapshot.annotations.filter { annotation in
             annotation.materialID == itemID
         }
@@ -655,8 +725,6 @@ public enum PerArticleStateMigration {
             progress: reading?.progress,
             lastOpened: reading?.openedAt,
             lastOpenedUpdatedAt: reading?.openedAt,
-            archivedAt: isArchived ? timestamp : nil,
-            archivedAtUpdatedAt: isArchived ? timestamp : nil,
             readThrough: readThrough,
             readThroughUpdatedAt: readThrough != nil ? timestamp : nil,
             isRead: reading?.isRead ?? false,
@@ -685,7 +753,6 @@ public enum PerArticleStateMigration {
         let store = PerArticleStateStore(cloudRoot: cloudRoot)
         var itemIDs = Set(snapshot.articles.map(\.material.id))
         itemIDs.formUnion(snapshot.placements.keys)
-        itemIDs.formUnion(snapshot.archived)
         itemIDs.formUnion(snapshot.titles.keys)
         itemIDs.formUnion(snapshot.annotations.map(\.materialID))
         itemIDs.formUnion(snapshot.deletedAt.keys)
@@ -761,9 +828,6 @@ public enum PerArticleStateMigration {
         for (index, entry) in nextSnapshot.articles.enumerated() {
             articleIndexByID[entry.material.id] = index
         }
-        var archivedSet = Set(nextSnapshot.archived)
-        var newlyArchivedIDs: [String] = []
-        var archivedDidChange = false
         var replacedAnnotationsByID: [String: [Annotation]] = [:]
 
         for (itemID, itemState) in states {
@@ -777,8 +841,6 @@ public enum PerArticleStateMigration {
                     for (index, entry) in nextSnapshot.articles.enumerated() {
                         articleIndexByID[entry.material.id] = index
                     }
-                    archivedSet.remove(itemID)
-                    archivedDidChange = true
                 }
                 if (itemState.addedAt ?? .distantPast) <= deletion {
                     continue
@@ -793,17 +855,6 @@ public enum PerArticleStateMigration {
                 nextSnapshot.placements[itemID] = filtered
                 for name in filtered where !nextSnapshot.albums.contains(name) {
                     nextSnapshot.albums.append(name)
-                }
-            }
-
-            if itemState.isArchived || itemState.archivedAtUpdatedAt != nil {
-                if itemState.isArchived {
-                    if archivedSet.insert(itemID).inserted {
-                        newlyArchivedIDs.append(itemID)
-                        archivedDidChange = true
-                    }
-                } else if archivedSet.remove(itemID) != nil {
-                    archivedDidChange = true
                 }
             }
 
@@ -861,15 +912,6 @@ public enum PerArticleStateMigration {
                 reading.progress = itemState.progress
             }
             nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading
-        }
-
-        if archivedDidChange {
-            var updatedArchived = nextSnapshot.archived.filter { archivedSet.contains($0) }
-            let existingArchived = Set(updatedArchived)
-            for itemID in newlyArchivedIDs where archivedSet.contains(itemID) && !existingArchived.contains(itemID) {
-                updatedArchived.append(itemID)
-            }
-            nextSnapshot.archived = updatedArchived
         }
 
         if !replacedAnnotationsByID.isEmpty {

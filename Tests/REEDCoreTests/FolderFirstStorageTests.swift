@@ -197,8 +197,6 @@ final class FolderFirstStorageTests: XCTestCase {
             progress: 0.4,
             lastOpened: t2,
             lastOpenedUpdatedAt: t2,
-            archivedAt: nil,
-            archivedAtUpdatedAt: t1,
             readThrough: 7,
             readThroughUpdatedAt: t2,
             isRead: false,
@@ -218,8 +216,6 @@ final class FolderFirstStorageTests: XCTestCase {
             progress: 0.2,
             lastOpened: t1,
             lastOpenedUpdatedAt: t1,
-            archivedAt: t3,
-            archivedAtUpdatedAt: t3,
             readThrough: 3,
             readThroughUpdatedAt: t1,
             isRead: true,
@@ -256,8 +252,6 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PerArticleState.self, from: Data(contentsOf: current)), merged)
         XCTAssertEqual(merged.position, .piece(8))
         XCTAssertEqual(merged.lastOpened, t2)
-        XCTAssertEqual(merged.archivedAt, t3)
-        XCTAssertTrue(merged.isArchived)
         XCTAssertTrue(merged.isRead)
         XCTAssertEqual(merged.readThrough, 7)
         XCTAssertEqual(merged.collections, [])
@@ -331,7 +325,6 @@ final class FolderFirstStorageTests: XCTestCase {
             body: "Body text."
         )
         try snapshot.importPackage(package, at: Date(timeIntervalSince1970: 500))
-        snapshot = try snapshot.applying(.setArchived(true, itemID: "article:m1"))
         snapshot = try snapshot.applying(.note("Keep this", AnnotationTarget(materialID: "article:m1", piece: 0, text: "Body text.")))
 
         var progress = ReadingProgress()
@@ -345,7 +338,6 @@ final class FolderFirstStorageTests: XCTestCase {
 
         let store = PerArticleStateStore(cloudRoot: cloudRoot)
         let restored = try XCTUnwrap(store.readState(for: "article:m1"))
-        XCTAssertTrue(restored.isArchived)
         XCTAssertTrue(restored.isRead)
         XCTAssertEqual(restored.position, .piece(5))
         XCTAssertEqual(restored.collections, ["Theory"])
@@ -485,8 +477,6 @@ final class FolderFirstStorageTests: XCTestCase {
 
         let primaryState = PerArticleState(
             itemID: "article:1",
-            archivedAt: nil,
-            archivedAtUpdatedAt: t1,
             isRead: false,
             isReadUpdatedAt: t1,
             collections: [],
@@ -495,14 +485,12 @@ final class FolderFirstStorageTests: XCTestCase {
         let states = ["article:1": primaryState]
 
         let events = [
-            JournalEvent(time: t2, change: .library(.setArchived(true, itemID: "article:1"))),
             JournalEvent(time: t2, change: .progress(.setRead(true, itemID: "article:1")))
         ]
 
         let contradictions = JournalAudit.detectContradictions(events: events, states: states)
-        XCTAssertEqual(contradictions.count, 2)
-        XCTAssertEqual(Set(contradictions.map(\.field)), Set(["archivedAt", "isRead"]))
-        XCTAssertFalse(states["article:1"]?.isArchived ?? true)
+        XCTAssertEqual(contradictions.count, 1)
+        XCTAssertEqual(Set(contradictions.map(\.field)), Set(["isRead"]))
         XCTAssertFalse(states["article:1"]?.isRead ?? true)
 
         let logURL = root.appending(path: "contradictions.log")
@@ -511,19 +499,30 @@ final class FolderFirstStorageTests: XCTestCase {
         let loggedText = try String(contentsOf: logURL, encoding: .utf8)
         XCTAssertEqual(loggedText.split(separator: "\n").count, contradictions.count)
         XCTAssertTrue(loggedText.contains("item=article:1"))
-        XCTAssertTrue(loggedText.contains("field=archivedAt"))
         XCTAssertTrue(loggedText.contains("field=isRead"))
 
         let newerState = PerArticleState(
             itemID: "article:1",
-            archivedAt: nil,
-            archivedAtUpdatedAt: Date(timeIntervalSince1970: 300),
             isRead: false,
             isReadUpdatedAt: Date(timeIntervalSince1970: 300)
         )
         XCTAssertTrue(JournalAudit.detectContradictions(events: events, states: ["article:1": newerState]).isEmpty)
         try JournalAudit.writeLog([], to: logURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: logURL.path))
+    }
+
+    func testLegacyArchivedStateAndJournalDecodeIntoReadState() throws {
+        let legacyStateJSON = Data(#"{"itemID":"article:legacy","archivedAt":200,"archivedAtUpdatedAt":200,"isRead":false,"isReadUpdatedAt":100,"folded":[],"annotations":[],"deletedAnnotationTimestamps":[]}"#.utf8)
+        let decodedState = try JSONDecoder().decode(PerArticleState.self, from: legacyStateJSON)
+        XCTAssertTrue(decodedState.isRead)
+        XCTAssertEqual(decodedState.isReadUpdatedAt, Date(timeIntervalSinceReferenceDate: 200))
+
+        let reencoded = String(decoding: try JSONEncoder().encode(decodedState), as: UTF8.self)
+        XCTAssertFalse(reencoded.contains("archivedAt"))
+
+        let legacyEventJSON = Data(#"{"time":300,"change":{"library":{"_0":{"setArchived":{"_0":true,"itemID":"article:legacy"}}}}}"#.utf8)
+        let decodedEvent = try JSONDecoder().decode(JournalEvent.self, from: legacyEventJSON)
+        XCTAssertEqual(decodedEvent.change, .progress(.setRead(true, itemID: "article:legacy")))
     }
 
     func testServerIssueCodesSelectTheRightRetryAndKeepTechnicalDetailsOutOfSummaries() {

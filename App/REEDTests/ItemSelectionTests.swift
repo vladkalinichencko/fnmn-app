@@ -33,13 +33,11 @@ final class ItemSelectionTests: XCTestCase {
         XCTAssertEqual(selection.ids, ["b"])
     }
 
-    func testASingleUnreadArticleOffersReadArchiveAndItself() {
+    func testASingleUnreadArticleOffersReadAndItself() {
         let item = items(.article, .article)[0]
         let plan = itemMenuPlan(items: [item]) { _ in ItemMenuFacts() }
 
-        XCTAssertEqual(plan.readable, [item])
         XCTAssertTrue(plan.markRead)
-        XCTAssertTrue(plan.archive)
         XCTAssertEqual(plan.single, item)
         XCTAssertTrue(plan.formattable.isEmpty)
         XCTAssertTrue(plan.started.isEmpty)
@@ -55,7 +53,6 @@ final class ItemSelectionTests: XCTestCase {
             ItemMenuFacts(status: read.status(of: item.id))
         }
 
-        XCTAssertEqual(plan.readable, items)
         XCTAssertTrue(plan.markRead)
     }
 
@@ -66,14 +63,14 @@ final class ItemSelectionTests: XCTestCase {
         XCTAssertFalse(plan.markRead)
     }
 
-    func testLinksStayOutOfReadMarkingButKeepFormatAgain() throws {
+    func testLinksKeepFormatAgainAndCanBeMarkedRead() throws {
         let items = items(.article, .link, .video)
         let link = try XCTUnwrap(items.first { $0.kind == .link })
         let plan = itemMenuPlan(items: items) { item in
             ItemMenuFacts(hasOriginal: item.id == link.id, status: .unread)
         }
 
-        XCTAssertEqual(plan.readable.map(\.kind), [.article, .video])
+        XCTAssertTrue(plan.markRead)
         XCTAssertEqual(plan.formattable, [link])
         XCTAssertNil(plan.single)
     }
@@ -104,17 +101,6 @@ final class ItemSelectionTests: XCTestCase {
         }
 
         XCTAssertEqual(plan.started, [items[0]])
-    }
-
-    func testMixedArchiveStatesOfferArchiveAndAllArchivedOffersUnarchive() {
-        let items = items(.article, .article)
-        let mixed = itemMenuPlan(items: items) { item in
-            ItemMenuFacts(archived: item.id == items[0].id)
-        }
-        XCTAssertTrue(mixed.archive)
-
-        let all = itemMenuPlan(items: items) { _ in ItemMenuFacts(archived: true) }
-        XCTAssertFalse(all.archive)
     }
 
     func testOnlyAlbumMembersAreOfferedRemoval() {

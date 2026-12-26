@@ -298,7 +298,6 @@ func onlyTheArticleSurvivesBothDeliveryOrders(linkFirst: Bool, samePath: Bool) a
     let firstID = try #require(library.articles.first?.material.id)
     library = try library.applying(.renameMaterial(itemID: firstID, title: "My title"))
     library = try library.applying(.addToCollection("Reading", itemIDs: [firstID]))
-    library = try library.applying(.setArchived(true, itemID: firstID))
     let articleID = "article:page"
     let target = AnnotationTarget(
         materialID: articleID,
@@ -320,7 +319,6 @@ func onlyTheArticleSurvivesBothDeliveryOrders(linkFirst: Bool, samePath: Bool) a
     #expect(reopened.catalog.articles.map(\.material.id) == [articleID])
     #expect(reopened.catalog.articles.first?.material.title == "My title")
     #expect(reopened.catalog.albums(of: articleID) == ["Reading"])
-    #expect(reopened.catalog.isArchived(articleID))
     #expect(reopened.catalog.annotations.map(\.note) == ["Keep"])
     #expect(reopened.progress.status(of: articleID) == .read)
     let archives = try FileManager.default.contentsOfDirectory(atPath: cloud.appending(path: "deliveries").path)

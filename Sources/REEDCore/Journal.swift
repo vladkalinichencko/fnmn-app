@@ -4,6 +4,65 @@ public struct JournalEvent: Codable, Equatable, Sendable {
     public enum Change: Codable, Equatable, Sendable {
         case library(LibraryChange)
         case progress(ProgressChange)
+
+        private enum CodingKeys: String, CodingKey {
+            case library
+            case progress
+        }
+
+        private enum PayloadKey: String, CodingKey {
+            case value = "_0"
+        }
+
+        private struct LegacyLibraryKey: CodingKey {
+            let stringValue: String
+            var intValue: Int? {
+                nil
+            }
+
+            init?(stringValue: String) {
+                self.stringValue = stringValue
+            }
+
+            init?(intValue: Int) {
+                nil
+            }
+        }
+
+        private struct LegacySetArchivedPayload: Decodable {
+            let _0: Bool
+            let itemID: String
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            if container.contains(.progress) {
+                let payload = try container.nestedContainer(keyedBy: PayloadKey.self, forKey: .progress)
+                self = .progress(try payload.decode(ProgressChange.self, forKey: .value))
+                return
+            }
+            let payload = try container.nestedContainer(keyedBy: PayloadKey.self, forKey: .library)
+            if let libraryContainer = try? payload.nestedContainer(keyedBy: LegacyLibraryKey.self, forKey: .value),
+               let setArchivedKey = LegacyLibraryKey(stringValue: "setArchived"),
+               libraryContainer.contains(setArchivedKey) {
+                let legacy = try libraryContainer.decode(LegacySetArchivedPayload.self, forKey: setArchivedKey)
+                self = .progress(.setRead(legacy._0, itemID: legacy.itemID))
+                return
+            }
+            self = .library(try payload.decode(LibraryChange.self, forKey: .value))
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case let .library(change):
+                var payload = container.nestedContainer(keyedBy: PayloadKey.self, forKey: .library)
+                try payload.encode(change, forKey: .value)
+            case let .progress(change):
+                var payload = container.nestedContainer(keyedBy: PayloadKey.self, forKey: .progress)
+                try payload.encode(change, forKey: .value)
+            }
+        }
     }
 
     public let time: Date
@@ -33,7 +92,6 @@ public struct JournalEvent: Codable, Equatable, Sendable {
         case let .progress(.line(_, itemID)): "line:\(itemID)"
         case let .progress(.fold(_, itemID)): "fold:\(itemID)"
         case let .progress(.reset(itemID)): "reset:\(itemID)"
-        case let .library(.setArchived(_, itemID)): "archived:\(itemID)"
         case let .library(.addToCollection(name, itemIDs)) where itemIDs.count == 1: "placement:\(itemIDs[0]):\(name)"
         case let .library(.removeFromCollection(name, itemID)): "placement:\(itemID):\(name)"
         case let .library(.removeAnnotation(id)): "removed:\(id)"

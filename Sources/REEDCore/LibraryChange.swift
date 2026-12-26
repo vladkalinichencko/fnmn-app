@@ -1,7 +1,6 @@
 import Foundation
 
 public enum LibraryChange: Codable, Equatable, Sendable {
-    case setArchived(Bool, itemID: String)
     case createCollection(String)
     case renameCollection(String, to: String)
     case deleteCollection(String)
@@ -18,8 +17,7 @@ public enum LibraryChange: Codable, Equatable, Sendable {
         switch self {
         case .mark, .unmark, .note, .removeAnnotation:
             true
-        case .setArchived,
-             .createCollection,
+        case .createCollection,
              .renameCollection,
              .deleteCollection,
              .addToCollection,
@@ -35,12 +33,6 @@ extension LibrarySnapshot {
     public func applying(_ change: LibraryChange, at date: Date = .now) throws -> LibrarySnapshot {
         var updatedSnapshot = self
         switch change {
-        case let .setArchived(isArchived, itemID):
-            updatedSnapshot.archived.removeAll { $0 == itemID }
-            if isArchived {
-                updatedSnapshot.archived.append(itemID)
-            }
-
         case let .createCollection(name):
             updatedSnapshot.albums.append(try updatedSnapshot.freshAlbumName(name))
 
@@ -103,7 +95,6 @@ extension LibrarySnapshot {
         articles.removeAll { $0.material.id == itemID }
         forgetMarks(of: itemID)
         placements[itemID] = nil
-        archived.removeAll { $0 == itemID }
         addedAt[itemID] = nil
         articleRevisions[itemID] = nil
         titles[itemID] = nil

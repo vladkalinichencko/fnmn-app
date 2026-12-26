@@ -240,34 +240,28 @@ struct ItemMenuFacts: Equatable {
     var job: ImportJob? = nil
     var hasOriginal = false
     var status: ItemStatus = .unread
-    var archived = false
     var removable = false
 }
 
 struct ItemMenuPlan: Equatable {
     let jobs: [ImportJob]
     let formattable: [MenuEntry]
-    let readable: [MenuEntry]
     let started: [MenuEntry]
     let markRead: Bool
     let removable: [MenuEntry]
-    let archive: Bool
     let single: MenuEntry?
 }
 
 func itemMenuPlan(items: [MenuEntry], facts: (MenuEntry) -> ItemMenuFacts) -> ItemMenuPlan {
     let entries = items.map { (item: $0, facts: facts($0)) }
-    let readable = entries.filter { $0.item.kind != .link && $0.item.kind != .hub }
     return ItemMenuPlan(
         jobs: entries.compactMap { $0.facts.job },
         formattable: entries.compactMap { item, facts in
             item.kind == .link && facts.hasOriginal && facts.job == nil ? item : nil
         },
-        readable: readable.map(\.item),
-        started: readable.filter { $0.facts.status.isStarted }.map(\.item),
-        markRead: readable.contains { !$0.facts.status.isRead },
+        started: entries.filter { $0.item.kind != .link && $0.item.kind != .hub && $0.facts.status.isStarted }.map(\.item),
+        markRead: entries.contains { !$0.facts.status.isRead },
         removable: entries.filter { $0.facts.removable }.map(\.item),
-        archive: entries.contains { !$0.facts.archived },
         single: items.count == 1 ? items.first : nil
     )
 }
@@ -286,7 +280,6 @@ struct ItemActions: View {
                 job: imports.job(of: menuEntry.id),
                 hasOriginal: library.original(of: menuEntry.id, page: menuEntry.originalURL) != nil,
                 status: library.progress.status(of: menuEntry.id),
-                archived: library.snapshot.isArchived(menuEntry.id),
                 removable: album.map { collectionName in
                     library.snapshot.albums(of: menuEntry.id).contains(collectionName)
                 } ?? false
@@ -352,28 +345,21 @@ struct ItemActions: View {
             }
         }
 
-        if !menuPlan.readable.isEmpty {
-            Button(
-                menuPlan.markRead ? "Mark as Read" : "Mark as Unread",
-                systemImage: menuPlan.markRead ? "checkmark.circle" : "circle"
-            ) {
-                for readableEntry in menuPlan.readable {
-                    library.apply(.setRead(menuPlan.markRead, itemID: readableEntry.id))
-                }
-                Task {
-                    for readableEntry in menuPlan.readable {
-                        await library.apply(.setArchived(menuPlan.markRead, itemID: readableEntry.id))
-                    }
-                    finishBatch()
-                }
+        Button(
+            menuPlan.markRead ? "Mark Read" : "Mark Unread",
+            systemImage: menuPlan.markRead ? "checkmark.circle" : "circle"
+        ) {
+            for libraryItem in items {
+                library.apply(.setRead(menuPlan.markRead, itemID: libraryItem.id))
             }
-            if !menuPlan.started.isEmpty {
-                Button("Remove from Continue", systemImage: "arrow.counterclockwise") {
-                    for startedEntry in menuPlan.started {
-                        library.apply(.reset(itemID: startedEntry.id))
-                    }
-                    finishBatch()
+            finishBatch()
+        }
+        if !menuPlan.started.isEmpty {
+            Button("Remove from Continue", systemImage: "arrow.counterclockwise") {
+                for startedEntry in menuPlan.started {
+                    library.apply(.reset(itemID: startedEntry.id))
                 }
+                finishBatch()
             }
         }
 
@@ -389,17 +375,6 @@ struct ItemActions: View {
             OpenOriginalButton(itemID: singleEntry.id, page: singleEntry.originalURL)
         }
 
-        Button(menuPlan.archive ? "Archive" : "Unarchive", systemImage: "archivebox") {
-            Task {
-                for libraryItem in items {
-                    if !menuPlan.archive {
-                        library.apply(.setRead(false, itemID: libraryItem.id))
-                    }
-                    await library.apply(.setArchived(menuPlan.archive, itemID: libraryItem.id))
-                }
-                finishBatch()
-            }
-        }
         Button("Delete", systemImage: "trash", role: .destructive) {
             dialogs.sendAfterMenu(.confirmDelete(itemIDs: items.map(\.id)))
             finishBatch()
@@ -537,7 +512,7 @@ struct JobStatus: View {
             )
         case let .duplicate(itemID):
             REEDStatusLine(
-                text: "Already in \(library.snapshot.location(of: itemID))",
+                text: "Already in \(library.snapshot.location(of: itemID, isRead: library.progress.status(of: itemID).isRead))",
                 symbolName: "checkmark.circle",
                 lineLimit: 2
             )

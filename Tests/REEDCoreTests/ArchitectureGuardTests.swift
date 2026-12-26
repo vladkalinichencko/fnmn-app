@@ -889,19 +889,25 @@ final class ArchitectureGuardTests: XCTestCase {
         )
         let sessionSource = try contents(of: "ReadingSession.swift")
         XCTAssertTrue(
-            sessionSource.contains(".setArchived(true, itemID:"),
-            "ReadingSession.completeArticle must archive items alongside marking them read"
+            sessionSource.contains(".setRead(true, itemID:"),
+            "ReadingSession.completeArticle must mark items read via the single read state"
+        )
+        XCTAssertFalse(
+            sessionSource.contains(".setArchived"),
+            "ReadingSession must not write a separate archive flag"
         )
         let itemTileSource = try contents(of: "ItemTile.swift")
-        if let archiveButton = itemTileSource.range(of: "Button(menuPlan.archive ? \"Archive\" : \"Unarchive\"") {
-            let archiveSlice = itemTileSource[archiveButton.lowerBound...].prefix(450)
-            XCTAssertTrue(
-                archiveSlice.contains(".setRead(false, itemID:"),
-                "Unarchiving an item must clear isRead so unfinished articles return to Continue immediately"
-            )
-        } else {
-            XCTFail("Missing Archive/Unarchive button in ItemTile.swift")
-        }
+        XCTAssertTrue(
+            itemTileSource.contains("menuPlan.markRead ? \"Mark Read\" : \"Mark Unread\""),
+            "ItemTile must expose one Mark Read / Mark Unread action"
+        )
+        XCTAssertFalse(
+            itemTileSource.contains("\"Unarchive\"") || itemTileSource.contains("\"Archive\"") || itemTileSource.contains(".setArchived"),
+            "ItemTile must not expose a duplicate Archive / Unarchive action"
+        )
+        let shelfSource = try contents(of: "ShelfScreen.swift")
+        XCTAssertTrue(shelfSource.contains("struct ReadScreen: View"))
+        XCTAssertFalse(shelfSource.contains("ArchiveScreen") || shelfSource.contains("ShelfSection(\"Archive\""))
         XCTAssertFalse(
             overlaySlice.contains("format: .number"),
             "ContentsOverlay must not render numeric paragraph counts next to headings"

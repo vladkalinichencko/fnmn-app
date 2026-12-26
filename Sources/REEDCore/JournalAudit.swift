@@ -64,24 +64,6 @@ public enum JournalAudit {
 
         for event in latestByKey.values.sorted(by: { $0.time < $1.time }) {
             switch event.change {
-            case let .library(.setArchived(expectedArchived, itemID)):
-                if let state = states[itemID] {
-                    let stateTime = state.archivedAtUpdatedAt ?? state.archivedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    if !stateIsNewer && state.isArchived != expectedArchived {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "archivedAt",
-                                journalValue: expectedArchived ? "archived" : "active",
-                                stateValue: state.isArchived ? "archived" : "active",
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
             case let .library(.renameMaterial(itemID, expectedTitle)):
                 if let state = states[itemID] {
                     let stateTime = state.customTitleUpdatedAt

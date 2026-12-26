@@ -29,7 +29,7 @@ public actor LibraryFile {
         var albums: [String] = []
         var placements: [String: [String]] = [:]
         var annotations: [Annotation] = []
-        var archived: [String] = []
+        var legacyArchived: [String] = []
         var addedAt: [String: Date] = [:]
         var articleRevisions: [String: String] = [:]
         var deletedAt: [String: Date]?
@@ -48,7 +48,6 @@ public actor LibraryFile {
             albums = snapshot.albums
             placements = snapshot.placements
             annotations = snapshot.annotations
-            archived = snapshot.archived
             addedAt = snapshot.addedAt
             articleRevisions = snapshot.articleRevisions
             deletedAt = snapshot.deletedAt
@@ -70,7 +69,7 @@ public actor LibraryFile {
             placements = try container.decodeIfPresent([String: [String]].self, forKey: .placements) ?? [:]
             annotations = try container.decodeIfPresent(StoredAnnotations.self, forKey: .annotations)?.records
                 ?? container.decodeIfPresent(StoredAnnotations.self, forKey: .highlights)?.records ?? []
-            archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
+            legacyArchived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
             addedAt = try container.decodeIfPresent([String: Date].self, forKey: .addedAt) ?? [:]
             articleRevisions = try container.decodeIfPresent([String: String].self, forKey: .articleRevisions) ?? [:]
             deletedAt = try container.decodeIfPresent([String: Date].self, forKey: .deletedAt)
@@ -86,7 +85,6 @@ public actor LibraryFile {
             try container.encode(albums, forKey: .albums)
             try container.encode(placements, forKey: .placements)
             try container.encode(annotations, forKey: .annotations)
-            try container.encode(archived, forKey: .archived)
             try container.encode(addedAt, forKey: .addedAt)
             try container.encode(articleRevisions, forKey: .articleRevisions)
             try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
@@ -103,7 +101,6 @@ public actor LibraryFile {
             snapshot.albums = albums
             snapshot.placements = placements
             snapshot.annotations = annotations
-            snapshot.archived = archived
             snapshot.addedAt = addedAt
             snapshot.articleRevisions = articleRevisions
             snapshot.deletedAt = deletedAt ?? [:]
@@ -197,9 +194,12 @@ public actor LibraryFile {
         var legacyPackages: [ImportPackage]?
         var legacyProgress: ReadingProgress?
 
+        var legacyArchived: [String] = []
+
         if FileManager.default.fileExists(atPath: stateURL.path) {
             let state = try decoder.decode(UserState.self, from: Data(contentsOf: stateURL))
             state.apply(to: &snapshot)
+            legacyArchived = state.legacyArchived
             legacyNotes = state.legacyNotes
             legacyPackages = state.legacyPackages
             legacyProgress = state.legacyProgress
@@ -230,11 +230,16 @@ public actor LibraryFile {
             ? try decoder.decode(ReadingProgress.self, from: Data(contentsOf: progressURL))
             : legacyProgress ?? ReadingProgress()
         let foldedPlaces = absorbLegacyArticlePositions(into: &progress, packages: migratedPackages)
+        var foldedArchived = false
+        for itemID in legacyArchived where progress.readings[itemID]?.isRead != true {
+            progress.readings[itemID, default: MaterialReading()].isRead = true
+            foldedArchived = true
+        }
 
-        if foldedPlaces || (!hasStoredProgress && legacyProgress != nil) {
+        if foldedPlaces || foldedArchived || (!hasStoredProgress && legacyProgress != nil) {
             try saveProgress(progress)
         }
-        if !migratedPackages.isEmpty || foldedNotes || legacyProgress != nil {
+        if !migratedPackages.isEmpty || foldedNotes || foldedArchived || legacyProgress != nil {
             try save(snapshot)
         }
         if FileManager.default.fileExists(atPath: packagesURL.path) {
@@ -977,12 +982,6 @@ public actor LibraryFile {
         }
 
         switch change {
-        case let .setArchived(isArchived, itemID):
-            var state = delta(itemID)
-            state.archivedAt = isArchived ? date : nil
-            state.archivedAtUpdatedAt = date
-            invalidateStateCache(at: store.stateFileURL(for: itemID))
-            try store.writeState(state)
         case let .mark(_, target), let .unmark(_, target), let .note(_, target):
             try persistAnnotations(target.materialID)
         case let .removeAnnotation(annotationID):

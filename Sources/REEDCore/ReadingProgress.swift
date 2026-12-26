@@ -73,6 +73,12 @@ public struct ReadingProgress: Codable, Equatable, Sendable {
         return next
     }
 
+    public var readIDs: Set<String> {
+        Set(readings.compactMap { itemID, reading in
+            reading.isRead ? itemID : nil
+        })
+    }
+
     public func status(of itemID: String) -> ItemStatus {
         if readings[itemID]?.isRead == true {
             return .read
@@ -195,8 +201,7 @@ extension LibrarySnapshot {
         let knownMaterialIDs = Set(articles.map(\.material.id))
         let openedMaterials = progress.readings.compactMap { materialID, reading -> (String, Date)? in
             guard let openedAt = reading.openedAt,
-                  knownMaterialIDs.contains(materialID),
-                  !isArchived(materialID) else {
+                  knownMaterialIDs.contains(materialID) else {
                 return nil
             }
             guard progress.status(of: materialID).isStarted else {
@@ -208,7 +213,7 @@ extension LibrarySnapshot {
             return latestMaterialID
         }
         let startedArticles = articles.filter {
-            !isArchived($0.material.id) && progress.status(of: $0.material.id).isStarted
+            progress.status(of: $0.material.id).isStarted
         }
         return startedArticles.first { progress.positions[$0.material.id] != nil }?.material.id
     }

@@ -41,7 +41,7 @@ public struct CachedCatalogRow: Equatable, Sendable {
     public var byline: String?
     public var kind: String
     public var snippet: String?
-    public var archivedAt: Date?
+    public var readAt: Date?
     public var lastOpened: Date?
     public var readShare: Double
     public var collections: [String]
@@ -57,7 +57,7 @@ public struct CachedCatalogRow: Equatable, Sendable {
         byline: String? = nil,
         kind: String = "article",
         snippet: String? = nil,
-        archivedAt: Date? = nil,
+        readAt: Date? = nil,
         lastOpened: Date? = nil,
         readShare: Double = 0,
         collections: [String] = [],
@@ -72,7 +72,7 @@ public struct CachedCatalogRow: Equatable, Sendable {
         self.byline = byline
         self.kind = kind
         self.snippet = snippet
-        self.archivedAt = archivedAt
+        self.readAt = readAt
         self.lastOpened = lastOpened
         self.readShare = readShare
         self.collections = collections
@@ -180,7 +180,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
                             byline: nil,
                             kind: "article",
                             snippet: nil,
-                            archivedAt: nil,
+                            readAt: nil,
                             lastOpened: nil,
                             readShare: 0,
                             collections: [],
@@ -474,7 +474,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
         bindOptionalText(statement, index: 7, value: row.byline)
         bindText(statement, index: 8, value: row.kind)
         bindOptionalText(statement, index: 9, value: row.snippet)
-        bindOptionalDate(statement, index: 10, value: row.archivedAt)
+        bindOptionalDate(statement, index: 10, value: row.readAt)
         bindOptionalDate(statement, index: 11, value: row.lastOpened)
         sqlite3_bind_double(statement, 12, row.readShare)
         bindText(statement, index: 13, value: collectionsString)
@@ -535,7 +535,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
         let byline = readText(statement, column: 6)
         let kind = readText(statement, column: 7) ?? "article"
         let snippet = readText(statement, column: 8)
-        let archivedAt = readDate(statement, column: 9)
+        let readAt = readDate(statement, column: 9)
         let lastOpened = readDate(statement, column: 10)
         let readShare = sqlite3_column_double(statement, 11)
         let collectionsRaw = readText(statement, column: 12) ?? "[]"
@@ -554,7 +554,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
             byline: byline,
             kind: kind,
             snippet: snippet,
-            archivedAt: archivedAt,
+            readAt: readAt,
             lastOpened: lastOpened,
             readShare: readShare,
             collections: collections,

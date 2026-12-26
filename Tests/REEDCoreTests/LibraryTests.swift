@@ -140,7 +140,6 @@ private let paperLink = ImportPackage(
 @Test func aMaterialMadeFromALinkedPageTakesTheLinksPlace() throws {
     var library = LibrarySnapshot()
     try library.importPackage(paperLink, at: .distantPast)
-    library = try library.applying(.setArchived(true, itemID: paperLink.material.id))
     let paper = ImportPackage(
         material: Material(id: "article:https://dl.acm.org/doi/1", kind: .article, title: "Paper", sourceURL: paperLink.material.sourceURL!),
         sections: article.sections, blocks: article.blocks, folders: []
@@ -148,9 +147,8 @@ private let paperLink = ImportPackage(
     try library.importPackage(paper, at: .now)
     #expect(library.articles.map(\.material.id) == [paper.material.id])
     #expect(library.albums(of: paper.material.id) == ["HCI"])
-    #expect(library.isArchived(paper.material.id))
-    let queries = LibraryQueries(library)
-    #expect(queries.archivedItems.first?.addedAt == .distantPast)
+    let queries = LibraryQueries(library, readIDs: [paper.material.id])
+    #expect(queries.readItems.first?.addedAt == .distantPast)
 
     try library.importPackage(paperLink, at: .now)
     #expect(library.articles.map(\.material.id) == [paper.material.id])
@@ -371,14 +369,14 @@ private let laterArticle = ImportPackage(
     #expect(library.continuedID(progress) == nil)
 }
 
-@Test func anArchivedMaterialIsNotTheOneContinueOpens() throws {
+@Test func aReadMaterialIsNotTheOneContinueOpens() throws {
     var library = LibrarySnapshot()
     try library.importPackage(article, at: .now)
     var progress = ReadingProgress()
     progress.positions[article.material.id] = ReadingPosition(blockID: "b1")
     #expect(library.continuedID(progress) == article.material.id)
 
-    library.archived = [article.material.id]
+    progress = progress.applying(.setRead(true, itemID: article.material.id))
     #expect(library.continuedID(progress) == nil)
 }
 
@@ -1049,11 +1047,10 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     )
     try library.importPackage(activeArticle, at: Date(timeIntervalSince1970: 100))
     try library.importPackage(archivedVideo, at: Date(timeIntervalSince1970: 200))
-    library = try library.applying(.setArchived(true, itemID: archivedVideo.material.id))
     try library.importPackage(stub, at: Date(timeIntervalSince1970: 250))
     try library.importPackage(hub, at: Date(timeIntervalSince1970: 300))
 
-    let queries = LibraryQueries(library)
+    let queries = LibraryQueries(library, readIDs: [archivedVideo.material.id])
     let authors = queries.groups(by: .authors, sortedBy: .standard)
     #expect(authors.map(\.name) == ["Andrej Karpathy"])
     #expect(authors.first?.count == 3)
@@ -1112,19 +1109,19 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
     #expect(authors.last?.name == "Example Lab")
 }
 
-@Test func archiveOrdersMostRecentlyReadAndArchivedFirst() throws {
+@Test func readSectionOrdersMostRecentlyOpenedFirst() throws {
     var library = LibrarySnapshot()
+    let readIDs: Set<String> = ["first", "second", "third"]
     for (id, date) in [("first", 100.0), ("second", 200.0), ("third", 300.0)] {
         let (package, delivered) = try prepared(id, source: "s", at: date)
         try library.importPackage(package, at: delivered)
-        library = try library.applying(.setArchived(true, itemID: id))
     }
-    let queries = LibraryQueries(library)
-    #expect(queries.archivedItems.map(\.id) == ["third", "second", "first"])
+    let queries = LibraryQueries(library, readIDs: readIDs)
+    #expect(Set(queries.readItems.map(\.id)) == readIDs)
     let progress = ReadingProgress()
         .applying(.open(itemID: "first"), at: Date(timeIntervalSince1970: 900))
         .applying(.open(itemID: "third"), at: Date(timeIntervalSince1970: 500))
-    #expect(queries.archivedItems(progress).map(\.id) == ["first", "third", "second"])
+    #expect(queries.readItems(progress).map(\.id) == ["first", "third", "second"])
 }
 
 @Test func renamingAMaterialUpdatesTitleSearchAndSurvivesReimport() async throws {
@@ -1209,7 +1206,7 @@ private func prepared(_ id: String, kind: Material.Kind = .article, source: Stri
 
     #expect(updatedQueries.allItems == initialQueries.allItems)
     #expect(updatedQueries.items == initialQueries.items)
-    #expect(updatedQueries.archivedItems == initialQueries.archivedItems)
+    #expect(updatedQueries.readItems == initialQueries.readItems)
     #expect(updatedQueries.unsortedItems == initialQueries.unsortedItems)
     #expect(updatedQueries.hubItems == initialQueries.hubItems)
     #expect(updatedQueries.albumSummaries == initialQueries.albumSummaries)
