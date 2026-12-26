@@ -253,6 +253,19 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertFalse(method.contains(".link(webURL)"))
     }
 
+    func testRefreshDoesNotWaitOnImportsAndLibraryChangesApplyOptimistically() throws {
+        let appSource = try String(contentsOf: AppSources.file(named: "REEDApp.swift"), encoding: .utf8)
+        let syncBody = try XCTUnwrap(declarationBody("func sync() async", in: appSource))
+        XCTAssertTrue(syncBody.contains("await library.syncWithOtherDevices()"))
+        XCTAssertFalse(syncBody.contains("\n        await checkImports()"), "AppLifecycleCoordinator.sync must not block pull-to-refresh on import server checks")
+
+        let modelSource = try String(contentsOf: AppSources.file(named: "LibraryModel.swift"), encoding: .utf8)
+        let applyBody = try XCTUnwrap(declarationBody("func apply(_ change: LibraryChange) async", in: modelSource))
+        let updateRange = try XCTUnwrap(applyBody.range(of: "applySnapshotUpdate("))
+        let writeRange = try XCTUnwrap(applyBody.range(of: "try await writeTask.value"))
+        XCTAssertLessThan(updateRange.lowerBound, writeRange.lowerBound, "LibraryModel.apply must update snapshot and queries before awaiting disk persistence")
+    }
+
     func testScanPerArticleStatesUsesLstatAndSkipsPerItemCloudQueriesOnCacheHit() throws {
         let root = try repoRoot()
         let libraryFileURL = root.appending(path: "Sources/REEDCore/LibraryFile.swift")

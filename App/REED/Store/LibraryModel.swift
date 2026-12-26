@@ -189,20 +189,56 @@ final class LibraryModel {
     func apply(_ change: LibraryChange) async {
         let deletedTarget = deletedMaterial(in: change)
         let changeDate = Date.now
+        let previousSnapshot = snapshot
+        let updatedSnapshot: LibrarySnapshot
         do {
-            try await performWrite(saving: true, annotationsOnly: change.isAnnotationOnly) { currentSnapshot in
-                let updated = try currentSnapshot.applying(change, at: changeDate)
-                if updated != currentSnapshot {
-                    try await self.file.persistChange(change, previous: currentSnapshot, snapshot: updated, at: changeDate)
-                }
-                return updated
-            }
-            journal.record(.library(change))
-            scheduleSave()
+            updatedSnapshot = try previousSnapshot.applying(change, at: changeDate)
+        } catch {
+            let issue = UserFacingIssue.from(error: error, retryAction: .sync)
+            reportFailure(title: "Couldn’t save the change", message: issue.summary, issue: issue)
+            return
+        }
+        guard updatedSnapshot != previousSnapshot else {
+            return
+        }
+
+        applySnapshotUpdate(
+            updatedSnapshot,
+            previous: previousSnapshot,
+            annotationsOnly: change.isAnnotationOnly
+        )
+        let appliedRevision = snapshotRevision
+        journal.record(.library(change))
+        scheduleSave()
+
+        let previousWriteTask = lastWrite
+        let writeTask = Task { @MainActor in
+            await previousWriteTask?.value
+            try await self.file.persistChange(
+                change,
+                previous: previousSnapshot,
+                snapshot: updatedSnapshot,
+                at: changeDate
+            )
+            try await self.file.save(updatedSnapshot, previous: previousSnapshot)
+        }
+        lastWrite = Task {
+            _ = try? await writeTask.value
+        }
+
+        do {
+            try await writeTask.value
             if let deletedTarget {
                 await removeDeleted(deletedTarget)
             }
         } catch {
+            if snapshotRevision == appliedRevision {
+                applySnapshotUpdate(
+                    previousSnapshot,
+                    previous: updatedSnapshot,
+                    annotationsOnly: change.isAnnotationOnly
+                )
+            }
             let issue = UserFacingIssue.from(error: error, retryAction: .sync)
             reportFailure(title: "Couldn’t save the change", message: issue.summary, issue: issue)
         }
@@ -303,6 +339,7 @@ final class LibraryModel {
     }
 
     private func runSync() async {
+        await lastWrite?.value
         SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
         logLocalState()
         journal.logState()
@@ -711,6 +748,7 @@ final class LibraryModel {
         let writeTask = Task { @MainActor in
             await previousWriteTask?.value
             let currentSnapshot = snapshot
+            let startRevision = snapshotRevision
             let updatedSnapshot = try await next(currentSnapshot)
             guard updatedSnapshot != currentSnapshot else {
                 return
@@ -718,25 +756,40 @@ final class LibraryModel {
             if saving {
                 try await file.save(updatedSnapshot, previous: currentSnapshot)
             }
-            snapshot = updatedSnapshot
-            snapshotRevision += 1
-            if updatedSnapshot.articles != currentSnapshot.articles || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions {
-                searchIndex = nil
+            guard snapshotRevision == startRevision else {
+                return
             }
-            searchRevision += 1
-            if annotationsOnly {
-                queries = queries.updatingAnnotations(from: updatedSnapshot)
-            } else {
-                refreshQueries()
-            }
-            for progressChange in updatedSnapshot.progressChanges(since: currentSnapshot) {
-                apply(progressChange)
-            }
+            applySnapshotUpdate(
+                updatedSnapshot,
+                previous: currentSnapshot,
+                annotationsOnly: annotationsOnly
+            )
         }
 
         lastWrite = Task {
             _ = try? await writeTask.value
         }
         try await writeTask.value
+    }
+
+    private func applySnapshotUpdate(
+        _ updatedSnapshot: LibrarySnapshot,
+        previous currentSnapshot: LibrarySnapshot,
+        annotationsOnly: Bool
+    ) {
+        snapshot = updatedSnapshot
+        snapshotRevision += 1
+        if updatedSnapshot.articles != currentSnapshot.articles || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions {
+            searchIndex = nil
+        }
+        searchRevision += 1
+        if annotationsOnly {
+            queries = queries.updatingAnnotations(from: updatedSnapshot)
+        } else {
+            refreshQueries()
+        }
+        for progressChange in updatedSnapshot.progressChanges(since: currentSnapshot) {
+            apply(progressChange)
+        }
     }
 }

@@ -66,7 +66,9 @@ final class AppLifecycleCoordinator {
 
     func sync() async {
         await library.syncWithOtherDevices()
-        await checkImports()
+        Task {
+            await checkImports()
+        }
     }
 
     private func checkImports() async {
