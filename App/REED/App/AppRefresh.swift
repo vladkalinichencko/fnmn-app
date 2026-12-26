@@ -5,18 +5,23 @@ extension View {
     func appRefresh(title: String) -> some View {
         modifier(AppRefresh(title: title))
     }
+
+    func leadingNavigationTitle(_ title: String) -> some View {
+        modifier(
+            LeadingNavigationTitle(title: title) {
+                EmptyView()
+            }
+        )
+    }
 }
 
-private struct AppRefresh: ViewModifier {
-    @Environment(LibraryModel.self) private var library
-    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+private struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
     let title: String
+    @ViewBuilder let accessory: () -> Accessory
 
     func body(content: Content) -> some View {
         content
-            .refreshable {
-                await lifecycle.sync()
-            }
+            .navigationTitle(title)
             #if targetEnvironment(macCatalyst)
             .toolbarTitleDisplayMode(.inline)
             #else
@@ -29,7 +34,7 @@ private struct AppRefresh: ViewModifier {
                         Text(title)
                             .font(.headline.weight(.semibold))
                             .lineLimit(1)
-                        syncIndicator
+                        accessory()
                     }
                 }
                 #else
@@ -38,12 +43,30 @@ private struct AppRefresh: ViewModifier {
                         Text(title)
                             .font(.largeTitle.weight(.bold))
                             .lineLimit(1)
-                        syncIndicator
+                        accessory()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 #endif
             }
+    }
+}
+
+private struct AppRefresh: ViewModifier {
+    @Environment(LibraryModel.self) private var library
+    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+    let title: String
+
+    func body(content: Content) -> some View {
+        content
+            .refreshable {
+                await lifecycle.sync()
+            }
+            .modifier(
+                LeadingNavigationTitle(title: title) {
+                    syncIndicator
+                }
+            )
     }
 
     @ViewBuilder

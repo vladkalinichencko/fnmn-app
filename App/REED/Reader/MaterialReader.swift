@@ -503,6 +503,17 @@ private struct ContentsOverlay: View {
         return library.progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0
     }
 
+    private func isSectionRead(
+        shares: [Double],
+        headingPiece: Int,
+        activeHeadingPiece: Int?
+    ) -> Bool {
+        if !shares.isEmpty {
+            return shares.allSatisfy { $0 >= 1 }
+        }
+        return activeHeadingPiece.map { headingPiece < $0 } ?? false
+    }
+
     var body: some View {
         let headings = reader.document.headings
         let headingPositions = Dictionary(
@@ -521,6 +532,13 @@ private struct ContentsOverlay: View {
         let currentPieceIndex = reader.current(in: reader.visible)
         let introEndPiece = headings.first?.piece ?? reader.document.blocks.count
         let introPieces = pieceIndices(from: 0, upTo: introEndPiece)
+        let introShares = introPieces.map { pieceIndex in
+            readShare(
+                of: pieceIndex,
+                activeReadingLine: activeReadingLine,
+                currentPieceIndex: currentPieceIndex
+            )
+        }
 
         ZStack {
             Color.clear
@@ -543,13 +561,8 @@ private struct ContentsOverlay: View {
             ) {
                 articleTitleHeader(
                     isMatched: hiddenTargets.contains(.articleTitle),
-                    introShares: introPieces.map { pieceIndex in
-                        readShare(
-                            of: pieceIndex,
-                            activeReadingLine: activeReadingLine,
-                            currentPieceIndex: currentPieceIndex
-                        )
-                    },
+                    introShares: introShares,
+                    activeHeadingPiece: activeHeadingPiece,
                     waveCount: waveCount
                 )
             } row: { heading in
@@ -557,7 +570,6 @@ private struct ContentsOverlay: View {
                 let rowIndex = headingIndex + 1
                 let waveIndex = max(rowIndex - waveStartIndex, 0)
                 let depth = max(heading.level - baseLevel, 0)
-                let isRead = activeHeadingPiece.map { heading.piece < $0 } ?? false
                 let indent = CGFloat(depth) * Self.headingIndentStep
                 let headingTitle = reader.headingTitle(at: heading.piece)
                     ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
@@ -571,6 +583,11 @@ private struct ContentsOverlay: View {
                         currentPieceIndex: currentPieceIndex
                     )
                 }
+                let isRead = isSectionRead(
+                    shares: sectionShares,
+                    headingPiece: heading.piece,
+                    activeHeadingPiece: activeHeadingPiece
+                )
                 let rowTarget = ContentsTitleTarget.heading(heading.piece)
                 let isMatched = hiddenTargets.contains(rowTarget) || rowTarget == matchedTarget
 
@@ -634,9 +651,16 @@ private struct ContentsOverlay: View {
     private func articleTitleHeader(
         isMatched: Bool,
         introShares: [Double],
+        activeHeadingPiece: Int?,
         waveCount: Int
     ) -> some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+        let isRead = isSectionRead(
+            shares: introShares,
+            headingPiece: 0,
+            activeHeadingPiece: activeHeadingPiece
+        )
+
+        return VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             Button(action: dismiss) {
                 matchedTitleText(
                     reader.title,
@@ -650,6 +674,7 @@ private struct ContentsOverlay: View {
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(isRead ? REEDColor.readOpacity : 1)
                 .contentShape(.rect)
                 .modifier(
                     ContentsRevealRow(

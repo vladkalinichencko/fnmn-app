@@ -1166,4 +1166,115 @@ final class ArchitectureGuardTests: XCTestCase {
             "App/REED must use REEDColor.imagePlaceholder instead of hardcoded Color.secondary.opacity(0.1)"
         )
     }
+
+    func testContentsOverlayDerivesReadStateFromSectionShares() throws {
+        let source = try contents(of: "MaterialReader.swift")
+        let overlayStart = try XCTUnwrap(source.range(of: "private struct ContentsOverlay:"))
+        let revealStart = try XCTUnwrap(source.range(of: "private struct ContentsRevealRow:"))
+        let overlaySlice = String(source[overlayStart.lowerBound ..< revealStart.lowerBound])
+
+        let helperBody = try XCTUnwrap(
+            body(of: "private func isSectionRead(", in: overlaySlice),
+            "ContentsOverlay must define one isSectionRead helper for both heading rows and the article title header"
+        )
+        XCTAssertTrue(
+            helperBody.contains("shares.allSatisfy { $0 >= 1 }"),
+            "isSectionRead must derive read state from every dot share reaching 1"
+        )
+        XCTAssertTrue(
+            helperBody.contains("activeHeadingPiece.map { headingPiece < $0 } ?? false"),
+            "isSectionRead must fall back to activeHeadingPiece only when shares is empty"
+        )
+        XCTAssertFalse(
+            overlaySlice.contains("let isRead = activeHeadingPiece.map { heading.piece < $0 } ?? false"),
+            "ContentsOverlay must not compute heading isRead from activeHeadingPiece separately from sectionShares"
+        )
+
+        let rowBody = try XCTUnwrap(body(of: "} row:", in: overlaySlice))
+        XCTAssertTrue(
+            rowBody.contains("shares: sectionShares"),
+            "Heading rows must pass sectionShares into isSectionRead"
+        )
+        XCTAssertTrue(
+            rowBody.contains(".opacity(isRead ? REEDColor.readOpacity : 1)"),
+            "Heading rows must dim with REEDColor.readOpacity when isRead is true"
+        )
+
+        let headerBody = try XCTUnwrap(body(of: "private func articleTitleHeader(", in: overlaySlice))
+        XCTAssertTrue(
+            headerBody.contains("shares: introShares"),
+            "articleTitleHeader must pass introShares into isSectionRead"
+        )
+        XCTAssertTrue(
+            headerBody.contains(".opacity(isRead ? REEDColor.readOpacity : 1)"),
+            "articleTitleHeader must dim with REEDColor.readOpacity when all intro dots are read"
+        )
+    }
+
+    func testNavigationScreensShareLeadingTitleModifier() throws {
+        let appRefresh = try contents(of: "AppRefresh.swift")
+        XCTAssertTrue(
+            appRefresh.contains("func leadingNavigationTitle("),
+            "AppRefresh.swift must expose leadingNavigationTitle(_:)"
+        )
+        XCTAssertTrue(
+            appRefresh.contains("private struct LeadingNavigationTitle<"),
+            "AppRefresh.swift must centralize leading title chrome in LeadingNavigationTitle"
+        )
+        let appRefreshBody = try XCTUnwrap(body(of: "private struct AppRefresh:", in: appRefresh))
+        XCTAssertTrue(
+            appRefreshBody.contains("LeadingNavigationTitle("),
+            "AppRefresh must reuse LeadingNavigationTitle instead of duplicating title chrome"
+        )
+
+        var bareNavigationTitles: [String] = []
+        for fileURL in try AppSources.files() {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            guard source.contains(".navigationTitle(") else {
+                continue
+            }
+            let segments = source.components(separatedBy: "\nstruct ")
+            for segment in segments.dropFirst() {
+                guard let nameEnd = segment.firstIndex(where: { $0 == ":" || $0 == "<" || $0 == " " }) else {
+                    continue
+                }
+                let typeName = String(segment[..<nameEnd])
+                guard let structBody = body(of: "struct \(typeName)", in: "struct \(segment)") else {
+                    continue
+                }
+                guard structBody.contains(".navigationTitle(") else {
+                    continue
+                }
+                let usesAppRefresh = structBody.contains(".appRefresh(title:")
+                let usesInlineMode = structBody.contains(".navigationBarTitleDisplayMode(.inline)")
+                if !usesAppRefresh && !usesInlineMode {
+                    bareNavigationTitles.append("\(fileURL.lastPathComponent):\(typeName)")
+                }
+            }
+        }
+
+        XCTAssertEqual(
+            bareNavigationTitles,
+            [],
+            "Pushed screens must use .leadingNavigationTitle(_:) or .appRefresh(title:) instead of bare .navigationTitle(_:)"
+        )
+
+        let shelfSource = try contents(of: "ShelfScreen.swift")
+        for (screen, title) in [("AnnotationsScreen", "\"Annotations\""), ("ReadScreen", "\"Read\"")] {
+            let screenBody = try XCTUnwrap(body(of: "struct \(screen): View", in: shelfSource))
+            XCTAssertTrue(
+                screenBody.contains(".leadingNavigationTitle(\(title))"),
+                "\(screen) must use .leadingNavigationTitle(\(title))"
+            )
+        }
+
+        let collectionsSource = try contents(of: "Collections.swift")
+        for screen in ["GroupScreen", "AlbumScreen", "SourceScreen"] {
+            let screenBody = try XCTUnwrap(body(of: "struct \(screen): View", in: collectionsSource))
+            XCTAssertTrue(
+                screenBody.contains(".leadingNavigationTitle("),
+                "\(screen) must use .leadingNavigationTitle(_:)"
+            )
+        }
+    }
 }

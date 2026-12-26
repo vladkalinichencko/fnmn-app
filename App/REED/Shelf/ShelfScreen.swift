@@ -211,7 +211,7 @@ struct AnnotationsScreen: View {
         .noResults(for: debouncedQuery, when: annotationGroups.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle("Annotations")
+        .leadingNavigationTitle("Annotations")
     }
 }
 
@@ -274,7 +274,7 @@ struct ReadScreen: View {
         .noResults(for: debouncedQuery, when: filteredReadItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle("Read")
+        .leadingNavigationTitle("Read")
         .itemSelection()
     }
 }

@@ -345,7 +345,7 @@ struct GroupScreen: View {
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle(library.queries.groupName(grouping, key: key))
+        .leadingNavigationTitle(library.queries.groupName(grouping, key: key))
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(grouping, key)))
         }
@@ -389,7 +389,7 @@ struct AlbumScreen: View {
         }
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle(name)
+        .leadingNavigationTitle(name)
         .task {
             library.apply(.openGroup(id: AlbumSummary.id(.albums, name)))
         }
@@ -512,7 +512,7 @@ struct SourceScreen: View {
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
-        .navigationTitle(sourceItems.first?.source?.name ?? "")
+        .leadingNavigationTitle(sourceItems.first?.source?.name ?? "")
         .task {
             let groupKey = TextFold.folded(sourceItems.first?.source?.name ?? id)
             library.apply(.openGroup(id: AlbumSummary.id(.authors, groupKey)))
