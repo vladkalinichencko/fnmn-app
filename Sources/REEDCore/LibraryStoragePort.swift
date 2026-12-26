@@ -1,3 +1,6 @@
+#if os(macOS) || targetEnvironment(macCatalyst)
+import CoreServices
+#endif
 import Darwin
 import Foundation
 import os
@@ -386,9 +389,229 @@ public enum StorageEntryScanner {
     }
 }
 
+struct StorageEventFilter: Sendable {
+    private static let relevantSubdirectories: Set<String> = [
+        "deliveries",
+        "items",
+        "originals"
+    ]
+    private static let rootFiles: Set<String> = [
+        "collections.json"
+    ]
+
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    static let historyDoneFlag = UInt32(kFSEventStreamEventFlagHistoryDone)
+    static let rescanFlags = UInt32(
+        kFSEventStreamEventFlagMustScanSubDirs
+            | kFSEventStreamEventFlagUserDropped
+            | kFSEventStreamEventFlagKernelDropped
+            | kFSEventStreamEventFlagRootChanged
+    )
+    static let changeFlags = UInt32(
+        kFSEventStreamEventFlagItemCreated
+            | kFSEventStreamEventFlagItemRemoved
+            | kFSEventStreamEventFlagItemRenamed
+            | kFSEventStreamEventFlagItemModified
+    )
+    #else
+    static let historyDoneFlag: UInt32 = 0x00000010
+    static let rescanFlags: UInt32 = 0x00000001 | 0x00000002 | 0x00000004 | 0x00000020
+    static let changeFlags: UInt32 = 0x00000100 | 0x00000200 | 0x00000800 | 0x00001000
+    #endif
+
+    let rootPath: String
+    private let rootPrefix: String
+
+    init(root: URL) {
+        let resolved = Self.canonicalPath(of: root)
+        rootPath = resolved
+        rootPrefix = resolved == "/" ? "/" : resolved + "/"
+    }
+
+    static func canonicalPath(of url: URL) -> String {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if resolved.count > 1 && resolved.hasSuffix("/") {
+            return String(resolved.dropLast())
+        }
+        return resolved
+    }
+
+    func shouldNotify(path rawPath: String, flags: UInt32) -> Bool {
+        if (flags & Self.historyDoneFlag) != 0 {
+            return false
+        }
+        if (flags & Self.rescanFlags) != 0 {
+            return true
+        }
+        guard (flags & Self.changeFlags) != 0 else {
+            return false
+        }
+        let candidatePath: String
+        if rawPath == rootPath || rawPath.hasPrefix(rootPrefix) {
+            candidatePath = rawPath
+        } else {
+            candidatePath = Self.canonicalPath(of: URL(filePath: rawPath))
+        }
+        if candidatePath == rootPath {
+            return true
+        }
+        guard candidatePath.hasPrefix(rootPrefix) else {
+            return false
+        }
+        let relative = candidatePath.dropFirst(rootPrefix.count)
+        let components = relative.split(separator: "/").map(String.init)
+        guard let topLevel = components.first else {
+            return true
+        }
+        let leaf = components.last ?? topLevel
+        if Self.isIgnoredTemporaryName(leaf) {
+            return false
+        }
+        if components.count == 1 {
+            return Self.relevantSubdirectories.contains(topLevel)
+                || Self.rootFiles.contains(topLevel)
+                || topLevel.hasSuffix(".icloud")
+        }
+        return Self.relevantSubdirectories.contains(topLevel)
+    }
+
+    private static func isIgnoredTemporaryName(_ name: String) -> Bool {
+        if name.hasSuffix(".icloud") {
+            return false
+        }
+        if name == ".DS_Store" {
+            return true
+        }
+        return name.hasPrefix(".")
+    }
+}
+
 private enum DirectoryChangeObserver {
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    private static let eventLatency: CFTimeInterval = 0.05
+
+    private final class FSEventStreamBox: @unchecked Sendable {
+        let filter: StorageEventFilter
+        let onChange: @Sendable () -> Void
+
+        init(filter: StorageEventFilter, onChange: @escaping @Sendable () -> Void) {
+            self.filter = filter
+            self.onChange = onChange
+        }
+    }
+
+    private struct FSEventStreamHandle: @unchecked Sendable {
+        let stream: FSEventStreamRef
+    }
+    #endif
+
     static func observe(root: URL, onChange: @escaping @Sendable () -> Void) -> StorageObservation {
         let queue = DispatchQueue(label: "local.reed.storage.observer", qos: .utility)
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        if let observation = observeWithFSEvents(root: root, queue: queue, onChange: onChange) {
+            return observation
+        }
+        #endif
+        return observeTopLevelDirectories(root: root, queue: queue, onChange: onChange)
+    }
+
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    private static func observeWithFSEvents(
+        root: URL,
+        queue: DispatchQueue,
+        onChange: @escaping @Sendable () -> Void
+    ) -> StorageObservation? {
+        let filter = StorageEventFilter(root: root)
+        let box = FSEventStreamBox(filter: filter, onChange: onChange)
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(box).toOpaque(),
+            retain: { pointer in
+                guard let pointer else {
+                    return nil
+                }
+                _ = Unmanaged<FSEventStreamBox>.fromOpaque(pointer).retain()
+                return pointer
+            },
+            release: { pointer in
+                guard let pointer else {
+                    return
+                }
+                Unmanaged<FSEventStreamBox>.fromOpaque(pointer).release()
+            },
+            copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
+            guard let info, count > 0 else {
+                return
+            }
+            let streamBox = Unmanaged<FSEventStreamBox>.fromOpaque(info).takeUnretainedValue()
+            let pathsArray = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue()
+            let eventCount = min(count, CFArrayGetCount(pathsArray))
+            var shouldFire = false
+            for index in 0 ..< eventCount {
+                guard let rawPointer = CFArrayGetValueAtIndex(pathsArray, index) else {
+                    continue
+                }
+                let path = Unmanaged<CFString>.fromOpaque(rawPointer).takeUnretainedValue() as String
+                let flags = eventFlags[index]
+                if streamBox.filter.shouldNotify(path: path, flags: flags) {
+                    shouldFire = true
+                    break
+                }
+            }
+            if shouldFire {
+                streamBox.onChange()
+            }
+        }
+        let pathsToWatch = [filter.rootPath] as CFArray
+        let streamFlags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagUseCFTypes
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagWatchRoot
+        )
+        guard let stream = FSEventStreamCreate(
+            nil,
+            callback,
+            &context,
+            pathsToWatch,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            eventLatency,
+            streamFlags
+        ) else {
+            return nil
+        }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
+        }
+        let handleLock = OSAllocatedUnfairLock<FSEventStreamHandle?>(
+            initialState: FSEventStreamHandle(stream: stream)
+        )
+        return StorageObservation {
+            let handle = handleLock.withLock { current -> FSEventStreamHandle? in
+                let existing = current
+                current = nil
+                return existing
+            }
+            guard let activeStream = handle?.stream else {
+                return
+            }
+            FSEventStreamStop(activeStream)
+            FSEventStreamInvalidate(activeStream)
+            FSEventStreamRelease(activeStream)
+        }
+    }
+    #endif
+
+    private static func observeTopLevelDirectories(
+        root: URL,
+        queue: DispatchQueue,
+        onChange: @escaping @Sendable () -> Void
+    ) -> StorageObservation {
         let directories = ["deliveries", "items", "originals"].map {
             root.appending(path: $0, directoryHint: .isDirectory)
         }

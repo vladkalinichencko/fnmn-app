@@ -83,10 +83,16 @@ public struct CachedCatalogRow: Equatable, Sendable {
 public struct ParsedCatalogItem: Equatable, Sendable {
     public var row: CachedCatalogRow
     public var bodyText: String
+    public var preserveExistingBodyText: Bool
 
-    public init(row: CachedCatalogRow, bodyText: String = "") {
+    public init(
+        row: CachedCatalogRow,
+        bodyText: String = "",
+        preserveExistingBodyText: Bool = false
+    ) {
         self.row = row
         self.bodyText = bodyText
+        self.preserveExistingBodyText = preserveExistingBodyText
     }
 }
 
@@ -95,12 +101,20 @@ public struct CatalogRefreshStats: Equatable, Sendable {
     public var skipped: Int
     public var placeholders: Int
     public var removed: Int
+    public var indexWrites: Int
 
-    public init(parsed: Int = 0, skipped: Int = 0, placeholders: Int = 0, removed: Int = 0) {
+    public init(
+        parsed: Int = 0,
+        skipped: Int = 0,
+        placeholders: Int = 0,
+        removed: Int = 0,
+        indexWrites: Int = 0
+    ) {
         self.parsed = parsed
         self.skipped = skipped
         self.placeholders = placeholders
         self.removed = removed
+        self.indexWrites = indexWrites
     }
 }
 
@@ -188,6 +202,7 @@ public final class LocalCatalogCache: @unchecked Sendable {
                         )
                         try upsertRowLocked(placeholderRow, bodyText: "")
                         stats.placeholders += 1
+                        stats.indexWrites += 1
                         continue
                     }
 
@@ -198,13 +213,19 @@ public final class LocalCatalogCache: @unchecked Sendable {
                     normalizedRow.stateMtime = entry.stateMtime
                     normalizedRow.path = entry.path
                     normalizedRow.downloadState = .local
-                    try upsertRowLocked(normalizedRow, bodyText: parsedItem.bodyText)
+                    try upsertRowLocked(
+                        normalizedRow,
+                        bodyText: parsedItem.bodyText,
+                        preserveExistingBodyText: parsedItem.preserveExistingBodyText
+                    )
                     stats.parsed += 1
+                    stats.indexWrites += 1
                 }
 
                 for existingID in existingByID.keys where !seenIDs.contains(existingID) {
                     try deleteRowLocked(id: existingID)
                     stats.removed += 1
+                    stats.indexWrites += 1
                 }
 
                 try execute("COMMIT;")
@@ -439,9 +460,16 @@ public final class LocalCatalogCache: @unchecked Sendable {
         return map
     }
 
-    private func upsertRowLocked(_ row: CachedCatalogRow, bodyText: String) throws {
+    private func upsertRowLocked(
+        _ row: CachedCatalogRow,
+        bodyText: String,
+        preserveExistingBodyText: Bool = false
+    ) throws {
         let collectionsString = String(decoding: (try? encoder.encode(row.collections)) ?? Data("[]".utf8), as: UTF8.self)
         let annotationsString = String(decoding: (try? encoder.encode(row.annotations)) ?? Data("[]".utf8), as: UTF8.self)
+        let resolvedBodyText = preserveExistingBodyText
+            ? (try readBodyTextLocked(id: row.id) ?? bodyText)
+            : bodyText
 
         let sql = """
         INSERT INTO items (
@@ -498,12 +526,22 @@ public final class LocalCatalogCache: @unchecked Sendable {
         bindText(ftsStatement, index: 2, value: row.title)
         bindText(ftsStatement, index: 3, value: row.byline ?? "")
         bindText(ftsStatement, index: 4, value: row.snippet ?? "")
-        bindText(ftsStatement, index: 5, value: bodyText)
+        bindText(ftsStatement, index: 5, value: resolvedBodyText)
         bindText(ftsStatement, index: 6, value: annotationsText)
 
         guard sqlite3_step(ftsStatement) == SQLITE_DONE else {
             throw LocalCatalogCacheError.statementFailed(lastErrorMessage())
         }
+    }
+
+    private func readBodyTextLocked(id: String) throws -> String? {
+        let statement = try prepare("SELECT body_text FROM items_fts WHERE item_id = ?1 LIMIT 1;")
+        defer { sqlite3_finalize(statement) }
+        bindText(statement, index: 1, value: id)
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return nil
+        }
+        return readText(statement, column: 0)
     }
 
     private func deleteRowLocked(id: String) throws {

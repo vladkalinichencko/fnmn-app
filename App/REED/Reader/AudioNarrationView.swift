@@ -34,7 +34,7 @@ struct AudioNarrationBar: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if done == nil || total == nil {
+                if done == nil || (total ?? 0) <= 0 {
                     ProgressView()
                         .progressViewStyle(REEDGraySpinner())
                 }
@@ -42,8 +42,7 @@ struct AudioNarrationBar: View {
             }
 
             if let done, let total, total > 0 {
-                ProgressView(value: Double(done), total: Double(total))
-                    .tint(REEDColor.accent)
+                REEDProgressLine(progress: Double(done) / Double(total))
             }
         }
     }
@@ -167,10 +166,14 @@ struct AudioNarrationBar: View {
     }
 
     private var closeButton: some View {
-        REEDIconButton("Close Audio Narration", systemImage: "xmark", size: .control, variant: .plain) {
+        REEDIconButton(
+            "Close Audio Narration",
+            systemImage: "xmark",
+            size: .control,
+            variant: .plainSecondary
+        ) {
             player.stop()
         }
-        .foregroundStyle(.secondary)
     }
 
     private static func formatRate(_ rate: Float) -> String {

@@ -62,8 +62,7 @@ struct AlbumTile: View {
             }
             .overlay(alignment: .topTrailing) {
                 if let membership {
-                    CollectionMembershipBadge(state: membership)
-                        .padding(8)
+                    CollectionMembershipBadge(state: membership, showsBacking: true)
                 }
             }
             .contentShape(.rect)
@@ -72,17 +71,22 @@ struct AlbumTile: View {
 
 private struct CollectionMembershipBadge: View {
     let state: CollectionMembership
+    var showsBacking = false
 
     var body: some View {
         switch state {
         case .all:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(REEDColor.accent)
+            REEDCornerBadge(
+                systemImage: "checkmark.circle.fill",
+                foregroundStyle: REEDColor.accent,
+                showsBacking: showsBacking
+            )
         case .partial:
-            Image(systemName: "minus.circle.fill")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(REEDColor.accent)
+            REEDCornerBadge(
+                systemImage: "minus.circle.fill",
+                foregroundStyle: REEDColor.accent,
+                showsBacking: showsBacking
+            )
         case .none:
             EmptyView()
         }

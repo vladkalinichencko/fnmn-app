@@ -148,6 +148,7 @@ public struct ServerSnapshot: Equatable, Sendable {
     public let isLocalHealthy: Bool
     public let tailscale: TailscaleStatus
     public let narration: NarrationBackendStatus
+    public let disk: DiskStatus
     public let checkedAt: Date
 
     public init(
@@ -155,12 +156,14 @@ public struct ServerSnapshot: Equatable, Sendable {
         isLocalHealthy: Bool,
         tailscale: TailscaleStatus,
         narration: NarrationBackendStatus,
+        disk: DiskStatus = .unknown,
         checkedAt: Date = Date()
     ) {
         self.localAddress = localAddress
         self.isLocalHealthy = isLocalHealthy
         self.tailscale = tailscale
         self.narration = narration
+        self.disk = disk
         self.checkedAt = checkedAt
     }
 

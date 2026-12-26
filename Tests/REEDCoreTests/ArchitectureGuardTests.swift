@@ -929,4 +929,241 @@ final class ArchitectureGuardTests: XCTestCase {
             "ReadingSession must disable UIKit scrollsToTop so taps near the navigation bar title never jump to the top"
         )
     }
+
+    func testFloatingBarAndAudioNarrationIsolateVibrancyAndUseDesignTokens() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let surfaceSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDSurface.swift"),
+            encoding: .utf8
+        )
+        let floatingStart = try XCTUnwrap(surfaceSource.range(of: "case let .floatingBar(cornerRadius):"))
+        let floatingEnd = try XCTUnwrap(surfaceSource.range(of: "case .floatingCapsule:"))
+        let floatingSlice = surfaceSource[floatingStart.lowerBound ..< floatingEnd.lowerBound]
+        let backgroundRange = try XCTUnwrap(floatingSlice.range(of: ".background {"))
+        let glassRange = try XCTUnwrap(floatingSlice.range(of: ".glassEffect("))
+        XCTAssertLessThan(
+            backgroundRange.lowerBound,
+            glassRange.lowerBound,
+            "REEDSurface.floatingBar must place .glassEffect inside .background so content stays outside vibrancy"
+        )
+
+        let controlsSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDControls.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            controlsSource.contains("case plainSecondary"),
+            "REEDIconButtonVariant must expose plainSecondary so callers do not override .primary from outside"
+        )
+
+        let narrationSource = try contents(of: "AudioNarrationView.swift")
+        let closeBody = try XCTUnwrap(body(of: "private var closeButton: some View", in: narrationSource))
+        XCTAssertTrue(
+            closeBody.contains("variant: .plainSecondary"),
+            "AudioNarrationBar closeButton must use variant: .plainSecondary"
+        )
+        XCTAssertFalse(
+            closeBody.contains(".foregroundStyle(.secondary)"),
+            "AudioNarrationBar closeButton must not attach .foregroundStyle(.secondary) outside REEDIconButton"
+        )
+        let preparingBody = try XCTUnwrap(body(of: "private func preparingContent(", in: narrationSource))
+        XCTAssertTrue(
+            preparingBody.contains("REEDProgressLine("),
+            "AudioNarrationBar preparingContent must use REEDProgressLine for determinate progress"
+        )
+    }
+
+    func testProgressLinesReuseREEDProgressLineWithoutLinearProgressViewOrAlias() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scanRoots = [
+            root.appending(path: "App/REED"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources"),
+        ]
+        var linearViolations: [String] = []
+        var aliasViolations: [String] = []
+
+        for scanRoot in scanRoots {
+            let enumerator = FileManager.default.enumerator(at: scanRoot, includingPropertiesForKeys: nil)
+            while let fileURL = enumerator?.nextObject() as? URL {
+                guard fileURL.pathExtension == "swift" else {
+                    continue
+                }
+                let lines = try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: "\n")
+                for index in lines.indices {
+                    let line = lines[index]
+                    if line.contains(".progressViewStyle(.linear)") || line.contains("ProgressView(value:") {
+                        linearViolations.append("\(fileURL.lastPathComponent):\(index + 1)")
+                    }
+                    if scanRoot.lastPathComponent == "REED" {
+                        if line.contains("ProgressLine(") || line.contains("ProgressLine.") {
+                            if !line.contains("REEDProgressLine") {
+                                aliasViolations.append("\(fileURL.lastPathComponent):\(index + 1)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        XCTAssertEqual(
+            linearViolations,
+            [],
+            "App/REED and REEDDesignSystem must use REEDProgressLine instead of linear ProgressView"
+        )
+        XCTAssertEqual(
+            aliasViolations,
+            [],
+            "App/REED must use REEDProgressLine directly instead of the widget ProgressLine alias"
+        )
+    }
+
+    func testViewOptionsMenusShareOneComponentWithGroupBeforeSort() throws {
+        let itemListSource = try contents(of: "ItemList.swift")
+        let menuBody = try XCTUnwrap(body(of: "struct ViewOptionsMenu<", in: itemListSource))
+        let groupIndex = try XCTUnwrap(menuBody.range(of: "groupSection"))
+        let sortIndex = try XCTUnwrap(menuBody.range(of: "Section(\"Sort By\")"))
+        XCTAssertLessThan(
+            groupIndex.lowerBound,
+            sortIndex.lowerBound,
+            "ViewOptionsMenu must order Group By before Sort By"
+        )
+        XCTAssertTrue(
+            menuBody.contains("\"eye\""),
+            "ViewOptionsMenu must use the eye system image"
+        )
+        XCTAssertTrue(
+            menuBody.contains("REEDIconButtonSize.control.points"),
+            "ViewOptionsMenu inline button must use REEDIconButtonSize.control.points square frame"
+        )
+
+        let librarySource = try contents(of: "LibraryScreen.swift")
+        let searchSource = try contents(of: "SearchResults.swift")
+        let arrangedSource = try contents(of: "ArrangedItems.swift")
+
+        XCTAssertTrue(librarySource.contains("ViewOptionsMenu("))
+        XCTAssertTrue(searchSource.contains("ViewOptionsMenu("))
+        XCTAssertTrue(arrangedSource.contains("ViewOptionsMenu("))
+        XCTAssertFalse(librarySource.contains("struct CollectionOptions"))
+        XCTAssertFalse(searchSource.contains("arrow.up.arrow.down"))
+        XCTAssertFalse(arrangedSource.contains("Menu(\"View Options\""))
+    }
+
+    private func closure(from openBrace: String.Index, in source: String) -> String? {
+        var depth = 0
+        var index = openBrace
+        while index < source.endIndex {
+            let character = source[index]
+            if character == "{" {
+                depth += 1
+            }
+            if character == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return String(source[openBrace...index])
+                }
+            }
+            index = source.index(after: index)
+        }
+        return nil
+    }
+
+    func testContentUnavailableActionsReuseReedSystemButton() throws {
+        var violations: [String] = []
+        var checkedActionsCount = 0
+
+        for fileURL in try AppSources.files() {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            var cursor = source.startIndex
+            while let unavailableRange = source.range(of: "ContentUnavailableView", range: cursor ..< source.endIndex) {
+                var position = unavailableRange.upperBound
+                var actionsBody: String?
+                while position < source.endIndex {
+                    guard let openBrace = source[position...].firstIndex(of: "{") else {
+                        break
+                    }
+                    let prefix = source[position ..< openBrace].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if prefix.hasPrefix("actions:") {
+                        actionsBody = closure(from: openBrace, in: source)
+                        break
+                    }
+                    if position != unavailableRange.upperBound
+                        && !prefix.hasPrefix("description:")
+                        && !prefix.hasPrefix("label:") {
+                        break
+                    }
+                    guard let currentClosure = closure(from: openBrace, in: source) else {
+                        break
+                    }
+                    let offset = source.distance(from: openBrace, to: source.endIndex)
+                    guard offset >= currentClosure.count else {
+                        break
+                    }
+                    position = source.index(openBrace, offsetBy: currentClosure.count)
+                }
+                if let actionsBody {
+                    checkedActionsCount += 1
+                    if !actionsBody.contains(".reedSystemButton(")
+                        || actionsBody.contains(".buttonStyle(.bordered")
+                        || actionsBody.contains(".buttonStyle(.glassProminent") {
+                        violations.append(fileURL.lastPathComponent)
+                    }
+                }
+                cursor = unavailableRange.upperBound
+            }
+        }
+
+        XCTAssertGreaterThanOrEqual(
+            checkedActionsCount,
+            6,
+            "Expected to inspect all ContentUnavailableView actions blocks across App/REED"
+        )
+        XCTAssertEqual(
+            violations,
+            [],
+            "ContentUnavailableView action buttons must reuse .reedSystemButton(prominent:)"
+        )
+    }
+
+    func testCornerBadgesOverflowIconsSectionTitlesAndPlaceholderToken() throws {
+        let selectionSource = try contents(of: "ItemSelection.swift")
+        let collectionsSource = try contents(of: "Collections.swift")
+        let arrangedSource = try contents(of: "ArrangedItems.swift")
+        let itemTileSource = try contents(of: "ItemTile.swift")
+
+        XCTAssertTrue(selectionSource.contains("REEDCornerBadge("))
+        XCTAssertTrue(collectionsSource.contains("REEDCornerBadge("))
+        XCTAssertFalse(selectionSource.contains(".background(.ultraThinMaterial"))
+        XCTAssertTrue(arrangedSource.contains("REEDTypography.sectionTitle"))
+        XCTAssertFalse(arrangedSource.contains(".font(.title2.weight(.black))"))
+        XCTAssertTrue(itemTileSource.contains("REEDColor.imagePlaceholder"))
+
+        var ellipsisViolations: [String] = []
+        var placeholderViolations: [String] = []
+        for fileURL in try AppSources.files() {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            if source.contains("\"ellipsis.circle\"") {
+                ellipsisViolations.append(fileURL.lastPathComponent)
+            }
+            if source.contains("Color.secondary.opacity(0.1)") {
+                placeholderViolations.append(fileURL.lastPathComponent)
+            }
+        }
+
+        XCTAssertEqual(
+            ellipsisViolations,
+            [],
+            "Toolbar overflow menus must standardize on ellipsis instead of ellipsis.circle"
+        )
+        XCTAssertEqual(
+            placeholderViolations,
+            [],
+            "App/REED must use REEDColor.imagePlaceholder instead of hardcoded Color.secondary.opacity(0.1)"
+        )
+    }
 }

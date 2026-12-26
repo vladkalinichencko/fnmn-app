@@ -8,7 +8,8 @@ struct ProcessResult: Sendable {
 
 func runProcess(
     executable: String,
-    arguments: [String]
+    arguments: [String],
+    stdin: String? = nil
 ) async throws -> ProcessResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
@@ -19,6 +20,15 @@ func runProcess(
     process.standardOutput = stdout
     process.standardError = stderr
 
+    let inputPipe: Pipe?
+    if stdin != nil {
+        let pipe = Pipe()
+        process.standardInput = pipe
+        inputPipe = pipe
+    } else {
+        inputPipe = nil
+    }
+
     do {
         try process.run()
     } catch {
@@ -27,6 +37,12 @@ func runProcess(
             code: "process_launch_failed",
             technicalDetail: "Launching \(executable) \(arguments.joined(separator: " ")) failed: \(error)"
         )
+    }
+
+    if let inputPipe, let stdin {
+        let data = Data(stdin.utf8)
+        inputPipe.fileHandleForWriting.write(data)
+        try? inputPipe.fileHandleForWriting.close()
     }
 
     async let output = readStream(stdout.fileHandleForReading)

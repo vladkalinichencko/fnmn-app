@@ -627,7 +627,7 @@ struct CoverImage<Fallback: View>: View {
         return FileImage(url: coverURL, contentMode: .fill) { _ in
             fallback
         }
-        .background(Fallback.self == EmptyView.self ? Color.secondary.opacity(0.1) : Color.clear)
+        .background(Fallback.self == EmptyView.self ? REEDColor.imagePlaceholder : Color.clear)
         .overlay {
             if showsVignette, side == nil, size == nil {
                 vignetteShape

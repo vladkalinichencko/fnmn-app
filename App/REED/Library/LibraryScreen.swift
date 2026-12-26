@@ -81,7 +81,12 @@ struct LibraryScreen: View {
             UnsortedSection()
 
             LibrarySection("Collections") {
-                CollectionOptions(grouping: $grouping, sort: $sort)
+                ViewOptionsMenu(
+                    grouping: $grouping,
+                    groupingTitle: \.title,
+                    sort: $sort,
+                    sortTitle: \.title
+                )
             } content: {
                 if layout == .grid {
                     REEDCardColumns(items: collectionGroups, idealWidth: REEDMetrics.cardIdealWidth) { collectionGroup in
@@ -250,40 +255,6 @@ extension LibrarySection where Accessory == EmptyView {
             },
             content: content
         )
-    }
-}
-
-private struct CollectionOptions: View {
-    @Binding var grouping: LibraryGrouping
-    @Binding var sort: GroupSort
-
-    var body: some View {
-        Menu {
-            Section("Group By") {
-                Picker("Group By", selection: $grouping) {
-                    ForEach(LibraryGrouping.allCases, id: \.self) { groupingOption in
-                        Text(groupingOption.title).tag(groupingOption)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-            Section("Sort By") {
-                Picker("Sort By", selection: $sort) {
-                    ForEach(GroupSort.allCases, id: \.self) { sortOption in
-                        Text(sortOption.title).tag(sortOption)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-        } label: {
-            Image(systemName: "eye")
-                .font(.title3)
-                .foregroundStyle(.primary)
-                .frame(width: 31, height: 31)
-        }
-        .accessibilityLabel("View Options")
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
     }
 }
 

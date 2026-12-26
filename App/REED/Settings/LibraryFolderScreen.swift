@@ -18,7 +18,7 @@ struct LibraryFolderScreen: View {
                         .frame(maxWidth: 280)
                 }
                 ChooseLibraryFolderButton(title: "Choose Folder")
-                    .buttonStyle(.glassProminent)
+                    .reedSystemButton(prominent: true)
             }
         } else {
             REEDLoadingView()

@@ -1,6 +1,7 @@
 import AppKit
-import REEDCore
 import Foundation
+import REEDCore
+import ServiceManagement
 
 public struct LiveServerControlConfig: Sendable {
     public let localBaseURL: URL
@@ -92,8 +93,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func fetchSnapshot() async throws -> ServerSnapshot {
-        let token = try await readToken()
+        let token = try await ensureToken()
         let tailscale = await queryTailscaleStatus()
+        let disk = queryDiskStatus()
         let healthResult = try await checkLocalHealth(token: token)
         if !healthResult {
             let narrationOffline = NarrationBackendStatus.unavailable(
@@ -106,6 +108,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 isLocalHealthy: false,
                 tailscale: tailscale,
                 narration: narrationOffline,
+                disk: disk,
                 checkedAt: Date()
             )
         }
@@ -115,6 +118,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             isLocalHealthy: true,
             tailscale: tailscale,
             narration: narration,
+            disk: disk,
             checkedAt: Date()
         )
     }
@@ -192,9 +196,13 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             ]
         )
         if result.exitCode != 0 {
+            let lowerStderr = result.stderr.lowercased()
+            let isMissing = result.exitCode == 44 || lowerStderr.contains("could not be found")
             throw ServerControlError(
-                summary: "Server token was not found in Keychain.",
-                code: "keychain_missing",
+                summary: isMissing
+                    ? "Server token was not found in Keychain."
+                    : "Could not read server token from Keychain.",
+                code: isMissing ? "keychain_missing" : "keychain_error",
                 technicalDetail: processFailureDetail(
                     command: "security find-generic-password -s \(config.keychainService) -a \(config.keychainAccount) -w",
                     result: result
@@ -210,6 +218,102 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             )
         }
         return token
+    }
+
+    public func ensureToken() async throws -> String {
+        do {
+            return try await readToken()
+        } catch let error as ServerControlError {
+            guard error.diagnostic.code == "keychain_missing" else {
+                throw error
+            }
+            let generated = TokenGenerator.generate()
+            try await writeToken(generated)
+            return generated
+        }
+    }
+
+    public func rotateToken() async throws -> String {
+        let generated = TokenGenerator.generate()
+        try await writeToken(generated)
+        return generated
+    }
+
+    private func writeToken(_ token: String) async throws {
+        let service = quoteForSecurityCLI(config.keychainService)
+        let account = quoteForSecurityCLI(config.keychainAccount)
+        let secret = quoteForSecurityCLI(token)
+        let script = "add-generic-password -U -s \(service) -a \(account) -w \(secret)\n"
+        let result = try await runProcess(
+            executable: "/usr/bin/security",
+            arguments: ["-i"],
+            stdin: script
+        )
+        let stderrText = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.exitCode != 0 || !stderrText.isEmpty {
+            throw ServerControlError(
+                summary: "Could not save server token to Keychain.",
+                code: "keychain_write_failed",
+                technicalDetail: "security -i add-generic-password failed with exit code \(result.exitCode)."
+            )
+        }
+        let persisted = try await readToken()
+        guard persisted == token else {
+            throw ServerControlError(
+                summary: "Could not verify saved server token in Keychain.",
+                code: "keychain_write_failed",
+                technicalDetail: "Keychain verification mismatch after writing \(config.keychainService)/\(config.keychainAccount)."
+            )
+        }
+    }
+
+    private func quoteForSecurityCLI(_ value: String) -> String {
+        let escaped = value.replacingOccurrences(of: "'", with: "'\\''")
+        return "'\(escaped)'"
+    }
+
+    public func launchAtLoginStatus() async -> LaunchAtLoginStatus {
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            return .unavailable(reason: "Install REED Companion as an app bundle to enable launch at login.")
+        }
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            return .enabled
+        case .notRegistered:
+            return .disabled
+        case .requiresApproval:
+            return .requiresApproval
+        case .notFound:
+            return .unavailable(reason: "App registration was not found by macOS.")
+        @unknown default:
+            return .unknown
+        }
+    }
+
+    public func setLaunchAtLogin(enabled: Bool) async throws -> LaunchAtLoginStatus {
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            throw ServerControlError(
+                summary: "Launch at login requires running REED Companion from an app bundle.",
+                code: "launch_at_login_unavailable",
+                technicalDetail: "Bundle URL \(Bundle.main.bundleURL.path) is not an .app bundle."
+            )
+        }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try await SMAppService.mainApp.unregister()
+            }
+        } catch {
+            throw ServerControlError(
+                summary: enabled
+                    ? "Could not enable launch at login."
+                    : "Could not disable launch at login.",
+                code: "launch_at_login_failed",
+                technicalDetail: "SMAppService.mainApp.\(enabled ? "register" : "unregister") failed: \(error)"
+            )
+        }
+        return await launchAtLoginStatus()
     }
 
     public func submitWebsite(
@@ -531,6 +635,42 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 fallbackSummary: "Could not read audio narration status."
             )
             return .unknown(diagnostic)
+        }
+    }
+
+    private func queryDiskStatus() -> DiskStatus {
+        let fileManager = FileManager.default
+        var candidate = config.jobsStateDirectory
+        while !fileManager.fileExists(atPath: candidate.path) {
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == candidate.path {
+                return .unavailable(reason: "Could not locate storage volume.")
+            }
+            candidate = parent
+        }
+        do {
+            let values = try candidate.resourceValues(
+                forKeys: [
+                    .volumeAvailableCapacityForImportantUsageKey,
+                    .volumeAvailableCapacityKey,
+                    .volumeTotalCapacityKey,
+                ]
+            )
+            let freeBytes: Int64?
+            if let important = values.volumeAvailableCapacityForImportantUsage {
+                freeBytes = important
+            } else if let standard = values.volumeAvailableCapacity {
+                freeBytes = Int64(standard)
+            } else {
+                freeBytes = nil
+            }
+            guard let freeBytes else {
+                return .unavailable(reason: "Volume did not report available space.")
+            }
+            let totalBytes = values.volumeTotalCapacity.map { Int64($0) }
+            return .available(freeBytes: freeBytes, totalBytes: totalBytes)
+        } catch {
+            return .unavailable(reason: "Could not read disk capacity.")
         }
     }
 

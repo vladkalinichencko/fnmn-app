@@ -38,6 +38,7 @@ public enum REEDIconButtonVariant: Sendable {
     case glassProminent
     case solidAccent
     case plain
+    case plainSecondary
 }
 
 public struct REEDIconButton: View {
@@ -100,6 +101,9 @@ public struct REEDIconButton: View {
         case .plain:
             view
                 .foregroundStyle(.primary)
+        case .plainSecondary:
+            view
+                .foregroundStyle(.secondary)
         }
     }
 }

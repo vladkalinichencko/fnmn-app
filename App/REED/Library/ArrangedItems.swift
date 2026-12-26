@@ -42,7 +42,7 @@ struct ArrangedItems: View {
                 VStack(alignment: .leading, spacing: REEDSpacing.gap) {
                     if let sectionTitle = section.title {
                         Text(sectionTitle)
-                            .font(.title2.weight(.black))
+                            .font(REEDTypography.sectionTitle)
                     }
                     if layout == .grid {
                         ItemGrid(items: section.items, album: album)
@@ -63,24 +63,13 @@ struct ArrangedItems: View {
         .itemSelection(album: album)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu("View Options", systemImage: "eye") {
-                    Section("Sort By") {
-                        Picker("Sort By", selection: $sort) {
-                            ForEach(ItemSort.allCases, id: \.self) { sortOption in
-                                Text(sortOption.title).tag(sortOption)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    }
-                    Section("Group By") {
-                        Picker("Group By", selection: $grouping) {
-                            ForEach(ItemGrouping.allCases, id: \.self) { groupingOption in
-                                Text(groupingOption.title).tag(groupingOption)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    }
-                }
+                ViewOptionsMenu(
+                    placement: .toolbar,
+                    grouping: $grouping,
+                    groupingTitle: \.title,
+                    sort: $sort,
+                    sortTitle: \.title
+                )
             }
         }
     }

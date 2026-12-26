@@ -65,28 +65,24 @@ private struct LinkScreen: View {
                 Button(action.title, systemImage: action.symbol) {
                     job.performPrimaryAction(imports: imports, navigation: navigation)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(REEDColor.accent)
-                .foregroundStyle(REEDColor.onAccent)
+                .reedSystemButton(prominent: true)
             } else if job == nil, item?.kind == .link, let original {
                 Button("Format for Reading", systemImage: "doc.text") {
                     format(original)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(REEDColor.accent)
-                .foregroundStyle(REEDColor.onAccent)
+                .reedSystemButton(prominent: true)
             }
 
             if let original {
                 Button("Open Original", systemImage: "arrow.up.right") {
                     open(original)
                 }
-                .buttonStyle(.bordered)
+                .reedSystemButton()
             } else if job == nil {
                 Button("Delete", systemImage: "trash", role: .destructive) {
                     dialogs.send(.confirmDelete(itemIDs: [itemID]))
                 }
-                .buttonStyle(.bordered)
+                .reedSystemButton()
                 .tint(REEDColor.destructive)
             }
         }
@@ -155,8 +151,7 @@ private struct ArticleOpener: View {
                     Button("Retry", systemImage: "arrow.clockwise") {
                         retryToken += 1
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(REEDColor.accent)
+                    .reedSystemButton(prominent: true)
 
                     Button(
                         copiedErrorDetails ? "Copied Error Details" : "Copy Error Details",
@@ -165,7 +160,7 @@ private struct ArticleOpener: View {
                         UIPasteboard.general.string = issue.developerReport
                         copiedErrorDetails = true
                     }
-                    .buttonStyle(.bordered)
+                    .reedSystemButton()
                 }
             case let .article(reader, sourceURL):
                 MaterialReader(reader: reader, sourceURL: sourceURL)
