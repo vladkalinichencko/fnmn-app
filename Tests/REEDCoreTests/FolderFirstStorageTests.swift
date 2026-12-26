@@ -85,6 +85,108 @@ final class FolderFirstStorageTests: XCTestCase {
         }
     }
 
+    func testObservationDetectsSecondEditAndAtomicReplacementInsideItemDirectory() throws {
+        let root = try makeTempRoot("nested-observer")
+        let itemsDirectory = root.appending(path: "items", directoryHint: .isDirectory)
+        let itemDirectory = itemsDirectory.appending(path: String(repeating: "a", count: 64), directoryHint: .isDirectory)
+        let stateURL = itemDirectory.appending(path: "state.json")
+        try FileManager.default.createDirectory(at: itemDirectory, withIntermediateDirectories: true)
+
+        let storage = DevFolderStorage(platform: .mac, overrideRoot: root)
+        let pending = OSAllocatedUnfairLock(initialState: Optional<XCTestExpectation>.none)
+        let observation = storage.startObservingChanges {
+            let change = pending.withLock { current in
+                defer {
+                    current = nil
+                }
+                return current
+            }
+            change?.fulfill()
+        }
+        defer {
+            observation.cancel()
+        }
+
+        func expectChange(_ description: String, write: () throws -> Void) throws {
+            let event = expectation(description: description)
+            pending.withLock { $0 = event }
+            try write()
+            wait(for: [event], timeout: 1.5)
+        }
+
+        let initialData = Data("{\"step\":1}".utf8)
+        let secondEditData = Data("{\"step\":2,\"note\":\"edited\"}".utf8)
+        let atomicData = Data("{\"step\":3,\"note\":\"atomic\"}".utf8)
+        let coordinatedData = Data("{\"step\":4,\"note\":\"coordinated\"}".utf8)
+
+        try expectChange("Initial write of items/<hash>/state.json") {
+            try initialData.write(to: stateURL, options: [])
+        }
+        try expectChange("Second in-place edit of items/<hash>/state.json") {
+            let handle = try FileHandle(forWritingTo: stateURL)
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: secondEditData)
+            try handle.close()
+        }
+        try expectChange("Atomic replacement of items/<hash>/state.json") {
+            try atomicData.write(to: stateURL, options: .atomic)
+        }
+        try expectChange("Coordinated atomic replacement of items/<hash>/state.json") {
+            try CoordinatedFileIO.writeAtomically(coordinatedData, to: stateURL)
+        }
+
+        let descriptorsBefore = openFileDescriptorCount()
+        for index in 0 ..< 40 {
+            let folderName = String(format: "%064x", index + 100)
+            let nestedFolder = itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: nestedFolder, withIntermediateDirectories: true)
+            try Data("{\"index\":\(index)}".utf8).write(to: nestedFolder.appending(path: "state.json"))
+        }
+        try expectChange("Write inside fortieth item directory") {
+            let lastFolder = itemsDirectory.appending(path: String(format: "%064x", 139), directoryHint: .isDirectory)
+            try Data("{\"index\":139,\"updated\":true}".utf8).write(to: lastFolder.appending(path: "state.json"))
+        }
+        let descriptorsAfter = openFileDescriptorCount()
+        XCTAssertLessThan(
+            descriptorsAfter - descriptorsBefore,
+            8,
+            "Observer must not open one file descriptor per material directory (delta=\(descriptorsAfter - descriptorsBefore))"
+        )
+    }
+
+    func testStorageEventFilterClassifiesNestedAndTemporaryPaths() throws {
+        let root = try makeTempRoot("event-filter")
+        let filter = StorageEventFilter(root: root)
+        let resolvedRoot = filter.rootPath
+        let modifiedFlag = StorageEventFilter.changeFlags
+        let historyFlag = StorageEventFilter.historyDoneFlag
+        let rescanFlag = StorageEventFilter.rescanFlags
+
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/state.json", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/.state.json.icloud", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/deliveries/abc.tar", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/deliveries/.abc.tar.icloud", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/originals/book.pdf", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/collections.json", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/.collections.json.icloud", flags: modifiedFlag))
+        XCTAssertTrue(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/state.json", flags: rescanFlag))
+
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/.state.json.1234.tmp", flags: modifiedFlag))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/.dat.nosync123", flags: modifiedFlag))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/.DS_Store", flags: modifiedFlag))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/state.json", flags: historyFlag))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/items/abc/state.json", flags: 0x00040000))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)-sibling/items/abc/state.json", flags: modifiedFlag))
+        XCTAssertFalse(filter.shouldNotify(path: "\(resolvedRoot)/notes/unrelated.txt", flags: modifiedFlag))
+    }
+
+    private func openFileDescriptorCount() -> Int {
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd") else {
+            return 0
+        }
+        return entries.count
+    }
+
     func testDevFolderStorageSkipsPickerOnMacAndRequiresPickerOnIOS() throws {
         let tempRoot = try makeTempRoot("dev-storage")
         let macStorage = DevFolderStorage(platform: .mac, overrideRoot: tempRoot)
@@ -387,7 +489,7 @@ final class FolderFirstStorageTests: XCTestCase {
                 bodyText: "Full body text containing quantum_\(entry.id)"
             )
         }
-        XCTAssertEqual(firstStats, CatalogRefreshStats(parsed: 2, skipped: 0, placeholders: 0, removed: 0))
+        XCTAssertEqual(firstStats, CatalogRefreshStats(parsed: 2, skipped: 0, placeholders: 0, removed: 0, indexWrites: 2))
         XCTAssertEqual(parsedIDs, ["a", "b"])
         XCTAssertEqual(try cache.searchFTS("quantum_a"), ["a"])
 
@@ -396,7 +498,7 @@ final class FolderFirstStorageTests: XCTestCase {
             parsedIDs.append(entry.id)
             return ParsedCatalogItem(row: CachedCatalogRow(id: entry.id, path: entry.path, title: "Should not run"))
         }
-        XCTAssertEqual(secondStats, CatalogRefreshStats(parsed: 0, skipped: 2, placeholders: 0, removed: 0))
+        XCTAssertEqual(secondStats, CatalogRefreshStats(parsed: 0, skipped: 2, placeholders: 0, removed: 0, indexWrites: 0))
         XCTAssertTrue(parsedIDs.isEmpty)
 
         let updatedEntryB = CatalogDiskEntry(
@@ -415,14 +517,14 @@ final class FolderFirstStorageTests: XCTestCase {
                 bodyText: "Updated body"
             )
         }
-        XCTAssertEqual(thirdStats, CatalogRefreshStats(parsed: 1, skipped: 1, placeholders: 0, removed: 0))
+        XCTAssertEqual(thirdStats, CatalogRefreshStats(parsed: 1, skipped: 1, placeholders: 0, removed: 0, indexWrites: 1))
         XCTAssertEqual(parsedIDs, ["b"])
         XCTAssertEqual(try cache.row(for: "b")?.title, "Updated B")
 
         let dropStats = try cache.refresh(from: [updatedEntryB]) { entry in
             ParsedCatalogItem(row: CachedCatalogRow(id: entry.id, path: entry.path, title: "Updated B"))
         }
-        XCTAssertEqual(dropStats, CatalogRefreshStats(parsed: 0, skipped: 1, placeholders: 0, removed: 1))
+        XCTAssertEqual(dropStats, CatalogRefreshStats(parsed: 0, skipped: 1, placeholders: 0, removed: 1, indexWrites: 1))
         XCTAssertNil(try cache.row(for: "a"))
 
         cache.close()
@@ -437,7 +539,235 @@ final class FolderFirstStorageTests: XCTestCase {
             ParsedCatalogItem(row: CachedCatalogRow(id: entry.id, path: entry.path, title: "Rebuilt \(entry.id)"))
         }
         XCTAssertEqual(rebuildStats.parsed, 2)
+        XCTAssertEqual(rebuildStats.indexWrites, 2)
         XCTAssertEqual(try rebuiltCache.allRows().count, 2)
+    }
+
+    func testLocalCatalogCacheColdRebuildVsWarmRefreshAfterSingleEdit() throws {
+        let root = try makeTempRoot("cold-vs-warm")
+        let cloudRoot = root.appending(path: "REED", directoryHint: .isDirectory)
+        let deliveriesDirectory = cloudRoot.appending(path: "deliveries", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: deliveriesDirectory, withIntermediateDirectories: true)
+
+        let store = PerArticleStateStore(cloudRoot: cloudRoot)
+        let itemCount = 20
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var targetItemID = ""
+
+        for index in 0 ..< itemCount {
+            let itemID = String(format: "article:%02d", index)
+            if index == 7 {
+                targetItemID = itemID
+            }
+            let stem = PerArticleStateStore.folderName(for: itemID)
+            let archiveURL = deliveriesDirectory.appending(path: "\(stem).tar")
+            let package = ImportPackage(
+                material: Material(
+                    id: itemID,
+                    kind: .article,
+                    title: "Paper \(index)",
+                    sourceURL: URL(string: "https://example.com/paper-\(index)")!
+                ),
+                sections: [],
+                blocks: [],
+                folders: ["Research"],
+                body: "Body for paper \(index) with token_\(index)."
+            )
+            try DeliveryArchive.write(package, files: [], to: archiveURL)
+            try FileManager.default.setAttributes(
+                [.modificationDate: baseDate],
+                ofItemAtPath: archiveURL.path
+            )
+
+            let state = PerArticleState(
+                itemID: itemID,
+                collections: ["Research"],
+                collectionsUpdatedAt: baseDate,
+                customTitle: "Paper \(index)",
+                customTitleUpdatedAt: baseDate
+            )
+            try store.writeState(state)
+            try FileManager.default.setAttributes(
+                [.modificationDate: baseDate],
+                ofItemAtPath: store.stateFileURL(for: itemID).path
+            )
+        }
+
+        let databaseURL = root.appending(path: "cache/catalog.sqlite")
+
+        struct RunMetrics {
+            let stats: CatalogRefreshStats
+            let archiveHeaders: Int
+            let journalBytes: Int
+            let firstUsableMs: Double
+            let totalMs: Double
+            let rows: [CachedCatalogRow]
+        }
+
+        func removeCacheFiles() throws {
+            for suffix in ["", "-wal", "-shm"] {
+                let candidate = URL(filePath: databaseURL.path + suffix)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    try FileManager.default.removeItem(at: candidate)
+                }
+            }
+        }
+
+        func runRefresh(cache: LocalCatalogCache, cachedRows: [String: CachedCatalogRow]) throws -> RunMetrics {
+            let clock = ContinuousClock()
+            let start = clock.now
+            var firstUsableDuration: Duration?
+            if !cachedRows.isEmpty {
+                firstUsableDuration = start.duration(to: clock.now)
+            }
+            var archiveHeaders = 0
+            let journalBytes = 0
+            let entries = try LocalCatalogCache.scanDiskEntries(in: cloudRoot)
+
+            let stats = try cache.refresh(from: entries) { entry in
+                let stateURL = store.itemsDirectory.appending(path: entry.id).appending(path: "state.json")
+                let state = try store.readStateFast(at: stateURL)
+                let title: String
+                let collections: [String]
+                let annotations: [Annotation]
+                let bodyText: String
+                let preserveExistingBodyText: Bool
+                let existing = cachedRows[entry.id]
+
+                if let existing,
+                   let existingContentMtime = existing.contentMtime,
+                   let entryContentMtime = entry.contentMtime,
+                   abs(existingContentMtime.timeIntervalSince1970 - entryContentMtime.timeIntervalSince1970) < 0.001 {
+                    title = state?.customTitle ?? existing.title
+                    collections = state?.collections ?? existing.collections
+                    annotations = state?.annotations ?? existing.annotations
+                    bodyText = ""
+                    preserveExistingBodyText = true
+                } else {
+                    archiveHeaders += 1
+                    let package: ImportPackage = try DeliveryArchive(url: URL(filePath: entry.path)).unpack { _, _ in
+                        nil
+                    }
+                    title = state?.customTitle ?? package.material.title
+                    collections = state?.collections ?? package.folders
+                    annotations = state?.annotations ?? []
+                    bodyText = package.body ?? ""
+                    preserveExistingBodyText = false
+                }
+
+                let row = CachedCatalogRow(
+                    id: entry.id,
+                    path: entry.path,
+                    contentMtime: entry.contentMtime,
+                    stateMtime: entry.stateMtime,
+                    downloadState: .local,
+                    title: title,
+                    collections: collections,
+                    annotations: annotations
+                )
+                if firstUsableDuration == nil {
+                    firstUsableDuration = start.duration(to: clock.now)
+                }
+                return ParsedCatalogItem(
+                    row: row,
+                    bodyText: bodyText,
+                    preserveExistingBodyText: preserveExistingBodyText
+                )
+            }
+
+            let rows = try cache.allRows()
+            let totalDuration = start.duration(to: clock.now)
+            let firstMs = Self.milliseconds(from: firstUsableDuration ?? totalDuration)
+            let totalMs = Self.milliseconds(from: totalDuration)
+            return RunMetrics(
+                stats: stats,
+                archiveHeaders: archiveHeaders,
+                journalBytes: journalBytes,
+                firstUsableMs: firstMs,
+                totalMs: totalMs,
+                rows: rows
+            )
+        }
+
+        try removeCacheFiles()
+        let initialCache = try LocalCatalogCache(databaseURL: databaseURL)
+        let coldInitial = try runRefresh(cache: initialCache, cachedRows: [:])
+        XCTAssertEqual(coldInitial.stats.parsed, itemCount)
+        XCTAssertEqual(coldInitial.stats.skipped, 0)
+        XCTAssertEqual(coldInitial.stats.indexWrites, itemCount)
+        XCTAssertEqual(coldInitial.archiveHeaders, itemCount)
+        XCTAssertEqual(coldInitial.journalBytes, 0)
+
+        let editDate = baseDate.addingTimeInterval(60)
+        let editedState = PerArticleState(
+            itemID: targetItemID,
+            collections: ["Research", "Pinned"],
+            collectionsUpdatedAt: editDate,
+            customTitle: "Paper 7 Revised",
+            customTitleUpdatedAt: editDate
+        )
+        try store.writeState(editedState)
+        try FileManager.default.setAttributes(
+            [.modificationDate: editDate],
+            ofItemAtPath: store.stateFileURL(for: targetItemID).path
+        )
+
+        let warmStart = ContinuousClock().now
+        let warmSnapshot = Dictionary(
+            uniqueKeysWithValues: try initialCache.allRows().map { ($0.id, $0) }
+        )
+        let warmFirstUsableMs = Self.milliseconds(from: warmStart.duration(to: ContinuousClock().now))
+        let warmAfterEdit = try runRefresh(cache: initialCache, cachedRows: warmSnapshot)
+        let warmTotalMs = Self.milliseconds(from: warmStart.duration(to: ContinuousClock().now))
+        XCTAssertEqual(warmAfterEdit.stats.parsed, 1)
+        XCTAssertEqual(warmAfterEdit.stats.skipped, itemCount - 1)
+        XCTAssertEqual(warmAfterEdit.stats.indexWrites, 1)
+        XCTAssertEqual(warmAfterEdit.archiveHeaders, 0)
+        XCTAssertEqual(warmAfterEdit.journalBytes, 0)
+        XCTAssertLessThan(warmAfterEdit.stats.parsed, coldInitial.stats.parsed)
+        XCTAssertLessThan(warmAfterEdit.stats.indexWrites, coldInitial.stats.indexWrites)
+        XCTAssertLessThan(warmAfterEdit.archiveHeaders, coldInitial.archiveHeaders)
+
+        let targetStem = PerArticleStateStore.folderName(for: targetItemID)
+        XCTAssertEqual(try initialCache.searchFTS("token_7"), [targetStem])
+        XCTAssertEqual(try initialCache.searchFTS("Revised"), [targetStem])
+
+        initialCache.close()
+        try removeCacheFiles()
+        let rebuiltCache = try LocalCatalogCache(databaseURL: databaseURL)
+        let coldAfterEdit = try runRefresh(cache: rebuiltCache, cachedRows: [:])
+        XCTAssertEqual(coldAfterEdit.stats.parsed, itemCount)
+        XCTAssertEqual(coldAfterEdit.archiveHeaders, itemCount)
+        XCTAssertEqual(coldAfterEdit.stats.indexWrites, itemCount)
+        XCTAssertEqual(warmAfterEdit.rows, coldAfterEdit.rows)
+
+        let updatedRow = try XCTUnwrap(warmAfterEdit.rows.first { $0.id == targetStem })
+        XCTAssertEqual(updatedRow.title, "Paper 7 Revised")
+        XCTAssertEqual(updatedRow.collections, ["Research", "Pinned"])
+        XCTAssertEqual(try rebuiltCache.searchFTS("token_7"), [targetStem])
+        XCTAssertEqual(try rebuiltCache.searchFTS("Revised"), [targetStem])
+
+        print(
+            String(
+                format: "CATALOG_BENCH cold_headers=%d cold_journal=%d cold_writes=%d cold_first_ms=%.3f cold_total_ms=%.3f warm_headers=%d warm_journal=%d warm_writes=%d warm_skipped=%d warm_first_ms=%.3f warm_total_ms=%.3f",
+                coldAfterEdit.archiveHeaders,
+                coldAfterEdit.journalBytes,
+                coldAfterEdit.stats.indexWrites,
+                coldAfterEdit.firstUsableMs,
+                coldAfterEdit.totalMs,
+                warmAfterEdit.archiveHeaders,
+                warmAfterEdit.journalBytes,
+                warmAfterEdit.stats.indexWrites,
+                warmAfterEdit.stats.skipped,
+                warmFirstUsableMs,
+                warmTotalMs
+            )
+        )
+    }
+
+    private static func milliseconds(from duration: Duration) -> Double {
+        let components = duration.components
+        return Double(components.seconds) * 1_000 + Double(components.attoseconds) / 1_000_000_000_000_000
     }
 
     func testICloudPlaceholderStubDecodesIntoImmediatePlaceholderRow() throws {
