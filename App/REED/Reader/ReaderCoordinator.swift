@@ -81,6 +81,7 @@ enum ReaderAction {
     case showLine(Bool)
     case moveLine(ReadingLine)
     case settleLine(scrollToTop: Bool)
+    case advanceLine
     case ask(String, piece: Int)
     case copyPrompt(String, piece: Int)
     case speedReading(Bool)
@@ -181,6 +182,9 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
             nextState.folded.remove(activeLine.piece)
         }
 
+    case .advanceLine:
+        break
+
     case .speedReading(true):
         guard nextState.speedStart == nil else {
             return nextState
@@ -258,6 +262,16 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
 
 @MainActor @Observable
 final class ReaderCoordinator {
+    static let tapAdvanceViewportFraction: CGFloat = 0.25
+
+    static func scrollTargetY(
+        forLineY lineY: CGFloat,
+        viewportHeight: CGFloat,
+        viewportFraction: CGFloat
+    ) -> CGFloat {
+        lineY - max(viewportHeight, 0) * viewportFraction
+    }
+
     let document: ReaderDocument
     let materialID: String
     let title: String
@@ -270,6 +284,8 @@ final class ReaderCoordinator {
     private(set) var lineLayoutTick = 0
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
     @ObservationIgnored var scrollToY: ((CGFloat) -> Void)?
+    @ObservationIgnored var viewportHeight: () -> CGFloat = { 0 }
+    @ObservationIgnored var lineGripFrame: CGRect?
     @ObservationIgnored private(set) var revealed: Set<Int> = []
     @ObservationIgnored private(set) var rows: [Int: CGRect] = [:]
     @ObservationIgnored private(set) var shown: Set<Int> = []
@@ -277,6 +293,7 @@ final class ReaderCoordinator {
     @ObservationIgnored private var textLinesByPiece: [Int: [ClosedRange<Double>]] = [:]
     @ObservationIgnored private var stopsByPiece: [Int: BlockStops] = [:]
     @ObservationIgnored private var movedLineSinceSettle = false
+    @ObservationIgnored private var tapAdvanceSuppressedUntil: Date?
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private lazy var searchableText = Task.detached(priority: .userInitiated) { [document, plainText] in
@@ -344,6 +361,11 @@ final class ReaderCoordinator {
     }
 
     func send(_ action: ReaderAction) {
+        if case .advanceLine = action {
+            advanceReadingLine()
+            return
+        }
+
         let previousState = state
         let nextState = readerReduce(state, action, document: document)
 
@@ -501,15 +523,142 @@ final class ReaderCoordinator {
         return closestLine?.line
     }
 
-    func stop(of line: ReadingLine) -> Int? {
+    func suppressTapAdvance() {
+        tapAdvanceSuppressedUntil = Date.now.addingTimeInterval(0.35)
+    }
+
+    func canAdvanceOnTap() -> Bool {
+        guard state.showsLine, state.mode == .reading else {
+            return false
+        }
+        if let suppressedUntil = tapAdvanceSuppressedUntil, Date.now < suppressedUntil {
+            return false
+        }
+        return true
+    }
+
+    private func advanceReadingLine() {
+        guard state.showsLine,
+              state.mode == .reading,
+              let currentLine = state.line,
+              let targetLine = nextLine(after: currentLine) else {
+            return
+        }
+        movedLineSinceSettle = false
+
+        let previousState = state
+        let nextState = readerReduce(state, .moveLine(targetLine), document: document)
+
+        if nextState.folded != previousState.folded {
+            let updatedVisibleBlocks = document.visibleBlocks(folded: nextState.folded)
+            revealed = Set(updatedVisibleBlocks).subtracting(visible)
+            visible = updatedVisibleBlocks
+            rebuildAllStops()
+        } else {
+            revealed = []
+        }
+
+        if nextState != previousState {
+            state = nextState
+        }
+
+        if nextState.folded != previousState.folded {
+            library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
+        }
+        if nextState.line != library.progress.lines[materialID] {
+            library.apply(.line(nextState.line, itemID: materialID))
+            savePlace(nextState.place)
+        }
+        scrollLine(targetLine, viewportFraction: Self.tapAdvanceViewportFraction)
+    }
+
+    private func scrollLine(_ activeLine: ReadingLine, viewportFraction: CGFloat) {
+        if let scrollToY, let lineY = y(of: activeLine) {
+            let targetY = Self.scrollTargetY(
+                forLineY: lineY,
+                viewportHeight: viewportHeight(),
+                viewportFraction: viewportFraction
+            )
+            scrollToY(targetY)
+        } else {
+            let targetPiece = activeLine.fraction >= 1
+                ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
+                : activeLine.piece
+            withAnimation(REEDMotion.smooth) {
+                scroll(targetPiece)
+            }
+        }
+    }
+
+    private struct LineStop {
+        let line: ReadingLine
+        let range: ClosedRange<Double>
+    }
+
+    private func lineStops() -> [LineStop] {
+        var result: [LineStop] = []
+        let lastVisiblePiece = visible.last
+
+        for blockStops in visible.compactMap(stops(of:)) {
+            let contentHeight = max(Double(blockStops.row.height - REEDSpacing.gap), 1)
+            let bottomEdge = Double(blockStops.row.maxY - REEDSpacing.gap / 2)
+            result.append(
+                LineStop(
+                    line: ReadingLine(piece: blockStops.piece, fraction: 0),
+                    range: blockStops.top ... blockStops.top
+                )
+            )
+            for stopRange in blockStops.inside {
+                let isDocumentEnd = blockStops.piece == lastVisiblePiece
+                    && stopRange.lowerBound == bottomEdge
+                    && stopRange.upperBound == bottomEdge
+                let fraction = isDocumentEnd
+                    ? 1
+                    : min(max((stopRange.lowerBound - Double(blockStops.row.minY)) / contentHeight, 0), 1)
+                result.append(
+                    LineStop(
+                        line: ReadingLine(piece: blockStops.piece, fraction: fraction),
+                        range: stopRange
+                    )
+                )
+            }
+        }
+
+        return result
+    }
+
+    private func stopIndex(of line: ReadingLine, in allStops: [LineStop]) -> Int? {
         guard let lineY = y(of: line).map(Double.init) else {
             return nil
         }
-        let allStops = visible.compactMap(stops(of:)).flatMap { [$0.top...$0.top] + $0.inside }
         let stopDistance = { (stopRange: ClosedRange<Double>) in
             abs(min(max(lineY, stopRange.lowerBound), stopRange.upperBound) - lineY)
         }
-        return allStops.indices.min { stopDistance(allStops[$0]) < stopDistance(allStops[$1]) }
+        return allStops.indices.min {
+            stopDistance(allStops[$0].range) < stopDistance(allStops[$1].range)
+        }
+    }
+
+    func stop(of line: ReadingLine) -> Int? {
+        stopIndex(of: line, in: lineStops())
+    }
+
+    private func nextLine(after currentLine: ReadingLine) -> ReadingLine? {
+        let allStops = lineStops()
+        if let currentIndex = stopIndex(of: currentLine, in: allStops) {
+            if currentIndex + 1 < allStops.count {
+                return allStops[currentIndex + 1].line
+            }
+            if let lastStopPiece = allStops.last?.line.piece,
+               let nextVisiblePiece = visible.first(where: { $0 > lastStopPiece }) {
+                return ReadingLine(piece: nextVisiblePiece, fraction: 0)
+            }
+            return nil
+        }
+        if let nextVisiblePiece = visible.first(where: { $0 > currentLine.piece }) {
+            return ReadingLine(piece: nextVisiblePiece, fraction: 0)
+        }
+        return nil
     }
 
     private func stops(of piece: Int) -> BlockStops? {
@@ -658,6 +807,7 @@ final class ReaderCoordinator {
              .showLine,
              .moveLine,
              .settleLine,
+             .advanceLine,
              .ask,
              .copyPrompt,
              .speedReading,
@@ -721,16 +871,7 @@ final class ReaderCoordinator {
                 savePlace(nextState.place)
             }
             if shouldScroll, scrollToTop, let activeLine = nextState.line {
-                if let scrollToY, let lineY = y(of: activeLine) {
-                    scrollToY(lineY)
-                } else {
-                    let targetPiece = activeLine.fraction >= 1
-                        ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
-                        : activeLine.piece
-                    withAnimation(REEDMotion.smooth) {
-                        scroll(targetPiece)
-                    }
-                }
+                scrollLine(activeLine, viewportFraction: 0)
             }
 
         case let .ask(passage, piece):
@@ -745,10 +886,13 @@ final class ReaderCoordinator {
             }
             scroll(scrollTarget)
 
-        case .plate:
+        case .plate, .advanceLine:
             break
 
         case .toggleSection, .foldAll:
+            if case .toggleSection = action {
+                suppressTapAdvance()
+            }
             guard nextState.folded != previousState.folded else {
                 return
             }

@@ -504,6 +504,36 @@ public final class ServerCoordinator {
         }
     }
 
+    public func clearFailedJobs() {
+        let failedIDs = ServerSelectors.failedJobs(in: state).map(\.id)
+        guard !failedIDs.isEmpty else {
+            return
+        }
+        apply(.failedJobsCleared)
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            var firstError: UserFacingIssue?
+            for id in failedIDs {
+                do {
+                    try await self.port.cancelJob(id: id)
+                } catch {
+                    if firstError == nil {
+                        firstError = ServerControlError.from(
+                            error,
+                            fallbackSummary: "Could not clear failed jobs."
+                        )
+                    }
+                }
+            }
+            if let firstError {
+                self.apply(.noticeFailed(error: firstError, retryAction: nil))
+            }
+            self.refresh()
+        }
+    }
+
     public func quitAndStopServer(completion: @escaping @MainActor () -> Void) {
         stopAllTasks()
         Task { [weak self] in

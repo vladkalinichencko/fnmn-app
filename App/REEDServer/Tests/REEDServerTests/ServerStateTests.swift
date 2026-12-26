@@ -884,6 +884,233 @@ final class ServerStateTests: XCTestCase {
         coordinator.stopAllTasks()
     }
 
+    func testOfflineAndAttentionNeededAlwaysEmitNonEmptyStatusReason() {
+        let detailedIssue = UserFacingIssue(
+            code: "unauthorized",
+            summary: "Server rejected the Keychain token.",
+            detail: "HTTP 401"
+        )
+        let emptyIssue = UserFacingIssue(
+            code: "unknown",
+            summary: "   ",
+            detail: "No summary"
+        )
+        let phasesNeedingReason: [ServerPhase] = [
+            .offline(nil),
+            .offline(offlineSnapshot),
+            .failed(detailedIssue, retryAction: .refresh, previous: nil),
+            .failed(detailedIssue, retryAction: .startServer, previous: offlineSnapshot),
+            .failed(emptyIssue, retryAction: .restartServer, previous: healthySnapshot),
+        ]
+        for phase in phasesNeedingReason {
+            let reason = ServerSelectors.statusReason(for: ServerState(serverPhase: phase))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            XCTAssertFalse(reason.isEmpty, "Expected non-empty reason for \(phase)")
+        }
+
+        XCTAssertEqual(
+            ServerSelectors.statusReason(for: ServerState(serverPhase: .failed(detailedIssue, retryAction: .refresh, previous: nil))),
+            "Server rejected the Keychain token."
+        )
+
+        let quietPhases: [ServerPhase] = [
+            .idle,
+            .refreshing(requestID: UUID(), previous: nil),
+            .running(healthySnapshot),
+            .changing(.starting, requestID: UUID(), previous: nil),
+        ]
+        for phase in quietPhases {
+            XCTAssertNil(ServerSelectors.statusReason(for: ServerState(serverPhase: phase)))
+        }
+    }
+
+    func testHeaderActionsAreDistinctAndValidAcrossAllPhases() {
+        let issue = UserFacingIssue(code: "err", summary: "Failed", detail: "detail")
+        let allPhases: [ServerPhase] = [
+            .idle,
+            .refreshing(requestID: UUID(), previous: nil),
+            .refreshing(requestID: UUID(), previous: offlineSnapshot),
+            .refreshing(requestID: UUID(), previous: healthySnapshot),
+            .running(healthySnapshot),
+            .offline(nil),
+            .offline(offlineSnapshot),
+            .changing(.starting, requestID: UUID(), previous: offlineSnapshot),
+            .changing(.stopping, requestID: UUID(), previous: healthySnapshot),
+            .changing(.restarting, requestID: UUID(), previous: healthySnapshot),
+            .failed(issue, retryAction: .refresh, previous: nil),
+            .failed(issue, retryAction: .refresh, previous: healthySnapshot),
+            .failed(issue, retryAction: .startServer, previous: offlineSnapshot),
+            .failed(issue, retryAction: .stopServer, previous: healthySnapshot),
+            .failed(issue, retryAction: .restartServer, previous: healthySnapshot),
+        ]
+
+        for phase in allPhases {
+            let actions = ServerSelectors.headerActions(for: ServerState(serverPhase: phase))
+            XCTAssertFalse(actions.isEmpty, "Expected header actions for \(phase)")
+            XCTAssertEqual(Set(actions.map(\.kind)).count, actions.count, "Duplicate action kind in \(phase)")
+            XCTAssertEqual(Set(actions.map(\.symbolName)).count, actions.count, "Duplicate symbol in \(phase)")
+            XCTAssertTrue(
+                actions.allSatisfy { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                "Empty tooltip title in \(phase)"
+            )
+            XCTAssertTrue(
+                actions.contains(where: { $0.kind == .stopAndQuit }),
+                "Missing quit action in \(phase)"
+            )
+            let symbols = Set(actions.map(\.symbolName))
+            XCTAssertFalse(
+                symbols.contains("arrow.clockwise") && symbols.contains("arrow.trianglehead.2.clockwise"),
+                "Duplicate circular arrow symbols in \(phase): \(symbols)"
+            )
+        }
+
+        let offlineActions = ServerSelectors.headerActions(for: ServerState(serverPhase: .offline(offlineSnapshot)))
+        XCTAssertTrue(offlineActions.contains(where: { $0.kind == .start && $0.symbolName == "play.fill" && $0.isProminent }))
+        XCTAssertFalse(offlineActions.contains(where: { $0.kind == .restart }))
+
+        let runningActions = ServerSelectors.headerActions(for: ServerState(serverPhase: .running(healthySnapshot)))
+        XCTAssertTrue(runningActions.contains(where: { $0.kind == .restart && $0.symbolName == "arrow.trianglehead.2.clockwise" }))
+        XCTAssertTrue(runningActions.contains(where: { $0.kind == .stop && $0.symbolName == "stop.fill" }))
+    }
+
+    func testClearFailedDismissesFailedJobsWithoutTouchingActiveJobsAndHidesStaleFailures() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let issue = UserFacingIssue(
+            code: "pdf_unreadable",
+            summary: "Could not extract text from PDF",
+            detail: "No text layer"
+        )
+        let running = ServerJob(
+            id: "running-1",
+            source: .remoteFile(fileName: "Active.pdf"),
+            phase: .running(stage: "ocr", done: 1, total: 5),
+            updatedAt: now
+        )
+        let retrying = ServerJob(
+            id: "retrying-1",
+            source: .localFile(fileURL: URL(fileURLWithPath: "/tmp/Retry.pdf")),
+            phase: .retrying(requestID: UUID()),
+            updatedAt: now
+        )
+        let queued = ServerJob(
+            id: "queued-1",
+            source: .remoteFile(fileName: "Queued.pdf"),
+            phase: .queued,
+            updatedAt: now
+        )
+        let recentFailure = ServerJob(
+            id: "failed-recent",
+            source: .remoteFile(fileName: "Recent.pdf"),
+            phase: .failed(issue, warnings: []),
+            updatedAt: now.addingTimeInterval(-3600)
+        )
+        let staleFailure = ServerJob(
+            id: "failed-stale",
+            source: .remoteFile(fileName: "Stale.pdf"),
+            phase: .failed(issue, warnings: []),
+            updatedAt: now.addingTimeInterval(-(ServerSelectors.failedJobMaxAge + 60))
+        )
+        let succeeded = ServerJob(
+            id: "done-1",
+            source: .remoteFile(fileName: "Done.pdf"),
+            phase: .succeeded(warnings: []),
+            updatedAt: now
+        )
+
+        let state = ServerState(
+            serverPhase: .running(healthySnapshot),
+            jobs: [running, retrying, queued, recentFailure, staleFailure, succeeded]
+        )
+
+        let visibleIDs = Set(ServerSelectors.visibleJobs(in: state, now: now).map(\.id))
+        XCTAssertEqual(visibleIDs, Set(["running-1", "retrying-1", "queued-1", "failed-recent"]))
+
+        let staleOnlyState = ServerState(serverPhase: .running(healthySnapshot), jobs: [staleFailure])
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: staleOnlyState, now: now), .idle)
+
+        let recentOnlyState = ServerState(serverPhase: .running(healthySnapshot), jobs: [recentFailure])
+        XCTAssertEqual(ServerSelectors.menuBarIconKind(for: recentOnlyState, now: now), .attention)
+
+        let cleared = serverReduce(state, .failedJobsCleared)
+        XCTAssertEqual(cleared.jobs.map(\.id), ["running-1", "retrying-1", "queued-1", "done-1"])
+        XCTAssertTrue(ServerSelectors.failedJobs(in: cleared).isEmpty)
+    }
+
+    @MainActor
+    func testCoordinatorClearFailedJobsCancelsOnlyFailedJobsAndSurfacesErrors() async {
+        let port = FakeServerControlPort(snapshot: healthySnapshot)
+        let issue = UserFacingIssue(
+            code: "pdf_unreadable",
+            summary: "Could not extract text from PDF",
+            detail: "No text layer"
+        )
+        let running = ServerJob(
+            id: "running-1",
+            source: .remoteFile(fileName: "Active.pdf"),
+            phase: .running(stage: "ocr", done: 2, total: 10)
+        )
+        let failedOne = ServerJob(
+            id: "failed-1",
+            source: .remoteFile(fileName: "Bad1.pdf"),
+            phase: .failed(issue, warnings: [])
+        )
+        let failedTwo = ServerJob(
+            id: "failed-2",
+            source: .remoteFile(fileName: "Bad2.pdf"),
+            phase: .failed(issue, warnings: [])
+        )
+
+        let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
+        defer {
+            coordinator.stopAllTasks()
+        }
+
+        let removed = LockedCounter()
+        await port.setDiskJobsHandler {
+            let count = await removed.increment()
+            return count == 1 ? [running, failedOne, failedTwo] : [running]
+        }
+
+        coordinator.refresh()
+        await waitUntil {
+            coordinator.state.jobs.count == 3
+        }
+
+        coordinator.clearFailedJobs()
+        await waitUntil {
+            let cancelled = await port.cancelledJobIDs
+            return cancelled.count == 2
+        }
+
+        let cancelled = await port.cancelledJobIDs
+        XCTAssertEqual(Set(cancelled), Set(["failed-1", "failed-2"]))
+        XCTAssertEqual(coordinator.state.jobs.map(\.id), ["running-1"])
+
+        await port.setDiskJobsHandler {
+            [running, failedOne]
+        }
+        await coordinator.pollActiveJobsOnce()
+        await port.setCancelJobHandler { _ in
+            throw ServerControlError(
+                summary: "REED server is offline. Start the server first.",
+                code: "server_offline",
+                technicalDetail: "DELETE /jobs/failed-1 failed"
+            )
+        }
+        coordinator.clearFailedJobs()
+        await waitUntil {
+            if case .failed = coordinator.state.noticePhase {
+                return true
+            }
+            return false
+        }
+        guard case let .failed(noticeError, _) = coordinator.state.noticePhase else {
+            XCTFail("Expected notice error when clearing failed jobs fails")
+            return
+        }
+        XCTAssertEqual(noticeError.code, "server_offline")
+    }
+
     @MainActor
     private func waitUntil(
         timeoutSeconds: Double = 2.0,

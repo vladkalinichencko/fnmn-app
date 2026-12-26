@@ -9,6 +9,213 @@ enum SpeedPlayback: Equatable {
     case ended
 }
 
+struct SpeedPress: Equatable {
+    enum Phase: Equatable {
+        case idle
+        case down(start: CGPoint, current: CGPoint)
+        case holding(
+            start: CGPoint,
+            current: CGPoint,
+            baseWordsPerMinute: Int,
+            isAdjustingSpeed: Bool
+        )
+        case scrubbing(start: CGPoint, current: CGPoint, anchorIndex: Int)
+    }
+
+    struct Update: Equatable {
+        var startsHoldTimer = false
+        var cancelsHoldTimer = false
+        var startsPlayback = false
+        var pausesPlayback = false
+        var wordsPerMinute: Int?
+        var scrubIndex: Int?
+        var coastBy = 0
+    }
+
+    static let dragSlop: CGFloat = 12
+    static let pointsPerFiveWPM: CGFloat = 3
+    static let pointsPerWord: CGFloat = 18
+    static let maxMomentumDistance: CGFloat = 216
+    static let speedRange = 150...600
+    static let speedStep = 5
+    static let holdDelay = Duration.milliseconds(140)
+
+    private(set) var phase = Phase.idle
+
+    var isDown: Bool {
+        if case .down = phase {
+            return true
+        }
+        return false
+    }
+
+    var isHolding: Bool {
+        if case .holding = phase {
+            return true
+        }
+        return false
+    }
+
+    var isScrubbing: Bool {
+        if case .scrubbing = phase {
+            return true
+        }
+        return false
+    }
+
+    var isAdjustingSpeed: Bool {
+        if case .holding(_, _, _, true) = phase {
+            return true
+        }
+        return false
+    }
+
+    var baseWordsPerMinute: Int? {
+        if case let .holding(_, _, baseWordsPerMinute, _) = phase {
+            return baseWordsPerMinute
+        }
+        return nil
+    }
+
+    var bubbleLocation: CGPoint? {
+        if case let .holding(_, current, _, _) = phase {
+            return current
+        }
+        return nil
+    }
+
+    mutating func land(at location: CGPoint) -> Update {
+        guard phase == .idle else {
+            return Update()
+        }
+        phase = .down(start: location, current: location)
+        return Update(startsHoldTimer: true)
+    }
+
+    mutating func hold(baseWordsPerMinute: Int) -> Update {
+        guard case let .down(start, current) = phase else {
+            return Update()
+        }
+        phase = .holding(
+            start: start,
+            current: current,
+            baseWordsPerMinute: Self.clampSpeed(baseWordsPerMinute),
+            isAdjustingSpeed: false
+        )
+        return Update(startsPlayback: true)
+    }
+
+    mutating func move(
+        to location: CGPoint,
+        currentIndex: Int,
+        tokenCount: Int
+    ) -> Update {
+        switch phase {
+        case .idle:
+            return land(at: location)
+
+        case let .down(start, _):
+            let deltaX = location.x - start.x
+            let deltaY = location.y - start.y
+            if abs(deltaX) > Self.dragSlop && abs(deltaX) >= abs(deltaY) {
+                phase = .scrubbing(start: start, current: location, anchorIndex: currentIndex)
+                let targetIndex = Self.scrubIndex(
+                    anchor: currentIndex,
+                    deltaX: deltaX,
+                    tokenCount: tokenCount
+                )
+                return Update(cancelsHoldTimer: true, scrubIndex: targetIndex)
+            }
+            phase = .down(start: start, current: location)
+            return Update()
+
+        case let .holding(start, _, baseWordsPerMinute, wasAdjusting):
+            let deltaX = location.x - start.x
+            let isAdjusting = wasAdjusting || abs(deltaX) > Self.dragSlop
+            phase = .holding(
+                start: start,
+                current: location,
+                baseWordsPerMinute: baseWordsPerMinute,
+                isAdjustingSpeed: isAdjusting
+            )
+            guard isAdjusting else {
+                return Update()
+            }
+            let effectiveDeltaX = deltaX > 0
+                ? max(deltaX - Self.dragSlop, 0)
+                : min(deltaX + Self.dragSlop, 0)
+            let updatedSpeed = Self.adjustedSpeed(
+                from: baseWordsPerMinute,
+                deltaX: effectiveDeltaX
+            )
+            return Update(wordsPerMinute: updatedSpeed)
+
+        case let .scrubbing(start, _, anchorIndex):
+            phase = .scrubbing(start: start, current: location, anchorIndex: anchorIndex)
+            let targetIndex = Self.scrubIndex(
+                anchor: anchorIndex,
+                deltaX: location.x - start.x,
+                tokenCount: tokenCount
+            )
+            return Update(scrubIndex: targetIndex)
+        }
+    }
+
+    mutating func end(predictedLocation: CGPoint) -> Update {
+        switch phase {
+        case .idle:
+            return Update()
+
+        case .down:
+            phase = .idle
+            return Update(cancelsHoldTimer: true, pausesPlayback: true)
+
+        case .holding:
+            phase = .idle
+            return Update(pausesPlayback: true)
+
+        case let .scrubbing(_, current, _):
+            phase = .idle
+            let extraDeltaX = predictedLocation.x - current.x
+            let clampedDeltaX = min(
+                max(extraDeltaX, -Self.maxMomentumDistance),
+                Self.maxMomentumDistance
+            )
+            let coastBy = Int((-clampedDeltaX / Self.pointsPerWord).rounded())
+            return Update(coastBy: coastBy)
+        }
+    }
+
+    mutating func cancel() -> Update {
+        guard phase != .idle else {
+            return Update()
+        }
+        phase = .idle
+        return Update(cancelsHoldTimer: true, pausesPlayback: true)
+    }
+
+    static func clampSpeed(_ wordsPerMinute: Int) -> Int {
+        min(max(wordsPerMinute, speedRange.lowerBound), speedRange.upperBound)
+    }
+
+    static func adjustedSpeed(from baseWordsPerMinute: Int, deltaX: CGFloat) -> Int {
+        let steps = Int((deltaX / pointsPerFiveWPM).rounded())
+        return clampSpeed(baseWordsPerMinute + steps * speedStep)
+    }
+
+    static func scrubIndex(
+        anchor: Int,
+        deltaX: CGFloat,
+        tokenCount: Int
+    ) -> Int {
+        guard tokenCount > 0 else {
+            return 0
+        }
+        let wordOffset = Int((-deltaX / pointsPerWord).rounded())
+        return min(max(anchor + wordOffset, 0), tokenCount - 1)
+    }
+}
+
 @MainActor @Observable
 final class SpeedPlayer {
     private(set) var text: SpeedText?
@@ -25,7 +232,10 @@ final class SpeedPlayer {
         }
     }
     @ObservationIgnored private var clock: Task<Void, Never>?
+    @ObservationIgnored private var coastTask: Task<Void, Never>?
+    @ObservationIgnored private var rampStartedAt: Date?
     private(set) var backs = 0
+    @ObservationIgnored private var priorShownWords = 0
     @ObservationIgnored private var reportedWords = 0
     @ObservationIgnored private var reportedBacks = 0
     @ObservationIgnored private var reportedAt = Date.now
@@ -44,6 +254,26 @@ final class SpeedPlayer {
         }.value
         text = loadedText
         frame = loadedText.frame(at: 0, words: wordsPerFrame)
+        enter(.paused)
+    }
+
+    func jump(toHeading piece: Int, in document: ReaderDocument) async {
+        enter(.paused)
+        if let currentText = text,
+           let firstBlock = currentText.tokens.first?.block,
+           firstBlock <= piece,
+           let targetIndex = currentText.tokens.firstIndex(where: { $0.block >= piece }) {
+            show(targetIndex)
+            return
+        }
+        let reloadedText = await Task.detached(priority: .userInitiated) {
+            SpeedText(document: document, from: ReadingLine(piece: piece, fraction: 0))
+        }.value
+        priorShownWords += (furthest ?? -1) + 1
+        furthest = nil
+        text = reloadedText
+        frame = reloadedText.frame(at: 0, words: wordsPerFrame)
+        markShown()
         enter(.paused)
     }
 
@@ -87,7 +317,7 @@ final class SpeedPlayer {
         }
     }
 
-    func play() {
+    func play(ramping: Bool = true) {
         guard mode != .playing, let text, !frame.isEmpty else {
             return
         }
@@ -96,6 +326,7 @@ final class SpeedPlayer {
         } else {
             markShown()
         }
+        rampStartedAt = ramping ? .now : nil
         enter(.playing)
     }
 
@@ -104,6 +335,40 @@ final class SpeedPlayer {
             return
         }
         enter(.paused)
+    }
+
+    func scrub(to index: Int) {
+        guard let text, !text.tokens.isEmpty else {
+            return
+        }
+        enter(.paused)
+        let targetIndex = text.clampedIndex(index)
+        guard targetIndex != frame.lowerBound else {
+            return
+        }
+        show(targetIndex)
+    }
+
+    func scrub(by offset: Int) {
+        scrub(to: frame.lowerBound + offset)
+    }
+
+    func coast(by wordDelta: Int) {
+        guard wordDelta != 0, let text, !text.tokens.isEmpty else {
+            return
+        }
+        enter(.paused)
+        let direction = wordDelta > 0 ? 1 : -1
+        let availableSteps = direction > 0
+            ? text.tokens.count - 1 - frame.lowerBound
+            : frame.lowerBound
+        let stepCount = min(abs(wordDelta), max(availableSteps, 0))
+        guard stepCount > 0 else {
+            return
+        }
+        coastTask = Task { [weak self] in
+            await self?.runCoast(direction: direction, steps: stepCount)
+        }
     }
 
     func sentenceBack() {
@@ -118,7 +383,7 @@ final class SpeedPlayer {
     }
 
     func summary(itemID: String, wordsPerMinute: Int, pauses: String) -> ReadingModeEvent {
-        let shownTokenCount = (furthest ?? -1) + 1
+        let shownTokenCount = priorShownWords + (furthest ?? -1) + 1
         let modeEvent = ReadingModeEvent(
             itemID: itemID,
             mode: .rsvp,
@@ -160,6 +425,11 @@ final class SpeedPlayer {
     private func enter(_ nextPlayback: SpeedPlayback) {
         clock?.cancel()
         clock = nil
+        coastTask?.cancel()
+        coastTask = nil
+        if nextPlayback != .playing {
+            rampStartedAt = nil
+        }
         mode = nextPlayback
         guard nextPlayback == .playing else {
             return
@@ -174,7 +444,7 @@ final class SpeedPlayer {
         enter(.paused)
         show(tokenIndex)
         if wasPlaying {
-            play()
+            play(ramping: false)
         }
     }
 
@@ -195,7 +465,13 @@ final class SpeedPlayer {
 
     private func run() async {
         while mode == .playing, let text {
-            let stepSeconds = text.duration(of: frame, wordsPerMinute: wordsPerMinute, pauses: pauseProfile)
+            let elapsed = rampStartedAt.map { Date.now.timeIntervalSince($0) }
+            let stepSeconds = text.duration(
+                of: frame,
+                wordsPerMinute: wordsPerMinute,
+                pauses: pauseProfile,
+                rampElapsed: elapsed
+            )
             try? await Task.sleep(for: .seconds(stepSeconds))
             guard !Task.isCancelled, mode == .playing else {
                 return
@@ -207,6 +483,25 @@ final class SpeedPlayer {
             show(frame.upperBound)
         }
     }
+
+    private func runCoast(direction: Int, steps: Int) async {
+        let denominator = Double(max(steps - 1, 1))
+        for stepIndex in 0..<steps {
+            let progress = Double(stepIndex) / denominator
+            let delaySeconds = 0.032 + 0.068 * progress * progress
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard !Task.isCancelled, mode == .paused, let text else {
+                return
+            }
+            let nextIndex = text.clampedIndex(frame.lowerBound + direction)
+            guard nextIndex != frame.lowerBound else {
+                coastTask = nil
+                return
+            }
+            show(nextIndex)
+        }
+        coastTask = nil
+    }
 }
 
 struct SpeedReader: View {
@@ -215,6 +510,9 @@ struct SpeedReader: View {
     let reader: ReaderCoordinator
     let start: ReadingLine
     @State private var player = SpeedPlayer()
+    @State private var press = SpeedPress()
+    @State private var holdTask: Task<Void, Never>?
+    @State private var stageSize = CGSize.zero
     @AppStorage private var wordsPerMinute: Int
     @AppStorage private var wordsPerFrame: Int
     @AppStorage private var pauseProfileJSON: String
@@ -230,19 +528,21 @@ struct SpeedReader: View {
         _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
     }
 
-    private static let speeds = 150...600
-    private static let stepAnimation = Animation.easeOut(duration: 0.15)
+    private static let bubbleHalfWidth: CGFloat = 68
+    private static let bubbleHalfHeight: CGFloat = 24
+    private static let bubbleVerticalOffset: CGFloat = 72
+    private static let controlStep = 25
 
     var body: some View {
         VStack(spacing: 0) {
             bar
-            progress
-                .padding(.top, 12)
             stage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(ReaderAppearanceModifier())
             controls
-                .padding(.bottom, 8)
+                .padding(.bottom, REEDSpacing.sm)
+            chapterProgressBar
+                .padding(.bottom, REEDSpacing.xs)
         }
         .padding(.horizontal, REEDSpacing.gutter)
         .background(background.canvas)
@@ -261,28 +561,29 @@ struct SpeedReader: View {
             guard scenePhase != .active else {
                 return
             }
-            player.pause()
+            apply(press.cancel())
             saveShown()
             if scenePhase == .background {
                 recordSummary()
             }
         }
         .onDisappear {
-            player.pause()
+            apply(press.cancel())
             recordSummary()
         }
     }
 
     private var bar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack {
+        GlassEffectContainer(spacing: REEDSpacing.md) {
+            HStack(spacing: REEDSpacing.sm) {
                 Button("Done") {
-                    player.pause()
+                    apply(press.cancel())
                     saveShown()
                     reader.send(.speedReading(false))
                 }
                 .buttonStyle(.glass)
-                Spacer()
+                chapterMenu
+                    .frame(maxWidth: .infinity)
                 Menu("Speed Reading Options", systemImage: "slider.horizontal.3") {
                     Menu("Pauses", systemImage: "pause.circle") {
                         ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
@@ -306,7 +607,56 @@ struct SpeedReader: View {
             }
             .controlSize(.large)
         }
-        .padding(.top, 8)
+        .padding(.top, REEDSpacing.sm)
+    }
+
+    @ViewBuilder
+    private var chapterMenu: some View {
+        let activeBlock = player.token?.block ?? start.piece
+        let title = sectionTitle(of: activeBlock)
+
+        if reader.document.headings.isEmpty {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+        } else {
+            let activeHeadingPiece = reader.document.heading(before: activeBlock)?.index
+            let baseLevel = reader.document.headings.map(\.level).min() ?? 1
+
+            Menu {
+                ForEach(reader.document.headings) { heading in
+                    let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
+                    let headingTitle = reader.headingTitle(at: heading.piece)
+                        ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
+
+                    Button {
+                        apply(press.cancel())
+                        Task {
+                            await player.jump(toHeading: heading.piece, in: reader.document)
+                        }
+                    } label: {
+                        if heading.piece == activeHeadingPiece {
+                            Label(indent + headingTitle, systemImage: "checkmark")
+                        } else {
+                            Text(indent + headingTitle)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: REEDSpacing.xs) {
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                .padding(.vertical, REEDSpacing.xs)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var pauseProfile: SpeedPauseProfile {
@@ -319,18 +669,21 @@ struct SpeedReader: View {
         pauseProfileJSON = updatedProfile.json
     }
 
-    private var progress: some View {
-        let activeToken = player.token
-        let blockCount = max(reader.document.blocks.count, 1)
-        let progressShare = activeToken.map { (Double($0.block) + $0.share) / Double(blockCount) } ?? 0
+    private var chapterProgressBar: some View {
+        let progress = currentChapterProgress
+        return REEDProgressLine(progress: progress)
+            .animation(REEDMotion.smooth, value: progress)
+    }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            REEDProgressLine(progress: progressShare)
-            Text(sectionTitle(of: activeToken?.block ?? start.piece))
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var currentChapterProgress: Double {
+        guard let activeToken = player.token else {
+            return 0
         }
+        return SpeedText.chapterProgress(
+            at: activeToken.block,
+            share: activeToken.share,
+            in: reader.document
+        )
     }
 
     @ViewBuilder
@@ -366,82 +719,144 @@ struct SpeedReader: View {
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .gesture(touch)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            stageSize = size
+        }
+        .overlay(alignment: .topLeading) {
+            if let location = press.bubbleLocation {
+                speedBubble(at: location)
+                    .transition(.opacity.combined(with: .scale(scale: 0.86)))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Text("Hold to play · Drag to tune speed · Swipe to scrub")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, REEDSpacing.md)
+                .opacity(press.isHolding || press.isScrubbing || player.isPlaying ? 0 : 1)
+                .animation(REEDMotion.snappy, value: press.isHolding)
+                .animation(REEDMotion.snappy, value: press.isScrubbing)
+                .allowsHitTesting(false)
+        }
+        .animation(REEDMotion.snappy, value: press.isHolding)
+        .gesture(stageGesture(tokenCount: speedText.tokens.count))
         .accessibilityElement()
         .accessibilityLabel(displayedWords)
-        .accessibilityHint("Tap to play or pause")
+        .accessibilityHint("Hold to play, or activate to toggle playback")
         .accessibilityAction { player.toggle() }
     }
 
-    private var touch: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onEnded { dragValue in
-                let horizontalDrag = dragValue.translation.width
-                let verticalDrag = dragValue.translation.height
+    private func speedBubble(at location: CGPoint) -> some View {
+        let clampedX = min(
+            max(location.x, Self.bubbleHalfWidth),
+            max(stageSize.width - Self.bubbleHalfWidth, Self.bubbleHalfWidth)
+        )
+        let clampedY = max(location.y - Self.bubbleVerticalOffset, Self.bubbleHalfHeight)
+        let baseSpeed = press.baseWordsPerMinute ?? wordsPerMinute
+        let iconName: String
+        if !press.isAdjustingSpeed {
+            iconName = "play.fill"
+        } else if wordsPerMinute >= baseSpeed {
+            iconName = "gauge.with.dots.needle.67percent"
+        } else {
+            iconName = "gauge.with.dots.needle.33percent"
+        }
 
-                if abs(horizontalDrag) > 50, abs(horizontalDrag) > abs(verticalDrag) {
-                    withAnimation(Self.stepAnimation) {
-                        horizontalDrag > 0 ? player.sentenceBack() : player.sentenceForward()
-                    }
-                } else if abs(horizontalDrag) < 12, abs(verticalDrag) < 12 {
-                    player.toggle()
-                }
+        return HStack(spacing: REEDSpacing.xs) {
+            Image(systemName: iconName)
+                .font(.subheadline.weight(.semibold))
+                .contentTransition(.symbolEffect(.replace))
+            Text("\(wordsPerMinute) wpm")
+                .font(REEDTypography.meta.monospacedDigit())
+                .contentTransition(.numericText(value: Double(wordsPerMinute)))
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, REEDSpacing.md)
+        .padding(.vertical, REEDSpacing.sm)
+        .glassEffect(.regular, in: Capsule())
+        .position(x: clampedX, y: clampedY)
+        .animation(REEDMotion.snappy, value: wordsPerMinute)
+        .allowsHitTesting(false)
+    }
+
+    private func stageGesture(tokenCount: Int) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { dragValue in
+                let update = press.move(
+                    to: dragValue.location,
+                    currentIndex: player.frame.lowerBound,
+                    tokenCount: tokenCount
+                )
+                apply(update)
+            }
+            .onEnded { dragValue in
+                let update = press.end(predictedLocation: dragValue.predictedEndLocation)
+                apply(update)
             }
     }
 
-    private var controls: some View {
-        VStack(spacing: 14) {
-            HStack {
-                transport("backward.fill", "Previous Word") {
-                    withAnimation(Self.stepAnimation) { player.wordBack() }
+    private func apply(_ update: SpeedPress.Update) {
+        if update.cancelsHoldTimer {
+            holdTask?.cancel()
+            holdTask = nil
+        }
+        if update.startsHoldTimer {
+            holdTask?.cancel()
+            holdTask = Task { @MainActor in
+                try? await Task.sleep(for: SpeedPress.holdDelay)
+                guard !Task.isCancelled else {
+                    return
                 }
-                .disabled(!player.canStepBackward)
-                Button(centerTitle, systemImage: player.isPlaying ? "pause.fill" : "play.fill") { player.toggle() }
-                    .font(.largeTitle)
-                    .frame(width: 84, height: 84)
-                    .contentTransition(.symbolEffect(.replace))
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .disabled(player.token == nil)
-                transport("forward.fill", "Next Word") {
-                    withAnimation(Self.stepAnimation) { player.wordForward() }
-                }
-                .disabled(!player.canStepForward)
+                let holdUpdate = press.hold(baseWordsPerMinute: wordsPerMinute)
+                apply(holdUpdate)
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.plain)
-            HStack {
-                Button("Slower", systemImage: "minus") { wordsPerMinute = max(wordsPerMinute - 25, Self.speeds.lowerBound) }
-                    .disabled(wordsPerMinute <= Self.speeds.lowerBound)
-                Text("\(wordsPerMinute) wpm")
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(wordsPerMinute)))
-                    .frame(minWidth: 80)
-                Button("Faster", systemImage: "plus") { wordsPerMinute = min(wordsPerMinute + 25, Self.speeds.upperBound) }
-                    .disabled(wordsPerMinute >= Self.speeds.upperBound)
-                Spacer()
-                Picker("Words at Once", selection: $wordsPerFrame) {
-                    Text("1 word").tag(1)
-                    Text("2 words").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .animation(.snappy, value: wordsPerMinute)
+        }
+        if let updatedSpeed = update.wordsPerMinute, updatedSpeed != wordsPerMinute {
+            wordsPerMinute = updatedSpeed
+            player.wordsPerMinute = updatedSpeed
+        }
+        if update.startsPlayback {
+            player.play(ramping: true)
+        }
+        if update.pausesPlayback {
+            player.pause()
+        }
+        if let scrubIndex = update.scrubIndex {
+            player.scrub(to: scrubIndex)
+        }
+        if update.coastBy != 0 {
+            player.coast(by: update.coastBy)
         }
     }
 
-    private func transport(_ systemImage: String, _ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: systemImage, action: action)
-            .font(.title2)
-            .frame(width: 72, height: 72)
-            .glassEffect(.regular.interactive(), in: Circle())
-    }
-
-    private var centerTitle: String {
-        player.isPlaying ? "Pause" : "Play"
+    private var controls: some View {
+        HStack {
+            Button("Slower", systemImage: "minus") {
+                wordsPerMinute = max(wordsPerMinute - Self.controlStep, SpeedPress.speedRange.lowerBound)
+            }
+            .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
+            Text("\(wordsPerMinute) wpm")
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(wordsPerMinute)))
+                .frame(minWidth: 80)
+            Button("Faster", systemImage: "plus") {
+                wordsPerMinute = min(wordsPerMinute + Self.controlStep, SpeedPress.speedRange.upperBound)
+            }
+            .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
+            Spacer()
+            Picker("Words at Once", selection: $wordsPerFrame) {
+                Text("1 word").tag(1)
+                Text("2 words").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .animation(REEDMotion.snappy, value: wordsPerMinute)
     }
 
     private func sectionTitle(of block: Int) -> String {

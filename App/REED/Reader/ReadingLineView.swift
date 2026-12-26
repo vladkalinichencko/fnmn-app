@@ -1,6 +1,7 @@
 import REEDCore
 import SwiftUI
 import REEDDesignSystem
+import UIKit
 
 enum ReadingLineSide: String, CaseIterable, Identifiable {
     case left, right
@@ -50,8 +51,10 @@ struct ReadingLineView: View {
     let reader: ReaderCoordinator
     @State private var dragStartOffset: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.mediaPresenter) private var mediaPresenter
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
     @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
+    @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
 
     private static let pinSize = CGSize(width: 22, height: 9)
     private static let gripSize: CGFloat = 44
@@ -81,6 +84,11 @@ struct ReadingLineView: View {
                     .shadow(color: glowColor, radius: glowRadius + 1)
                     .frame(width: Self.gripSize, height: Self.gripSize, alignment: side.alignment)
                     .contentShape(.rect)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .global)
+                    } action: { frame in
+                        reader.lineGripFrame = frame
+                    }
                     .gesture(dragGesture(from: verticalOffset))
             }
             .frame(height: Self.gripSize)
@@ -88,6 +96,18 @@ struct ReadingLineView: View {
             .offset(y: verticalOffset - Self.gripSize / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: side.opposite)
+            .background {
+                TapAdvanceInstaller(
+                    isEnabled: tapAdvancesLine && reader.state.mode == .reading,
+                    reader: reader,
+                    mediaPresenter: mediaPresenter
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            .onDisappear {
+                reader.lineGripFrame = nil
+            }
             .sensoryFeedback(
                 .impact(weight: .light, intensity: 0.5),
                 trigger: reader.stop(of: activeLine)
@@ -113,5 +133,151 @@ struct ReadingLineView: View {
                 dragStartOffset = nil
                 reader.send(.settleLine(scrollToTop: autoScrollsLine))
             }
+    }
+}
+
+private struct TapAdvanceInstaller: UIViewRepresentable {
+    let isEnabled: Bool
+    let reader: ReaderCoordinator
+    let mediaPresenter: MediaPresenter?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(reader: reader, mediaPresenter: mediaPresenter)
+    }
+
+    func makeUIView(context: Context) -> InstallerView {
+        let view = InstallerView()
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ uiView: InstallerView, context: Context) {
+        context.coordinator.reader = reader
+        context.coordinator.mediaPresenter = mediaPresenter
+        context.coordinator.isEnabled = isEnabled
+        uiView.coordinator = context.coordinator
+        uiView.attachIfNeeded()
+    }
+
+    static func dismantleUIView(_ uiView: InstallerView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class InstallerView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            attachIfNeeded()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attachIfNeeded()
+        }
+
+        func attachIfNeeded() {
+            var ancestor = superview
+            while let current = ancestor {
+                if let scrollView = current as? UIScrollView {
+                    coordinator?.attach(to: scrollView)
+                    return
+                }
+                ancestor = current.superview
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var reader: ReaderCoordinator
+        var mediaPresenter: MediaPresenter?
+        var isEnabled = false {
+            didSet {
+                tapRecognizer.isEnabled = isEnabled
+            }
+        }
+        private weak var attachedScrollView: UIScrollView?
+        private lazy var tapRecognizer: UITapGestureRecognizer = {
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            recognizer.isEnabled = isEnabled
+            return recognizer
+        }()
+
+        init(reader: ReaderCoordinator, mediaPresenter: MediaPresenter?) {
+            self.reader = reader
+            self.mediaPresenter = mediaPresenter
+        }
+
+        func attach(to scrollView: UIScrollView) {
+            guard attachedScrollView !== scrollView else {
+                tapRecognizer.isEnabled = isEnabled
+                return
+            }
+            detach()
+            scrollView.addGestureRecognizer(tapRecognizer)
+            attachedScrollView = scrollView
+            tapRecognizer.isEnabled = isEnabled
+        }
+
+        func detach() {
+            if let attachedScrollView {
+                attachedScrollView.removeGestureRecognizer(tapRecognizer)
+            }
+            attachedScrollView = nil
+        }
+
+        @objc private func handleTap() {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        return
+                    }
+                    guard self.isEnabled,
+                          self.reader.canAdvanceOnTap(),
+                          self.mediaPresenter?.media == nil else {
+                        return
+                    }
+                    self.reader.send(.advanceLine)
+                }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard isEnabled, reader.state.mode == .reading else {
+                return false
+            }
+            if let gripFrame = reader.lineGripFrame,
+               let window = touch.window,
+               gripFrame.insetBy(dx: -8, dy: -8).contains(touch.location(in: window)) {
+                return false
+            }
+            var currentView = touch.view
+            while let view = currentView, view !== attachedScrollView {
+                if view is UIControl || view is UITextField || view is UITextView {
+                    return false
+                }
+                let typeName = String(describing: type(of: view))
+                if typeName.hasPrefix("WK") || typeName.contains("AVPlayer") {
+                    return false
+                }
+                currentView = view.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let otherTap = otherGestureRecognizer as? UITapGestureRecognizer else {
+                return false
+            }
+            return otherTap.numberOfTapsRequired == 1
+        }
     }
 }
