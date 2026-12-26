@@ -184,6 +184,98 @@ public func serverReduce(
             .failed(error, warnings: existing.phase.warnings)
         )
 
+    case let .revealTokenRequested(requestID):
+        switch state.credentialPhase {
+        case .masked, .loadingReveal:
+            next.credentialPhase = .loadingReveal(requestID: requestID)
+        case .revealed, .confirmingRotation, .rotating:
+            return state
+        }
+
+    case let .revealTokenSucceeded(requestID, token):
+        guard case let .loadingReveal(activeID) = state.credentialPhase else {
+            return state
+        }
+        guard activeID == requestID else {
+            return state
+        }
+        next.credentialPhase = .revealed(token)
+
+    case let .revealTokenFailed(requestID, error):
+        guard case let .loadingReveal(activeID) = state.credentialPhase else {
+            return state
+        }
+        guard activeID == requestID else {
+            return state
+        }
+        next.credentialPhase = .masked
+        next.noticePhase = .failed(error, retryAction: .copyToken)
+
+    case .tokenHidden:
+        switch state.credentialPhase {
+        case .masked:
+            return state
+        case .loadingReveal, .revealed, .confirmingRotation:
+            next.credentialPhase = .masked
+        case .rotating:
+            return state
+        }
+
+    case .tokenRotationRequested:
+        switch state.credentialPhase {
+        case .masked, .revealed:
+            next.credentialPhase = .confirmingRotation(previous: state.credentialPhase.currentDisplay)
+        case .loadingReveal, .confirmingRotation, .rotating:
+            return state
+        }
+
+    case .tokenRotationCancelled:
+        guard case let .confirmingRotation(previous) = state.credentialPhase else {
+            return state
+        }
+        switch previous {
+        case .masked:
+            next.credentialPhase = .masked
+        case let .revealed(token):
+            next.credentialPhase = .revealed(token)
+        }
+
+    case let .tokenRotationConfirmed(requestID):
+        guard case let .confirmingRotation(previous) = state.credentialPhase else {
+            return state
+        }
+        next.credentialPhase = .rotating(requestID: requestID, previous: previous)
+
+    case let .tokenRotationSucceeded(requestID):
+        guard case let .rotating(activeID, _) = state.credentialPhase else {
+            return state
+        }
+        guard activeID == requestID else {
+            return state
+        }
+        next.credentialPhase = .masked
+
+    case let .tokenRotationFailed(requestID, error):
+        guard case let .rotating(activeID, previous) = state.credentialPhase else {
+            return state
+        }
+        guard activeID == requestID else {
+            return state
+        }
+        switch previous {
+        case .masked:
+            next.credentialPhase = .masked
+        case let .revealed(token):
+            next.credentialPhase = .revealed(token)
+        }
+        next.noticePhase = .failed(error, retryAction: nil)
+
+    case let .launchAtLoginUpdated(status):
+        next.launchAtLogin = status
+
+    case let .launchAtLoginFailed(error):
+        next.noticePhase = .failed(error, retryAction: nil)
+
     case let .noticeShown(id, message):
         next.noticePhase = .info(id: id, message: message)
 
@@ -355,29 +447,238 @@ public enum ServerSelectors {
         }
     }
 
-    public static func jobsSummary(in state: ServerState) -> String? {
-        var runningCount = 0
+    public static func queueSummary(in state: ServerState) -> QueueSummary {
+        var activeCount = 0
         var queuedCount = 0
+        var failedCount = 0
+        var succeededCount = 0
         for job in state.jobs {
             switch job.phase {
             case .running, .retrying:
-                runningCount += 1
+                activeCount += 1
             case .queued:
                 queuedCount += 1
-            case .succeeded, .failed:
-                break
+            case .failed:
+                failedCount += 1
+            case .succeeded:
+                succeededCount += 1
             }
         }
-        if runningCount > 0, queuedCount > 0 {
-            return "\(runningCount) active, \(queuedCount) queued"
+        return QueueSummary(
+            activeCount: activeCount,
+            queuedCount: queuedCount,
+            failedCount: failedCount,
+            succeededCount: succeededCount
+        )
+    }
+
+    public static func jobsSummary(in state: ServerState) -> String? {
+        let queue = queueSummary(in: state)
+        if queue.activeCount > 0, queue.queuedCount > 0 {
+            return "\(queue.activeCount) active, \(queue.queuedCount) queued"
         }
-        if runningCount > 0 {
-            return "\(runningCount) active"
+        if queue.activeCount > 0 {
+            return "\(queue.activeCount) active"
         }
-        if queuedCount > 0 {
-            return "\(queuedCount) queued"
+        if queue.queuedCount > 0 {
+            return "\(queue.queuedCount) queued"
         }
         return nil
+    }
+
+    public static func healthChecks(for state: ServerState) -> [CompanionHealthCheck] {
+        return HealthCheckKind.allCases.map { kind in
+            switch kind {
+            case .server:
+                return serverHealthCheck(for: state.serverPhase)
+            case .network:
+                return networkHealthCheck(for: state.serverPhase.snapshot)
+            case .narration:
+                return narrationHealthCheck(for: state.serverPhase.snapshot)
+            }
+        }
+    }
+
+    public static func diagnosticReport(
+        for state: ServerState,
+        redactedSecrets: [String] = [],
+        generatedAt: Date = Date()
+    ) -> String {
+        var secrets = redactedSecrets
+        if let revealed = state.credentialPhase.revealedToken {
+            secrets.append(revealed)
+        }
+        let disk = state.serverPhase.snapshot?.disk ?? .unknown
+        return CompanionDiagnosticFormatter.format(
+            serverPhase: state.serverPhase,
+            checks: healthChecks(for: state),
+            launchAtLogin: state.launchAtLogin,
+            queue: queueSummary(in: state),
+            disk: disk,
+            redactedSecrets: secrets,
+            generatedAt: generatedAt
+        )
+    }
+
+    private static func serverHealthCheck(for phase: ServerPhase) -> CompanionHealthCheck {
+        switch phase {
+        case .idle:
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .checking,
+                value: "Checking",
+                detail: "Checking local REED server status."
+            )
+        case let .refreshing(_, previous):
+            if let previous {
+                return CompanionHealthCheck(
+                    kind: .server,
+                    title: "Server",
+                    symbolName: "server.rack",
+                    state: previous.isLocalHealthy ? .ok : .offline,
+                    value: previous.isLocalHealthy ? "Running" : "Offline",
+                    detail: "Refreshing status for \(previous.localAddress)."
+                )
+            }
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .checking,
+                value: "Checking",
+                detail: "Checking local REED server status."
+            )
+        case let .running(snapshot):
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .ok,
+                value: "Running",
+                detail: "Local server reachable at \(snapshot.localAddress)."
+            )
+        case let .offline(snapshot):
+            let address = snapshot?.localAddress ?? "http://127.0.0.1:8765"
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .offline,
+                value: "Offline",
+                detail: "Local server is not running at \(address)."
+            )
+        case let .changing(action, _, _):
+            let label: String
+            switch action {
+            case .starting:
+                label = "Starting"
+            case .stopping:
+                label = "Stopping"
+            case .restarting:
+                label = "Restarting"
+            }
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .checking,
+                value: label,
+                detail: action.progressLabel
+            )
+        case let .failed(error, _, _):
+            return CompanionHealthCheck(
+                kind: .server,
+                title: "Server",
+                symbolName: "server.rack",
+                state: .attention,
+                value: "Error",
+                detail: error.summary
+            )
+        }
+    }
+
+    private static func networkHealthCheck(for snapshot: ServerSnapshot?) -> CompanionHealthCheck {
+        guard let snapshot else {
+            return CompanionHealthCheck(
+                kind: .network,
+                title: "Network",
+                symbolName: "network",
+                state: .checking,
+                value: "Checking",
+                detail: "Checking Tailscale Funnel status."
+            )
+        }
+        switch snapshot.tailscale {
+        case let .connected(address):
+            return CompanionHealthCheck(
+                kind: .network,
+                title: "Network",
+                symbolName: "network",
+                state: .ok,
+                value: "Connected",
+                detail: "Tailscale Funnel active at \(address)."
+            )
+        case let .offline(reason):
+            return CompanionHealthCheck(
+                kind: .network,
+                title: "Network",
+                symbolName: "network",
+                state: .offline,
+                value: "Offline",
+                detail: reason
+            )
+        }
+    }
+
+    private static func narrationHealthCheck(for snapshot: ServerSnapshot?) -> CompanionHealthCheck {
+        guard let snapshot else {
+            return CompanionHealthCheck(
+                kind: .narration,
+                title: "Narration",
+                symbolName: "waveform",
+                state: .checking,
+                value: "Checking",
+                detail: "Checking audio narration availability."
+            )
+        }
+        switch snapshot.narration {
+        case let .ready(model, backend):
+            let detail: String
+            if model.isEmpty {
+                detail = backend.isEmpty ? "Audio narration ready." : "Backend: \(backend)."
+            } else {
+                detail = "\(backend), \(model)."
+            }
+            return CompanionHealthCheck(
+                kind: .narration,
+                title: "Narration",
+                symbolName: "waveform",
+                state: .ok,
+                value: "Ready",
+                detail: detail
+            )
+        case let .unavailable(_, _, reason):
+            let state: HealthCheckState = snapshot.isLocalHealthy ? .attention : .offline
+            return CompanionHealthCheck(
+                kind: .narration,
+                title: "Narration",
+                symbolName: "waveform",
+                state: state,
+                value: "Unavailable",
+                detail: reason
+            )
+        case let .unknown(issue):
+            return CompanionHealthCheck(
+                kind: .narration,
+                title: "Narration",
+                symbolName: "waveform",
+                state: .attention,
+                value: "Check failed",
+                detail: issue.summary
+            )
+        }
     }
 
     public static func preferredAddress(for state: ServerState) -> String? {

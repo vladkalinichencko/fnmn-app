@@ -35,7 +35,8 @@ struct ServerMenuView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.md) {
             headerSection
-            funnelSection
+            checksSection
+            connectionSection
             noticeSection
 
             if !visibleJobs.isEmpty {
@@ -117,60 +118,165 @@ struct ServerMenuView: View {
         .padding(.horizontal, REEDSpacing.sm)
     }
 
-    @ViewBuilder
-    private var funnelSection: some View {
-        if let snapshot = state.serverPhase.snapshot {
-            let isFunnelHealthy: Bool = {
-                if case .connected = snapshot.tailscale {
-                    return true
-                }
-                return false
-            }()
+    private var checksSection: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            ForEach(ServerSelectors.healthChecks(for: state)) { check in
+                CompanionCheckRow(check: check)
+            }
+        }
+        .padding(.horizontal, REEDSpacing.sm)
+    }
 
-            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                HStack(spacing: REEDSpacing.sm) {
-                    Text("Address")
-                        .font(.subheadline)
-                        .foregroundStyle(REEDColor.metaText)
-                        .frame(width: 56, alignment: .leading)
-                    Text(isFunnelHealthy ? formattedHost(snapshot.preferredAddress) : "Funnel offline")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(isFunnelHealthy ? "Server address: \(snapshot.preferredAddress)" : "Tailscale Funnel is offline")
-                    Spacer(minLength: REEDSpacing.xs)
-                    if !isFunnelHealthy {
-                        REEDIconButton(
-                            "Restart Funnel and Server",
-                            systemImage: "arrow.trianglehead.2.clockwise",
-                            size: .compact,
-                            variant: .plain
-                        ) {
-                            coordinator.restartServer()
-                        }
-                    }
-                    CopyIconButton(help: "Copy server address", systemImage: "doc.on.doc") {
-                        coordinator.copyServerAddress()
-                    }
+    private var connectionSection: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            if let snapshot = state.serverPhase.snapshot {
+                addressRow(for: snapshot)
+            }
+
+            tokenRow
+
+            if state.credentialPhase.isConfirmingRotation {
+                rotationConfirmationCard
+            }
+        }
+        .padding(.horizontal, REEDSpacing.sm)
+    }
+
+    private func addressRow(for snapshot: ServerSnapshot) -> some View {
+        let addressPresentation = addressSummary(for: snapshot)
+        return LabeledControlRow(label: "Address") {
+            Text(addressPresentation.text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(addressPresentation.isConnected ? .primary : REEDColor.metaText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(addressPresentation.help)
+        } trailing: {
+            CopyIconButton(help: "Copy server address", systemImage: "doc.on.doc") {
+                coordinator.copyServerAddress()
+            }
+        }
+    }
+
+    private var tokenRow: some View {
+        let isBusy = state.credentialPhase.isBusy
+        let isRevealed = state.credentialPhase.isRevealed
+        let isConfirming = state.credentialPhase.isConfirmingRotation
+
+        return LabeledControlRow(label: "Token") {
+            tokenValueView
+        } trailing: {
+            HStack(spacing: 0) {
+                REEDIconButton(
+                    isRevealed ? "Hide access token" : "Reveal access token",
+                    systemImage: isRevealed ? "eye.slash" : "eye",
+                    size: .compact,
+                    variant: .plain,
+                    isDisabled: isBusy || isConfirming
+                ) {
+                    coordinator.toggleTokenVisibility()
                 }
 
-                HStack(spacing: REEDSpacing.sm) {
-                    Text("Token")
-                        .font(.subheadline)
-                        .foregroundStyle(REEDColor.metaText)
-                        .frame(width: 56, alignment: .leading)
-                    Text("••••••••••••")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(REEDColor.metaText)
-                        .help("Access token for manual device setup")
-                    Spacer(minLength: REEDSpacing.xs)
-                    CopyIconButton(help: "Copy access token", systemImage: "doc.on.doc") {
-                        coordinator.copyToken()
-                    }
+                CopyIconButton(
+                    help: "Copy access token",
+                    systemImage: "doc.on.doc",
+                    isDisabled: isBusy
+                ) {
+                    coordinator.copyToken()
+                }
+
+                REEDIconButton(
+                    "Rotate access token",
+                    systemImage: "arrow.counterclockwise",
+                    size: .compact,
+                    variant: .plain,
+                    isDisabled: isBusy || isConfirming
+                ) {
+                    coordinator.requestTokenRotation()
                 }
             }
-            .padding(.horizontal, REEDSpacing.sm)
+        }
+    }
+
+    @ViewBuilder
+    private var tokenValueView: some View {
+        switch state.credentialPhase {
+        case .masked, .confirmingRotation(.masked):
+            Text("••••••••••••")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(REEDColor.metaText)
+                .help("Access token stored in Keychain")
+        case .loadingReveal:
+            Text("Loading...")
+                .font(.subheadline)
+                .foregroundStyle(REEDColor.metaText)
+        case let .revealed(token), let .confirmingRotation(.revealed(token)):
+            Text(token)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help("Access token for manual device setup")
+        case .rotating:
+            Text("Rotating...")
+                .font(.subheadline)
+                .foregroundStyle(REEDColor.metaText)
+        }
+    }
+
+    private var rotationConfirmationCard: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.sm) {
+            VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
+                Text("Rotate access token?")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("Connected devices will lose access until you pair them again or enter the new token. The running server will restart.")
+                    .font(.caption)
+                    .foregroundStyle(REEDColor.metaText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: REEDSpacing.sm) {
+                Spacer(minLength: 0)
+                Button("Cancel") {
+                    coordinator.cancelTokenRotation()
+                }
+                .controlSize(.small)
+
+                Button("Rotate Token", role: .destructive) {
+                    coordinator.confirmTokenRotation()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(REEDColor.destructive)
+                .controlSize(.small)
+            }
+        }
+        .padding(REEDSpacing.sm)
+        .reedSurface(.subtle(cornerRadius: REEDRadius.row))
+    }
+
+    private func addressSummary(for snapshot: ServerSnapshot) -> (text: String, help: String, isConnected: Bool) {
+        switch snapshot.tailscale {
+        case let .connected(address):
+            return (
+                text: formattedHost(address),
+                help: "Public Tailscale Funnel address: \(address)",
+                isConnected: true
+            )
+        case let .offline(reason):
+            if snapshot.isLocalHealthy {
+                return (
+                    text: "Local only",
+                    help: "\(reason) Local address: \(snapshot.localAddress)",
+                    isConnected: false
+                )
+            }
+            return (
+                text: "Offline",
+                help: reason,
+                isConnected: false
+            )
         }
     }
 
@@ -232,18 +338,67 @@ struct ServerMenuView: View {
         return min(max(estimated, Self.estimatedRowHeight), Self.maxJobsHeight)
     }
 
-    private var footerSection: some View {
-        HStack(spacing: REEDSpacing.sm) {
-            REEDIconButton("Pair Device", systemImage: "qrcode", size: .compact, variant: .glass) {
-                showsPairingPopover.toggle()
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: {
+                state.launchAtLogin.isEnabled
+            },
+            set: { enabled in
+                coordinator.setLaunchAtLogin(enabled: enabled)
             }
-            .popover(isPresented: $showsPairingPopover, arrowEdge: .bottom) {
-                pairingPopoverContent
+        )
+    }
+
+    private var footerSection: some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            HStack(spacing: REEDSpacing.sm) {
+                REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
+                    REEDIconButton("Pair Device", systemImage: "qrcode", size: .compact, variant: .glass) {
+                        showsPairingPopover.toggle()
+                    }
+                    .popover(isPresented: $showsPairingPopover, arrowEdge: .bottom) {
+                        pairingPopoverContent
+                    }
+
+                    REEDIconButton(
+                        "Copy Diagnostic",
+                        systemImage: "doc.text.magnifyingglass",
+                        size: .compact,
+                        variant: .glass
+                    ) {
+                        coordinator.copyCompanionDiagnostic()
+                    }
+                }
+
+                Spacer(minLength: REEDSpacing.sm)
+
+                Toggle("Launch at login", isOn: launchAtLoginBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.caption)
+                    .foregroundStyle(REEDColor.metaText)
+                    .disabled(!state.launchAtLogin.isAvailable)
+                    .help(launchAtLoginHelp)
             }
 
-            Spacer(minLength: REEDSpacing.sm)
+            if case .requiresApproval = state.launchAtLogin {
+                Text("Approve REED Companion in System Settings > Login Items.")
+                    .font(.caption2)
+                    .foregroundStyle(REEDColor.metaText)
+            }
         }
         .padding(.horizontal, REEDSpacing.sm)
+    }
+
+    private var launchAtLoginHelp: String {
+        switch state.launchAtLogin {
+        case let .unavailable(reason):
+            return reason
+        case .requiresApproval:
+            return "Approve REED Companion in System Settings > General > Login Items."
+        case .unknown, .disabled, .enabled:
+            return "Start REED Companion automatically when you sign in."
+        }
     }
 
     @ViewBuilder
@@ -288,9 +443,82 @@ struct ServerMenuView: View {
     }
 }
 
+private struct LabeledControlRow<Value: View, Trailing: View>: View {
+    let label: String
+    @ViewBuilder let value: () -> Value
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: REEDSpacing.sm) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(REEDColor.metaText)
+                .frame(width: 56, alignment: .leading)
+            value()
+            Spacer(minLength: REEDSpacing.xs)
+            trailing()
+        }
+    }
+}
+
+private struct CompanionCheckRow: View {
+    let check: CompanionHealthCheck
+
+    var body: some View {
+        HStack(spacing: REEDSpacing.sm) {
+            Image(systemName: check.symbolName)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(indicatorColor)
+                .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
+
+            Text(check.title)
+                .font(.subheadline)
+                .foregroundStyle(REEDColor.metaText)
+
+            Spacer(minLength: REEDSpacing.xs)
+
+            HStack(spacing: REEDSpacing.xs) {
+                if case .checking = check.state {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+                Text(check.value)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, REEDSpacing.xxs)
+        .help(check.detail)
+    }
+
+    private var indicatorColor: Color {
+        switch check.state {
+        case .ok:
+            return .primary
+        case .attention:
+            return REEDColor.destructive
+        case .offline, .checking:
+            return REEDColor.metaText
+        }
+    }
+
+    private var valueColor: Color {
+        switch check.state {
+        case .ok:
+            return .primary
+        case .attention:
+            return REEDColor.destructive
+        case .offline, .checking:
+            return REEDColor.metaText
+        }
+    }
+}
+
 private struct CopyIconButton: View {
     let help: String
     let systemImage: String
+    var isDisabled: Bool = false
     let action: () -> Void
 
     @State private var didCopy = false
@@ -321,6 +549,8 @@ private struct CopyIconButton: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .opacity(isDisabled ? 0.35 : 1)
+        .disabled(isDisabled)
         .help(help)
     }
 }

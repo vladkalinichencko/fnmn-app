@@ -22,6 +22,9 @@ public final class ServerCoordinator {
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var latestJobRequest: UUID?
     @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var revealTokenTask: Task<Void, Never>?
+    @ObservationIgnored private var rotateTokenTask: Task<Void, Never>?
+    @ObservationIgnored private var launchAtLoginTask: Task<Void, Never>?
     @ObservationIgnored private var isPopoverOpen = false
 
     public init(
@@ -36,10 +39,18 @@ public final class ServerCoordinator {
         self.makeID = makeID
     }
 
+    public func bootstrapOnLaunch() {
+        refresh()
+        refreshLaunchAtLogin()
+    }
+
     public func setPopoverOpen(_ isOpen: Bool) {
         isPopoverOpen = isOpen
         if isOpen {
             refresh()
+            refreshLaunchAtLogin()
+        } else {
+            hideToken()
         }
         syncPollingTask()
     }
@@ -239,7 +250,7 @@ public final class ServerCoordinator {
                 return
             }
             do {
-                let token = try await self.port.readToken()
+                let token = try await self.port.ensureToken()
                 await self.port.copyToPasteboard(token)
             } catch {
                 let diagnostic = ServerControlError.from(
@@ -248,6 +259,153 @@ public final class ServerCoordinator {
                 )
                 self.apply(.noticeFailed(error: diagnostic, retryAction: .copyToken))
             }
+        }
+    }
+
+    public func revealToken() {
+        let requestID = makeID()
+        apply(.revealTokenRequested(requestID: requestID))
+        guard case let .loadingReveal(activeID) = state.credentialPhase, activeID == requestID else {
+            return
+        }
+        revealTokenTask?.cancel()
+        revealTokenTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                let token = try await self.port.ensureToken()
+                if Task.isCancelled {
+                    return
+                }
+                self.apply(.revealTokenSucceeded(requestID: requestID, token: token))
+            } catch is CancellationError {
+                return
+            } catch {
+                let diagnostic = ServerControlError.from(
+                    error,
+                    fallbackSummary: "Could not read server token from Keychain."
+                )
+                self.apply(.revealTokenFailed(requestID: requestID, error: diagnostic))
+            }
+        }
+    }
+
+    public func hideToken() {
+        revealTokenTask?.cancel()
+        revealTokenTask = nil
+        apply(.tokenHidden)
+    }
+
+    public func toggleTokenVisibility() {
+        if state.credentialPhase.isRevealed {
+            hideToken()
+        } else {
+            revealToken()
+        }
+    }
+
+    public func requestTokenRotation() {
+        revealTokenTask?.cancel()
+        revealTokenTask = nil
+        apply(.tokenRotationRequested)
+    }
+
+    public func cancelTokenRotation() {
+        apply(.tokenRotationCancelled)
+    }
+
+    public func confirmTokenRotation() {
+        let requestID = makeID()
+        let wasServerRunning: Bool
+        switch state.serverPhase {
+        case .running:
+            wasServerRunning = true
+        case let .refreshing(_, previous):
+            wasServerRunning = previous?.isLocalHealthy == true
+        case .idle, .offline, .changing, .failed:
+            wasServerRunning = false
+        }
+        apply(.tokenRotationConfirmed(requestID: requestID))
+        guard case let .rotating(activeID, _) = state.credentialPhase, activeID == requestID else {
+            return
+        }
+        rotateTokenTask?.cancel()
+        rotateTokenTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                _ = try await self.port.rotateToken()
+                self.pairingLink = nil
+                self.apply(.tokenRotationSucceeded(requestID: requestID))
+                self.showInfoNotice("Access token rotated. Re-pair connected devices.")
+                if wasServerRunning {
+                    self.runLifecycle(.restarting)
+                } else {
+                    self.refresh()
+                }
+            } catch {
+                let diagnostic = ServerControlError.from(
+                    error,
+                    fallbackSummary: "Could not rotate server token."
+                )
+                self.apply(.tokenRotationFailed(requestID: requestID, error: diagnostic))
+            }
+        }
+    }
+
+    public func refreshLaunchAtLogin() {
+        launchAtLoginTask?.cancel()
+        launchAtLoginTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            let status = await self.port.launchAtLoginStatus()
+            if Task.isCancelled {
+                return
+            }
+            self.apply(.launchAtLoginUpdated(status))
+        }
+    }
+
+    public func setLaunchAtLogin(enabled: Bool) {
+        launchAtLoginTask?.cancel()
+        launchAtLoginTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                let updated = try await self.port.setLaunchAtLogin(enabled: enabled)
+                self.apply(.launchAtLoginUpdated(updated))
+            } catch {
+                let diagnostic = ServerControlError.from(
+                    error,
+                    fallbackSummary: "Could not update launch at login."
+                )
+                self.apply(.launchAtLoginFailed(error: diagnostic))
+            }
+        }
+    }
+
+    public func copyCompanionDiagnostic() {
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            var secrets: [String] = []
+            if let pairingLink = self.pairingLink {
+                secrets.append(pairingLink)
+            }
+            if let storedToken = try? await self.port.readToken() {
+                secrets.append(storedToken)
+            }
+            let report = ServerSelectors.diagnosticReport(
+                for: self.state,
+                redactedSecrets: secrets
+            )
+            await self.port.copyToPasteboard(report)
+            self.showInfoNotice("Diagnostic copied")
         }
     }
 
@@ -388,7 +546,7 @@ public final class ServerCoordinator {
                 return
             }
             guard let address = ServerSelectors.preferredAddress(for: self.state),
-                  let token = try? await self.port.readToken() else {
+                  let token = try? await self.port.ensureToken() else {
                 self.pairingLink = nil
                 return
             }
@@ -433,6 +591,12 @@ public final class ServerCoordinator {
         pollingTask = nil
         noticeDismissTask?.cancel()
         noticeDismissTask = nil
+        revealTokenTask?.cancel()
+        revealTokenTask = nil
+        rotateTokenTask?.cancel()
+        rotateTokenTask = nil
+        launchAtLoginTask?.cancel()
+        launchAtLoginTask = nil
     }
 
     private func runLifecycle(_ lifecycle: ServerLifecycleAction) {

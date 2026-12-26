@@ -2,23 +2,26 @@ import AppKit
 import REEDServerCore
 import SwiftUI
 
+@MainActor
 final class REEDServerAppDelegate: NSObject, NSApplicationDelegate {
+    let coordinator = ServerCoordinator(port: LiveServerControlAdapter())
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        coordinator.bootstrapOnLaunch()
     }
 }
 
 @main
 struct REEDServerApp: App {
     @NSApplicationDelegateAdaptor(REEDServerAppDelegate.self) private var appDelegate
-    @State private var coordinator = ServerCoordinator(port: LiveServerControlAdapter())
 
     var body: some Scene {
         MenuBarExtra {
-            ServerMenuView(coordinator: coordinator)
+            ServerMenuView(coordinator: appDelegate.coordinator)
         } label: {
-            Image(nsImage: CompanionMenuBarIcon.image(for: ServerSelectors.menuBarIconKind(for: coordinator.state)))
-                .accessibilityLabel(ServerSelectors.statusTitle(for: coordinator.state))
+            Image(nsImage: CompanionMenuBarIcon.image(for: ServerSelectors.menuBarIconKind(for: appDelegate.coordinator.state)))
+                .accessibilityLabel(ServerSelectors.statusTitle(for: appDelegate.coordinator.state))
         }
         .menuBarExtraStyle(.window)
     }

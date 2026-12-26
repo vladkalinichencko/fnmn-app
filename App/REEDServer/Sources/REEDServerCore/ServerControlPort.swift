@@ -34,11 +34,15 @@ public protocol ServerControlPort: Sendable {
     func stopServer() async throws
     func restartServer() async throws
     func readToken() async throws -> String
+    func ensureToken() async throws -> String
+    func rotateToken() async throws -> String
     func submitWebsite(url: URL, folders: [String]) async throws -> ServerJob
     func importFile(at fileURL: URL) async throws -> ServerJob
     func listDiskJobs() async -> [ServerJob]?
     func cancelJob(id: String) async throws
     func installNarration() async throws
+    func launchAtLoginStatus() async -> LaunchAtLoginStatus
+    func setLaunchAtLogin(enabled: Bool) async throws -> LaunchAtLoginStatus
     func copyToPasteboard(_ text: String) async
     func openCloudFolder() async throws
     func openServerLogs() async throws

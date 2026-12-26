@@ -7,9 +7,13 @@ actor FakeServerControlPort: ServerControlPort {
     var stopHandler: @Sendable () async throws -> Void
     var restartHandler: @Sendable () async throws -> Void
     var tokenHandler: @Sendable () async throws -> String
+    var ensureTokenHandler: (@Sendable () async throws -> String)?
+    var rotateTokenHandler: @Sendable () async throws -> String
     var submitWebsiteHandler: @Sendable (URL, [String]) async throws -> ServerJob
     var importFileHandler: @Sendable (URL) async throws -> ServerJob
     var diskJobsHandler: @Sendable () async -> [ServerJob]?
+    var launchAtLoginStatusHandler: @Sendable () async -> LaunchAtLoginStatus
+    var setLaunchAtLoginHandler: @Sendable (Bool) async throws -> LaunchAtLoginStatus
     var openCloudFolderHandler: @Sendable () async throws -> Void
     var openServerLogsHandler: @Sendable () async throws -> Void
 
@@ -17,6 +21,9 @@ actor FakeServerControlPort: ServerControlPort {
     private(set) var startCalls = 0
     private(set) var stopCalls = 0
     private(set) var restartCalls = 0
+    private(set) var ensureTokenCalls = 0
+    private(set) var rotateTokenCalls = 0
+    private(set) var setLaunchAtLoginCalls: [Bool] = []
     private(set) var submittedWebsites: [(url: URL, folders: [String])] = []
     private(set) var importedFiles: [URL] = []
     private(set) var openCloudFolderCalls = 0
@@ -40,6 +47,15 @@ actor FakeServerControlPort: ServerControlPort {
         self.restartHandler = {}
         self.tokenHandler = {
             "secret-reed-token"
+        }
+        self.rotateTokenHandler = {
+            "rotated-reed-token"
+        }
+        self.launchAtLoginStatusHandler = {
+            .disabled
+        }
+        self.setLaunchAtLoginHandler = { enabled in
+            enabled ? .enabled : .disabled
         }
         self.submitWebsiteHandler = { url, folders in
             ServerJob(
@@ -80,6 +96,22 @@ actor FakeServerControlPort: ServerControlPort {
 
     func setTokenHandler(_ handler: @escaping @Sendable () async throws -> String) {
         tokenHandler = handler
+    }
+
+    func setEnsureTokenHandler(_ handler: @escaping @Sendable () async throws -> String) {
+        ensureTokenHandler = handler
+    }
+
+    func setRotateTokenHandler(_ handler: @escaping @Sendable () async throws -> String) {
+        rotateTokenHandler = handler
+    }
+
+    func setLaunchAtLoginStatusHandler(_ handler: @escaping @Sendable () async -> LaunchAtLoginStatus) {
+        launchAtLoginStatusHandler = handler
+    }
+
+    func setLaunchAtLoginHandler(_ handler: @escaping @Sendable (Bool) async throws -> LaunchAtLoginStatus) {
+        setLaunchAtLoginHandler = handler
     }
 
     func setSubmitWebsiteHandler(_ handler: @escaping @Sendable (URL, [String]) async throws -> ServerJob) {
@@ -123,6 +155,28 @@ actor FakeServerControlPort: ServerControlPort {
 
     func readToken() async throws -> String {
         try await tokenHandler()
+    }
+
+    func ensureToken() async throws -> String {
+        ensureTokenCalls += 1
+        if let ensureTokenHandler {
+            return try await ensureTokenHandler()
+        }
+        return try await tokenHandler()
+    }
+
+    func rotateToken() async throws -> String {
+        rotateTokenCalls += 1
+        return try await rotateTokenHandler()
+    }
+
+    func launchAtLoginStatus() async -> LaunchAtLoginStatus {
+        await launchAtLoginStatusHandler()
+    }
+
+    func setLaunchAtLogin(enabled: Bool) async throws -> LaunchAtLoginStatus {
+        setLaunchAtLoginCalls.append(enabled)
+        return try await setLaunchAtLoginHandler(enabled)
     }
 
     func submitWebsite(
