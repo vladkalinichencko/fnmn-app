@@ -12,6 +12,7 @@ actor FakeServerControlPort: ServerControlPort {
     var submitWebsiteHandler: @Sendable (URL, [String]) async throws -> ServerJob
     var importFileHandler: @Sendable (URL) async throws -> ServerJob
     var diskJobsHandler: @Sendable () async -> [ServerJob]?
+    var cancelJobHandler: @Sendable (String) async throws -> Void
     var launchAtLoginStatusHandler: @Sendable () async -> LaunchAtLoginStatus
     var setLaunchAtLoginHandler: @Sendable (Bool) async throws -> LaunchAtLoginStatus
     var openCloudFolderHandler: @Sendable () async throws -> Void
@@ -26,6 +27,7 @@ actor FakeServerControlPort: ServerControlPort {
     private(set) var setLaunchAtLoginCalls: [Bool] = []
     private(set) var submittedWebsites: [(url: URL, folders: [String])] = []
     private(set) var importedFiles: [URL] = []
+    private(set) var cancelledJobIDs: [String] = []
     private(set) var openCloudFolderCalls = 0
     private(set) var openServerLogsCalls = 0
 
@@ -73,6 +75,8 @@ actor FakeServerControlPort: ServerControlPort {
         }
         self.diskJobsHandler = {
             nil
+        }
+        self.cancelJobHandler = { _ in
         }
         self.openCloudFolderHandler = {}
         self.openServerLogsHandler = {}
@@ -124,6 +128,10 @@ actor FakeServerControlPort: ServerControlPort {
 
     func setDiskJobsHandler(_ handler: @escaping @Sendable () async -> [ServerJob]?) {
         diskJobsHandler = handler
+    }
+
+    func setCancelJobHandler(_ handler: @escaping @Sendable (String) async throws -> Void) {
+        cancelJobHandler = handler
     }
 
     func setOpenCloudFolderHandler(_ handler: @escaping @Sendable () async throws -> Void) {
@@ -197,6 +205,8 @@ actor FakeServerControlPort: ServerControlPort {
     }
 
     func cancelJob(id: String) async throws {
+        cancelledJobIDs.append(id)
+        try await cancelJobHandler(id)
     }
 
     func installNarration() async throws {

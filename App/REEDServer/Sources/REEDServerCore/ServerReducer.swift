@@ -147,6 +147,14 @@ public func serverReduce(
     case let .diskJobsLoaded(loaded):
         next.jobs = mergeDiskJobs(loaded, into: state.jobs)
 
+    case .failedJobsCleared:
+        next.jobs = state.jobs.filter { job in
+            if case .failed = job.phase {
+                return false
+            }
+            return true
+        }
+
     case let .retryJobRequested(jobID, requestID):
         if let index = state.jobs.firstIndex(where: { $0.id == jobID }) {
             let existing = state.jobs[index]
@@ -372,6 +380,40 @@ private func phaseSortRank(_ phase: JobPhase) -> Int {
     }
 }
 
+public enum ServerHeaderActionKind: Equatable, Sendable {
+    case refresh
+    case start
+    case stop
+    case restart
+    case stopAndQuit
+}
+
+public struct ServerHeaderAction: Equatable, Sendable, Identifiable {
+    public let kind: ServerHeaderActionKind
+    public let title: String
+    public let symbolName: String
+    public let isProminent: Bool
+    public let isDisabled: Bool
+
+    public init(
+        kind: ServerHeaderActionKind,
+        title: String,
+        symbolName: String,
+        isProminent: Bool = false,
+        isDisabled: Bool = false
+    ) {
+        self.kind = kind
+        self.title = title
+        self.symbolName = symbolName
+        self.isProminent = isProminent
+        self.isDisabled = isDisabled
+    }
+
+    public var id: ServerHeaderActionKind {
+        kind
+    }
+}
+
 public enum MenuBarIconKind: Equatable, Sendable {
     case idle
     case active
@@ -379,15 +421,43 @@ public enum MenuBarIconKind: Equatable, Sendable {
 }
 
 public enum ServerSelectors {
+    public static let failedJobMaxAge: TimeInterval = 7 * 24 * 60 * 60
+
     public static func activeJobs(in state: ServerState) -> [ServerJob] {
         state.jobs.filter { $0.phase.isActive }
     }
 
-    public static func visibleJobs(in state: ServerState) -> [ServerJob] {
+    public static func failedJobs(in state: ServerState) -> [ServerJob] {
+        state.jobs.filter { job in
+            if case .failed = job.phase {
+                return true
+            }
+            return false
+        }
+    }
+
+    public static func visibleFailedJobs(
+        in state: ServerState,
+        now: Date = Date()
+    ) -> [ServerJob] {
+        state.jobs.filter { job in
+            guard case .failed = job.phase else {
+                return false
+            }
+            return now.timeIntervalSince(job.updatedAt) < failedJobMaxAge
+        }
+    }
+
+    public static func visibleJobs(
+        in state: ServerState,
+        now: Date = Date()
+    ) -> [ServerJob] {
         state.jobs.filter { job in
             switch job.phase {
-            case .running, .retrying, .queued, .failed:
+            case .running, .retrying, .queued:
                 return true
+            case .failed:
+                return now.timeIntervalSince(job.updatedAt) < failedJobMaxAge
             case .succeeded:
                 return false
             }
@@ -398,7 +468,10 @@ public enum ServerSelectors {
         state.jobs.filter { $0.phase.needsPolling }.map { $0.id }
     }
 
-    public static func menuBarIconKind(for state: ServerState) -> MenuBarIconKind {
+    public static func menuBarIconKind(
+        for state: ServerState,
+        now: Date = Date()
+    ) -> MenuBarIconKind {
         switch state.serverPhase {
         case .changing:
             return .active
@@ -412,7 +485,7 @@ public enum ServerSelectors {
             if !activeJobs(in: state).isEmpty {
                 return .active
             }
-            if state.jobs.contains(where: { $0.phase.diagnosticError != nil }) {
+            if !visibleFailedJobs(in: state, now: now).isEmpty {
                 return .attention
             }
             return .idle
@@ -444,6 +517,205 @@ public enum ServerSelectors {
             return action.progressLabel
         case .failed:
             return "Attention Needed"
+        }
+    }
+
+    public static func statusReason(for state: ServerState) -> String? {
+        switch state.serverPhase {
+        case .offline:
+            return "Local server is stopped. Press Start to launch."
+        case .failed:
+            let serverDetail = healthChecks(for: state)
+                .first { $0.kind == .server }?
+                .detail
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !serverDetail.isEmpty {
+                return serverDetail
+            }
+            return "Server needs attention. Check diagnostics or try again."
+        case .idle, .refreshing, .running, .changing:
+            return nil
+        }
+    }
+
+    public static func headerActions(for state: ServerState) -> [ServerHeaderAction] {
+        switch state.serverPhase {
+        case .idle, .offline:
+            return [
+                ServerHeaderAction(
+                    kind: .start,
+                    title: "Start Server",
+                    symbolName: "play.fill",
+                    isProminent: true
+                ),
+                ServerHeaderAction(
+                    kind: .refresh,
+                    title: "Refresh Status",
+                    symbolName: "arrow.clockwise"
+                ),
+                ServerHeaderAction(
+                    kind: .stopAndQuit,
+                    title: "Quit REED Companion",
+                    symbolName: "power"
+                ),
+            ]
+        case let .refreshing(_, previous):
+            if previous?.isLocalHealthy == true {
+                return [
+                    ServerHeaderAction(
+                        kind: .stop,
+                        title: "Stop Server",
+                        symbolName: "stop.fill",
+                        isDisabled: true
+                    ),
+                    ServerHeaderAction(
+                        kind: .stopAndQuit,
+                        title: "Stop Server and Quit",
+                        symbolName: "power"
+                    ),
+                ]
+            }
+            return [
+                ServerHeaderAction(
+                    kind: .start,
+                    title: "Start Server",
+                    symbolName: "play.fill",
+                    isDisabled: true
+                ),
+                ServerHeaderAction(
+                    kind: .stopAndQuit,
+                    title: "Quit REED Companion",
+                    symbolName: "power"
+                ),
+            ]
+        case .running:
+            return [
+                ServerHeaderAction(
+                    kind: .restart,
+                    title: "Restart Server",
+                    symbolName: "arrow.trianglehead.2.clockwise"
+                ),
+                ServerHeaderAction(
+                    kind: .stop,
+                    title: "Stop Server",
+                    symbolName: "stop.fill"
+                ),
+                ServerHeaderAction(
+                    kind: .stopAndQuit,
+                    title: "Stop Server and Quit",
+                    symbolName: "power"
+                ),
+            ]
+        case let .changing(_, _, previous):
+            let quitTitle = previous?.isLocalHealthy == true ? "Stop Server and Quit" : "Quit REED Companion"
+            return [
+                ServerHeaderAction(
+                    kind: .stopAndQuit,
+                    title: quitTitle,
+                    symbolName: "power",
+                    isDisabled: true
+                ),
+            ]
+        case let .failed(_, retryAction, previous):
+            let wasHealthy = previous?.isLocalHealthy == true
+            switch retryAction {
+            case .startServer:
+                return [
+                    ServerHeaderAction(
+                        kind: .start,
+                        title: "Start Server",
+                        symbolName: "play.fill",
+                        isProminent: true
+                    ),
+                    ServerHeaderAction(
+                        kind: .refresh,
+                        title: "Refresh Status",
+                        symbolName: "arrow.clockwise"
+                    ),
+                    ServerHeaderAction(
+                        kind: .stopAndQuit,
+                        title: "Quit REED Companion",
+                        symbolName: "power"
+                    ),
+                ]
+            case .stopServer:
+                return [
+                    ServerHeaderAction(
+                        kind: .stop,
+                        title: "Stop Server",
+                        symbolName: "stop.fill",
+                        isProminent: true
+                    ),
+                    ServerHeaderAction(
+                        kind: .refresh,
+                        title: "Refresh Status",
+                        symbolName: "arrow.clockwise"
+                    ),
+                    ServerHeaderAction(
+                        kind: .stopAndQuit,
+                        title: "Stop Server and Quit",
+                        symbolName: "power"
+                    ),
+                ]
+            case .restartServer:
+                return [
+                    ServerHeaderAction(
+                        kind: .restart,
+                        title: "Restart Server",
+                        symbolName: "arrow.trianglehead.2.clockwise",
+                        isProminent: true
+                    ),
+                    ServerHeaderAction(
+                        kind: .stop,
+                        title: "Stop Server",
+                        symbolName: "stop.fill"
+                    ),
+                    ServerHeaderAction(
+                        kind: .stopAndQuit,
+                        title: "Stop Server and Quit",
+                        symbolName: "power"
+                    ),
+                ]
+            case .refresh:
+                if wasHealthy {
+                    return [
+                        ServerHeaderAction(
+                            kind: .refresh,
+                            title: "Retry Status Check",
+                            symbolName: "arrow.clockwise",
+                            isProminent: true
+                        ),
+                        ServerHeaderAction(
+                            kind: .stop,
+                            title: "Stop Server",
+                            symbolName: "stop.fill"
+                        ),
+                        ServerHeaderAction(
+                            kind: .stopAndQuit,
+                            title: "Stop Server and Quit",
+                            symbolName: "power"
+                        ),
+                    ]
+                }
+                return [
+                    ServerHeaderAction(
+                        kind: .start,
+                        title: "Start Server",
+                        symbolName: "play.fill",
+                        isProminent: true
+                    ),
+                    ServerHeaderAction(
+                        kind: .refresh,
+                        title: "Retry Status Check",
+                        symbolName: "arrow.clockwise"
+                    ),
+                    ServerHeaderAction(
+                        kind: .stopAndQuit,
+                        title: "Quit REED Companion",
+                        symbolName: "power"
+                    ),
+                ]
+            }
         }
     }
 

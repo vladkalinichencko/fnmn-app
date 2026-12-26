@@ -27,6 +27,19 @@ struct ServerMenuView: View {
         ServerSelectors.visibleJobs(in: state)
     }
 
+    private var visibleFailedJobs: [ServerJob] {
+        ServerSelectors.visibleFailedJobs(in: state)
+    }
+
+    private var isHeaderBusy: Bool {
+        switch state.serverPhase {
+        case .refreshing, .changing:
+            return true
+        case .idle, .running, .offline, .failed:
+            return false
+        }
+    }
+
     private var pairingTaskID: String {
         let address = state.serverPhase.snapshot?.preferredAddress ?? ""
         return "\(showsPairingPopover)-\(address)"
@@ -62,60 +75,64 @@ struct ServerMenuView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .center, spacing: REEDSpacing.sm) {
-            VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
-                Text("REED Companion")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Text(ServerSelectors.statusTitle(for: state))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            HStack(alignment: .center, spacing: REEDSpacing.sm) {
+                VStack(alignment: .leading, spacing: REEDSpacing.xxs) {
+                    Text("REED Companion")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(ServerSelectors.statusTitle(for: state))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                }
+
+                Spacer(minLength: REEDSpacing.sm)
+
+                REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
+                    if isHeaderBusy {
+                        REEDGlassSpinner()
+                    }
+
+                    ForEach(ServerSelectors.headerActions(for: state)) { action in
+                        REEDIconButton(
+                            action.title,
+                            systemImage: action.symbolName,
+                            size: .compact,
+                            variant: action.isProminent ? .glassProminent : .glass,
+                            isDisabled: action.isDisabled
+                        ) {
+                            performHeaderAction(action.kind)
+                        }
+                    }
+                }
             }
 
-            Spacer(minLength: REEDSpacing.sm)
-
-            REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
-                if case .failed = state.serverPhase {
-                    REEDIconButton(
-                        "Restart Server",
-                        systemImage: "arrow.trianglehead.2.clockwise",
-                        size: .compact,
-                        variant: .glassProminent
-                    ) {
-                        coordinator.restartServer()
-                    }
-                } else {
-                    if case .refreshing = state.serverPhase {
-                        REEDGlassSpinner()
-                    } else {
-                        REEDIconButton("Refresh Status", systemImage: "arrow.clockwise", size: .compact, variant: .glass) {
-                            coordinator.refresh()
-                        }
-                    }
-
-                    REEDIconButton(
-                        "Restart Server",
-                        systemImage: "arrow.trianglehead.2.clockwise",
-                        size: .compact,
-                        variant: .glass,
-                        isDisabled: !ServerSelectors.canRestartServer(in: state) && !ServerSelectors.canStartServer(in: state)
-                    ) {
-                        if ServerSelectors.canRestartServer(in: state) {
-                            coordinator.restartServer()
-                        } else {
-                            coordinator.startServer()
-                        }
-                    }
-                }
-
-                REEDIconButton("Stop Server and Quit", systemImage: "power", size: .compact, variant: .glass) {
-                    coordinator.quitAndStopServer {
-                        NSApplication.shared.terminate(nil)
-                    }
-                }
+            if let reason = ServerSelectors.statusReason(for: state) {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(REEDColor.metaText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, REEDSpacing.sm)
+    }
+
+    private func performHeaderAction(_ kind: ServerHeaderActionKind) {
+        switch kind {
+        case .refresh:
+            coordinator.refresh()
+        case .start:
+            coordinator.startServer()
+        case .stop:
+            coordinator.stopServer()
+        case .restart:
+            coordinator.restartServer()
+        case .stopAndQuit:
+            coordinator.quitAndStopServer {
+                NSApplication.shared.terminate(nil)
+            }
+        }
     }
 
     private var checksSection: some View {
@@ -206,10 +223,12 @@ struct ServerMenuView: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(REEDColor.metaText)
                 .help("Access token stored in Keychain")
+                .accessibilityLabel("Access token hidden")
         case .loadingReveal:
             Text("Loading...")
                 .font(.subheadline)
                 .foregroundStyle(REEDColor.metaText)
+                .accessibilityLabel("Loading access token")
         case let .revealed(token), let .confirmingRotation(.revealed(token)):
             Text(token)
                 .font(.system(.caption, design: .monospaced))
@@ -218,10 +237,12 @@ struct ServerMenuView: View {
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .help("Access token for manual device setup")
+                .accessibilityLabel("Access token revealed")
         case .rotating:
             Text("Rotating...")
                 .font(.subheadline)
                 .foregroundStyle(REEDColor.metaText)
+                .accessibilityLabel("Rotating access token")
         }
     }
 
@@ -305,29 +326,50 @@ struct ServerMenuView: View {
     }
 
     private var jobsSection: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                ForEach(visibleJobs) { job in
-                    CompanionJobRow(
-                        job: job,
-                        onRetry: {
-                            coordinator.retryJob(id: job.id)
-                        },
-                        onCancel: {
-                            coordinator.cancelJob(id: job.id)
-                        }
-                    )
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            if !visibleFailedJobs.isEmpty {
+                HStack(spacing: REEDSpacing.sm) {
+                    Text("Queue")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(REEDColor.metaText)
+
+                    Spacer(minLength: REEDSpacing.xs)
+
+                    Button("Clear Failed") {
+                        coordinator.clearFailedJobs()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(REEDColor.metaText)
+                    .help("Remove failed items from the queue")
+                }
+                .padding(.horizontal, REEDSpacing.sm)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    ForEach(visibleJobs) { job in
+                        CompanionJobRow(
+                            job: job,
+                            onRetry: {
+                                coordinator.retryJob(id: job.id)
+                            },
+                            onCancel: {
+                                coordinator.cancelJob(id: job.id)
+                            }
+                        )
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    jobsContentHeight = newHeight
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { newHeight in
-                jobsContentHeight = newHeight
-            }
+            .scrollIndicators(.automatic)
+            .scrollDisabled(jobsContentHeight <= Self.maxJobsHeight)
+            .frame(height: resolvedJobsHeight)
         }
-        .scrollIndicators(.automatic)
-        .scrollDisabled(jobsContentHeight <= Self.maxJobsHeight)
-        .frame(height: resolvedJobsHeight)
     }
 
     private var resolvedJobsHeight: CGFloat {
@@ -542,7 +584,7 @@ private struct CopyIconButton: View {
             }
         } label: {
             Image(systemName: didCopy ? "checkmark" : systemImage)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.primary)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
@@ -552,6 +594,7 @@ private struct CopyIconButton: View {
         .opacity(isDisabled ? 0.35 : 1)
         .disabled(isDisabled)
         .help(help)
+        .accessibilityLabel(didCopy ? "Copied" : help)
     }
 }
 
@@ -630,12 +673,16 @@ private struct CompanionJobRow: View {
                 lineLimit: 1
             )
         case let .failed(error, _):
-            REEDStatusLine(
-                text: formattedFailureSummary(error.summary),
-                symbolName: "exclamationmark.triangle",
-                tone: .failed,
-                lineLimit: 2
-            )
+            HStack(alignment: .center, spacing: REEDSpacing.xs) {
+                Image(systemName: "exclamationmark.triangle")
+                    .frame(width: 16, height: 16)
+                Text(formattedFailureSummary(error.summary))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(REEDColor.metaText)
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .succeeded:
             REEDStatusLine(
                 text: "Done",

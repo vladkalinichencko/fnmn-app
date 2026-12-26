@@ -239,6 +239,7 @@ public enum ServerAction: Equatable, Sendable {
     case importFileFailed(requestID: UUID, fileURL: URL, error: UserFacingIssue)
 
     case diskJobsLoaded([ServerJob])
+    case failedJobsCleared
 
     case retryJobRequested(jobID: String, requestID: UUID)
     case retryJobSucceeded(oldJobID: String, requestID: UUID, replacement: ServerJob)
