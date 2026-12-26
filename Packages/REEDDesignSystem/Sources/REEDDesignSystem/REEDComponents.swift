@@ -890,6 +890,77 @@ private struct CollectionFanLayout: Layout {
     }
 }
 
+public enum REEDStatusTone: Sendable {
+    case ok
+    case attention
+    case muted
+
+    public var color: Color {
+        switch self {
+        case .ok:
+            return .primary
+        case .attention:
+            return REEDColor.destructive
+        case .muted:
+            return REEDColor.metaText
+        }
+    }
+}
+
+public struct REEDStatusRow: View {
+    public let title: String
+    public let value: String
+    public let symbolName: String
+    public var tone: REEDStatusTone
+    public var isSpinning: Bool
+    public var trailingSymbolName: String?
+
+    public init(
+        title: String,
+        value: String,
+        symbolName: String,
+        tone: REEDStatusTone = .ok,
+        isSpinning: Bool = false,
+        trailingSymbolName: String? = nil
+    ) {
+        self.title = title
+        self.value = value
+        self.symbolName = symbolName
+        self.tone = tone
+        self.isSpinning = isSpinning
+        self.trailingSymbolName = trailingSymbolName
+    }
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: REEDSpacing.sm) {
+            Image(systemName: symbolName)
+                .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
+
+            Text(title)
+                .lineLimit(1)
+
+            Spacer(minLength: REEDSpacing.xs)
+
+            HStack(alignment: .center, spacing: REEDSpacing.xs) {
+                if isSpinning {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+
+                Text(value)
+                    .lineLimit(1)
+
+                if let trailingSymbolName {
+                    Image(systemName: trailingSymbolName)
+                }
+            }
+        }
+        .font(.body.weight(.medium))
+        .foregroundStyle(tone.color)
+        .padding(.vertical, REEDSpacing.xxs)
+    }
+}
+
 public struct REEDStatusLine: View {
     public let text: String
     public var symbolName: String?
@@ -920,16 +991,14 @@ public struct REEDStatusLine: View {
                     .frame(width: 16, height: 16)
             } else if let symbolName {
                 Image(systemName: symbolName)
-                    .imageScale(.small)
-                    .foregroundStyle(REEDColor.metaText)
                     .frame(width: 16, height: 16)
             }
             Text(text)
-                .foregroundStyle(REEDColor.metaText)
                 .lineLimit(lineLimit)
                 .multilineTextAlignment(.leading)
         }
         .font(.subheadline.weight(.medium))
+        .foregroundStyle(REEDColor.metaText)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

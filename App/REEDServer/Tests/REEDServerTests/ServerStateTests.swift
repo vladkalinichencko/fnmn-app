@@ -376,11 +376,9 @@ final class ServerStateTests: XCTestCase {
 
         coordinator.copyDiagnostic(jobError.developerReport)
         await waitUntil {
-            if case .info(_, "Error details copied") = coordinator.state.noticePhase {
-                return true
-            }
-            return false
+            await port.copiedStrings.contains(jobError.developerReport)
         }
+        XCTAssertEqual(coordinator.state.noticePhase, .none)
         let copied = await port.copiedStrings
         XCTAssertEqual(copied.last, jobError.developerReport)
 
@@ -500,6 +498,67 @@ final class ServerStateTests: XCTestCase {
         XCTAssertTrue(ServerSelectors.activeJobs(in: coordinator.state).isEmpty)
         XCTAssertEqual(coordinator.state.jobs.first { $0.id == ready.id }?.phase, .succeeded(warnings: []))
         XCTAssertEqual(coordinator.state.jobs.first { $0.id == phone.id }?.phase, .succeeded(warnings: []))
+    }
+
+    @MainActor
+    func testStartServerWaitsForHealthBeforeLeavingStartingPhase() async {
+        let offline = offlineSnapshot
+        let healthy = healthySnapshot
+        let port = FakeServerControlPort(snapshot: offline)
+        let checks = LockedCounter()
+        await port.setSnapshotHandler {
+            let attempt = await checks.increment()
+            return attempt < 3 ? offline : healthy
+        }
+
+        let coordinator = ServerCoordinator(
+            port: port,
+            pollInterval: .seconds(60),
+            lifecyclePollInterval: .milliseconds(10),
+            lifecyclePollAttempts: 6
+        )
+        defer {
+            coordinator.stopAllTasks()
+        }
+
+        coordinator.startServer()
+        await waitUntil {
+            if case .running = coordinator.state.serverPhase {
+                return true
+            }
+            return false
+        }
+        let startCount = await port.startCalls
+        let checkCount = await checks.current()
+        XCTAssertEqual(startCount, 1)
+        XCTAssertGreaterThanOrEqual(checkCount, 3)
+    }
+
+    func testRefreshKeepsLifecycleButtonsEnabledAndHealthModulesDecode() throws {
+        let refreshingOffline = ServerState(serverPhase: .refreshing(requestID: UUID(), previous: offlineSnapshot))
+        let offlineStart = ServerSelectors.headerActions(for: refreshingOffline).first { $0.kind == .start }
+        XCTAssertEqual(offlineStart?.isDisabled, false)
+
+        let refreshingOnline = ServerState(serverPhase: .refreshing(requestID: UUID(), previous: healthySnapshot))
+        let onlineStop = ServerSelectors.headerActions(for: refreshingOnline).first { $0.kind == .stop }
+        XCTAssertEqual(onlineStop?.isDisabled, false)
+
+        let healthPayload = Data(
+            """
+            {
+              "status": "ok",
+              "modules": [
+                {"id": "articles", "name": "Articles", "available": true, "required": true, "reason": null},
+                {"id": "pdf", "name": "PDF", "available": false, "required": true, "reason": "Install pymupdf."}
+              ]
+            }
+            """.utf8
+        )
+        let modules = ServerWireDecoder.decodeHealthModules(from: healthPayload)
+        XCTAssertEqual(modules.count, 2)
+        XCTAssertEqual(modules[1].id, "pdf")
+        XCTAssertFalse(modules[1].available)
+        XCTAssertTrue(modules[1].required)
     }
 
     @MainActor
@@ -1132,5 +1191,9 @@ private actor LockedCounter {
     func increment() -> Int {
         value += 1
         return value
+    }
+
+    func current() -> Int {
+        value
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import REEDCore
 import ServiceManagement
 
@@ -83,6 +84,8 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
 
     private let config: LiveServerControlConfig
     private let session: URLSession
+    private let healthSession: URLSession
+    private let cachedToken = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     public init(config: LiveServerControlConfig = LiveServerControlConfig()) {
         self.config = config
@@ -90,14 +93,21 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         sessionConfig.timeoutIntervalForRequest = 15
         sessionConfig.timeoutIntervalForResource = 120
         self.session = URLSession(configuration: sessionConfig)
+
+        let healthConfig = URLSessionConfiguration.ephemeral
+        healthConfig.timeoutIntervalForRequest = 2.5
+        healthConfig.timeoutIntervalForResource = 5
+        self.healthSession = URLSession(configuration: healthConfig)
     }
 
     public func fetchSnapshot() async throws -> ServerSnapshot {
         let token = try await ensureToken()
-        let tailscale = await queryTailscaleStatus()
         let disk = queryDiskStatus()
+        async let tailscaleTask = queryTailscaleStatus()
         let healthResult = try await checkLocalHealth(token: token)
-        if !healthResult {
+        let tailscale = await tailscaleTask
+
+        if !healthResult.healthy {
             let narrationOffline = NarrationBackendStatus.unavailable(
                 model: "",
                 backend: "mlx-audio",
@@ -108,16 +118,33 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 isLocalHealthy: false,
                 tailscale: tailscale,
                 narration: narrationOffline,
+                modules: [],
                 disk: disk,
                 checkedAt: Date()
             )
         }
-        let narration = await queryNarrationStatus(token: token)
+
+        let narration: NarrationBackendStatus
+        if let narrationModule = healthResult.modules.first(where: { $0.id == "narration" }) {
+            if narrationModule.available {
+                narration = .ready(model: "", backend: "mlx-audio")
+            } else {
+                narration = .unavailable(
+                    model: "",
+                    backend: "mlx-audio",
+                    reason: narrationModule.reason ?? "mlx-audio is not installed on Mac."
+                )
+            }
+        } else {
+            narration = await queryNarrationStatus(token: token)
+        }
+
         return ServerSnapshot(
             localAddress: config.localBaseURL.absoluteString,
             isLocalHealthy: true,
             tailscale: tailscale,
             narration: narration,
+            modules: healthResult.modules,
             disk: disk,
             checkedAt: Date()
         )
@@ -186,6 +213,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func readToken() async throws -> String {
+        if let existing = cachedToken.withLock({ $0 }) {
+            return existing
+        }
         let result = try await runProcess(
             executable: "/usr/bin/security",
             arguments: [
@@ -217,6 +247,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Keychain entry \(config.keychainService)/\(config.keychainAccount) returned empty output."
             )
         }
+        cachedToken.withLock { $0 = token }
         return token
     }
 
@@ -257,6 +288,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "security -i add-generic-password failed with exit code \(result.exitCode)."
             )
         }
+        cachedToken.withLock { $0 = nil }
         let persisted = try await readToken()
         guard persisted == token else {
             throw ServerControlError(
@@ -452,6 +484,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         guard let data = try? await performAuthorizedRequest(
             request,
+            using: healthSession,
             failureSummary: "Could not list server jobs."
         ) else {
             return nil
@@ -565,14 +598,14 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
     }
 
-    private func checkLocalHealth(token: String) async throws -> Bool {
+    private func checkLocalHealth(token: String) async throws -> (healthy: Bool, modules: [ServerModuleStatus]) {
         let endpoint = config.localBaseURL.appendingPathComponent("health")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await healthSession.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw ServerControlError(
                     summary: "Received an invalid response from the local server.",
@@ -581,9 +614,10 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 )
             }
             if http.statusCode == 200 {
-                return true
+                return (true, ServerWireDecoder.decodeHealthModules(from: data))
             }
             if http.statusCode == 401 {
+                cachedToken.withLock { $0 = nil }
                 throw ServerControlError(
                     summary: "Server rejected the Keychain token.",
                     code: "unauthorized",
@@ -599,7 +633,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             throw error
         } catch let urlError as URLError {
             if isServerOfflineError(urlError) {
-                return false
+                return (false, [])
             }
             throw ServerControlError(
                 summary: "Could not reach the local REED server.",
@@ -728,13 +762,15 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     private func performAuthorizedRequest(
         _ request: URLRequest,
         upload: URL? = nil,
+        using activeSession: URLSession? = nil,
         failureSummary: String
     ) async throws -> Data {
+        let transport = activeSession ?? session
         do {
             let (data, response) = if let upload {
-                try await session.upload(for: request, fromFile: upload)
+                try await transport.upload(for: request, fromFile: upload)
             } else {
-                try await session.data(for: request)
+                try await transport.data(for: request)
             }
             guard let http = response as? HTTPURLResponse else {
                 throw ServerControlError(
@@ -750,6 +786,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             let code: String
             switch http.statusCode {
             case 401:
+                cachedToken.withLock { $0 = nil }
                 summary = "Server rejected the Keychain token."
                 code = "unauthorized"
             case 404:

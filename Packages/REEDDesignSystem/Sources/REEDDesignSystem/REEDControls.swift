@@ -108,6 +108,61 @@ public struct REEDIconButton: View {
     }
 }
 
+public struct REEDCopyIconButton: View {
+    public let title: String
+    public var systemImage: String
+    public var size: REEDIconButtonSize
+    public var variant: REEDIconButtonVariant
+    public var isDisabled: Bool
+    public let action: () -> Void
+
+    @State private var didCopy = false
+    @State private var resetTask: Task<Void, Never>?
+
+    public init(
+        _ title: String,
+        systemImage: String = "doc.on.doc",
+        size: REEDIconButtonSize = .compact,
+        variant: REEDIconButtonVariant = .plain,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.size = size
+        self.variant = variant
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    public var body: some View {
+        REEDIconButton(
+            didCopy ? "Copied" : title,
+            systemImage: didCopy ? "checkmark" : systemImage,
+            size: size,
+            variant: variant,
+            isDisabled: isDisabled
+        ) {
+            action()
+            withAnimation(REEDMotion.snappy) {
+                didCopy = true
+            }
+            resetTask?.cancel()
+            resetTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else {
+                    return
+                }
+                withAnimation(REEDMotion.snappy) {
+                    didCopy = false
+                }
+            }
+        }
+        .contentTransition(.symbolEffect(.replace))
+        .accessibilityLabel(didCopy ? "Copied" : title)
+    }
+}
+
 public struct REEDGlassSpinner: View {
     public var size: REEDIconButtonSize
 

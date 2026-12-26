@@ -58,7 +58,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(anonymous.get("/health").status_code, 401)
         self.assertEqual(anonymous.get("/jobs").status_code, 401)
         self.assertEqual(anonymous.post("/jobs", json={"url": "https://example.com"}).status_code, 401)
-        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+        health = self.client.get("/health").json()
+        self.assertEqual(health["status"], "ok")
+        module_ids = [item["id"] for item in health["modules"]]
+        self.assertEqual(module_ids, ["articles", "pdf", "video", "narration"])
+        for item in health["modules"]:
+            self.assertIn("name", item)
+            self.assertIn("available", item)
+            self.assertIn("required", item)
+            self.assertIn("reason", item)
 
     def test_job_reports_stages_and_hands_over_the_delivery_until_the_phone_stores_it(self):
         def fake_import(url, folders, web, report):

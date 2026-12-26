@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import hmac
+import importlib.util
 import json
 import os
 from collections.abc import AsyncIterator
@@ -76,9 +77,38 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="REED server", dependencies=[Depends(require_token)], lifespan=lifespan)
 
 
+_MODULE_SPECS: tuple[tuple[str, str, tuple[str, ...], bool, str], ...] = (
+    ("articles", "Articles", ("trafilatura", "lxml"), True, "Install trafilatura and lxml in the server environment."),
+    ("pdf", "PDF", ("pymupdf",), True, "Install pymupdf in the server environment."),
+    ("video", "Video", ("yt_dlp",), True, "Install yt-dlp in the server environment."),
+    ("narration", "Narration", ("mlx_audio",), False, "Install mlx-audio on Mac to enable audio narration."),
+)
+
+
+def modules_status() -> list[dict[str, Any]]:
+    statuses: list[dict[str, Any]] = []
+    for module_id, name, imports, required, hint in _MODULE_SPECS:
+        missing = [pkg for pkg in imports if importlib.util.find_spec(pkg) is None]
+        available = not missing
+        reason = None if available else hint
+        statuses.append(
+            {
+                "id": module_id,
+                "name": name,
+                "available": available,
+                "required": required,
+                "reason": reason,
+            }
+        )
+    return statuses
+
+
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "modules": modules_status(),
+    }
 
 
 @app.get("/jobs")

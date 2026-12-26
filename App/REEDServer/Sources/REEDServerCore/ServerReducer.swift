@@ -563,10 +563,14 @@ public enum ServerSelectors {
             if previous?.isLocalHealthy == true {
                 return [
                     ServerHeaderAction(
+                        kind: .restart,
+                        title: "Restart Server",
+                        symbolName: "arrow.trianglehead.2.clockwise"
+                    ),
+                    ServerHeaderAction(
                         kind: .stop,
                         title: "Stop Server",
-                        symbolName: "stop.fill",
-                        isDisabled: true
+                        symbolName: "stop.fill"
                     ),
                     ServerHeaderAction(
                         kind: .stopAndQuit,
@@ -580,7 +584,7 @@ public enum ServerSelectors {
                     kind: .start,
                     title: "Start Server",
                     symbolName: "play.fill",
-                    isDisabled: true
+                    isProminent: true
                 ),
                 ServerHeaderAction(
                     kind: .stopAndQuit,
@@ -765,10 +769,17 @@ public enum ServerSelectors {
                 return serverHealthCheck(for: state.serverPhase)
             case .network:
                 return networkHealthCheck(for: state.serverPhase.snapshot)
-            case .narration:
-                return narrationHealthCheck(for: state.serverPhase.snapshot)
+            case .modules:
+                return modulesHealthCheck(for: state.serverPhase.snapshot)
             }
         }
+    }
+
+    public static func moduleStatuses(for state: ServerState) -> [ServerModuleStatus] {
+        guard let snapshot = state.serverPhase.snapshot else {
+            return []
+        }
+        return resolvedModules(for: snapshot)
     }
 
     public static func diagnosticReport(
@@ -781,9 +792,11 @@ public enum ServerSelectors {
             secrets.append(revealed)
         }
         let disk = state.serverPhase.snapshot?.disk ?? .unknown
+        let modules = moduleStatuses(for: state)
         return CompanionDiagnosticFormatter.format(
             serverPhase: state.serverPhase,
             checks: healthChecks(for: state),
+            modules: modules,
             launchAtLogin: state.launchAtLogin,
             queue: queueSummary(in: state),
             disk: disk,
@@ -904,53 +917,106 @@ public enum ServerSelectors {
         }
     }
 
-    private static func narrationHealthCheck(for snapshot: ServerSnapshot?) -> CompanionHealthCheck {
-        guard let snapshot else {
-            return CompanionHealthCheck(
-                kind: .narration,
-                title: "Narration",
-                symbolName: "waveform",
-                state: .checking,
-                value: "Checking",
-                detail: "Checking audio narration availability."
-            )
+    private static func resolvedModules(for snapshot: ServerSnapshot) -> [ServerModuleStatus] {
+        if !snapshot.modules.isEmpty {
+            return snapshot.modules
         }
         switch snapshot.narration {
-        case let .ready(model, backend):
-            let detail: String
-            if model.isEmpty {
-                detail = backend.isEmpty ? "Audio narration ready." : "Backend: \(backend)."
-            } else {
-                detail = "\(backend), \(model)."
-            }
-            return CompanionHealthCheck(
-                kind: .narration,
-                title: "Narration",
-                symbolName: "waveform",
-                state: .ok,
-                value: "Ready",
-                detail: detail
-            )
+        case .ready:
+            return [
+                ServerModuleStatus(
+                    id: "narration",
+                    name: "Narration",
+                    available: true,
+                    required: false
+                ),
+            ]
         case let .unavailable(_, _, reason):
-            let state: HealthCheckState = snapshot.isLocalHealthy ? .attention : .offline
-            return CompanionHealthCheck(
-                kind: .narration,
-                title: "Narration",
-                symbolName: "waveform",
-                state: state,
-                value: "Unavailable",
-                detail: reason
-            )
+            return [
+                ServerModuleStatus(
+                    id: "narration",
+                    name: "Narration",
+                    available: false,
+                    required: false,
+                    reason: reason
+                ),
+            ]
         case let .unknown(issue):
+            return [
+                ServerModuleStatus(
+                    id: "narration",
+                    name: "Narration",
+                    available: false,
+                    required: false,
+                    reason: issue.summary
+                ),
+            ]
+        }
+    }
+
+    private static func modulesHealthCheck(for snapshot: ServerSnapshot?) -> CompanionHealthCheck {
+        guard let snapshot else {
             return CompanionHealthCheck(
-                kind: .narration,
-                title: "Narration",
-                symbolName: "waveform",
-                state: .attention,
-                value: "Check failed",
-                detail: issue.summary
+                kind: .modules,
+                title: "Modules",
+                symbolName: "shippingbox",
+                state: .checking,
+                value: "Checking",
+                detail: "Checking server modules."
             )
         }
+        guard snapshot.isLocalHealthy else {
+            return CompanionHealthCheck(
+                kind: .modules,
+                title: "Modules",
+                symbolName: "shippingbox",
+                state: .offline,
+                value: "Offline",
+                detail: "Start the server to check installed modules."
+            )
+        }
+        let modules = resolvedModules(for: snapshot)
+        let missingRequired = modules.filter { $0.required && !$0.available }
+        let readyCount = modules.filter(\.available).count
+        let detail = modules.map { module in
+            if module.available {
+                return "\(module.name): Ready"
+            }
+            let suffix = module.required ? "Missing" : "Optional"
+            return "\(module.name): \(suffix)"
+        }.joined(separator: ", ")
+
+        if !missingRequired.isEmpty {
+            let names = missingRequired.map(\.name).joined(separator: ", ")
+            return CompanionHealthCheck(
+                kind: .modules,
+                title: "Modules",
+                symbolName: "shippingbox",
+                state: .attention,
+                value: missingRequired.count == 1 ? "\(names) missing" : "\(missingRequired.count) missing",
+                detail: detail
+            )
+        }
+
+        if readyCount == modules.count {
+            return CompanionHealthCheck(
+                kind: .modules,
+                title: "Modules",
+                symbolName: "shippingbox",
+                state: .ok,
+                value: "All ready",
+                detail: detail
+            )
+        }
+
+        return CompanionHealthCheck(
+            kind: .modules,
+            title: "Modules",
+            symbolName: "shippingbox",
+            state: .ok,
+            value: "\(readyCount)/\(modules.count) ready",
+            detail: detail
+        )
     }
 
     public static func preferredAddress(for state: ServerState) -> String? {

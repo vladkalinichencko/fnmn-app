@@ -261,7 +261,7 @@ final class CredentialAndDiagnosticsTests: XCTestCase {
         )
         XCTAssertEqual(serverOnlyChecks[.server]?.state, .offline)
         XCTAssertEqual(serverOnlyChecks[.network]?.state, baseChecks[.network]?.state)
-        XCTAssertEqual(serverOnlyChecks[.narration]?.state, baseChecks[.narration]?.state)
+        XCTAssertEqual(serverOnlyChecks[.modules]?.state, .offline)
 
         let offlineNetworkSnapshot = ServerSnapshot(
             localAddress: baseSnapshot.localAddress,
@@ -277,23 +277,49 @@ final class CredentialAndDiagnosticsTests: XCTestCase {
         )
         XCTAssertEqual(networkOnlyChecks[.server]?.state, baseChecks[.server]?.state)
         XCTAssertEqual(networkOnlyChecks[.network]?.state, .offline)
-        XCTAssertEqual(networkOnlyChecks[.narration]?.state, baseChecks[.narration]?.state)
+        XCTAssertEqual(networkOnlyChecks[.modules]?.state, baseChecks[.modules]?.state)
 
-        let missingNarrationSnapshot = ServerSnapshot(
+        let optionalMissingSnapshot = ServerSnapshot(
             localAddress: baseSnapshot.localAddress,
             isLocalHealthy: true,
             tailscale: baseSnapshot.tailscale,
             narration: .unavailable(model: "qwen", backend: "mlx-audio", reason: "Not installed."),
+            modules: [
+                ServerModuleStatus(id: "articles", name: "Articles", available: true, required: true),
+                ServerModuleStatus(id: "pdf", name: "PDF", available: true, required: true),
+                ServerModuleStatus(id: "video", name: "Video", available: true, required: true),
+                ServerModuleStatus(id: "narration", name: "Narration", available: false, required: false, reason: "Not installed."),
+            ],
             disk: baseSnapshot.disk
         )
-        let narrationOnlyChecks = Dictionary(
+        let optionalMissingChecks = Dictionary(
             uniqueKeysWithValues: ServerSelectors.healthChecks(
-                for: ServerState(serverPhase: .running(missingNarrationSnapshot))
+                for: ServerState(serverPhase: .running(optionalMissingSnapshot))
             ).map { ($0.kind, $0) }
         )
-        XCTAssertEqual(narrationOnlyChecks[.server]?.state, baseChecks[.server]?.state)
-        XCTAssertEqual(narrationOnlyChecks[.network]?.state, baseChecks[.network]?.state)
-        XCTAssertEqual(narrationOnlyChecks[.narration]?.state, .attention)
+        XCTAssertEqual(optionalMissingChecks[.modules]?.state, .ok)
+        XCTAssertEqual(optionalMissingChecks[.modules]?.value, "3/4 ready")
+
+        let requiredMissingSnapshot = ServerSnapshot(
+            localAddress: baseSnapshot.localAddress,
+            isLocalHealthy: true,
+            tailscale: baseSnapshot.tailscale,
+            narration: baseSnapshot.narration,
+            modules: [
+                ServerModuleStatus(id: "articles", name: "Articles", available: true, required: true),
+                ServerModuleStatus(id: "pdf", name: "PDF", available: false, required: true, reason: "Install pymupdf."),
+                ServerModuleStatus(id: "video", name: "Video", available: true, required: true),
+                ServerModuleStatus(id: "narration", name: "Narration", available: false, required: false, reason: "Not installed."),
+            ],
+            disk: baseSnapshot.disk
+        )
+        let requiredMissingChecks = Dictionary(
+            uniqueKeysWithValues: ServerSelectors.healthChecks(
+                for: ServerState(serverPhase: .running(requiredMissingSnapshot))
+            ).map { ($0.kind, $0) }
+        )
+        XCTAssertEqual(requiredMissingChecks[.modules]?.state, .attention)
+        XCTAssertEqual(requiredMissingChecks[.modules]?.value, "PDF missing")
     }
 
     func testDiagnosticIncludesQueueAndDiskAndNeverContainsSecrets() {
@@ -341,7 +367,8 @@ final class CredentialAndDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains("Launch at login: On"))
         XCTAssertTrue(report.contains("- Server: Error"))
         XCTAssertTrue(report.contains("- Network: Connected"))
-        XCTAssertTrue(report.contains("- Narration: Ready"))
+        XCTAssertTrue(report.contains("- Modules: All ready"))
+        XCTAssertTrue(report.contains("- Narration: Ready (optional)"))
         XCTAssertTrue(report.contains("- Active: 1"))
         XCTAssertTrue(report.contains("- Queued: 1"))
         XCTAssertTrue(report.contains("- Failed: 1"))
@@ -406,11 +433,9 @@ final class CredentialAndDiagnosticsTests: XCTestCase {
 
         coordinator.copyCompanionDiagnostic()
         await waitUntil {
-            if case .info(_, "Diagnostic copied") = coordinator.state.noticePhase {
-                return true
-            }
-            return false
+            await !port.copiedStrings.isEmpty
         }
+        XCTAssertEqual(coordinator.state.noticePhase, .none)
 
         let copied = await port.copiedStrings
         guard let diagnostic = copied.last else {

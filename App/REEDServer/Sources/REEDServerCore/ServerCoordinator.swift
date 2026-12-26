@@ -12,6 +12,8 @@ public final class ServerCoordinator {
     @ObservationIgnored private let port: any ServerControlPort
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let noticeDuration: Duration
+    @ObservationIgnored private let lifecyclePollInterval: Duration
+    @ObservationIgnored private let lifecyclePollAttempts: Int
     @ObservationIgnored private let makeID: @Sendable () -> UUID
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -31,11 +33,15 @@ public final class ServerCoordinator {
         port: any ServerControlPort,
         pollInterval: Duration = .seconds(2),
         noticeDuration: Duration = .seconds(3),
+        lifecyclePollInterval: Duration = .milliseconds(250),
+        lifecyclePollAttempts: Int = 40,
         makeID: @escaping @Sendable () -> UUID = { UUID() }
     ) {
         self.port = port
         self.pollInterval = pollInterval
         self.noticeDuration = noticeDuration
+        self.lifecyclePollInterval = lifecyclePollInterval
+        self.lifecyclePollAttempts = lifecyclePollAttempts
         self.makeID = makeID
     }
 
@@ -405,20 +411,15 @@ public final class ServerCoordinator {
                 redactedSecrets: secrets
             )
             await self.port.copyToPasteboard(report)
-            self.showInfoNotice("Diagnostic copied")
         }
     }
 
-    public func copyDiagnostic(
-        _ report: String,
-        label: String = "Error details copied"
-    ) {
+    public func copyDiagnostic(_ report: String) {
         Task { [weak self] in
             guard let self else {
                 return
             }
             await self.port.copyToPasteboard(report)
-            self.showInfoNotice(label)
         }
     }
 
@@ -598,7 +599,6 @@ public final class ServerCoordinator {
             }
             if let link = self.pairingLink {
                 await self.port.copyToPasteboard(link)
-                self.showInfoNotice("Setup link copied")
             }
         }
     }
@@ -639,17 +639,22 @@ public final class ServerCoordinator {
                 return
             }
             do {
+                let desiredHealthy: Bool
                 switch lifecycle {
                 case .starting:
+                    desiredHealthy = true
                     try await self.port.startServer()
                 case .stopping:
+                    desiredHealthy = false
                     try await self.port.stopServer()
                 case .restarting:
+                    desiredHealthy = true
                     try await self.port.restartServer()
                 }
-                let nextRefreshID = self.makeID()
-                self.apply(.lifecycleSucceeded(requestID: requestID, nextRefreshID: nextRefreshID))
-                await self.performRefresh(requestID: nextRefreshID)
+                await self.awaitLifecycleHealth(
+                    lifecycleRequestID: requestID,
+                    desiredHealthy: desiredHealthy
+                )
             } catch is CancellationError {
                 return
             } catch {
@@ -662,26 +667,81 @@ public final class ServerCoordinator {
         }
     }
 
+    private func awaitLifecycleHealth(
+        lifecycleRequestID: UUID,
+        desiredHealthy: Bool
+    ) async {
+        let maxAttempts = max(lifecyclePollAttempts, 1)
+        var lastSnapshot: ServerSnapshot?
+        for attempt in 0..<maxAttempts {
+            if Task.isCancelled {
+                return
+            }
+            do {
+                let snapshot = try await port.fetchSnapshot()
+                lastSnapshot = snapshot
+                if snapshot.isLocalHealthy == desiredHealthy {
+                    let nextRefreshID = makeID()
+                    apply(.lifecycleSucceeded(requestID: lifecycleRequestID, nextRefreshID: nextRefreshID))
+                    apply(.refreshSucceeded(requestID: nextRefreshID, snapshot: snapshot))
+                    await pollActiveJobsOnce()
+                    return
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if attempt == maxAttempts - 1 {
+                    let diagnostic = ServerControlError.from(
+                        error,
+                        fallbackSummary: "Could not check REED server status."
+                    )
+                    apply(.lifecycleFailed(requestID: lifecycleRequestID, error: diagnostic))
+                    return
+                }
+            }
+            if attempt < maxAttempts - 1 {
+                do {
+                    try await Task.sleep(for: lifecyclePollInterval)
+                } catch {
+                    return
+                }
+            }
+        }
+        if let lastSnapshot {
+            let nextRefreshID = makeID()
+            apply(.lifecycleSucceeded(requestID: lifecycleRequestID, nextRefreshID: nextRefreshID))
+            apply(.refreshSucceeded(requestID: nextRefreshID, snapshot: lastSnapshot))
+            await pollActiveJobsOnce()
+        }
+    }
+
     private func performRefresh(requestID: UUID) async {
-        await pollActiveJobsOnce()
-        if Task.isCancelled {
-            return
+        let jobsTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            await self.pollActiveJobsOnce()
         }
         do {
             let snapshot = try await port.fetchSnapshot()
             if Task.isCancelled {
+                jobsTask.cancel()
                 return
             }
             apply(.refreshSucceeded(requestID: requestID, snapshot: snapshot))
         } catch is CancellationError {
+            jobsTask.cancel()
             return
         } catch {
+            jobsTask.cancel()
             let diagnostic = ServerControlError.from(
                 error,
                 fallbackSummary: "Could not check REED server status."
             )
             apply(.refreshFailed(requestID: requestID, error: diagnostic))
+            return
         }
+        await jobsTask.value
     }
 
     private func apply(_ action: ServerAction) {
@@ -690,7 +750,16 @@ public final class ServerCoordinator {
     }
 
     private func syncPollingTask() {
-        let shouldPoll = isPopoverOpen || !ServerSelectors.pollingJobIDs(in: state).isEmpty
+        let isServerHealthy: Bool
+        switch state.serverPhase {
+        case .running:
+            isServerHealthy = true
+        case let .refreshing(_, previous):
+            isServerHealthy = previous?.isLocalHealthy == true
+        case .idle, .offline, .changing, .failed:
+            isServerHealthy = false
+        }
+        let shouldPoll = (isPopoverOpen && isServerHealthy) || !ServerSelectors.pollingJobIDs(in: state).isEmpty
         if shouldPoll {
             if pollingTask == nil {
                 pollingTask = Task { [weak self] in

@@ -9,6 +9,7 @@ struct ServerMenuView: View {
     let coordinator: ServerCoordinator
 
     @State private var showsPairingPopover = false
+    @State private var showsModules = false
     @State private var jobsContentHeight: CGFloat = 0
 
     private static let maxVisibleRows = 10
@@ -138,10 +139,124 @@ struct ServerMenuView: View {
     private var checksSection: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.xs) {
             ForEach(ServerSelectors.healthChecks(for: state)) { check in
-                CompanionCheckRow(check: check)
+                if check.kind == .modules {
+                    modulesRow(for: check)
+                } else {
+                    REEDStatusRow(
+                        title: check.title,
+                        value: check.value,
+                        symbolName: check.symbolName,
+                        tone: tone(for: check.state),
+                        isSpinning: isChecking(check.state)
+                    )
+                    .help(check.detail)
+                }
             }
         }
         .padding(.horizontal, REEDSpacing.sm)
+    }
+
+    @ViewBuilder
+    private func modulesRow(for check: CompanionHealthCheck) -> some View {
+        let modules = ServerSelectors.moduleStatuses(for: state)
+        if modules.isEmpty {
+            REEDStatusRow(
+                title: check.title,
+                value: check.value,
+                symbolName: check.symbolName,
+                tone: tone(for: check.state),
+                isSpinning: isChecking(check.state)
+            )
+            .help(check.detail)
+        } else {
+            Button {
+                withAnimation(REEDMotion.snappy) {
+                    showsModules.toggle()
+                }
+            } label: {
+                REEDStatusRow(
+                    title: check.title,
+                    value: check.value,
+                    symbolName: check.symbolName,
+                    tone: tone(for: check.state),
+                    isSpinning: isChecking(check.state),
+                    trailingSymbolName: showsModules ? "chevron.up" : "chevron.down"
+                )
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(check.detail)
+
+            if showsModules {
+                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+                    ForEach(modules) { module in
+                        REEDStatusRow(
+                            title: module.name,
+                            value: moduleValue(for: module),
+                            symbolName: moduleSymbol(for: module),
+                            tone: moduleTone(for: module)
+                        )
+                        .help(moduleHelp(for: module))
+                    }
+                }
+                .padding(.leading, REEDMetrics.iconColumnWidth + REEDSpacing.sm)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    private func tone(for state: HealthCheckState) -> REEDStatusTone {
+        switch state {
+        case .ok:
+            return .ok
+        case .attention:
+            return .attention
+        case .offline, .checking:
+            return .muted
+        }
+    }
+
+    private func isChecking(_ state: HealthCheckState) -> Bool {
+        if case .checking = state {
+            return true
+        }
+        return false
+    }
+
+    private func moduleTone(for module: ServerModuleStatus) -> REEDStatusTone {
+        if module.available {
+            return .ok
+        }
+        return module.required ? .attention : .muted
+    }
+
+    private func moduleValue(for module: ServerModuleStatus) -> String {
+        if module.available {
+            return "Ready"
+        }
+        return module.required ? "Missing" : "Optional"
+    }
+
+    private func moduleSymbol(for module: ServerModuleStatus) -> String {
+        switch module.id {
+        case "articles":
+            return "doc.text"
+        case "pdf":
+            return "doc.richtext"
+        case "video":
+            return "play.rectangle"
+        case "narration":
+            return "waveform"
+        default:
+            return "cube"
+        }
+    }
+
+    private func moduleHelp(for module: ServerModuleStatus) -> String {
+        if module.available {
+            return "\(module.name) module is installed and ready."
+        }
+        return module.reason ?? "\(module.name) module is not installed."
     }
 
     private var connectionSection: some View {
@@ -163,13 +278,13 @@ struct ServerMenuView: View {
         let addressPresentation = addressSummary(for: snapshot)
         return LabeledControlRow(label: "Address") {
             Text(addressPresentation.text)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(addressPresentation.isConnected ? .primary : REEDColor.metaText)
+                .font(.body)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(addressPresentation.help)
         } trailing: {
-            CopyIconButton(help: "Copy server address", systemImage: "doc.on.doc") {
+            REEDCopyIconButton("Copy server address") {
                 coordinator.copyServerAddress()
             }
         }
@@ -177,40 +292,27 @@ struct ServerMenuView: View {
 
     private var tokenRow: some View {
         let isBusy = state.credentialPhase.isBusy
-        let isRevealed = state.credentialPhase.isRevealed
         let isConfirming = state.credentialPhase.isConfirmingRotation
 
         return LabeledControlRow(label: "Token") {
-            tokenValueView
-        } trailing: {
-            HStack(spacing: 0) {
-                REEDIconButton(
-                    isRevealed ? "Hide access token" : "Reveal access token",
-                    systemImage: isRevealed ? "eye.slash" : "eye",
-                    size: .compact,
-                    variant: .plain,
-                    isDisabled: isBusy || isConfirming
-                ) {
-                    coordinator.toggleTokenVisibility()
-                }
-
-                CopyIconButton(
-                    help: "Copy access token",
-                    systemImage: "doc.on.doc",
-                    isDisabled: isBusy
-                ) {
-                    coordinator.copyToken()
-                }
-
-                REEDIconButton(
-                    "Rotate access token",
-                    systemImage: "arrow.counterclockwise",
-                    size: .compact,
-                    variant: .plain,
-                    isDisabled: isBusy || isConfirming
-                ) {
+            Button {
+                coordinator.toggleTokenVisibility()
+            } label: {
+                tokenValueView
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || isConfirming)
+            .contextMenu {
+                Button("Rotate Access Token", systemImage: "arrow.counterclockwise", role: .destructive) {
                     coordinator.requestTokenRotation()
                 }
+                .disabled(isBusy || isConfirming)
+            }
+        } trailing: {
+            REEDCopyIconButton("Copy access token", isDisabled: isBusy) {
+                coordinator.copyToken()
             }
         }
     }
@@ -220,27 +322,26 @@ struct ServerMenuView: View {
         switch state.credentialPhase {
         case .masked, .confirmingRotation(.masked):
             Text("••••••••••••")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(REEDColor.metaText)
-                .help("Access token stored in Keychain")
+                .font(.body)
+                .foregroundStyle(.primary)
+                .help("Click to show or hide access token. Right-click to rotate.")
                 .accessibilityLabel("Access token hidden")
         case .loadingReveal:
             Text("Loading...")
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(REEDColor.metaText)
                 .accessibilityLabel("Loading access token")
         case let .revealed(token), let .confirmingRotation(.revealed(token)):
             Text(token)
-                .font(.system(.caption, design: .monospaced))
+                .font(.system(.body, design: .monospaced))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .textSelection(.enabled)
-                .help("Access token for manual device setup")
+                .help("Click to hide access token. Right-click to rotate.")
                 .accessibilityLabel("Access token revealed")
         case .rotating:
             Text("Rotating...")
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(REEDColor.metaText)
                 .accessibilityLabel("Rotating access token")
         }
@@ -402,7 +503,7 @@ struct ServerMenuView: View {
                         pairingPopoverContent
                     }
 
-                    REEDIconButton(
+                    REEDCopyIconButton(
                         "Copy Diagnostic",
                         systemImage: "doc.text.magnifyingglass",
                         size: .compact,
@@ -491,110 +592,15 @@ private struct LabeledControlRow<Value: View, Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: REEDSpacing.sm) {
+        HStack(alignment: .center, spacing: REEDSpacing.sm) {
             Text(label)
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(REEDColor.metaText)
-                .frame(width: 56, alignment: .leading)
+                .frame(width: 64, alignment: .leading)
             value()
             Spacer(minLength: REEDSpacing.xs)
             trailing()
         }
-    }
-}
-
-private struct CompanionCheckRow: View {
-    let check: CompanionHealthCheck
-
-    var body: some View {
-        HStack(spacing: REEDSpacing.sm) {
-            Image(systemName: check.symbolName)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(indicatorColor)
-                .frame(width: REEDMetrics.iconColumnWidth, alignment: .center)
-
-            Text(check.title)
-                .font(.subheadline)
-                .foregroundStyle(REEDColor.metaText)
-
-            Spacer(minLength: REEDSpacing.xs)
-
-            HStack(spacing: REEDSpacing.xs) {
-                if case .checking = check.state {
-                    ProgressView()
-                        .controlSize(.mini)
-                }
-                Text(check.value)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(valueColor)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, REEDSpacing.xxs)
-        .help(check.detail)
-    }
-
-    private var indicatorColor: Color {
-        switch check.state {
-        case .ok:
-            return .primary
-        case .attention:
-            return REEDColor.destructive
-        case .offline, .checking:
-            return REEDColor.metaText
-        }
-    }
-
-    private var valueColor: Color {
-        switch check.state {
-        case .ok:
-            return .primary
-        case .attention:
-            return REEDColor.destructive
-        case .offline, .checking:
-            return REEDColor.metaText
-        }
-    }
-}
-
-private struct CopyIconButton: View {
-    let help: String
-    let systemImage: String
-    var isDisabled: Bool = false
-    let action: () -> Void
-
-    @State private var didCopy = false
-    @State private var resetTask: Task<Void, Never>?
-
-    var body: some View {
-        Button {
-            action()
-            withAnimation(REEDMotion.snappy) {
-                didCopy = true
-            }
-            resetTask?.cancel()
-            resetTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(1500))
-                guard !Task.isCancelled else {
-                    return
-                }
-                withAnimation(REEDMotion.snappy) {
-                    didCopy = false
-                }
-            }
-        } label: {
-            Image(systemName: didCopy ? "checkmark" : systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: REEDMetrics.headerButtonSize, height: REEDMetrics.headerButtonSize)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .opacity(isDisabled ? 0.35 : 1)
-        .disabled(isDisabled)
-        .help(help)
-        .accessibilityLabel(didCopy ? "Copied" : help)
     }
 }
 
@@ -673,16 +679,12 @@ private struct CompanionJobRow: View {
                 lineLimit: 1
             )
         case let .failed(error, _):
-            HStack(alignment: .center, spacing: REEDSpacing.xs) {
-                Image(systemName: "exclamationmark.triangle")
-                    .frame(width: 16, height: 16)
-                Text(formattedFailureSummary(error.summary))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(REEDColor.metaText)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            REEDStatusLine(
+                text: formattedFailureSummary(error.summary),
+                symbolName: "exclamationmark.triangle",
+                tone: .failed,
+                lineLimit: 2
+            )
         case .succeeded:
             REEDStatusLine(
                 text: "Done",

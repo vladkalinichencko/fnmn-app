@@ -132,6 +132,28 @@ public struct ServerJob: Equatable, Sendable, Identifiable {
     }
 }
 
+public struct ServerModuleStatus: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let available: Bool
+    public let required: Bool
+    public let reason: String?
+
+    public init(
+        id: String,
+        name: String,
+        available: Bool,
+        required: Bool,
+        reason: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.available = available
+        self.required = required
+        self.reason = reason
+    }
+}
+
 public enum NarrationBackendStatus: Equatable, Sendable {
     case ready(model: String, backend: String)
     case unavailable(model: String, backend: String, reason: String)
@@ -148,6 +170,7 @@ public struct ServerSnapshot: Equatable, Sendable {
     public let isLocalHealthy: Bool
     public let tailscale: TailscaleStatus
     public let narration: NarrationBackendStatus
+    public let modules: [ServerModuleStatus]
     public let disk: DiskStatus
     public let checkedAt: Date
 
@@ -156,6 +179,7 @@ public struct ServerSnapshot: Equatable, Sendable {
         isLocalHealthy: Bool,
         tailscale: TailscaleStatus,
         narration: NarrationBackendStatus,
+        modules: [ServerModuleStatus] = [],
         disk: DiskStatus = .unknown,
         checkedAt: Date = Date()
     ) {
@@ -163,6 +187,7 @@ public struct ServerSnapshot: Equatable, Sendable {
         self.isLocalHealthy = isLocalHealthy
         self.tailscale = tailscale
         self.narration = narration
+        self.modules = modules
         self.disk = disk
         self.checkedAt = checkedAt
     }

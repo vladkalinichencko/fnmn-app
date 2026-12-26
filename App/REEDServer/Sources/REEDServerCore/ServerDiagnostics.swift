@@ -62,7 +62,7 @@ public enum LaunchAtLoginStatus: Equatable, Sendable {
 public enum HealthCheckKind: String, CaseIterable, Equatable, Sendable {
     case server
     case network
-    case narration
+    case modules
 }
 
 public enum HealthCheckState: Equatable, Sendable {
@@ -124,6 +124,7 @@ public enum CompanionDiagnosticFormatter {
     public static func format(
         serverPhase: ServerPhase,
         checks: [CompanionHealthCheck],
+        modules: [ServerModuleStatus] = [],
         launchAtLogin: LaunchAtLoginStatus,
         queue: QueueSummary,
         disk: DiskStatus,
@@ -141,6 +142,20 @@ public enum CompanionDiagnosticFormatter {
 
         for check in checks {
             lines.append("- \(check.title): \(check.value) (\(check.detail))")
+        }
+
+        if !modules.isEmpty {
+            lines.append("")
+            lines.append("Modules:")
+            for module in modules {
+                let requirement = module.required ? "required" : "optional"
+                if module.available {
+                    lines.append("- \(module.name): Ready (\(requirement))")
+                } else {
+                    let reason = module.reason ?? "Not installed."
+                    lines.append("- \(module.name): Missing (\(requirement)) - \(reason)")
+                }
+            }
         }
 
         if case let .failed(error, _, _) = serverPhase {

@@ -1277,4 +1277,43 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
     }
+
+    func testCompanionReusesUnifiedStatusRowsAndSilentCopyButtons() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let menuSource = try String(
+            contentsOf: root.appending(path: "App/REEDServer/Sources/REEDServer/ServerMenuView.swift"),
+            encoding: .utf8
+        )
+        let componentsSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+            encoding: .utf8
+        )
+        let coordinatorSource = try String(
+            contentsOf: root.appending(path: "App/REEDServer/Sources/REEDServerCore/ServerCoordinator.swift"),
+            encoding: .utf8
+        )
+
+        XCTAssertTrue(menuSource.contains("REEDStatusRow("))
+        XCTAssertTrue(menuSource.contains("REEDCopyIconButton("))
+        XCTAssertFalse(menuSource.contains("struct CompanionCheckRow"))
+        XCTAssertFalse(menuSource.contains("struct CopyIconButton"))
+        XCTAssertFalse(menuSource.contains("\"eye\""))
+        XCTAssertFalse(menuSource.contains("\"eye.slash\""))
+        XCTAssertFalse(coordinatorSource.contains("Diagnostic copied"))
+        XCTAssertFalse(coordinatorSource.contains("Error details copied"))
+        XCTAssertFalse(coordinatorSource.contains("Setup link copied"))
+
+        let statusRowBody = try XCTUnwrap(body(of: "public struct REEDStatusRow: View", in: componentsSource))
+        let foregroundLines = statusRowBody.components(separatedBy: "\n").filter { $0.contains(".foregroundStyle(") }
+        XCTAssertEqual(foregroundLines.count, 1)
+        XCTAssertTrue(foregroundLines[0].contains("tone.color"))
+
+        let statusLineBody = try XCTUnwrap(body(of: "public struct REEDStatusLine: View", in: componentsSource))
+        let statusLineForegrounds = statusLineBody.components(separatedBy: "\n").filter { $0.contains(".foregroundStyle(") }
+        XCTAssertEqual(statusLineForegrounds.count, 1)
+        XCTAssertFalse(statusLineBody.contains(".imageScale("))
+    }
 }

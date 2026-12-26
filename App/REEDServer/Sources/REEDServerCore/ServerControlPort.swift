@@ -103,6 +103,18 @@ public enum ServerWireDecoder {
         )
     }
 
+    struct RawHealthStatus: Decodable {
+        let status: String
+        let modules: [ServerModuleStatus]?
+    }
+
+    public static func decodeHealthModules(from data: Data) -> [ServerModuleStatus] {
+        guard let decoded = try? JSONDecoder().decode(RawHealthStatus.self, from: data) else {
+            return []
+        }
+        return decoded.modules ?? []
+    }
+
     public static func decodeNarrationStatus(from data: Data) throws -> NarrationBackendStatus {
         let raw = try JSONDecoder().decode(NarrationStatus.self, from: data)
         let model = raw.model ?? ""
