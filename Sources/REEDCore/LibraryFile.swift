@@ -1072,6 +1072,8 @@ public actor LibraryFile {
         let itemsPath = store.itemsDirectory.path
         let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: itemsPath)) ?? []
         let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
+        let stateDecoder = JSONDecoder()
+        let uncachedConflictURLs = await Self.unresolvedConflictURLs(in: cloudRoot)
         var fileStat = stat()
 
         for folderName in folderNames {
@@ -1108,11 +1110,16 @@ public actor LibraryFile {
                 loadedState = cached.state
                 updatedStates[stateURL] = cached
             } else {
-                let hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
+                let hasConflicts: Bool
+                if let uncachedConflictURLs {
+                    hasConflicts = uncachedConflictURLs.contains(stateURL.standardizedFileURL)
+                } else {
+                    hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
+                }
                 if hasConflicts {
                     loadedState = try store.readState(at: stateURL)
                 } else {
-                    loadedState = try store.readStateFast(at: stateURL)
+                    loadedState = try store.readStateFast(at: stateURL, decoder: stateDecoder)
                     if let loadedState {
                         updatedStates[stateURL] = CachedArticleState(modified: modified, size: size, state: loadedState)
                     }
@@ -1166,6 +1173,96 @@ public actor LibraryFile {
             updatedCollections: updatedCollections,
             waiting: waitingCount
         )
+    }
+
+    private enum ConflictScope: Sendable {
+        case ubiquityDocuments
+        case folder(URL)
+
+        var value: Any {
+            switch self {
+            case .ubiquityDocuments:
+                NSMetadataQueryUbiquitousDocumentsScope
+            case let .folder(url):
+                url
+            }
+        }
+    }
+
+    private nonisolated static func unresolvedConflictURLs(in cloudRoot: URL) async -> Set<URL>? {
+        let isUbiquitous = (try? cloudRoot.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
+        guard isUbiquitous else {
+            return []
+        }
+
+        let scope: ConflictScope
+        if let containerURL = FileManager.default.url(forUbiquityContainerIdentifier: nil),
+           cloudRoot.standardizedFileURL.path.hasPrefix(containerURL.standardizedFileURL.path) {
+            scope = .ubiquityDocuments
+        } else {
+            scope = .folder(cloudRoot)
+        }
+
+        return await queryUnresolvedConflicts(scope: scope)
+    }
+
+    @MainActor
+    private final class ConflictQueryBox {
+        private let query = NSMetadataQuery()
+        private var token: NSObjectProtocol?
+        private var continuation: CheckedContinuation<Set<URL>?, Never>?
+
+        func run(scope: Any) async -> Set<URL>? {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                query.searchScopes = [scope]
+                query.predicate = NSPredicate(
+                    format: "%K == TRUE",
+                    NSMetadataUbiquitousItemHasUnresolvedConflictsKey
+                )
+                token = NotificationCenter.default.addObserver(
+                    forName: .NSMetadataQueryDidFinishGathering,
+                    object: query,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else {
+                            return
+                        }
+                        var conflicted = Set<URL>()
+                        for index in 0..<self.query.resultCount {
+                            if let item = self.query.result(at: index) as? NSMetadataItem,
+                               let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL {
+                                conflicted.insert(url.standardizedFileURL)
+                            }
+                        }
+                        self.finish(with: conflicted)
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.finish(with: nil)
+                }
+                query.start()
+            }
+        }
+
+        private func finish(with urls: Set<URL>?) {
+            guard let continuation else {
+                return
+            }
+            self.continuation = nil
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+                self.token = nil
+            }
+            query.stop()
+            continuation.resume(returning: urls)
+        }
+    }
+
+    @MainActor
+    private static func queryUnresolvedConflicts(scope: ConflictScope) async -> Set<URL>? {
+        await ConflictQueryBox().run(scope: scope.value)
     }
 
     public func runPassiveJournalAudit(

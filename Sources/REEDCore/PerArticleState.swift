@@ -509,9 +509,9 @@ public struct PerArticleStateStore: Sendable {
         try read(at: stateURL, merging: PerArticleState.merged)
     }
 
-    public func readStateFast(at stateURL: URL) throws -> PerArticleState? {
+    public func readStateFast(at stateURL: URL, decoder: JSONDecoder = JSONDecoder()) throws -> PerArticleState? {
         let data = try Data(contentsOf: stateURL)
-        return try JSONDecoder().decode(PerArticleState.self, from: data)
+        return try decoder.decode(PerArticleState.self, from: data)
     }
 
     public func writeState(_ state: PerArticleState) throws {
@@ -756,13 +756,29 @@ public enum PerArticleStateMigration {
             nextSnapshot.albums.removeAll { deletedCollectionNames.contains($0) }
         }
 
+        var articleIndexByID: [String: Int] = [:]
+        articleIndexByID.reserveCapacity(nextSnapshot.articles.count)
+        for (index, entry) in nextSnapshot.articles.enumerated() {
+            articleIndexByID[entry.material.id] = index
+        }
+        var archivedSet = Set(nextSnapshot.archived)
+        var newlyArchivedIDs: [String] = []
+        var archivedDidChange = false
+        var replacedAnnotationsByID: [String: [Annotation]] = [:]
+
         for (itemID, itemState) in states {
             if let deletion = itemState.deletedAt {
-                let delivery = nextSnapshot.articles.first { $0.material.id == itemID }?.deliveredAt
+                let delivery = articleIndexByID[itemID].flatMap { nextSnapshot.articles[$0].deliveredAt }
                 let imported = delivery ?? nextSnapshot.addedAt[itemID] ?? .distantPast
                 if imported <= deletion && (nextSnapshot.deletedAt[itemID] ?? .distantPast) < deletion {
                     nextSnapshot.delete(itemID, at: deletion)
                     nextProgress = nextProgress.applying(.forget(itemID: itemID))
+                    articleIndexByID.removeAll(keepingCapacity: true)
+                    for (index, entry) in nextSnapshot.articles.enumerated() {
+                        articleIndexByID[entry.material.id] = index
+                    }
+                    archivedSet.remove(itemID)
+                    archivedDidChange = true
                 }
                 if (itemState.addedAt ?? .distantPast) <= deletion {
                     continue
@@ -781,16 +797,20 @@ public enum PerArticleStateMigration {
             }
 
             if itemState.isArchived || itemState.archivedAtUpdatedAt != nil {
-                nextSnapshot.archived.removeAll { $0 == itemID }
                 if itemState.isArchived {
-                    nextSnapshot.archived.append(itemID)
+                    if archivedSet.insert(itemID).inserted {
+                        newlyArchivedIDs.append(itemID)
+                        archivedDidChange = true
+                    }
+                } else if archivedSet.remove(itemID) != nil {
+                    archivedDidChange = true
                 }
             }
 
             if itemState.customTitle != nil || itemState.customTitleUpdatedAt != nil {
                 let title = itemState.customTitle.flatMap { $0.isEmpty ? nil : $0 }
                 nextSnapshot.titles[itemID] = title
-                if let index = nextSnapshot.articles.firstIndex(where: { $0.material.id == itemID }) {
+                if let index = articleIndexByID[itemID] {
                     let entry = nextSnapshot.articles[index]
                     if let effectiveTitle = title ?? entry.originalTitle, effectiveTitle != entry.material.title {
                         nextSnapshot.articles[index] = entry.renamed(to: effectiveTitle)
@@ -802,8 +822,7 @@ public enum PerArticleStateMigration {
                 nextSnapshot.addedAt[itemID] = addedAt
             }
 
-            nextSnapshot.annotations.removeAll { $0.materialID == itemID }
-            nextSnapshot.annotations.append(contentsOf: itemState.annotations)
+            replacedAnnotationsByID[itemID] = itemState.annotations
 
             if itemState.resetAt != nil {
                 nextProgress = nextProgress.applying(.reset(itemID: itemID))
@@ -842,6 +861,25 @@ public enum PerArticleStateMigration {
                 reading.progress = itemState.progress
             }
             nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading
+        }
+
+        if archivedDidChange {
+            var updatedArchived = nextSnapshot.archived.filter { archivedSet.contains($0) }
+            let existingArchived = Set(updatedArchived)
+            for itemID in newlyArchivedIDs where archivedSet.contains(itemID) && !existingArchived.contains(itemID) {
+                updatedArchived.append(itemID)
+            }
+            nextSnapshot.archived = updatedArchived
+        }
+
+        if !replacedAnnotationsByID.isEmpty {
+            var updatedAnnotations = nextSnapshot.annotations.filter { replacedAnnotationsByID[$0.materialID] == nil }
+            for itemID in states.keys.sorted() {
+                if let itemAnnotations = replacedAnnotationsByID[itemID], !itemAnnotations.isEmpty {
+                    updatedAnnotations.append(contentsOf: itemAnnotations)
+                }
+            }
+            nextSnapshot.annotations = updatedAnnotations
         }
 
         return (nextSnapshot, nextProgress)

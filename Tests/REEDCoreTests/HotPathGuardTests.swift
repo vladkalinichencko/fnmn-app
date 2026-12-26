@@ -264,6 +264,7 @@ final class HotPathGuardTests: XCTestCase {
         XCTAssertTrue(itemScan.contains("lstat("), "scanPerArticleStates must stat state.json via POSIX lstat")
         XCTAssertTrue(itemScan.contains("SF_DATALESS"), "scanPerArticleStates must detect dataless files via SF_DATALESS")
         XCTAssertTrue(itemScan.contains("store.readStateFast("), "scanPerArticleStates must decode non-conflicted files via readStateFast")
+        XCTAssertTrue(itemScan.contains("unresolvedConflictURLs(in:"), "scanPerArticleStates must batch conflict detection via unresolvedConflictURLs")
         XCTAssertFalse(itemScan.contains("store.allStateFiles()"), "scanPerArticleStates must not enumerate folders via URL resource properties")
         XCTAssertFalse(itemScan.contains("CloudFolder.isLocal("), "scanPerArticleStates must not call CloudFolder.isLocal per item")
         XCTAssertFalse(itemScan.contains(".ubiquitousItemDownloadingStatusKey"), "scanPerArticleStates must not query ubiquitousItemDownloadingStatusKey per item")
@@ -273,6 +274,18 @@ final class HotPathGuardTests: XCTestCase {
         let elseRange = try XCTUnwrap(afterCacheCheck.range(of: "} else {"))
         let hitBranch = String(afterCacheCheck[..<elseRange.lowerBound])
         XCTAssertFalse(hitBranch.contains("resourceValues("), "cache hits in scanPerArticleStates must not query URL resourceValues")
+
+        let conflictHelper = try XCTUnwrap(declarationBody("private nonisolated static func unresolvedConflictURLs(", in: source))
+        XCTAssertTrue(conflictHelper.contains("queryUnresolvedConflicts(scope:"), "unresolvedConflictURLs must delegate to queryUnresolvedConflicts")
+        let conflictBox = try XCTUnwrap(declarationBody("private final class ConflictQueryBox", in: source))
+        XCTAssertTrue(conflictBox.contains("NSMetadataQuery()"), "ConflictQueryBox must use one NSMetadataQuery instead of per-file IPC")
+
+        let perArticleURL = root.appending(path: "Sources/REEDCore/PerArticleState.swift")
+        let perArticleSource = try String(contentsOf: perArticleURL, encoding: .utf8)
+        let applyBody = try XCTUnwrap(declarationBody("public static func apply(", in: perArticleSource))
+        XCTAssertFalse(applyBody.contains("nextSnapshot.archived.removeAll"), "PerArticleStateMigration.apply must not scan archived array per item")
+        XCTAssertFalse(applyBody.contains("nextSnapshot.annotations.removeAll"), "PerArticleStateMigration.apply must not scan annotations array per item")
+        XCTAssertFalse(applyBody.contains("nextSnapshot.articles.first"), "PerArticleStateMigration.apply must index articles instead of scanning per item")
 
         let portURL = root.appending(path: "Sources/REEDCore/LibraryStoragePort.swift")
         let portSource = try String(contentsOf: portURL, encoding: .utf8)
