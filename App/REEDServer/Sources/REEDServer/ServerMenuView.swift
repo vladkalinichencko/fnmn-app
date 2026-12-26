@@ -32,15 +32,6 @@ struct ServerMenuView: View {
         ServerSelectors.visibleFailedJobs(in: state)
     }
 
-    private var isHeaderBusy: Bool {
-        switch state.serverPhase {
-        case .refreshing, .changing:
-            return true
-        case .idle, .running, .offline, .failed:
-            return false
-        }
-    }
-
     private var pairingTaskID: String {
         let address = state.serverPhase.snapshot?.preferredAddress ?? ""
         return "\(showsPairingPopover)-\(address)"
@@ -90,17 +81,15 @@ struct ServerMenuView: View {
                 Spacer(minLength: REEDSpacing.sm)
 
                 REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
-                    if isHeaderBusy {
-                        REEDGlassSpinner()
-                    }
-
                     ForEach(ServerSelectors.headerActions(for: state)) { action in
                         REEDIconButton(
                             action.title,
                             systemImage: action.symbolName,
                             size: .compact,
                             variant: action.isProminent ? .glassProminent : .glass,
-                            isDisabled: action.isDisabled
+                            isDisabled: action.isDisabled,
+                            isBusy: action.isBusy,
+                            tooltip: action.tooltip
                         ) {
                             performHeaderAction(action.kind)
                         }

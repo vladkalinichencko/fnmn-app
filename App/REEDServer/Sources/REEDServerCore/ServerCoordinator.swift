@@ -651,6 +651,7 @@ public final class ServerCoordinator {
                     desiredHealthy = true
                     try await self.port.restartServer()
                 }
+                self.apply(.lifecycleStepChanged(.waitingForHealth, requestID: requestID))
                 await self.awaitLifecycleHealth(
                     lifecycleRequestID: requestID,
                     desiredHealthy: desiredHealthy

@@ -127,7 +127,7 @@ final class ServerStateTests: XCTestCase {
         state = serverReduce(state, .lifecycleRequested(.starting, requestID: startID))
         XCTAssertEqual(
             state.serverPhase,
-            .changing(.starting, requestID: startID, previous: offlineSnapshot)
+            .changing(.starting, step: .runningCommand, requestID: startID, previous: offlineSnapshot)
         )
         XCTAssertFalse(ServerSelectors.canStartServer(in: state))
         XCTAssertFalse(ServerSelectors.canStopServer(in: state))
@@ -164,7 +164,7 @@ final class ServerStateTests: XCTestCase {
         state = serverReduce(state, .lifecycleRequested(.restarting, requestID: restartID))
         XCTAssertEqual(
             state.serverPhase,
-            .changing(.restarting, requestID: restartID, previous: healthySnapshot)
+            .changing(.restarting, step: .runningCommand, requestID: restartID, previous: healthySnapshot)
         )
         let restartError = UserFacingIssue(
             code: "restart_failed",
@@ -182,7 +182,7 @@ final class ServerStateTests: XCTestCase {
         state = serverReduce(state, .lifecycleRequested(.stopping, requestID: stopID))
         XCTAssertEqual(
             state.serverPhase,
-            .changing(.stopping, requestID: stopID, previous: healthySnapshot)
+            .changing(.stopping, step: .runningCommand, requestID: stopID, previous: healthySnapshot)
         )
         state = serverReduce(state, .lifecycleSucceeded(requestID: stopID, nextRefreshID: stopRefreshID))
         state = serverReduce(state, .refreshSucceeded(requestID: stopRefreshID, snapshot: offlineSnapshot))
@@ -244,7 +244,7 @@ final class ServerStateTests: XCTestCase {
         let coordinator = ServerCoordinator(port: port, pollInterval: .seconds(60))
         coordinator.startServer()
 
-        guard case .changing(.starting, _, _) = coordinator.state.serverPhase else {
+        guard case .changing(.starting, _, _, _) = coordinator.state.serverPhase else {
             XCTFail("Expected changing(.starting) immediately after startServer()")
             return
         }
@@ -788,9 +788,9 @@ final class ServerStateTests: XCTestCase {
             .refreshing(requestID: UUID(), previous: nil),
             .running(healthySnapshot),
             .offline(offlineSnapshot),
-            .changing(.starting, requestID: UUID(), previous: nil),
-            .changing(.stopping, requestID: UUID(), previous: nil),
-            .changing(.restarting, requestID: UUID(), previous: nil),
+            .changing(.starting, step: .runningCommand, requestID: UUID(), previous: nil),
+            .changing(.stopping, step: .runningCommand, requestID: UUID(), previous: nil),
+            .changing(.restarting, step: .runningCommand, requestID: UUID(), previous: nil),
             .failed(error, retryAction: .refresh, previous: nil),
         ]
         let runningJob = ServerJob(
@@ -976,16 +976,24 @@ final class ServerStateTests: XCTestCase {
             .idle,
             .refreshing(requestID: UUID(), previous: nil),
             .running(healthySnapshot),
-            .changing(.starting, requestID: UUID(), previous: nil),
         ]
         for phase in quietPhases {
             XCTAssertNil(ServerSelectors.statusReason(for: ServerState(serverPhase: phase)))
+        }
+        for action in ServerLifecycleAction.allCases {
+            for step in ServerLifecycleStep.allCases {
+                let phase = ServerPhase.changing(action, step: step, requestID: UUID(), previous: nil)
+                XCTAssertEqual(
+                    ServerSelectors.statusReason(for: ServerState(serverPhase: phase)),
+                    action.tooltip(for: step)
+                )
+            }
         }
     }
 
     func testHeaderActionsAreDistinctAndValidAcrossAllPhases() {
         let issue = UserFacingIssue(code: "err", summary: "Failed", detail: "detail")
-        let allPhases: [ServerPhase] = [
+        var allPhases: [ServerPhase] = [
             .idle,
             .refreshing(requestID: UUID(), previous: nil),
             .refreshing(requestID: UUID(), previous: offlineSnapshot),
@@ -993,15 +1001,17 @@ final class ServerStateTests: XCTestCase {
             .running(healthySnapshot),
             .offline(nil),
             .offline(offlineSnapshot),
-            .changing(.starting, requestID: UUID(), previous: offlineSnapshot),
-            .changing(.stopping, requestID: UUID(), previous: healthySnapshot),
-            .changing(.restarting, requestID: UUID(), previous: healthySnapshot),
             .failed(issue, retryAction: .refresh, previous: nil),
             .failed(issue, retryAction: .refresh, previous: healthySnapshot),
             .failed(issue, retryAction: .startServer, previous: offlineSnapshot),
             .failed(issue, retryAction: .stopServer, previous: healthySnapshot),
             .failed(issue, retryAction: .restartServer, previous: healthySnapshot),
         ]
+        for action in ServerLifecycleAction.allCases {
+            for step in ServerLifecycleStep.allCases {
+                allPhases.append(.changing(action, step: step, requestID: UUID(), previous: offlineSnapshot))
+            }
+        }
 
         for phase in allPhases {
             let actions = ServerSelectors.headerActions(for: ServerState(serverPhase: phase))
@@ -1010,7 +1020,11 @@ final class ServerStateTests: XCTestCase {
             XCTAssertEqual(Set(actions.map(\.symbolName)).count, actions.count, "Duplicate symbol in \(phase)")
             XCTAssertTrue(
                 actions.allSatisfy { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                "Empty tooltip title in \(phase)"
+                "Empty title in \(phase)"
+            )
+            XCTAssertTrue(
+                actions.allSatisfy { !$0.tooltip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                "Empty tooltip in \(phase)"
             )
             XCTAssertTrue(
                 actions.contains(where: { $0.kind == .stopAndQuit }),
@@ -1022,6 +1036,36 @@ final class ServerStateTests: XCTestCase {
                 "Duplicate circular arrow symbols in \(phase): \(symbols)"
             )
         }
+
+        for action in ServerLifecycleAction.allCases {
+            let requestID = UUID()
+            let initial = serverReduce(
+                ServerState(serverPhase: .offline(offlineSnapshot)),
+                .lifecycleRequested(action, requestID: requestID)
+            )
+            let stale = serverReduce(initial, .lifecycleStepChanged(.waitingForHealth, requestID: UUID()))
+            XCTAssertEqual(stale.serverPhase, initial.serverPhase)
+
+            let waiting = serverReduce(initial, .lifecycleStepChanged(.waitingForHealth, requestID: requestID))
+            let startActions = ServerSelectors.headerActions(for: initial)
+            let waitingActions = ServerSelectors.headerActions(for: waiting)
+            let busyStart = startActions.filter(\.isBusy)
+            let busyWaiting = waitingActions.filter(\.isBusy)
+            XCTAssertEqual(busyStart.count, 1)
+            XCTAssertEqual(busyWaiting.count, 1)
+            let expectedKind: ServerHeaderActionKind = switch action {
+            case .starting: .start
+            case .stopping: .stop
+            case .restarting: .restart
+            }
+            XCTAssertEqual(busyStart[0].kind, expectedKind)
+            XCTAssertEqual(busyWaiting[0].kind, expectedKind)
+            XCTAssertNotEqual(busyStart[0].tooltip, busyWaiting[0].tooltip)
+        }
+
+        let failedStart = ServerState(serverPhase: .failed(issue, retryAction: .startServer, previous: offlineSnapshot))
+        let retryStart = ServerSelectors.headerActions(for: failedStart).first { $0.kind == .start }
+        XCTAssertEqual(retryStart?.tooltip.contains(issue.summary), true)
 
         let offlineActions = ServerSelectors.headerActions(for: ServerState(serverPhase: .offline(offlineSnapshot)))
         XCTAssertTrue(offlineActions.contains(where: { $0.kind == .start && $0.symbolName == "play.fill" && $0.isProminent }))

@@ -1298,6 +1298,9 @@ final class ArchitectureGuardTests: XCTestCase {
 
         XCTAssertTrue(menuSource.contains("REEDStatusRow("))
         XCTAssertTrue(menuSource.contains("REEDCopyIconButton("))
+        XCTAssertTrue(menuSource.contains("isBusy: action.isBusy"))
+        XCTAssertTrue(menuSource.contains("tooltip: action.tooltip"))
+        XCTAssertFalse(menuSource.contains("REEDGlassSpinner("))
         XCTAssertFalse(menuSource.contains("struct CompanionCheckRow"))
         XCTAssertFalse(menuSource.contains("struct CopyIconButton"))
         XCTAssertFalse(menuSource.contains("\"eye\""))

@@ -47,6 +47,8 @@ public struct REEDIconButton: View {
     public var size: REEDIconButtonSize
     public var variant: REEDIconButtonVariant
     public var isDisabled: Bool
+    public var isBusy: Bool
+    public var tooltip: String?
     public let action: () -> Void
 
     public init(
@@ -55,6 +57,8 @@ public struct REEDIconButton: View {
         size: REEDIconButtonSize = .compact,
         variant: REEDIconButtonVariant = .glass,
         isDisabled: Bool = false,
+        isBusy: Bool = false,
+        tooltip: String? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -62,21 +66,42 @@ public struct REEDIconButton: View {
         self.size = size
         self.variant = variant
         self.isDisabled = isDisabled
+        self.isBusy = isBusy
+        self.tooltip = tooltip
         self.action = action
     }
 
     public var body: some View {
-        let base = Button(title, systemImage: systemImage, action: action)
-            .labelStyle(.iconOnly)
-            .font(size.iconFont)
-            .frame(width: size.points, height: size.points)
-            .contentShape(.circle)
-            .buttonStyle(.plain)
+        let base = Button(action: action) {
+            if isBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(busyTint)
+            } else {
+                Image(systemName: systemImage)
+                    .font(size.iconFont)
+            }
+        }
+        .accessibilityLabel(tooltip ?? title)
+        .frame(width: size.points, height: size.points)
+        .contentShape(.circle)
+        .buttonStyle(.plain)
 
         styled(base)
-            .opacity(isDisabled ? 0.35 : 1)
-            .disabled(isDisabled)
-            .help(title)
+            .opacity(isDisabled && !isBusy ? 0.35 : 1)
+            .disabled(isDisabled || isBusy)
+            .help(tooltip ?? title)
+    }
+
+    private var busyTint: Color {
+        switch variant {
+        case .glassProminent, .solidAccent:
+            return REEDColor.onAccent
+        case .glass, .plain:
+            return .primary
+        case .plainSecondary:
+            return .secondary
+        }
     }
 
     @ViewBuilder

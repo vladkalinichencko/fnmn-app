@@ -1,19 +1,51 @@
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerLifecycleAction: Equatable, Sendable {
+public enum ServerLifecycleStep: CaseIterable, Equatable, Sendable {
+    case runningCommand
+    case waitingForHealth
+}
+
+public enum ServerLifecycleAction: CaseIterable, Equatable, Sendable {
     case starting
     case stopping
     case restarting
 
     public var progressLabel: String {
-        switch self {
-        case .starting:
+        progressLabel(for: .runningCommand)
+    }
+
+    public func progressLabel(for step: ServerLifecycleStep) -> String {
+        switch (self, step) {
+        case (.starting, .runningCommand):
             return "Starting Server..."
-        case .stopping:
+        case (.starting, .waitingForHealth):
+            return "Waiting for Server..."
+        case (.stopping, .runningCommand):
             return "Stopping Server..."
-        case .restarting:
+        case (.stopping, .waitingForHealth):
+            return "Confirming Shutdown..."
+        case (.restarting, .runningCommand):
             return "Restarting Server..."
+        case (.restarting, .waitingForHealth):
+            return "Waiting for Server..."
+        }
+    }
+
+    public func tooltip(for step: ServerLifecycleStep) -> String {
+        switch (self, step) {
+        case (.starting, .runningCommand):
+            return "Starting launch agents for the server and Tailscale..."
+        case (.starting, .waitingForHealth):
+            return "Launch agents started. Waiting for the local server to respond..."
+        case (.stopping, .runningCommand):
+            return "Stopping launch agents for the server and Tailscale..."
+        case (.stopping, .waitingForHealth):
+            return "Waiting for the local server to finish shutting down..."
+        case (.restarting, .runningCommand):
+            return "Restarting the local server service..."
+        case (.restarting, .waitingForHealth):
+            return "Restart signal sent. Waiting for the local server to respond..."
         }
     }
 
@@ -54,7 +86,7 @@ public enum ServerPhase: Equatable, Sendable {
     case refreshing(requestID: UUID, previous: ServerSnapshot?)
     case running(ServerSnapshot)
     case offline(ServerSnapshot?)
-    case changing(ServerLifecycleAction, requestID: UUID, previous: ServerSnapshot?)
+    case changing(ServerLifecycleAction, step: ServerLifecycleStep, requestID: UUID, previous: ServerSnapshot?)
     case failed(UserFacingIssue, retryAction: ServerRetryAction, previous: ServerSnapshot?)
 
     public var snapshot: ServerSnapshot? {
@@ -67,7 +99,7 @@ public enum ServerPhase: Equatable, Sendable {
             return snapshot
         case let .offline(snapshot):
             return snapshot
-        case let .changing(_, _, previous):
+        case let .changing(_, _, _, previous):
             return previous
         case let .failed(_, _, previous):
             return previous
@@ -225,6 +257,7 @@ public enum ServerAction: Equatable, Sendable {
     case refreshFailed(requestID: UUID, error: UserFacingIssue)
 
     case lifecycleRequested(ServerLifecycleAction, requestID: UUID)
+    case lifecycleStepChanged(ServerLifecycleStep, requestID: UUID)
     case lifecycleSucceeded(requestID: UUID, nextRefreshID: UUID)
     case lifecycleFailed(requestID: UUID, error: UserFacingIssue)
 

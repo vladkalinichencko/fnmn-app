@@ -230,9 +230,9 @@ final class CredentialAndDiagnosticsTests: XCTestCase {
             .refreshing(requestID: UUID(), previous: nil),
             .running(baseSnapshot),
             .offline(baseSnapshot),
-            .changing(.starting, requestID: UUID(), previous: nil),
-            .changing(.stopping, requestID: UUID(), previous: nil),
-            .changing(.restarting, requestID: UUID(), previous: nil),
+            .changing(.starting, step: .runningCommand, requestID: UUID(), previous: nil),
+            .changing(.stopping, step: .runningCommand, requestID: UUID(), previous: nil),
+            .changing(.restarting, step: .runningCommand, requestID: UUID(), previous: nil),
             .failed(issue, retryAction: .refresh, previous: nil),
         ]
 
