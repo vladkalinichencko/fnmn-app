@@ -517,6 +517,10 @@ struct ServerMenuView: View {
                 Text("Approve REED Companion in System Settings > Login Items.")
                     .font(.caption2)
                     .foregroundStyle(REEDColor.metaText)
+            } else if case let .unavailable(reason) = state.launchAtLogin {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(REEDColor.metaText)
             }
         }
         .padding(.horizontal, REEDSpacing.sm)
