@@ -4,6 +4,8 @@ import SwiftUI
 
 struct AudioNarrationBar: View {
     let player: AudioNarrationPlayer
+    @State private var scrubFraction: Double?
+    @State private var showsSpeedPicker = false
 
     var body: some View {
         Group {
@@ -23,6 +25,7 @@ struct AudioNarrationBar: View {
             }
         }
         .reedSurface(.floatingBar())
+        .animation(REEDMotion.snappy, value: showsSpeedPicker)
     }
 
     private func preparingContent(stage: String, done: Int?, total: Int?) -> some View {
@@ -68,40 +71,45 @@ struct AudioNarrationBar: View {
     ) -> some View {
         let clampedDuration = max(duration, 0)
         let clampedCurrent = min(max(currentTime, 0), clampedDuration)
-        let progress = clampedDuration > 0 ? clampedCurrent / clampedDuration : 0
+        let liveProgress = clampedDuration > 0 ? clampedCurrent / clampedDuration : 0
+        let displayedProgress = scrubFraction ?? liveProgress
+        let displayedTime = scrubFraction.map { $0 * clampedDuration } ?? clampedCurrent
 
         return VStack(spacing: REEDSpacing.sm) {
             VStack(spacing: REEDSpacing.xs) {
-                REEDProgressLine(progress: progress)
+                scrubTrack(progress: displayedProgress, duration: clampedDuration)
                 HStack {
-                    Text(Self.formatTimestamp(clampedCurrent))
+                    Text(Self.formatTimestamp(displayedTime))
                     Spacer()
-                    Text("-\(Self.formatTimestamp(max(clampedDuration - clampedCurrent, 0)))")
+                    Text("-\(Self.formatTimestamp(max(clampedDuration - displayedTime, 0)))")
                 }
                 .font(REEDTypography.timestamp)
                 .foregroundStyle(.secondary)
             }
 
+            if showsSpeedPicker {
+                speedPickerRow(activeRate: rate)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             HStack(spacing: 12) {
-                Menu {
-                    ForEach(NarrationState.supportedRates, id: \.self) { option in
-                        Button {
-                            player.setRate(option)
-                        } label: {
-                            if abs(option - rate) < 0.01 {
-                                Label(Self.formatRate(option), systemImage: "checkmark")
-                            } else {
-                                Text(Self.formatRate(option))
-                            }
-                        }
-                    }
+                Button {
+                    showsSpeedPicker.toggle()
                 } label: {
                     Text(Self.formatRate(rate))
                         .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .frame(minWidth: 42, minHeight: 32)
+                        .foregroundStyle(showsSpeedPicker ? REEDColor.onAccent : .primary)
+                        .padding(.horizontal, REEDSpacing.sm)
+                        .frame(minWidth: 46, minHeight: 30)
+                        .background {
+                            if showsSpeedPicker {
+                                Capsule()
+                                    .fill(REEDColor.accent)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Playback Speed \(Self.formatRate(rate))")
 
                 Spacer(minLength: 4)
 
@@ -109,8 +117,8 @@ struct AudioNarrationBar: View {
                     player.previousBlock()
                 }
 
-                REEDIconButton("Back 15 Seconds", systemImage: "gobackward.15", size: .regular, variant: .plain) {
-                    player.skip(by: -15)
+                REEDIconButton("Back 10 Seconds", systemImage: "gobackward.10", size: .regular, variant: .plain) {
+                    player.skip(by: -NarrationState.skipInterval)
                 }
 
                 REEDIconButton(
@@ -122,8 +130,8 @@ struct AudioNarrationBar: View {
                     player.togglePlayPause()
                 }
 
-                REEDIconButton("Forward 15 Seconds", systemImage: "goforward.15", size: .regular, variant: .plain) {
-                    player.skip(by: 15)
+                REEDIconButton("Forward 10 Seconds", systemImage: "goforward.10", size: .regular, variant: .plain) {
+                    player.skip(by: NarrationState.skipInterval)
                 }
 
                 REEDIconButton("Next Block", systemImage: "forward.end.fill", size: .regular, variant: .plain) {
@@ -135,6 +143,69 @@ struct AudioNarrationBar: View {
                 closeButton
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private func scrubTrack(progress: Double, duration: Double) -> some View {
+        REEDProgressLine(progress: progress)
+            .padding(.vertical, REEDSpacing.xs)
+            .contentShape(.rect)
+            .overlay {
+                GeometryReader { geometry in
+                    Color.clear
+                        .contentShape(.rect)
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    guard duration > 0, geometry.size.width > 0 else {
+                                        return
+                                    }
+                                    scrubFraction = min(max(Double(value.location.x / geometry.size.width), 0), 1)
+                                }
+                                .onEnded { value in
+                                    guard duration > 0, geometry.size.width > 0 else {
+                                        scrubFraction = nil
+                                        return
+                                    }
+                                    let fraction = min(max(Double(value.location.x / geometry.size.width), 0), 1)
+                                    scrubFraction = nil
+                                    player.seek(to: fraction * duration)
+                                }
+                        )
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Narration Progress")
+            .accessibilityValue("\(Int((min(max(progress, 0), 1) * 100).rounded())) percent")
+    }
+
+    private func speedPickerRow(activeRate: Float) -> some View {
+        HStack(spacing: REEDSpacing.xs) {
+            ForEach(NarrationState.supportedRates, id: \.self) { option in
+                let isSelected = abs(option - activeRate) < 0.01
+                Button {
+                    player.setRate(option)
+                    showsSpeedPicker = false
+                } label: {
+                    Text(Self.formatRate(option))
+                        .font(.footnote.weight(isSelected ? .semibold : .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? REEDColor.onAccent : .primary)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(REEDColor.accent)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(REEDSpacing.xxs)
+        .background {
+            Capsule()
+                .fill(REEDColor.hoverFill)
         }
     }
 

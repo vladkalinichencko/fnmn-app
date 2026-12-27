@@ -10,6 +10,8 @@ struct MarkedMarkdown: MarkupParser {
     var boldsWordStarts = false
     var finds: [TextSpan] = []
     var activeFind: TextSpan?
+    var narrationCursor: NarrationCursor?
+    var narrationSegment: NarrationSegment?
 
     func attributedString(for input: String) throws -> AttributedString {
         var attributedText = try Self.parse(input, baseURL: baseURL)
@@ -29,8 +31,50 @@ struct MarkedMarkdown: MarkupParser {
         if boldsWordStarts {
             Self.boldWordStarts(&attributedText)
         }
+        if let narrationCursor,
+           let narrationSegment,
+           let highlight = NarrationAligner.highlight(
+               for: narrationCursor,
+               in: narrationSegment,
+               renderedText: String(attributedText.characters)
+           ) {
+            Self.applyNarration(highlight, to: &attributedText)
+        }
 
         return attributedText
+    }
+
+    private static func applyNarration(_ highlight: NarrationWordHighlight, to attributedText: inout AttributedString) {
+        let plainString = String(attributedText.characters)
+        let splitIndex = attributedIndex(atUTF16Offset: highlight.spokenEnd, in: plainString, of: attributedText)
+        if let splitIndex, splitIndex < attributedText.endIndex {
+            attributedText[splitIndex ..< attributedText.endIndex].foregroundColor =
+                Color.primary.opacity(REEDColor.narrationDimmedOpacity)
+        }
+        if attributedText.startIndex < (splitIndex ?? attributedText.endIndex) {
+            let spokenEndIndex = splitIndex ?? attributedText.endIndex
+            attributedText[attributedText.startIndex ..< spokenEndIndex].foregroundColor = .primary
+        }
+        if let activeSpan = highlight.activeSpan,
+           let activeRange = range(of: activeSpan, in: attributedText) {
+            attributedText[activeRange].backgroundColor = .highlight
+            attributedText[activeRange].foregroundColor = .primary
+        }
+    }
+
+    private static func attributedIndex(
+        atUTF16Offset offset: Int,
+        in plainString: String,
+        of attributedText: AttributedString
+    ) -> AttributedString.Index? {
+        let utf16View = plainString.utf16
+        let clampedOffset = min(max(offset, 0), utf16View.count)
+        guard let utf16Index = utf16View.index(utf16View.startIndex, offsetBy: clampedOffset, limitedBy: utf16View.endIndex) else {
+            return nil
+        }
+        let characterIndex = String.Index(utf16Index, within: plainString) ?? plainString.endIndex
+        let characterDistance = plainString.distance(from: plainString.startIndex, to: characterIndex)
+        return attributedText.characters.index(attributedText.startIndex, offsetBy: characterDistance)
     }
 
     private static func paint(_ span: TextSpan, _ color: Color, in attributedText: inout AttributedString) {

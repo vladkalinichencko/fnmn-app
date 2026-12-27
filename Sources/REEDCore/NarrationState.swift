@@ -56,6 +56,7 @@ public enum NarrationPhase: Equatable, Sendable {
 
 public struct NarrationState: Equatable, Sendable {
     public static let supportedRates: [Float] = [0.8, 1.0, 1.25, 1.5, 2.0]
+    public static let skipInterval: TimeInterval = 10
 
     public var phase: NarrationPhase
     public var requestID: Int
@@ -230,6 +231,259 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
     return nextState
 }
 
+public struct NarrationCursor: Equatable, Sendable {
+    public let piece: Int
+    public let time: Double
+    public let segmentFraction: Double
+    public let wordIndex: Int?
+    public let word: NarrationWord?
+    public let alignment: NarrationAlignment
+
+    public init(
+        piece: Int,
+        time: Double,
+        segmentFraction: Double,
+        wordIndex: Int?,
+        word: NarrationWord?,
+        alignment: NarrationAlignment
+    ) {
+        self.piece = piece
+        self.time = time
+        self.segmentFraction = segmentFraction
+        self.wordIndex = wordIndex
+        self.word = word
+        self.alignment = alignment
+    }
+}
+
+public struct NarrationWordHighlight: Equatable, Hashable, Sendable {
+    public let spokenEnd: Int
+    public let activeSpan: TextSpan?
+
+    public init(spokenEnd: Int, activeSpan: TextSpan?) {
+        self.spokenEnd = spokenEnd
+        self.activeSpan = activeSpan
+    }
+}
+
+public enum NarrationAligner {
+    private static let sentenceEndings = Set<Character>([".", "!", "?", "…"])
+    private static let clauseEndings = Set<Character>([",", ";", ":", "—", "–"])
+
+    public static func resolvedWords(for segment: NarrationSegment) -> (words: [NarrationWord], alignment: NarrationAlignment) {
+        if !segment.words.isEmpty {
+            return (segment.words, segment.alignment ?? .model)
+        }
+        return (proportionalWords(for: segment.text, start: segment.start, end: segment.end), .proportional)
+    }
+
+    public static func proportionalWords(
+        for text: String,
+        start: Double,
+        end: Double
+    ) -> [NarrationWord] {
+        let safeStart = max(start, 0)
+        let safeDuration = max(end - safeStart, 0)
+        let tokenRanges = wordRanges(in: text)
+        guard !tokenRanges.isEmpty else {
+            return []
+        }
+
+        let weights = tokenRanges.map { range in
+            wordWeight(String(text[range]))
+        }
+        let totalWeight = weights.reduce(0, +)
+        let denominator = totalWeight > 0 ? totalWeight : Double(tokenRanges.count)
+
+        var cursor = safeStart
+        var result: [NarrationWord] = []
+        result.reserveCapacity(tokenRanges.count)
+
+        for index in tokenRanges.indices {
+            let tokenRange = tokenRanges[index]
+            let tokenText = String(text[tokenRange])
+            let wordEnd = index == tokenRanges.count - 1
+                ? safeStart + safeDuration
+                : cursor + safeDuration * (weights[index] / denominator)
+            let clampedEnd = max(wordEnd, cursor)
+            let charStart = text.distance(from: text.startIndex, to: tokenRange.lowerBound)
+            let charEnd = text.distance(from: text.startIndex, to: tokenRange.upperBound)
+            result.append(
+                NarrationWord(
+                    text: tokenText,
+                    start: cursor,
+                    end: clampedEnd,
+                    charStart: charStart,
+                    charEnd: charEnd
+                )
+            )
+            cursor = clampedEnd
+        }
+
+        return result
+    }
+
+    public static func highlight(
+        for cursor: NarrationCursor,
+        in segment: NarrationSegment,
+        renderedText: String
+    ) -> NarrationWordHighlight? {
+        guard cursor.piece == segment.piece else {
+            return nil
+        }
+
+        let totalLength = renderedText.utf16.count
+        guard totalLength > 0 else {
+            return nil
+        }
+
+        let resolved = resolvedWords(for: segment).words
+        guard !resolved.isEmpty else {
+            let clampedFraction = min(max(cursor.segmentFraction, 0), 1)
+            let offset = min(max(Int((Double(totalLength) * clampedFraction).rounded(.down)), 0), totalLength)
+            return NarrationWordHighlight(spokenEnd: offset, activeSpan: nil)
+        }
+
+        let targetWordIndex = cursor.wordIndex.flatMap { resolved.indices.contains($0) ? $0 : nil }
+            ?? wordIndex(at: cursor.time, in: resolved)
+            ?? 0
+        let mappedSpans = mapWords(resolved, to: renderedText)
+
+        if let activeSpan = mappedSpans[targetWordIndex] {
+            return NarrationWordHighlight(
+                spokenEnd: min(max(activeSpan.end, 0), totalLength),
+                activeSpan: activeSpan
+            )
+        }
+
+        let clampedFraction = min(max(cursor.segmentFraction, 0), 1)
+        let approximateOffset = min(max(Int((Double(totalLength) * clampedFraction).rounded()), 0), totalLength)
+        let fallbackSpan = wordSpan(nearUTF16Offset: approximateOffset, in: renderedText)
+        let spokenEnd = fallbackSpan.map { min(max($0.end, 0), totalLength) } ?? approximateOffset
+        return NarrationWordHighlight(spokenEnd: spokenEnd, activeSpan: fallbackSpan)
+    }
+
+    public static func wordIndex(at time: TimeInterval, in words: [NarrationWord]) -> Int? {
+        guard !words.isEmpty else {
+            return nil
+        }
+        if time < words[0].start {
+            return 0
+        }
+        if let containingIndex = words.firstIndex(where: { time >= $0.start && time < $0.end }) {
+            return containingIndex
+        }
+        if let precedingIndex = words.lastIndex(where: { $0.start <= time }) {
+            return precedingIndex
+        }
+        return words.indices.last
+    }
+
+    private static func mapWords(_ words: [NarrationWord], to renderedText: String) -> [TextSpan?] {
+        let nsText = renderedText as NSString
+        var searchLocation = 0
+        var spans: [TextSpan?] = []
+        spans.reserveCapacity(words.count)
+
+        for word in words {
+            if let span = findWordSpan(word.text, in: nsText, from: searchLocation) {
+                spans.append(span)
+                searchLocation = span.end
+            } else {
+                spans.append(nil)
+            }
+        }
+
+        return spans
+    }
+
+    private static func findWordSpan(_ rawWord: String, in text: NSString, from location: Int) -> TextSpan? {
+        let searchRange = NSRange(location: location, length: max(text.length - location, 0))
+        guard searchRange.length > 0 else {
+            return nil
+        }
+
+        let exactMatch = text.range(
+            of: rawWord,
+            options: [.caseInsensitive, .diacriticInsensitive],
+            range: searchRange
+        )
+        if exactMatch.location != NSNotFound, exactMatch.length > 0 {
+            return TextSpan(start: exactMatch.location, length: exactMatch.length)
+        }
+
+        let trimmedWord = rawWord.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard !trimmedWord.isEmpty else {
+            return nil
+        }
+        let trimmedMatch = text.range(
+            of: trimmedWord,
+            options: [.caseInsensitive, .diacriticInsensitive],
+            range: searchRange
+        )
+        guard trimmedMatch.location != NSNotFound, trimmedMatch.length > 0 else {
+            return nil
+        }
+        return TextSpan(start: trimmedMatch.location, length: trimmedMatch.length)
+    }
+
+    private static func wordRanges(in text: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var index = text.startIndex
+
+        while index < text.endIndex {
+            while index < text.endIndex, text[index].isWhitespace {
+                index = text.index(after: index)
+            }
+            guard index < text.endIndex else {
+                break
+            }
+            let wordStart = index
+            while index < text.endIndex, !text[index].isWhitespace {
+                index = text.index(after: index)
+            }
+            ranges.append(wordStart ..< index)
+        }
+
+        return ranges
+    }
+
+    private static func wordSpan(nearUTF16Offset offset: Int, in text: String) -> TextSpan? {
+        let ranges = wordRanges(in: text)
+        guard !ranges.isEmpty else {
+            return nil
+        }
+        let utf16View = text.utf16
+        for range in ranges {
+            let start = utf16View.distance(from: utf16View.startIndex, to: range.lowerBound)
+            let end = utf16View.distance(from: utf16View.startIndex, to: range.upperBound)
+            if offset <= end {
+                return TextSpan(start: start, length: max(end - start, 0))
+            }
+        }
+        guard let lastRange = ranges.last else {
+            return nil
+        }
+        let start = utf16View.distance(from: utf16View.startIndex, to: lastRange.lowerBound)
+        let end = utf16View.distance(from: utf16View.startIndex, to: lastRange.upperBound)
+        return TextSpan(start: start, length: max(end - start, 0))
+    }
+
+    private static func wordWeight(_ word: String) -> Double {
+        let baseWeight = Double(max(word.count, 1))
+        guard let trailing = word.last else {
+            return baseWeight
+        }
+        if sentenceEndings.contains(trailing) {
+            return baseWeight + 2.5
+        }
+        if clauseEndings.contains(trailing) {
+            return baseWeight + 1.2
+        }
+        return baseWeight
+    }
+}
+
 extension NarrationTimeline {
     public func segment(at time: TimeInterval) -> NarrationSegment? {
         guard let index = segmentIndex(at: time) else {
@@ -240,6 +494,61 @@ extension NarrationTimeline {
 
     public func segment(forPiece piece: Int) -> NarrationSegment? {
         segments.first { $0.piece == piece }
+    }
+
+    public func cursor(at time: TimeInterval) -> NarrationCursor? {
+        guard let activeSegment = segment(at: time) else {
+            return nil
+        }
+        let clampedTime = min(max(time, activeSegment.start), max(activeSegment.end, activeSegment.start))
+        let resolved = NarrationAligner.resolvedWords(for: activeSegment)
+        let activeWordIndex = NarrationAligner.wordIndex(at: clampedTime, in: resolved.words)
+        let activeWord = activeWordIndex.map { resolved.words[$0] }
+        let fraction = segmentFraction(at: clampedTime, in: activeSegment, activeWord: activeWord)
+        return NarrationCursor(
+            piece: activeSegment.piece,
+            time: clampedTime,
+            segmentFraction: fraction,
+            wordIndex: activeWordIndex,
+            word: activeWord,
+            alignment: resolved.alignment
+        )
+    }
+
+    public func time(forPiece piece: Int, fraction: Double = 0) -> TimeInterval? {
+        guard let targetSegment = segment(forPiece: piece) else {
+            return nil
+        }
+        let clampedFraction = min(max(fraction, 0), 1)
+        let duration = max(targetSegment.end - targetSegment.start, 0)
+        guard duration > 0 else {
+            return targetSegment.start
+        }
+        let resolved = NarrationAligner.resolvedWords(for: targetSegment).words
+        if !resolved.isEmpty, clampedFraction > 0, clampedFraction < 1 {
+            let wordPosition = Int((Double(resolved.count - 1) * clampedFraction).rounded(.down))
+            let safeIndex = min(max(wordPosition, 0), resolved.count - 1)
+            return min(max(resolved[safeIndex].start, targetSegment.start), targetSegment.end)
+        }
+        return targetSegment.start + duration * clampedFraction
+    }
+
+    private func segmentFraction(
+        at time: TimeInterval,
+        in segment: NarrationSegment,
+        activeWord: NarrationWord?
+    ) -> Double {
+        let totalLength = segment.text.count
+        if let activeWord,
+           let charEnd = activeWord.charEnd,
+           totalLength > 0 {
+            return min(max(Double(charEnd) / Double(totalLength), 0), 1)
+        }
+        let duration = segment.end - segment.start
+        guard duration > 0 else {
+            return 0
+        }
+        return min(max((time - segment.start) / duration, 0), 1)
     }
 
     public func nextSegment(after time: TimeInterval) -> NarrationSegment? {

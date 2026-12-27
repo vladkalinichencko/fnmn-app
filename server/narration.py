@@ -48,6 +48,119 @@ _STRIKE = re.compile(r"~~(.+?)~~")
 _TEX_TEXT = re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^}]*)\}")
 _TEX_COMMAND = re.compile(r"\\[A-Za-z]+")
 _HAS_ALNUM = re.compile(r"[^\W_]", re.UNICODE)
+_WORD_SPAN = re.compile(r"\S+")
+_SENTENCE_END = frozenset(".!?…")
+_CLAUSE_END = frozenset(",;:—–")
+
+
+@dataclass(frozen=True)
+class WordTiming:
+    text: str
+    start: float
+    end: float
+    char_start: int | None = None
+    char_end: int | None = None
+
+
+def _word_weight(word: str) -> float:
+    base = max(len(word), 1)
+    trailing = word[-1] if word else ""
+    if trailing in _SENTENCE_END:
+        return base + 2.5
+    if trailing in _CLAUSE_END:
+        return base + 1.2
+    return float(base)
+
+
+def _locate_word_spans(text: str, words: Sequence[WordTiming]) -> list[WordTiming]:
+    located: list[WordTiming] = []
+    search_from = 0
+    lowered_text = text.casefold()
+    for word in words:
+        char_start = word.char_start
+        char_end = word.char_end
+        if char_start is None or char_end is None or char_start < 0 or char_end < char_start or char_end > len(text):
+            needle = word.text.strip().casefold()
+            if needle:
+                found = lowered_text.find(needle, search_from)
+                if found >= 0:
+                    char_start = found
+                    char_end = found + len(needle)
+                    search_from = char_end
+                else:
+                    char_start = None
+                    char_end = None
+            else:
+                char_start = None
+                char_end = None
+        else:
+            search_from = max(search_from, char_end)
+        located.append(
+            WordTiming(
+                text=word.text,
+                start=word.start,
+                end=word.end,
+                char_start=char_start,
+                char_end=char_end,
+            )
+        )
+    return located
+
+
+def proportional_word_timings(text: str, duration: float) -> list[WordTiming]:
+    safe_duration = max(duration, 0.0)
+    matches = list(_WORD_SPAN.finditer(text))
+    if not matches:
+        return []
+    weights = [_word_weight(match.group(0)) for match in matches]
+    total_weight = sum(weights) or float(len(matches))
+    cursor = 0.0
+    timings: list[WordTiming] = []
+    last_index = len(matches) - 1
+    for index, (match, weight) in enumerate(zip(matches, weights, strict=True)):
+        word_end = safe_duration if index == last_index else cursor + safe_duration * (weight / total_weight)
+        timings.append(
+            WordTiming(
+                text=match.group(0),
+                start=cursor,
+                end=max(word_end, cursor),
+                char_start=match.start(),
+                char_end=match.end(),
+            )
+        )
+        cursor = max(word_end, cursor)
+    return timings
+
+
+def _normalize_model_words(text: str, duration: float, words: Sequence[WordTiming]) -> list[WordTiming] | None:
+    if not words:
+        return None
+    safe_duration = max(duration, 0.0)
+    normalized: list[WordTiming] = []
+    previous_end = 0.0
+    for word in words:
+        stripped = word.text.strip()
+        if not stripped:
+            continue
+        start = min(max(float(word.start), 0.0), safe_duration)
+        end = min(max(float(word.end), start), safe_duration)
+        if start < previous_end:
+            start = previous_end
+        if end < start:
+            end = start
+        normalized.append(
+            WordTiming(
+                text=word.text,
+                start=start,
+                end=end,
+                char_start=word.char_start,
+                char_end=word.char_end,
+            )
+        )
+        previous_end = end
+    if not normalized:
+        return None
+    return _locate_word_spans(text, normalized)
 
 
 def configured_model() -> str:
@@ -77,6 +190,7 @@ class SynthesizedAudio:
     pcm16: bytes
     sample_rate: int
     channels: int = 1
+    words: tuple[WordTiming, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,6 +198,52 @@ class NarrationResult:
     audio_path: Path
     timeline_path: Path
     timeline: dict[str, Any]
+
+
+class AlignmentPort(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    def align(
+        self,
+        text: str,
+        duration: float,
+        words: Sequence[WordTiming] = (),
+    ) -> tuple[list[WordTiming], str]: ...
+
+
+class ProportionalAligner:
+    @property
+    def name(self) -> str:
+        return "proportional"
+
+    def align(
+        self,
+        text: str,
+        duration: float,
+        words: Sequence[WordTiming] = (),
+    ) -> tuple[list[WordTiming], str]:
+        return proportional_word_timings(text, duration), "proportional"
+
+
+class ModelOrProportionalAligner:
+    @property
+    def name(self) -> str:
+        return "model"
+
+    def align(
+        self,
+        text: str,
+        duration: float,
+        words: Sequence[WordTiming] = (),
+    ) -> tuple[list[WordTiming], str]:
+        normalized = _normalize_model_words(text, duration, words)
+        if normalized is not None:
+            return normalized, "model"
+        return proportional_word_timings(text, duration), "proportional"
+
+
+DEFAULT_ALIGNER: AlignmentPort = ModelOrProportionalAligner()
 
 
 class NarratorPort(Protocol):
@@ -246,6 +406,7 @@ def narrate_blocks(
     *,
     voice: str | None = None,
     narrator: NarratorPort | None = None,
+    aligner: AlignmentPort | None = None,
     report: Report = lambda *_: None,
     pause_seconds: float = DEFAULT_PAUSE_SECONDS,
 ) -> NarrationResult:
@@ -264,6 +425,7 @@ def narrate_blocks(
         )
 
     engine = narrator or DEFAULT_NARRATOR
+    word_aligner = aligner or DEFAULT_ALIGNER
     total = len(speakable)
     report("narrating", 0, total)
 
@@ -272,6 +434,7 @@ def narrate_blocks(
     frame_cursor = 0
     pcm_chunks: list[bytes] = []
     segments: list[dict[str, Any]] = []
+    alignment_modes: set[str] = set()
 
     for done, (piece_index, spoken_text) in enumerate(speakable, 1):
         chunk = engine.synthesize(spoken_text, voice=voice)
@@ -307,12 +470,21 @@ def narrate_blocks(
         chunk_frames = len(chunk.pcm16) // frame_width
         start_time = frame_cursor / sample_rate
         end_time = (frame_cursor + chunk_frames) / sample_rate
+        chunk_duration = end_time - start_time
+        aligned_words, alignment_mode = word_aligner.align(spoken_text, chunk_duration, chunk.words)
+        alignment_modes.add(alignment_mode)
+        serialized_words = [
+            _serialize_word(word, offset=start_time)
+            for word in aligned_words
+        ]
         segments.append(
             {
                 "piece": piece_index,
                 "start": round(start_time, 4),
                 "end": round(end_time, 4),
                 "text": spoken_text,
+                "alignment": alignment_mode,
+                "words": serialized_words,
             }
         )
         pcm_chunks.append(chunk.pcm16)
@@ -332,17 +504,37 @@ def narrate_blocks(
     timeline_path = output_dir / "timeline.json"
     _write_wav(audio_path, b"".join(pcm_chunks), sample_rate, channels)
 
+    timeline_alignment = _timeline_alignment(alignment_modes)
     timeline: dict[str, Any] = {
         "item_id": item_id,
         "model": engine.model_name,
         "duration": round(frame_cursor / sample_rate, 4),
         "format": "wav",
+        "alignment": timeline_alignment,
         "segments": segments,
     }
     incoming_timeline = timeline_path.with_suffix(".incoming")
     incoming_timeline.write_text(json.dumps(timeline, ensure_ascii=False), encoding="utf-8")
     incoming_timeline.replace(timeline_path)
     return NarrationResult(audio_path=audio_path, timeline_path=timeline_path, timeline=timeline)
+
+
+def _serialize_word(word: WordTiming, *, offset: float) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "text": word.text,
+        "start": round(offset + word.start, 4),
+        "end": round(offset + word.end, 4),
+    }
+    if word.char_start is not None and word.char_end is not None:
+        payload["char_start"] = word.char_start
+        payload["char_end"] = word.char_end
+    return payload
+
+
+def _timeline_alignment(modes: set[str]) -> str:
+    if len(modes) == 1:
+        return next(iter(modes))
+    return "mixed"
 
 
 def _write_wav(path: Path, pcm16: bytes, sample_rate: int, channels: int) -> None:

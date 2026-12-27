@@ -115,9 +115,19 @@ struct MaterialReader: View {
             ? Set(flights.map(\.id))
             : []
 
+        let activeNarrationPiece = narration?.phase.activePiece
+        let activeNarrationCursor = activeNarrationPiece.flatMap { piece in
+            narration?.cursor?.piece == piece ? narration?.cursor : nil
+        }
+        let activeNarrationSegment = activeNarrationPiece.flatMap { piece in
+            narration?.segment(forPiece: piece)
+        }
+
         ReadingSession(
             reader: reader,
-            narratedPiece: narration?.phase.activePiece,
+            narratedPiece: activeNarrationPiece,
+            narrationCursor: activeNarrationCursor,
+            narrationSegment: activeNarrationSegment,
             isMeasuringHeadings: isContentsMounted,
             hiddenHeadingPieces: hiddenBodyHeadings,
             onHeadingFrameChange: { piece, frame in
@@ -239,7 +249,15 @@ struct MaterialReader: View {
                         .environment(library)
                 }
             }
+            .onChange(of: isNarrationActive) { _, active in
+                reader.setNarrationActive(active)
+                if !active {
+                    reader.onNarrationSeek = nil
+                }
+            }
             .onDisappear {
+                reader.setNarrationActive(false)
+                reader.onNarrationSeek = nil
                 narration?.stop()
                 Task {
                     await library.saveProgress()
@@ -293,6 +311,8 @@ struct MaterialReader: View {
     private func toggleNarration() {
         if let existing = narration, existing.phase.isActive {
             existing.stop()
+            reader.setNarrationActive(false)
+            reader.onNarrationSeek = nil
             return
         }
 
@@ -305,9 +325,14 @@ struct MaterialReader: View {
             player = created
         }
 
-        player.onActivePieceChanged = { piece in
-            reader.send(.narratedPiece(piece))
+        reader.setNarrationActive(true)
+        reader.onNarrationSeek = { [weak player] piece, fraction in
+            player?.seek(toPiece: piece, fraction: fraction, resumeIfPaused: true)
         }
+        player.onCursorChanged = { cursor in
+            reader.send(.narratedCursor(cursor))
+        }
+        player.onActivePieceChanged = nil
 
         let baseURL = reader.baseURL
         let blocks = AudioNarrationPlayer.narrationBlocks(from: reader.document) { markdown in
