@@ -112,11 +112,12 @@ final class LibrarySyncTests: XCTestCase {
             blocks: [],
             body: "Old content."
         )
-        let archiveURL = deliveries.appending(path: "gone.tar")
-        try DeliveryArchive.write(package, files: [], to: archiveURL)
-        try FileManager.default.setAttributes([.modificationDate: createdAt], ofItemAtPath: archiveURL.path)
-
         let store = PerArticleStateStore(cloudRoot: cloud)
+        let itemFolder = store.itemFolder(for: deletedID)
+        try FileManager.default.createDirectory(at: itemFolder, withIntermediateDirectories: true)
+        let packageURL = store.packageFileURL(for: deletedID)
+        try JSONEncoder().encode(package).write(to: packageURL)
+        try FileManager.default.setAttributes([.modificationDate: createdAt], ofItemAtPath: packageURL.path)
         try store.writeState(PerArticleState(itemID: deletedID, deletedAt: deletedAt))
 
         var reportedSteps: [ImportStep] = []
@@ -204,12 +205,6 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertFalse(pair.pad.progress.status(of: itemID).isRead)
         let catalogCache = pair.root.appending(path: "pad-cache/catalog.sqlite")
         XCTAssertFalse(FileManager.default.fileExists(atPath: catalogCache.path))
-        let logURL = pair.pad.storageURL.appending(path: "contradictions.log")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: logURL.path))
-        let logContent = try String(contentsOf: logURL, encoding: .utf8)
-        XCTAssertTrue(logContent.contains(itemID))
-        XCTAssertTrue(logContent.contains("field=isRead"))
-        XCTAssertEqual(logContent.split(separator: "\n").count, 1)
     }
 
     func testAnnotationsAreRestoredAfterLocalCatalogLossFromPerArticleState() async throws {

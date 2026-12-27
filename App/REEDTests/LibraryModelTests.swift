@@ -173,15 +173,15 @@ final class LibraryModelTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
         }
         let cloud = root.appending(path: "REED")
-        let deliveries = cloud.appending(path: "deliveries")
-        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
         let package = ImportPackage(
             material: Material(id: "article:reindex", kind: .article, title: "Old Timer", sourceURL: URL(string: "https://example.com/old")!),
             sections: [],
             blocks: [],
             body: "A paragraph about a waffle iron."
         )
-        try writeDelivery(package, to: deliveries.appending(path: "old.tar"))
+        let folder = PerArticleStateStore(cloudRoot: cloud).itemFolder(for: package.material.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(package).write(to: folder.appending(path: PerArticleStateStore.packageFileName))
 
         await model.load()
         try await model.linkLibraryFolder(cloud) { _ in }
@@ -269,14 +269,13 @@ final class LibraryModelTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://dl.acm.org/doi/4"))
         try await model.storePlaceholder(for: .web(url))
         let entry = try XCTUnwrap(model.snapshot.articles.first)
-        let deliveries = cloud.appending(path: "deliveries")
-        let before = try FileManager.default.contentsOfDirectory(atPath: deliveries.path)
-        XCTAssertEqual(before.count, 1)
+        let packageURL = PerArticleStateStore(cloudRoot: cloud).packageFileURL(for: entry.material.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: packageURL.path))
 
         await model.apply(.delete(itemID: entry.material.id))
 
         XCTAssertTrue(model.snapshot.articles.isEmpty)
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: deliveries.path).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: packageURL.path))
     }
 
     func testReportFailureDismissFailureAndClosePreviewUpdateModelState() async throws {
@@ -308,20 +307,16 @@ final class LibraryModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let imageURL = root.appending(path: "hero.png")
-        try Data("png-bytes".utf8).write(to: imageURL)
-
         let articlePackage = ImportPackage(
             material: Material(id: "article:nomedia", kind: .article, title: "No Unpack", sourceURL: URL(string: "https://example.com/nomedia")!),
             sections: [],
             blocks: [],
             body: "![hero](images/hero.png)\n\nUnique xylophone paragraph."
         )
-        try DeliveryArchive.write(
-            articlePackage,
-            files: [(path: "images/hero.png", source: imageURL)],
-            to: deliveries.appending(path: "nomedia.tar")
-        )
+        let itemFolder = PerArticleStateStore(cloudRoot: cloud).itemFolder(for: "article:nomedia")
+        try FileManager.default.createDirectory(at: itemFolder.appending(path: "images"), withIntermediateDirectories: true)
+        try Data("png-bytes".utf8).write(to: itemFolder.appending(path: "images/hero.png"))
+        try JSONEncoder().encode(articlePackage).write(to: itemFolder.appending(path: PerArticleStateStore.packageFileName))
 
         let model = LibraryModel(
             storageURL: root.appending(path: "app"),
@@ -413,7 +408,9 @@ final class LibraryModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let placeholder = deliveries.appending(path: ".pending.tar.icloud")
+        let pendingFolder = PerArticleStateStore(cloudRoot: cloud).itemFolder(for: "article:arrived")
+        try FileManager.default.createDirectory(at: pendingFolder, withIntermediateDirectories: true)
+        let placeholder = pendingFolder.appending(path: ".package.json.icloud")
         try Data("stub".utf8).write(to: placeholder)
 
         let model = LibraryModel(
@@ -431,7 +428,7 @@ final class LibraryModelTests: XCTestCase {
             blocks: [],
             body: "Downloaded from iCloud."
         )
-        try DeliveryArchive.write(arrivedPackage, files: [], to: deliveries.appending(path: "pending.tar"))
+        try JSONEncoder().encode(arrivedPackage).write(to: pendingFolder.appending(path: PerArticleStateStore.packageFileName))
 
         model.handleObservedFolderChange()
         let deadline = ContinuousClock.now + .seconds(5)

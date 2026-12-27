@@ -1083,4 +1083,87 @@ final class FolderFirstStorageTests: XCTestCase {
         XCTAssertEqual(afterRestart.readingLine, ReadingLine(piece: 41, fraction: 0.25))
         XCTAssertEqual(afterRestart.folded, [3, 7])
     }
+
+    func testDuplicateConflictFilesMergeAndCleanUp() throws {
+        let root = try makeTempRoot("duplicate-conflicts")
+        let cloud = root.appending(path: "REED")
+        let store = PerArticleStateStore(cloudRoot: cloud)
+        let itemID = "article:conflict"
+        let folder = store.itemFolder(for: itemID)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let earlier = Date(timeIntervalSince1970: 1_700_000_000)
+        let later = Date(timeIntervalSince1970: 1_700_000_500)
+        let primaryURL = store.stateFileURL(for: itemID)
+        let copyURL = folder.appending(path: "state 2.json")
+        let parenCopyURL = folder.appending(path: "state (3).json")
+
+        let encoder = JSONEncoder()
+        try encoder.encode(PerArticleState(itemID: itemID, position: .piece(10), positionUpdatedAt: earlier, progress: 0.2))
+            .write(to: primaryURL)
+        try encoder.encode(PerArticleState(itemID: itemID, position: .piece(40), positionUpdatedAt: later, progress: 0.8))
+            .write(to: copyURL)
+        try encoder.encode(PerArticleState(itemID: itemID, isRead: true, isReadUpdatedAt: later))
+            .write(to: parenCopyURL)
+
+        let merged = try XCTUnwrap(try store.readState(for: itemID))
+        XCTAssertEqual(merged.position, .piece(40))
+        XCTAssertEqual(merged.progress, 0.8)
+        XCTAssertTrue(merged.isRead)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copyURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parenCopyURL.path))
+
+        var primaryCols = CollectionsIndex()
+        primaryCols.upsert("Alpha", at: earlier)
+        var duplicateCols = CollectionsIndex()
+        duplicateCols.upsert("Beta", at: later)
+        let dupColsURL = cloud.appending(path: "collections 2.json")
+        try encoder.encode(primaryCols).write(to: store.collectionsFileURL)
+        try encoder.encode(duplicateCols).write(to: dupColsURL)
+
+        let mergedCols = try store.readCollections()
+        XCTAssertEqual(Set(mergedCols.activeNames), Set(["Alpha", "Beta"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dupColsURL.path))
+    }
+
+    func testItemFolderPublishesReadsAndDetectsChangesWithoutTarCache() async throws {
+        let root = try makeTempRoot("item-folders")
+        let cloud = root.appending(path: "REED")
+        let libraryFile = LibraryFile(url: root.appending(path: "app"), cache: root.appending(path: "cache"))
+        await libraryFile.useCloudFolder(cloud)
+
+        let article = ImportPackage(
+            material: Material(
+                id: "article:folder",
+                kind: .article,
+                title: "Folder Story",
+                sourceURL: URL(string: "https://example.com/folder-story")!
+            ),
+            sections: [],
+            blocks: [],
+            body: "Plain folder storage body."
+        )
+        let archiveURL = root.appending(path: "incoming.tar")
+        try DeliveryArchive.write(article, files: [], to: archiveURL)
+
+        let published = try await libraryFile.storeArticle(archive: archiveURL, into: LibrarySnapshot())
+        XCTAssertEqual(published.itemID, "article:folder")
+
+        let packageURL = PerArticleStateStore(cloudRoot: cloud).packageFileURL(for: "article:folder")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: packageURL.path))
+
+        let entry = try XCTUnwrap(published.snapshot.articles.first)
+        let opened = try await libraryFile.openCloudArticle(entry)
+        XCTAssertEqual(opened.material.title, "Folder Story")
+        XCTAssertEqual(opened.body, "Plain folder storage body.")
+        let isUnpackedInCache = await libraryFile.isUnpacked(entry)
+        XCTAssertFalse(isUnpackedInCache)
+
+        let initialScan = try await libraryFile.changedItemFolders(in: published.snapshot)
+        XCTAssertTrue(initialScan.changed.isEmpty)
+        XCTAssertTrue(initialScan.presentFolderNames.contains(PerArticleStateStore.folderName(for: "article:folder")))
+
+        let emptyScan = try await libraryFile.changedItemFolders(in: LibrarySnapshot())
+        XCTAssertEqual(emptyScan.changed, [packageURL])
+    }
 }

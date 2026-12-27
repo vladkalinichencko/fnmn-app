@@ -14,7 +14,6 @@ import hashlib
 import json
 import logging
 import shutil
-import tarfile
 import threading
 import uuid
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -27,15 +26,17 @@ from narration import NarrationBlock, narrate_blocks
 from net.retry import retrying
 from net.web import LIVE
 from package import (
+    PACKAGE_NAME,
     Delivery,
     ImportFailure,
-    contains_article,
-    delivery_name,
     describe_error,
     file_delivery,
+    folder_contains_article,
+    item_folder_name,
     link_delivery,
     write_delivery,
     write_if_changed,
+    write_item_folder,
 )
 
 _LOG = logging.getLogger("uvicorn.error")
@@ -200,11 +201,12 @@ def _superseded_file_error(job: Job) -> bool:
     if job.kind != "file" or not job.digest or not job.error:
         return False
     material_id = f"file:{job.digest}"
-    path = _LIBRARY / "deliveries" / delivery_name(material_id)
+    folder = _LIBRARY / "items" / item_folder_name(material_id)
+    package_path = folder / PACKAGE_NAME
     try:
-        info = path.stat()
-        return info.st_mtime_ns > _state_file(job).stat().st_mtime_ns and contains_article(path, material_id, info.st_ctime_ns)
-    except (OSError, ValueError, tarfile.TarError):
+        info = package_path.stat()
+        return info.st_mtime_ns > _state_file(job).stat().st_mtime_ns and folder_contains_article(folder, material_id, info.st_ctime_ns)
+    except (OSError, ValueError):
         return False
 
 
@@ -278,17 +280,18 @@ def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None
     material_id = material.get("id") if isinstance(material, dict) else None
     if not isinstance(material_id, str) or not material_id:
         raise ImportFailure("saving", "The delivery has no material ID.")
-    dest_name = delivery_name(material_id)
-    dest = _LIBRARY / "deliveries" / dest_name
-    if job.error is not None and dest.exists():
+    folder_name = item_folder_name(material_id)
+    dest_folder = _LIBRARY / "items" / folder_name
+    package_path = dest_folder / PACKAGE_NAME
+    if job.error is not None and package_path.is_file():
         return
-    if not pending or not dest.exists():
-        write_delivery(dest, delivery)
-    if not dest.is_file():
-        raise ImportFailure("saving", "The delivery was not saved in the REED library.")
+    if not pending or not package_path.is_file():
+        write_item_folder(dest_folder, delivery)
+    if not package_path.is_file():
+        raise ImportFailure("saving", "The material folder was not saved in the REED library.")
     if job.kind == "file" and upload_bytes is not None:
         suffix = Path(job.url).suffix.lower()
-        original_dest = _LIBRARY / "originals" / f"{Path(dest_name).stem}{suffix}"
+        original_dest = _LIBRARY / "originals" / f"{folder_name}{suffix}"
         write_if_changed(original_dest, upload_bytes)
         if not original_dest.is_file() or original_dest.stat().st_size != len(upload_bytes):
             raise ImportFailure("saving", "The original file was not saved in the REED library.")

@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 
 from markdown import normalize
-from package import book_delivery, delivery_name, place_original, write_delivery
+from package import book_delivery, item_folder_name, place_original, write_item_folder
 
 APPLE_BOOKS = Path.home() / "Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
 
@@ -24,11 +24,11 @@ def publish(books: list[Path], destination: Path, originals: Path = APPLE_BOOKS)
     for book in books:
         delivery = book_delivery(book)
         delivery.package["body"] = normalize(delivery.package["body"])
-        name = delivery_name(delivery.package["material"]["id"])
-        write_delivery(destination / "deliveries" / name, delivery)
+        folder_name = item_folder_name(delivery.package["material"]["id"])
+        write_item_folder(destination / "items" / folder_name, delivery)
         pdf = originals / json.loads((book / "metadata.json").read_text(encoding="utf-8"))["source_name"]
         if pdf.is_file():
-            place_original(destination, name, pdf)
+            place_original(destination, folder_name, pdf)
         else:
             print(f"{book.name}: no original at {pdf}")
 

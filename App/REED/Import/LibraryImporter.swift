@@ -105,6 +105,75 @@ final class LibraryImporter {
         return catalogChanged
     }
 
+    func readChangedItemFolders(
+        in folder: URL?,
+        onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
+        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
+        write: @escaping Write,
+        checkpointEvery: Int = 10
+    ) async throws -> [URL] {
+        guard folder != nil else {
+            return []
+        }
+        let scan = try await file.changedItemFolders(in: currentSnapshot())
+        for pendingURL in scan.pending {
+            try? await storagePort.requestDownload(of: pendingURL)
+        }
+        var batch: [PreparedDelivery] = []
+        var failureMessages: [String] = []
+        for (index, packageURL) in scan.changed.enumerated() {
+            if Task.isCancelled {
+                break
+            }
+            onStep(.reading(index, of: scan.changed.count))
+            do {
+                let prepared = try await file.prepareItemFolder(packageURL)
+                batch.append(prepared)
+                if batch.count >= checkpointEvery {
+                    let queued = batch
+                    try await write(true) { snapshot in
+                        var updated = snapshot
+                        for item in queued {
+                            updated = try await self.file.applyPreparedDelivery(item, into: updated)
+                        }
+                        return updated
+                    }
+                    batch = []
+                }
+            } catch {
+                failureMessages.append("\(packageURL.deletingLastPathComponent().lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        if !batch.isEmpty {
+            let queued = batch
+            try await write(true) { snapshot in
+                var updated = snapshot
+                for item in queued {
+                    updated = try await self.file.applyPreparedDelivery(item, into: updated)
+                }
+                return updated
+            }
+        }
+        if !scan.presentFolderNames.isEmpty {
+            let present = scan.presentFolderNames
+            try await write(true) { snapshot in
+                var updated = snapshot
+                updated.articles.removeAll { entry in
+                    guard entry.delivery != nil else {
+                        return false
+                    }
+                    let folderName = PerArticleStateStore.folderName(for: entry.material.id)
+                    return !present.contains(folderName)
+                }
+                return updated
+            }
+        }
+        guard failureMessages.isEmpty else {
+            throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
+        }
+        return scan.pending
+    }
+
     func readChangedDeliveries(
         in folder: URL?,
         onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },

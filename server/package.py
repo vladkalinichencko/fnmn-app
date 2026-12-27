@@ -263,10 +263,12 @@ def book_delivery(folder: Path) -> Delivery:
     )
 
 
+def item_folder_name(material_id: str) -> str:
+    return hashlib.sha256(material_id.encode()).hexdigest()
+
+
 def delivery_name(material_id: str) -> str:
-    """The archive's name in `deliveries/` for a material that has no link of its own; the app names the
-    materials it adds the same way."""
-    return hashlib.sha256(material_id.encode()).hexdigest() + ".tar"
+    return item_folder_name(material_id) + ".tar"
 
 
 def asset_path(seed: str, suffix: str = "", prefix: str = "") -> str:
@@ -284,6 +286,64 @@ def place_original(library: Path, delivery: str, original: Path) -> None:
     replace_if_changed(incoming, path)
 
 
+def _validate_member_name(name: str) -> None:
+    member = Path(name)
+    if not member.parts or member.is_absolute() or ".." in member.parts or member.as_posix() != name:
+        raise ValueError(f"invalid delivery path: {name}")
+
+
+def write_item_folder(folder: Path, delivery: Delivery) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    seen: dict[str, Path | bytes | None] = {PACKAGE_NAME: None}
+    for name, source in delivery.files.items():
+        _validate_member_name(name)
+        if name in seen:
+            if seen[name] == source:
+                continue
+            raise ValueError(f"the delivery names {name} twice")
+        seen[name] = source
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        incoming = target.with_name(target.name + ".incoming")
+        if isinstance(source, bytes):
+            incoming.write_bytes(source)
+        else:
+            shutil.copyfile(source, incoming)
+        replace_if_changed(incoming, target)
+    write_if_changed(folder / PACKAGE_NAME, json.dumps(delivery.package, ensure_ascii=False).encode("utf-8"))
+    if delivery.on_stored:
+        delivery.on_stored()
+        delivery.on_stored = None
+
+
+def folder_contains_article(folder: Path, material_id: str, changed_ns: int) -> bool:
+    package_path = folder / PACKAGE_NAME
+    if not package_path.is_file():
+        return False
+    data = json.loads(package_path.read_text(encoding="utf-8"))
+    material = data.get("material") if isinstance(data, dict) else None
+    if not isinstance(material, dict) or material.get("id") != material_id or material.get("kind") != "article":
+        return False
+    body = data.get("body")
+    return bool((isinstance(body, str) and body.strip()) or data.get("blocks")) and package_path.stat().st_ctime_ns == changed_ns
+
+
+def read_item_folder(folder: Path) -> Delivery:
+    package_path = folder / PACKAGE_NAME
+    if not package_path.is_file():
+        raise ValueError(f"{folder.name} is missing {PACKAGE_NAME}")
+    package = json.loads(package_path.read_text(encoding="utf-8"))
+    files: dict[str, bytes] = {}
+    for entry in sorted(folder.rglob("*")):
+        if not entry.is_file():
+            continue
+        relative = entry.relative_to(folder).as_posix()
+        if relative in {PACKAGE_NAME, "state.json"} or relative.endswith(".incoming"):
+            continue
+        files[relative] = entry.read_bytes()
+    return Delivery(package, files)
+
+
 def write_delivery(path: Path, delivery: Delivery) -> None:
     write_delivery_from(path, delivery.package, delivery.files.items())
     if delivery.on_stored:
@@ -299,9 +359,7 @@ def write_delivery_from(path: Path, package: dict, files: Iterable[tuple[str, Pa
         with tarfile.open(incoming, "w", format=tarfile.USTAR_FORMAT) as archive:
             _add(archive, PACKAGE_NAME, json.dumps(package, ensure_ascii=False).encode())
             for name, source in files:
-                member = Path(name)
-                if not member.parts or member.is_absolute() or ".." in member.parts or member.as_posix() != name:
-                    raise ValueError(f"invalid delivery path: {name}")
+                _validate_member_name(name)
                 if name in seen:
                     if seen[name] == source:
                         continue

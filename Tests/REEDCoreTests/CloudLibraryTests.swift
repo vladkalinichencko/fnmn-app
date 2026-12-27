@@ -101,8 +101,8 @@ private let illustrated = ImportPackage(
 
     let library = try await file.storeArticle(archive: download, into: LibrarySnapshot()).snapshot
     let entry = try #require(library.articles.first)
-    let placed = try #require(await file.deliveryURL(of: entry))
-    #expect(placed.deletingLastPathComponent().lastPathComponent == "deliveries")
+    let placed = try #require(await file.packageFileURL(of: entry))
+    #expect(placed.lastPathComponent == PerArticleStateStore.packageFileName)
     #expect(FileManager.default.fileExists(atPath: placed.path))
     #expect(FileManager.default.fileExists(atPath: download.path))
     #expect(try await file.openCloudArticle(entry) == illustrated)
@@ -120,7 +120,7 @@ private func twoDevices() async throws -> (phone: LibraryFile, pad: LibraryFile,
     await pad.useCloudFolder(cloud)
     let source = root.appending(path: "page.tar")
     try writeDelivery(page, to: source)
-    _ = try await phone.storeArticle(archive: source, into: LibrarySnapshot())
+    _ = try LibraryFile.publishDelivery(source, in: cloud)
     let deliveries = try FileManager.default.contentsOfDirectory(at: cloud.appending(path: "deliveries"), includingPropertiesForKeys: nil)
     return (phone, pad, deliveries, root)
 }
@@ -218,7 +218,7 @@ private func writeLateIDDelivery(materialID: String, bodyBytes: Int, to url: URL
     await pad.useCloudFolder(cloud)
     let source = root.appending(path: "late.tar")
     try writeLateIDDelivery(materialID: "article:late-id", bodyBytes: 40_000, to: source)
-    _ = try await phone.storeArticle(archive: source, into: LibrarySnapshot())
+    _ = try LibraryFile.publishDelivery(source, in: cloud)
     let folder = cloud.appending(path: "deliveries")
     let deliveries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
     let library = try await pad.addCloudDelivery(deliveries[0], into: LibrarySnapshot())

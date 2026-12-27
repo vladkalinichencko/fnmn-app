@@ -223,21 +223,20 @@ class ServiceTests(unittest.TestCase):
         with patch("jobs.import_file", slow_import):
             response = self.client.post("/files?name=Textbook.pdf&companion=true", content=raw_pdf)
             self.assertEqual(response.status_code, 202)
-            deliveries = list((self.library / "deliveries").glob("*.tar"))
+            item_folder = self.library / "items" / jobs.item_folder_name(material_id)
+            package_path = item_folder / "package.json"
             originals = list((self.library / "originals").glob("*.pdf"))
-            self.assertEqual(len(deliveries), 1)
+            self.assertTrue(package_path.is_file())
             self.assertEqual(len(originals), 1)
             self.assertEqual(originals[0].read_bytes(), raw_pdf)
-            with tarfile.open(deliveries[0]) as archive:
-                stub = json.loads(archive.extractfile("package.json").read())
+            stub = json.loads(package_path.read_text(encoding="utf-8"))
             self.assertEqual(stub["material"]["id"], material_id)
             self.assertEqual(stub["material"]["kind"], "link")
             gate.set()
             job_id = response.json()["id"]
             while self.client.get(f"/jobs/{job_id}").json()["phase"] != "done":
                 time.sleep(0.02)
-            with tarfile.open(deliveries[0]) as archive:
-                final_pkg = json.loads(archive.extractfile("package.json").read())
+            final_pkg = json.loads(package_path.read_text(encoding="utf-8"))
             self.assertEqual(final_pkg["material"]["kind"], "article")
             self.assertEqual(final_pkg["material"]["title"], "Finished Book")
 
@@ -401,21 +400,22 @@ class ServiceTests(unittest.TestCase):
         ):
             payload = b"# Notes\n\nSaved by server."
             digest = hashlib.sha256(payload).hexdigest()
-            expected_tar = self.library / "deliveries" / (hashlib.sha256(f"file:{digest}".encode()).hexdigest() + ".tar")
-            expected_original = self.library / "originals" / (expected_tar.stem + ".md")
+            folder_name = hashlib.sha256(f"file:{digest}".encode()).hexdigest()
+            expected_package = self.library / "items" / folder_name / "package.json"
+            expected_original = self.library / "originals" / (folder_name + ".md")
 
             job = jobs.submit("notes.md", [], kind="file", upload=payload, companion=False)
             self.assertEqual(job.phase, "done")
-            self.assertFalse(expected_tar.exists())
+            self.assertFalse(expected_package.exists())
             self.assertFalse(expected_original.exists())
             self.assertTrue(job.file.is_file())
             self.assertFalse((Path(folder) / "state" / f"{job.id}.upload").exists())
 
             fallback = jobs.submit("damaged.epub", [], kind="file", upload=b"bad book", companion=True)
             fallback_digest = hashlib.sha256(b"bad book").hexdigest()
-            fallback_tar = self.library / "deliveries" / (hashlib.sha256(f"file:{fallback_digest}".encode()).hexdigest() + ".tar")
+            fallback_package = self.library / "items" / hashlib.sha256(f"file:{fallback_digest}".encode()).hexdigest() / "package.json"
             self.assertEqual(fallback.phase, "done")
-            self.assertTrue(fallback_tar.exists())
+            self.assertTrue(fallback_package.exists())
             self.assertFalse((Path(folder) / "state" / f"{fallback.id}.upload").exists())
 
     def test_only_a_newer_matching_readable_book_supersedes_a_failed_attempt(self):
@@ -423,11 +423,12 @@ class ServiceTests(unittest.TestCase):
             job = jobs.submit("damaged.epub", [], kind="file", upload=b"bad book")
         self.assertTrue(job.error)
         material_id = f"file:{job.digest}"
-        archive = self.library / "deliveries" / jobs.delivery_name(material_id)
+        item_folder = self.library / "items" / jobs.item_folder_name(material_id)
+        package_path = item_folder / "package.json"
         for identity, body, offset in [(material_id, "", 1), ("another", "Text", 1), (material_id, "Text", -1), (material_id, "Text", 1)]:
-            jobs.write_delivery(archive, Delivery({"material": {"id": identity, "kind": "article"}, "body": body}, {}))
+            jobs.write_item_folder(item_folder, Delivery({"material": {"id": identity, "kind": "article"}, "body": body}, {}))
             stamp = jobs._state_file(job).stat().st_mtime + offset
-            os.utime(archive, (stamp, stamp))
+            os.utime(package_path, (stamp, stamp))
             visible = [item["id"] for item in self.client.get("/jobs").json()]
             self.assertEqual(job.id in visible, not (identity == material_id and body and offset > 0))
 

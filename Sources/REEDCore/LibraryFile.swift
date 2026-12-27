@@ -310,6 +310,17 @@ public actor LibraryFile {
     }
 
     public func removeDelivery(of entry: ArticleEntry) throws {
+        if let cloudFolder {
+            let itemFolderURL = PerArticleStateStore(cloudRoot: cloudFolder).itemFolder(for: entry.material.id)
+            let packageURL = itemFolderURL.appending(path: PerArticleStateStore.packageFileName)
+            let assetsURL = itemFolderURL.appending(path: "assets", directoryHint: .isDirectory)
+            for targetURL in [packageURL, assetsURL] where FileManager.default.fileExists(atPath: targetURL.path) {
+                do {
+                    try removeOriginal(targetURL)
+                } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                }
+            }
+        }
         guard let archiveURL = deliveryURL(of: entry) else {
             return
         }
@@ -336,15 +347,57 @@ public actor LibraryFile {
         into snapshot: LibrarySnapshot,
         original: URL? = nil
     ) throws -> (snapshot: LibrarySnapshot, itemID: String) {
-        let destinationURL = try Self.publishDelivery(
+        let packageURL = try Self.publishItemFolder(
             archive,
             in: requireCloudFolder(),
             original: original.map { ($0, $0.pathExtension) }
         )
-        let prepared = try prepareCloudDelivery(destinationURL)
+        let prepared = try prepareItemFolder(packageURL)
         let updatedSnapshot = try applyPreparedDelivery(prepared, into: snapshot)
         try save(updatedSnapshot, previous: snapshot)
         return (updatedSnapshot, prepared.package.material.id)
+    }
+
+    public static func publishItemFolder(
+        _ archive: URL,
+        in cloudFolder: URL,
+        original: (file: URL, pathExtension: String)? = nil
+    ) throws -> URL {
+        let previewPackage = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _) in nil }
+        let store = PerArticleStateStore(cloudRoot: cloudFolder)
+        let folderName = PerArticleStateStore.folderName(for: previewPackage.material.id)
+        let itemFolderURL = store.itemFolder(for: previewPackage.material.id)
+        if let original {
+            let entry = ArticleEntry(previewPackage, delivery: folderName)
+            guard let originalName = entry.originalName(pathExtension: original.pathExtension) else {
+                throw LibraryError.cloudFolderMissing
+            }
+            let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
+            try placeInCloud(original.file, at: destination)
+        }
+        try FileManager.default.createDirectory(at: itemFolderURL, withIntermediateDirectories: true)
+        let stagingFolder = FileManager.default.temporaryDirectory.appending(path: "reed-item-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: stagingFolder) }
+        let package = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, entryPath: String) in
+            guard let destinationURL = Self.contained(entryPath, in: stagingFolder) else {
+                throw LibraryError.escapedPath
+            }
+            return destinationURL
+        }
+        let stagedFiles = (try? FileManager.default.subpathsOfDirectory(atPath: stagingFolder.path)) ?? []
+        for relativePath in stagedFiles {
+            let sourceURL = stagingFolder.appending(path: relativePath)
+            guard (try? sourceURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                continue
+            }
+            let targetURL = itemFolderURL.appending(path: relativePath)
+            try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try placeInCloud(sourceURL, at: targetURL)
+        }
+        let packageURL = itemFolderURL.appending(path: PerArticleStateStore.packageFileName)
+        let packageData = try JSONEncoder().encode(package)
+        try CoordinatedFileIO.writeAtomically(packageData, to: packageURL)
+        return packageURL
     }
 
     public static func publishDelivery(
@@ -712,6 +765,114 @@ public actor LibraryFile {
         SHA256.hash(data: Data(materialID.utf8)).map { String(format: "%02x", $0) }.joined() + ".tar"
     }
 
+    public func prepareItemFolder(_ packageURL: URL) throws -> PreparedDelivery {
+        let data = try CoordinatedFileIO.readData(at: packageURL)
+        let package = try decoder.decode(ImportPackage.self, from: data)
+        if case let .articleFile(_, coverPath)? = package.cover {
+            let coverSourceURL = packageURL.deletingLastPathComponent().appending(path: coverPath)
+            if CloudFolder.isLocal(coverSourceURL) {
+                try? writeThumbnail(of: coverSourceURL, to: Self.coverFile(root: root, materialID: package.material.id))
+            }
+        }
+        try writeSearchBody(package)
+        let folderName = packageURL.deletingLastPathComponent().lastPathComponent
+        return PreparedDelivery(
+            package: package,
+            deliveryName: folderName,
+            deliveredAt: Self.changeDate(of: packageURL)
+        )
+    }
+
+    public func changedItemFolders(
+        in snapshot: LibrarySnapshot
+    ) async throws -> (
+        changed: [URL],
+        pending: [URL],
+        presentFolderNames: Set<String>
+    ) {
+        guard let cloudFolder else {
+            return ([], [], [])
+        }
+        let store = PerArticleStateStore(cloudRoot: cloudFolder)
+        let itemsPath = store.itemsDirectory.path
+        guard FileManager.default.fileExists(atPath: itemsPath) else {
+            return ([], [], [])
+        }
+        let folderNames = try FileManager.default.contentsOfDirectory(atPath: itemsPath)
+        var deliveredAtByFolder: [String: Date?] = [:]
+        for entry in snapshot.articles {
+            let folderName = PerArticleStateStore.folderName(for: entry.material.id)
+            deliveredAtByFolder[folderName] = entry.deliveredAt
+        }
+        var deletedAtByFolder: [String: Date] = [:]
+        for (itemID, deletedDate) in snapshot.deletedAt where !itemID.hasPrefix("page:") {
+            let folderName = PerArticleStateStore.folderName(for: itemID)
+            if let existing = deletedAtByFolder[folderName] {
+                deletedAtByFolder[folderName] = max(existing, deletedDate)
+            } else {
+                deletedAtByFolder[folderName] = deletedDate
+            }
+        }
+        var changedURLs: [URL] = []
+        var pendingURLs: [URL] = []
+        var presentFolders: Set<String> = []
+        var fileStat = stat()
+
+        for folderName in folderNames {
+            let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
+            let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
+            let statStatus = lstat(packageURL.path, &fileStat)
+            if statStatus != 0 {
+                let placeholderURL = folderURL.appending(path: ".\(PerArticleStateStore.packageFileName).icloud")
+                if FileManager.default.fileExists(atPath: placeholderURL.path) {
+                    presentFolders.insert(folderName)
+                    pendingURLs.append(packageURL)
+                }
+                continue
+            }
+            presentFolders.insert(folderName)
+            if (fileStat.st_flags & UInt32(SF_DATALESS)) != 0 {
+                pendingURLs.append(packageURL)
+                continue
+            }
+            let modified = Date(
+                timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
+                    + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
+            )
+            if let deletedAtDate = deletedAtByFolder[folderName], modified <= deletedAtDate {
+                continue
+            }
+            switch deliveredAtByFolder[folderName] {
+            case let recordedAt??:
+                if modified > recordedAt {
+                    changedURLs.append(packageURL)
+                }
+            case .some(nil):
+                continue
+            case nil:
+                changedURLs.append(packageURL)
+            }
+        }
+        return (changedURLs, pendingURLs, presentFolders)
+    }
+
+    public func packageFileURL(of entry: ArticleEntry) -> URL? {
+        guard let cloudFolder else {
+            return nil
+        }
+        return PerArticleStateStore(cloudRoot: cloudFolder).packageFileURL(for: entry.material.id)
+    }
+
+    public nonisolated func itemFolder(of entry: ArticleEntry, in cloudFolder: URL?) -> URL {
+        if let cloudFolder {
+            let itemFolderURL = PerArticleStateStore(cloudRoot: cloudFolder).itemFolder(for: entry.material.id)
+            if FileManager.default.fileExists(atPath: itemFolderURL.appending(path: PerArticleStateStore.packageFileName).path) {
+                return itemFolderURL
+            }
+        }
+        return cachedFolder(of: entry)
+    }
+
     public nonisolated func cachedFolder(of entry: ArticleEntry) -> URL {
         cache.appending(path: "articles")
             .appending(path: Self.articleDirectory(root: root, materialID: entry.material.id).lastPathComponent)
@@ -730,6 +891,15 @@ public actor LibraryFile {
     }
 
     public func openCloudArticle(_ entry: ArticleEntry) throws -> ImportPackage {
+        if let packageURL = packageFileURL(of: entry),
+           FileManager.default.fileExists(atPath: packageURL.path) {
+            let package = try decoder.decode(ImportPackage.self, from: CoordinatedFileIO.readData(at: packageURL))
+            if !FileManager.default.fileExists(atPath: searchURL(entry.material.id).path) {
+                try writeSearchBody(package)
+            }
+            return package
+        }
+
         let cachedArticleFolder = cachedFolder(of: entry)
         let textFileURL = cachedArticleFolder.appending(path: Self.textName)
 
@@ -796,6 +966,13 @@ public actor LibraryFile {
             return
         }
         guard !hasSearchBody(entry.material.id) else {
+            return
+        }
+        if let packageURL = packageFileURL(of: entry),
+           FileManager.default.fileExists(atPath: packageURL.path),
+           CloudFolder.isLocal(packageURL) {
+            let package = try decoder.decode(ImportPackage.self, from: CoordinatedFileIO.readData(at: packageURL))
+            try writeSearchBody(package)
             return
         }
         let cachedTextFile = cachedFolder(of: entry).appending(path: Self.textName)
@@ -1107,8 +1284,11 @@ public actor LibraryFile {
                 loadedState = cached.state
                 updatedStates[stateURL] = cached
             } else {
+                let hasDuplicates = !PerArticleStateStore.duplicateConflictURLs(for: stateURL).isEmpty
                 let hasConflicts: Bool
-                if let uncachedConflictURLs {
+                if hasDuplicates {
+                    hasConflicts = true
+                } else if let uncachedConflictURLs {
                     hasConflicts = uncachedConflictURLs.contains(stateURL.standardizedFileURL)
                 } else {
                     hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
@@ -1137,7 +1317,8 @@ public actor LibraryFile {
         if CloudFolder.contains(collectionsURL) {
             if CloudFolder.isLocal(collectionsURL) {
                 let values = try? collectionsURL.resourceValues(forKeys: resourceKeys)
-                let hasConflicts = values?.ubiquitousItemHasUnresolvedConflicts == true
+                let hasDuplicates = !PerArticleStateStore.duplicateConflictURLs(for: collectionsURL).isEmpty
+                let hasConflicts = hasDuplicates || values?.ubiquitousItemHasUnresolvedConflicts == true
                 let modified = values?.contentModificationDate
                 let size = values?.fileSize
                 if !hasConflicts,

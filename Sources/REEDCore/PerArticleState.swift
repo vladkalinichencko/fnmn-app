@@ -564,12 +564,18 @@ public struct PerArticleStateStore: Sendable {
         }.joined()
     }
 
+    public static let packageFileName = "package.json"
+
     public func itemFolder(for itemID: String) -> URL {
         itemsDirectory.appending(path: Self.folderName(for: itemID), directoryHint: .isDirectory)
     }
 
     public func stateFileURL(for itemID: String) -> URL {
         itemFolder(for: itemID).appending(path: "state.json")
+    }
+
+    public func packageFileURL(for itemID: String) -> URL {
+        itemFolder(for: itemID).appending(path: Self.packageFileName)
     }
 
     public func readState(for itemID: String) throws -> PerArticleState? {
@@ -662,11 +668,38 @@ public struct PerArticleStateStore: Sendable {
         }
         try CloudFolder.requireLocal(url)
         let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
-        let result = try Self.resolveVersions(at: url, conflicts: versions.map(\.url), merging: merge)
+        let duplicates = Self.duplicateConflictURLs(for: url)
+        let allConflictURLs = versions.map(\.url) + duplicates
+        let result = try Self.resolveVersions(at: url, conflicts: allConflictURLs, merging: merge)
         for version in versions {
             version.isResolved = true
         }
+        for duplicate in duplicates {
+            try? FileManager.default.removeItem(at: duplicate)
+        }
         return result
+    }
+
+    static func duplicateConflictURLs(for url: URL) -> [URL] {
+        let directory = url.deletingLastPathComponent()
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let fileExtension = url.pathExtension
+        guard let siblingNames = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return []
+        }
+        let pattern = "^" + NSRegularExpression.escapedPattern(for: baseName)
+            + " (?:\\d+|\\(\\d+\\))\\."
+            + NSRegularExpression.escapedPattern(for: fileExtension) + "$"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return []
+        }
+        return siblingNames
+            .filter { name in
+                let range = NSRange(name.startIndex..., in: name)
+                return regex.firstMatch(in: name, range: range) != nil
+            }
+            .sorted()
+            .map { directory.appending(path: $0) }
     }
 
     static func resolveVersions<Value: Codable>(

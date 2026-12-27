@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from package import Delivery, read_delivery, write_delivery, write_delivery_from
+from package import Delivery, read_delivery, read_item_folder, write_delivery, write_delivery_from
 
 
 class DeliveryTests(unittest.TestCase):
@@ -85,7 +85,7 @@ class DeliveryTests(unittest.TestCase):
             check=True,
         )
         stem = hashlib.sha256(b"book:notes one.pdf").hexdigest()
-        delivery = read_delivery(self.folder / "REED" / "deliveries" / f"{stem}.tar")
+        delivery = read_item_folder(self.folder / "REED" / "items" / stem)
         self.assertEqual(delivery.package["material"]["kind"], "book")
         self.assertNotIn("sourceURL", delivery.package["material"])
         self.assertEqual(delivery.package["material"]["byline"], "Ada, Bob")

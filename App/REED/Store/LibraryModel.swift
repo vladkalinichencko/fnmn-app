@@ -208,7 +208,6 @@ final class LibraryModel {
             annotationsOnly: change.isAnnotationOnly
         )
         let appliedRevision = snapshotRevision
-        journal.record(.library(change))
         scheduleSave()
 
         let previousWriteTask = lastWrite
@@ -266,13 +265,6 @@ final class LibraryModel {
             }
         }
 
-        switch change {
-        case .setRead, .readThrough, .line, .fold, .reset:
-            journal.record(.progress(change))
-        case .savePosition, .open, .openGroup, .restart, .forget:
-            break
-        }
-
         scheduleSave()
     }
 
@@ -294,7 +286,6 @@ final class LibraryModel {
                 hasActiveTransfer = false
             }
             try await file.persistProgress(progressSnapshot, changes: changesToPersist, snapshot: snapshot)
-            try await journal.flush()
             if pendingProgressRevision == savedRevision {
                 progressUnsaved = false
             }
@@ -309,15 +300,6 @@ final class LibraryModel {
     }
 
     private func foldPlaces() {
-        var latestPositionsByItemID: [String: ProgressChange] = [:]
-        for pendingChange in places {
-            if case let .savePosition(_, itemID, _) = pendingChange {
-                latestPositionsByItemID[itemID] = pendingChange
-            } else {
-                journal.record(.progress(pendingChange))
-            }
-        }
-
         let updatedProgress = places.reduce(progress) { accumulatedProgress, pendingChange in
             accumulatedProgress.applying(pendingChange)
         }
@@ -325,10 +307,6 @@ final class LibraryModel {
         if updatedProgress != progress {
             progress = updatedProgress
             progressRevision += 1
-        }
-
-        for positionChange in latestPositionsByItemID.values {
-            journal.record(.progress(positionChange))
         }
     }
 
@@ -464,8 +442,9 @@ final class LibraryModel {
                   await !file.hasSearchBody(materialEntry.material.id) else {
                 continue
             }
-            if let archiveURL = await file.deliveryURL(of: materialEntry),
-               !CloudFolder.isLocal(archiveURL) {
+            if let packageURL = await file.packageFileURL(of: materialEntry),
+               FileManager.default.fileExists(atPath: packageURL.path),
+               !CloudFolder.isLocal(packageURL) {
                 continue
             }
             if (try? await file.indexSearchBody(of: materialEntry)) != nil {
@@ -622,7 +601,7 @@ final class LibraryModel {
     }
 
     func articleFolder(_ materialID: String) -> URL? {
-        queries.entry(materialID).map(file.cachedFolder(of:))
+        queries.entry(materialID).map { file.itemFolder(of: $0, in: cloudFolder) }
     }
 
     func article(_ materialID: String) async throws -> ImportPackage {

@@ -98,7 +98,6 @@ final class LibrarySync {
         switch step {
         case .flush:
             await host.saveProgress()
-            try await journal.flush()
             return 0
         case .articleStates:
             return try await readArticleStates(host: host)
@@ -115,7 +114,6 @@ final class LibrarySync {
         }
 
         let loaded = try await file.readPerArticleStatesAndCollections()
-        _ = await file.runPassiveJournalAudit(states: loaded.states)
         let (currentSnapshot, currentProgress) = host.currentSnapshotAndProgress()
         let uploadedCount = try await file.backfillNewerLocalProgress(
             from: currentProgress,
@@ -166,7 +164,7 @@ final class LibrarySync {
     }
 
     private func readDeliveries(host: Host) async throws -> Int {
-        let pendingArchiveURLs = try await importer.readChangedDeliveries(
+        let pendingURLs = try await importer.readChangedItemFolders(
             in: host.cloudFolder,
             onStep: host.onStep,
             currentSnapshot: {
@@ -174,6 +172,6 @@ final class LibrarySync {
             },
             write: host.write
         )
-        return pendingArchiveURLs.count
+        return pendingURLs.count
     }
 }
