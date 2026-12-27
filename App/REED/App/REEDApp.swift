@@ -156,12 +156,12 @@ private struct WindowRoot: View {
             case .loading:
                 REEDLoadingView()
             case let .failed(message):
-                ContentUnavailableView {
-                    Label("Library unavailable", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Try Again") {
+                REEDStateMessage(
+                    "Library Unavailable",
+                    systemImage: "exclamationmark.triangle",
+                    message: message
+                ) {
+                    Button("Try Again", systemImage: "arrow.clockwise") {
                         Task {
                             await library.load()
                         }
@@ -224,14 +224,9 @@ private struct WindowRoot: View {
                 }
             )
         ) {
-            if let issue = library.lastIssue {
-                if issue.retryAction == .sync {
-                    Button("Retry Sync") {
-                        lifecycle.requestSync()
-                    }
-                }
-                Button("Copy Error Details") {
-                    UIPasteboard.general.string = issue.developerReport
+            if let issue = library.lastIssue, issue.retryAction == .sync {
+                Button("Retry Sync") {
+                    lifecycle.requestSync()
                 }
             }
             Button("OK", role: .cancel) {

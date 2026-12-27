@@ -8,23 +8,28 @@ enum CropPhase: Equatable {
     case shown(CGFloat)
     case failed(String, source: URL?)
 
-    @MainActor @ViewBuilder var notice: some View {
+    @MainActor
+    @ViewBuilder
+    func notice(openURL: OpenURLAction) -> some View {
         switch self {
         case .loading:
             REEDLoadingView()
         case .shown:
             EmptyView()
         case let .failed(message, source):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(message)
-                    .foregroundStyle(.secondary)
+            REEDStateMessage(
+                "Interactive View Unavailable",
+                systemImage: "exclamationmark.triangle",
+                message: message,
+                placement: .embedded
+            ) {
                 if let source {
-                    Link("Open Original", destination: source)
+                    Button("Open Original", systemImage: "arrow.up.right") {
+                        openURL(source)
+                    }
+                    .reedSystemButton(prominent: true)
                 }
             }
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(REEDMetrics.cardPadding)
         }
     }
 }
@@ -32,6 +37,7 @@ enum CropPhase: Equatable {
 struct LiveCropView: View {
     let url: URL
     let selector: String?
+    @Environment(\.openURL) private var openURL
     @State private var phase = CropPhase.loading
     private static var shownHeights: [String: CGFloat] = [:]
     private static var shownHeightOrder: [String] = []
@@ -63,7 +69,7 @@ struct LiveCropView: View {
                 .frame(height: height ?? 0)
                 .opacity(isShown ? 1 : 0)
 
-            phase.notice
+            phase.notice(openURL: openURL)
         }
         .frame(height: height)
         .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))

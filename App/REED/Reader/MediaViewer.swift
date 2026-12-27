@@ -122,10 +122,8 @@ private struct ImageViewer: View {
                 ZoomingImage(image: image)
                     .ignoresSafeArea()
             case .failed:
-                ContentUnavailableView {
-                    Label("Image unavailable", systemImage: "photo")
-                } actions: {
-                    Button("Retry") {
+                REEDStateMessage("Image Unavailable", systemImage: "photo") {
+                    Button("Retry", systemImage: "arrow.clockwise") {
                         attempt += 1
                     }
                     .reedSystemButton(prominent: true)

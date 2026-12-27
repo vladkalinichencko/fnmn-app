@@ -703,8 +703,12 @@ private struct StandaloneImage: View {
                     .frame(height: REEDMetrics.embedHeight)
                     .reedSurface(.plate(cornerRadius: REEDRadius.plate))
             } else {
-                Text(alt.isEmpty ? "Image unavailable" : alt)
-                    .foregroundStyle(.secondary)
+                REEDStateMessage(
+                    alt.isEmpty ? "Image Unavailable" : alt,
+                    systemImage: "photo",
+                    placement: .embedded
+                )
+                .reedSurface(.plate(cornerRadius: REEDRadius.plate))
             }
         }
         .clipShape(.rect(cornerRadius: REEDRadius.plate, style: .continuous))

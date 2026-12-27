@@ -16,7 +16,7 @@ struct ItemScreen: View {
                     ArticleOpener(itemID: itemID, target: target)
                 }
             } else {
-                ContentUnavailableView("This item is no longer in the library", systemImage: "questionmark.folder")
+                REEDStateMessage("This item is no longer in the library", systemImage: "questionmark.folder")
             }
         }
         .task {
@@ -47,12 +47,10 @@ private struct LinkScreen: View {
     }
 
     var body: some View {
-        ContentUnavailableView {
-            Label(
-                job?.primaryAction != nil ? "Couldn’t Prepare Link" : "Link",
-                systemImage: job?.symbol ?? "link"
-            )
-        } description: {
+        REEDStateMessage(
+            job?.primaryAction != nil ? "Couldn’t Prepare Link" : "Link",
+            systemImage: job?.symbol ?? "link"
+        ) {
             if let job {
                 JobStatus(phase: job.phase)
             } else if original != nil {
@@ -134,7 +132,6 @@ private struct ArticleOpener: View {
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
     @State private var retryToken = 0
-    @State private var copiedErrorDetails = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
 
     var body: some View {
@@ -143,24 +140,15 @@ private struct ArticleOpener: View {
             case .loading:
                 REEDLoadingView()
             case let .failed(issue):
-                ContentUnavailableView {
-                    Label("Couldn’t Open Item", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(issue.summary)
-                } actions: {
+                REEDStateMessage(
+                    "Couldn’t Open Item",
+                    systemImage: "exclamationmark.triangle",
+                    message: issue.summary
+                ) {
                     Button("Retry", systemImage: "arrow.clockwise") {
                         retryToken += 1
                     }
                     .reedSystemButton(prominent: true)
-
-                    Button(
-                        copiedErrorDetails ? "Copied Error Details" : "Copy Error Details",
-                        systemImage: copiedErrorDetails ? "checkmark" : "doc.on.doc"
-                    ) {
-                        UIPasteboard.general.string = issue.developerReport
-                        copiedErrorDetails = true
-                    }
-                    .reedSystemButton()
                 }
             case let .article(reader, sourceURL):
                 MaterialReader(reader: reader, sourceURL: sourceURL)
@@ -170,7 +158,6 @@ private struct ArticleOpener: View {
         }
         .task(id: LoadKey(digest: library.queries.item(itemID)?.textDigest, attempt: retryToken)) {
             loadedContent = .loading
-            copiedErrorDetails = false
             let signpostInterval = Signposts.library.beginInterval("Open material")
             defer {
                 Signposts.library.endInterval("Open material", signpostInterval)

@@ -407,7 +407,7 @@ final class ArchitectureGuardTests: XCTestCase {
         )
         XCTAssertFalse(
             audioBar.contains(".buttonStyle(.bordered)"),
-            "AudioNarrationView.swift must keep Copy Error Details in contextMenu rather than inline bordered buttons"
+            "AudioNarrationView.swift must not use inline bordered buttons"
         )
     }
 
@@ -1095,61 +1095,40 @@ final class ArchitectureGuardTests: XCTestCase {
         return nil
     }
 
-    func testContentUnavailableActionsReuseReedSystemButton() throws {
-        var violations: [String] = []
-        var checkedActionsCount = 0
+    func testStateMessagesReuseREEDStateMessageAndDropCopyErrorDetails() throws {
+        var unavailableViolations: [String] = []
+        var copyErrorViolations: [String] = []
 
         for fileURL in try AppSources.files() {
             let source = try String(contentsOf: fileURL, encoding: .utf8)
-            var cursor = source.startIndex
-            while let unavailableRange = source.range(of: "ContentUnavailableView", range: cursor ..< source.endIndex) {
-                var position = unavailableRange.upperBound
-                var actionsBody: String?
-                while position < source.endIndex {
-                    guard let openBrace = source[position...].firstIndex(of: "{") else {
-                        break
-                    }
-                    let prefix = source[position ..< openBrace].trimmingCharacters(in: .whitespacesAndNewlines)
-                    if prefix.hasPrefix("actions:") {
-                        actionsBody = closure(from: openBrace, in: source)
-                        break
-                    }
-                    if position != unavailableRange.upperBound
-                        && !prefix.hasPrefix("description:")
-                        && !prefix.hasPrefix("label:") {
-                        break
-                    }
-                    guard let currentClosure = closure(from: openBrace, in: source) else {
-                        break
-                    }
-                    let offset = source.distance(from: openBrace, to: source.endIndex)
-                    guard offset >= currentClosure.count else {
-                        break
-                    }
-                    position = source.index(openBrace, offsetBy: currentClosure.count)
-                }
-                if let actionsBody {
-                    checkedActionsCount += 1
-                    if !actionsBody.contains(".reedSystemButton(")
-                        || actionsBody.contains(".buttonStyle(.bordered")
-                        || actionsBody.contains(".buttonStyle(.glassProminent") {
-                        violations.append(fileURL.lastPathComponent)
-                    }
-                }
-                cursor = unavailableRange.upperBound
+            if source.contains("ContentUnavailableView") {
+                unavailableViolations.append(fileURL.lastPathComponent)
+            }
+            if source.contains("Copy Error Details") {
+                copyErrorViolations.append(fileURL.lastPathComponent)
             }
         }
 
-        XCTAssertGreaterThanOrEqual(
-            checkedActionsCount,
-            6,
-            "Expected to inspect all ContentUnavailableView actions blocks across App/REED"
+        XCTAssertEqual(
+            unavailableViolations,
+            [],
+            "App screens must reuse REEDStateMessage instead of ContentUnavailableView"
         )
         XCTAssertEqual(
-            violations,
+            copyErrorViolations,
             [],
-            "ContentUnavailableView action buttons must reuse .reedSystemButton(prominent:)"
+            "Copy Error Details has been removed across App/REED"
         )
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+        let componentsSource = try String(contentsOf: componentsURL, encoding: .utf8)
+        let stateMessageBody = try XCTUnwrap(body(of: "public struct REEDStateMessage<", in: componentsSource))
+        XCTAssertTrue(stateMessageBody.contains("alignment: .leading"))
+        XCTAssertTrue(stateMessageBody.contains(".multilineTextAlignment(.leading)"))
     }
 
     func testCornerBadgesOverflowIconsSectionTitlesAndPlaceholderToken() throws {

@@ -384,7 +384,7 @@ struct AlbumScreen: View {
                 .background(REEDColor.canvas)
                 .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
             } else {
-                ContentUnavailableView("This collection is gone", systemImage: "rectangle.stack.badge.minus")
+                REEDStateMessage("This collection is gone", systemImage: "rectangle.stack.badge.minus")
             }
         }
         .screenSearch($query)

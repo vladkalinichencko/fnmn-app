@@ -531,11 +531,6 @@ struct JobActions: View {
                 job.performPrimaryAction(imports: imports, navigation: navigation)
             }
         }
-        if let report = job.issue?.developerReport {
-            Button("Copy Error Details", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = report
-            }
-        }
         if job.isPreparing {
             Button("Stop Waiting", systemImage: "stop.circle") {
                 imports.send(.stopWaiting(job.id))

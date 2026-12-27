@@ -87,21 +87,21 @@ struct ShelfScreen: View {
         case .settling:
             REEDLoadingView()
         case let .waiting(pendingCount):
-            ContentUnavailableView {
-                Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
-            } description: {
-                Text("\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive.")
-            } actions: {
-                Button("Retry") {
+            REEDStateMessage(
+                "Waiting for iCloud",
+                systemImage: "icloud.and.arrow.down",
+                message: "\(pendingCount) \(pendingCount == 1 ? "file is" : "files are") still downloading from iCloud. The shelf fills in when they arrive."
+            ) {
+                Button("Retry", systemImage: "arrow.clockwise") {
                     lifecycle.requestSync()
                 }
                 .reedSystemButton(prominent: true)
             }
         case .empty:
-            ContentUnavailableView(
+            REEDStateMessage(
                 "Nothing on the shelf",
                 systemImage: "bookmark",
-                description: Text("Highlights, notes and read items appear here.")
+                message: "Highlights, notes and read items appear here."
             )
         }
     }

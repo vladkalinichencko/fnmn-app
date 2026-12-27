@@ -235,20 +235,17 @@ struct VideoReaderView: View {
         case let .coming(file):
             VideoPlaceholder {
                 if let downloadIssue = video.downloadIssue {
-                    VStack(spacing: REEDSpacing.gap) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                        Text(downloadIssue.summary)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                    REEDStateMessage(
+                        "Couldn’t Download Video",
+                        systemImage: "exclamationmark.triangle",
+                        message: downloadIssue.summary,
+                        placement: .embedded
+                    ) {
                         Button("Retry", systemImage: "arrow.clockwise") {
                             video.downloadRetryToken += 1
                         }
-                        .buttonStyle(.bordered)
+                        .reedSystemButton(prominent: true)
                     }
-                    .padding()
                 } else {
                     REEDLoadingView()
                 }
@@ -340,22 +337,19 @@ struct VideoReaderView: View {
                     EmptyView()
                 case let .failed(message):
                     VideoPlaceholder {
-                        VStack(spacing: REEDSpacing.gap) {
-                            Image(systemName: "play.fill")
-                                .font(.largeTitle)
-                                .foregroundStyle(.tertiary)
-                            Text(playerPhase.issue?.summary ?? message)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
+                        REEDStateMessage(
+                            "Video Unavailable",
+                            systemImage: "play.slash",
+                            message: playerPhase.issue?.summary ?? message,
+                            placement: .embedded
+                        ) {
                             if canRetryEmbed {
                                 Button("Retry", systemImage: "arrow.clockwise") {
                                     video.send(.retryEmbed)
                                 }
-                                .buttonStyle(.bordered)
+                                .reedSystemButton(prominent: true)
                             }
                         }
-                        .padding()
                     }
                 }
             }

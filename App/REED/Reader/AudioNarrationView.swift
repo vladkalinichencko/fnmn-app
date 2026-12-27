@@ -227,9 +227,6 @@ struct AudioNarrationBar: View {
             Button("Retry", systemImage: "arrow.clockwise") {
                 player.retry()
             }
-            Button("Copy Error Details", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = issue.developerReport
-            }
             Button("Close", systemImage: "xmark") {
                 player.stop()
             }

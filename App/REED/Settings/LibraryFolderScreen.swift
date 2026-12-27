@@ -8,11 +8,11 @@ struct LibraryFolderScreen: View {
 
     var body: some View {
         if library.requiresUserFolderSelection {
-            ContentUnavailableView {
-                Label("Choose the REED folder", systemImage: "folder")
-            } description: {
-                Text("REED keeps its library in the REED folder in iCloud Drive. iOS lets the app in there once you point to it.")
-            } actions: {
+            REEDStateMessage(
+                "Choose the REED folder",
+                systemImage: "folder",
+                message: "REED keeps its library in the REED folder in iCloud Drive. iOS lets the app in there once you point to it."
+            ) {
                 if let folderJob = imports.jobs.first(where: \.readsLibraryFolder) {
                     JobStatus(phase: folderJob.phase)
                         .frame(maxWidth: 280)

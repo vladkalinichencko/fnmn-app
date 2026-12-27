@@ -25,7 +25,11 @@ extension View {
         overlay {
             let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedQuery.isEmpty, empty {
-                ContentUnavailableView.search(text: trimmedQuery)
+                REEDStateMessage(
+                    "No Results for “\(trimmedQuery)”",
+                    systemImage: "magnifyingglass",
+                    message: "Check the spelling or try a new search."
+                )
             }
         }
     }
@@ -139,9 +143,13 @@ struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
                 if searching {
                     EmptyView()
                 } else if incomplete {
-                    ContentUnavailableView("Search incomplete", systemImage: "exclamationmark.triangle")
+                    REEDStateMessage("Search incomplete", systemImage: "exclamationmark.triangle")
                 } else {
-                    ContentUnavailableView.search(text: query)
+                    REEDStateMessage(
+                        "No Results for “\(query)”",
+                        systemImage: "magnifyingglass",
+                        message: "Check the spelling or try a new search."
+                    )
                 }
             }
         }
