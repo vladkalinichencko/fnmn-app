@@ -334,11 +334,21 @@ final class LibraryModel {
 
     func syncWithOtherDevices() async {
         await folderSync.run {
-            await self.runSync()
+            let outcome = await self.runSync(onStep: { _ in })
+            if case let .failed(errorMessage) = outcome {
+                let issue = UserFacingIssue.from(
+                    code: nil,
+                    message: errorMessage,
+                    detail: errorMessage,
+                    retryAction: .sync
+                )
+                self.reportFailure(title: "Sync failed", message: issue.summary, issue: issue)
+                SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
+            }
         }
     }
 
-    private func runSync() async {
+    private func runSync(onStep: @escaping @MainActor (ImportStep) -> Void) async -> SyncState {
         await lastWrite?.value
         SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
         logLocalState()
@@ -378,7 +388,8 @@ final class LibraryModel {
             },
             setTransferActive: { [weak self] active in
                 self?.hasActiveTransfer = active
-            }
+            },
+            onStep: onStep
         )
         let latestOutcome = await sync.run(host: syncHost)
         hasActiveTransfer = false
@@ -392,10 +403,6 @@ final class LibraryModel {
             SyncLog.library.log("Sync finished with \(count, privacy: .public) files still in iCloud")
         case .finished:
             SyncLog.library.log("Sync finished")
-        case let .failed(errorMessage):
-            let issue = UserFacingIssue.from(code: nil, message: errorMessage, detail: errorMessage, retryAction: .sync)
-            reportFailure(title: "Sync failed", message: issue.summary, issue: issue)
-            SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
         default:
             break
         }
@@ -405,6 +412,7 @@ final class LibraryModel {
         reindex = Task {
             await reindexSearch()
         }
+        return latestOutcome
     }
 
     func handleObservedFolderChange() {
@@ -530,17 +538,15 @@ final class LibraryModel {
         cloudFolder = folder
         try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
         try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-        try await importer.readFolder(
-            folder,
-            onStep: onStep,
-            currentSnapshot: { [weak self] in
-                self?.snapshot ?? LibrarySnapshot()
-            },
-            write: self.write
-        )
-        await readOriginals()
+        onStep(.readingLibraryFolder)
+        var outcome: SyncState = .idle
+        await folderSync.run {
+            outcome = await self.runSync(onStep: onStep)
+        }
+        if case let .failed(errorMessage) = outcome {
+            throw DeliverySyncError.failed(errorMessage)
+        }
         startFolderObservation()
-        await syncWithOtherDevices()
     }
 
     func original(of itemID: String, page: URL?) -> Original? {

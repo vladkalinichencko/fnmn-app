@@ -89,17 +89,6 @@ final class LibraryImporter {
         }
     }
 
-    func readFolder(
-        _ folder: URL,
-        onStep: @escaping @MainActor (ImportStep) -> Void,
-        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
-        write: @escaping Write
-    ) async throws {
-        onStep(.readingLibraryFolder)
-        _ = try await refreshCatalog(in: folder, write: write)
-        _ = try await readChangedDeliveries(in: folder, onStep: onStep, currentSnapshot: currentSnapshot, write: write)
-    }
-
     func refreshCatalog(in folder: URL?, write: Write) async throws -> Bool {
         guard let folder else {
             return false

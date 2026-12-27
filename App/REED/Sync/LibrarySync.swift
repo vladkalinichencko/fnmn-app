@@ -65,6 +65,7 @@ final class LibrarySync {
         let saveProgress: () async -> Void
         let currentSnapshotAndProgress: () -> (LibrarySnapshot, ReadingProgress)
         let setTransferActive: @MainActor (Bool) -> Void
+        let onStep: @MainActor (ImportStep) -> Void
     }
 
     private let journal: JournalSync
@@ -167,6 +168,7 @@ final class LibrarySync {
     private func readDeliveries(host: Host) async throws -> Int {
         let pendingArchiveURLs = try await importer.readChangedDeliveries(
             in: host.cloudFolder,
+            onStep: host.onStep,
             currentSnapshot: {
                 host.currentSnapshotAndProgress().0
             },

@@ -1006,4 +1006,81 @@ final class FolderFirstStorageTests: XCTestCase {
         let repeated = try PerArticleStateMigration.backfillDeletedTombstones(from: snapshot, into: cloud)
         XCTAssertEqual(repeated, 0)
     }
+
+    func testApplyReconcilesAlbumsAndPlacementsToAuthoritativeCollectionsIndex() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var snapshot = LibrarySnapshot()
+        snapshot.albums = ["Keep", "Ghost", "Removed"]
+        snapshot.placements["article:with-state"] = ["Keep", "Ghost"]
+        snapshot.placements["article:without-state"] = ["Ghost"]
+
+        var collections = CollectionsIndex()
+        collections.upsert("Keep", at: now)
+        collections.delete("Removed", at: now)
+
+        let states: [String: PerArticleState] = [
+            "article:with-state": PerArticleState(
+                itemID: "article:with-state",
+                collections: ["Keep", "Ghost"],
+                collectionsUpdatedAt: now
+            )
+        ]
+
+        let applied = PerArticleStateMigration.apply(
+            states: states,
+            collections: collections,
+            to: snapshot,
+            progress: ReadingProgress()
+        )
+        XCTAssertEqual(applied.snapshot.albums, ["Keep"])
+        XCTAssertEqual(applied.snapshot.placements["article:with-state"], ["Keep"])
+        XCTAssertEqual(applied.snapshot.placements["article:without-state"], [])
+    }
+
+    func testRestartDoesNotOverwriteSharedProgressInICloudState() async throws {
+        let root = try makeTempRoot("restart-progress")
+        let cloud = root.appending(path: "REED")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+
+        let libraryFile = LibraryFile(url: root.appending(path: "app"), cache: root.appending(path: "cache"))
+        await libraryFile.useCloudFolder(cloud)
+
+        let store = PerArticleStateStore(cloudRoot: cloud)
+        let itemID = "file:abc123"
+        let savedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let savedPosition = ReadingPosition.piece(42)
+        try store.writeState(
+            PerArticleState(
+                itemID: itemID,
+                position: savedPosition,
+                positionUpdatedAt: savedAt,
+                progress: 0.58,
+                readThrough: 40,
+                readThroughUpdatedAt: savedAt,
+                folded: [3, 7],
+                foldedUpdatedAt: savedAt,
+                readingLine: ReadingLine(piece: 41, fraction: 0.25),
+                readingLineUpdatedAt: savedAt
+            )
+        )
+
+        var progress = ReadingProgress()
+        progress.positions[itemID] = savedPosition
+        progress.readings[itemID] = MaterialReading(isRead: false, progress: 0.58)
+        let restarted = progress.applying(.restart(itemID: itemID))
+
+        try await libraryFile.persistProgress(
+            restarted,
+            changes: [itemID: [(.restart(itemID: itemID), savedAt.addingTimeInterval(600))]],
+            snapshot: LibrarySnapshot()
+        )
+
+        let afterRestart = try XCTUnwrap(try store.readState(for: itemID))
+        XCTAssertEqual(afterRestart.position, savedPosition)
+        XCTAssertEqual(afterRestart.progress, 0.58)
+        XCTAssertEqual(afterRestart.positionUpdatedAt, savedAt)
+        XCTAssertEqual(afterRestart.readThrough, 40)
+        XCTAssertEqual(afterRestart.readingLine, ReadingLine(piece: 41, fraction: 0.25))
+        XCTAssertEqual(afterRestart.folded, [3, 7])
+    }
 }

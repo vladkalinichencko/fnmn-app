@@ -811,16 +811,22 @@ public enum PerArticleStateMigration {
         var nextProgress = progress
 
         let activeCollections = collections.activeNames
-        for name in activeCollections where !nextSnapshot.albums.contains(name) {
-            nextSnapshot.albums.append(name)
-        }
+        let hasAuthoritativeCollections = !collections.entries.isEmpty
+        let activeCollectionSet = Set(activeCollections)
         let deletedCollectionNames = Set(
             collections.entries.values
                 .filter { !$0.isActive }
                 .map(\.name)
         )
-        if !deletedCollectionNames.isEmpty {
-            nextSnapshot.albums.removeAll { deletedCollectionNames.contains($0) }
+        if hasAuthoritativeCollections {
+            nextSnapshot.albums = activeCollections
+        } else {
+            for name in activeCollections where !nextSnapshot.albums.contains(name) {
+                nextSnapshot.albums.append(name)
+            }
+            if !deletedCollectionNames.isEmpty {
+                nextSnapshot.albums.removeAll { deletedCollectionNames.contains($0) }
+            }
         }
 
         var articleIndexByID: [String: Int] = [:]
@@ -851,10 +857,14 @@ public enum PerArticleStateMigration {
             }
 
             if let itemCollections = itemState.collections {
-                let filtered = itemCollections.filter { !deletedCollectionNames.contains($0) }
+                let filtered = hasAuthoritativeCollections
+                    ? itemCollections.filter { activeCollectionSet.contains($0) }
+                    : itemCollections.filter { !deletedCollectionNames.contains($0) }
                 nextSnapshot.placements[itemID] = filtered
-                for name in filtered where !nextSnapshot.albums.contains(name) {
-                    nextSnapshot.albums.append(name)
+                if !hasAuthoritativeCollections {
+                    for name in filtered where !nextSnapshot.albums.contains(name) {
+                        nextSnapshot.albums.append(name)
+                    }
                 }
             }
 
@@ -912,6 +922,15 @@ public enum PerArticleStateMigration {
                 reading.progress = itemState.progress
             }
             nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading
+        }
+
+        if hasAuthoritativeCollections {
+            for (itemID, names) in nextSnapshot.placements {
+                let filtered = names.filter { activeCollectionSet.contains($0) }
+                if filtered.count != names.count {
+                    nextSnapshot.placements[itemID] = filtered
+                }
+            }
         }
 
         if !replacedAnnotationsByID.isEmpty {

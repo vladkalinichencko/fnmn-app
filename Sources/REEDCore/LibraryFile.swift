@@ -941,17 +941,7 @@ public actor LibraryFile {
             state.lastOpened = nil
             state.isRead = false
             state.resetAt = date
-        case .restart:
-            state.position = nil
-            state.progress = nil
-            state.readThrough = nil
-            state.readingLine = nil
-            state.folded = []
-            state.positionUpdatedAt = date
-            state.readThroughUpdatedAt = date
-            state.readingLineUpdatedAt = date
-            state.foldedUpdatedAt = date
-        case .openGroup, .forget:
+        case .openGroup, .forget, .restart:
             break
         }
     }

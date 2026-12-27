@@ -88,6 +88,49 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertTrue(pair.pad.queries.unsortedItems.contains { $0.id == itemID })
     }
 
+    func testLinkingFolderAppliesDeletionsBeforeReadingDeliveries() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "link-order-\(UUID().uuidString)")
+        let cloud = root.appending(path: "REED")
+        let deliveries = cloud.appending(path: "deliveries")
+        try FileManager.default.createDirectory(at: deliveries, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults.standard.removeObject(forKey: "cloudFolderBookmark")
+        }
+
+        let deletedID = "article:gone"
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let deletedAt = Date(timeIntervalSince1970: 1_700_001_000)
+        let package = ImportPackage(
+            material: Material(
+                id: deletedID,
+                kind: .article,
+                title: "Gone",
+                sourceURL: URL(string: "https://example.com/gone")!
+            ),
+            sections: [],
+            blocks: [],
+            body: "Old content."
+        )
+        let archiveURL = deliveries.appending(path: "gone.tar")
+        try DeliveryArchive.write(package, files: [], to: archiveURL)
+        try FileManager.default.setAttributes([.modificationDate: createdAt], ofItemAtPath: archiveURL.path)
+
+        let store = PerArticleStateStore(cloudRoot: cloud)
+        try store.writeState(PerArticleState(itemID: deletedID, deletedAt: deletedAt))
+
+        var reportedSteps: [ImportStep] = []
+        let model = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        await model.load()
+        try await model.linkLibraryFolder(cloud) { step in
+            reportedSteps.append(step)
+        }
+
+        XCTAssertTrue(model.snapshot.articles.isEmpty)
+        XCTAssertEqual(model.snapshot.deletedAt[deletedID], deletedAt)
+        XCTAssertFalse(reportedSteps.contains(where: { $0.fraction != nil }))
+    }
+
     func testAPlacementWaitsForItsDeliveryAndTheDeliveryKeepsIt() async throws {
         let pair = try await makePair()
         defer {
