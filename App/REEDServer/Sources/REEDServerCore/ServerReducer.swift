@@ -565,170 +565,62 @@ public enum ServerSelectors {
         switch state.serverPhase {
         case .idle, .offline:
             return [
-                ServerHeaderAction(
-                    kind: .start,
-                    title: "Start Server",
-                    tooltip: "Start the local server and Tailscale Funnel.",
-                    symbolName: "play.fill",
-                    isProminent: true
-                ),
-                ServerHeaderAction(
-                    kind: .refresh,
-                    title: "Refresh Status",
-                    tooltip: "Check local server and network status.",
-                    symbolName: "arrow.clockwise"
-                ),
-                ServerHeaderAction(
-                    kind: .stopAndQuit,
-                    title: "Quit REED Companion",
-                    tooltip: "Quit REED Companion.",
-                    symbolName: "power"
-                ),
+                headerAction(.start, isProminent: true),
+                headerAction(.refresh),
+                headerAction(.stopAndQuit),
             ]
         case let .refreshing(_, previous):
             if previous?.isLocalHealthy == true {
-                return [
-                    ServerHeaderAction(
-                        kind: .restart,
-                        title: "Restart Server",
-                        tooltip: "Restart the local server service.",
-                        symbolName: "arrow.trianglehead.2.clockwise"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stop,
-                        title: "Stop Server",
-                        tooltip: "Stop the local server and Tailscale Funnel.",
-                        symbolName: "stop.fill"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Stop Server and Quit",
-                        tooltip: "Stop the server and quit REED Companion.",
-                        symbolName: "power"
-                    ),
-                ]
+                return runningHeaderActions()
             }
             return [
-                ServerHeaderAction(
-                    kind: .start,
-                    title: "Start Server",
-                    tooltip: "Start the local server and Tailscale Funnel.",
-                    symbolName: "play.fill",
-                    isProminent: true
-                ),
-                ServerHeaderAction(
-                    kind: .refresh,
+                headerAction(.start, isProminent: true),
+                headerAction(
+                    .refresh,
                     title: "Checking Status",
                     tooltip: "Checking local server and network status...",
-                    symbolName: "arrow.clockwise",
                     isBusy: true
                 ),
-                ServerHeaderAction(
-                    kind: .stopAndQuit,
-                    title: "Quit REED Companion",
-                    tooltip: "Quit REED Companion.",
-                    symbolName: "power"
-                ),
+                headerAction(.stopAndQuit),
             ]
         case .running:
-            return [
-                ServerHeaderAction(
-                    kind: .restart,
-                    title: "Restart Server",
-                    tooltip: "Restart the local server service.",
-                    symbolName: "arrow.trianglehead.2.clockwise"
-                ),
-                ServerHeaderAction(
-                    kind: .stop,
-                    title: "Stop Server",
-                    tooltip: "Stop the local server and Tailscale Funnel.",
-                    symbolName: "stop.fill"
-                ),
-                ServerHeaderAction(
-                    kind: .stopAndQuit,
-                    title: "Stop Server and Quit",
-                    tooltip: "Stop the server and quit REED Companion.",
-                    symbolName: "power"
-                ),
-            ]
+            return runningHeaderActions()
         case let .changing(action, step, _, _):
-            let activeTooltip = action.tooltip(for: step)
+            let activeKind: ServerHeaderActionKind
+            let slots: [ServerHeaderActionKind]
+            let waitTooltip: String
             switch action {
             case .starting:
-                return [
-                    ServerHeaderAction(
-                        kind: .start,
-                        title: action.progressLabel(for: step),
-                        tooltip: activeTooltip,
-                        symbolName: "play.fill",
-                        isProminent: true,
-                        isBusy: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .refresh,
-                        title: "Refresh Status",
-                        tooltip: "Wait for the server to finish starting before refreshing.",
-                        symbolName: "arrow.clockwise",
-                        isDisabled: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Quit REED Companion",
-                        tooltip: "Wait for the current action to finish before quitting.",
-                        symbolName: "power",
-                        isDisabled: true
-                    ),
-                ]
+                activeKind = .start
+                slots = [.start, .refresh, .stopAndQuit]
+                waitTooltip = "Wait for the server to finish starting."
             case .restarting:
-                return [
-                    ServerHeaderAction(
-                        kind: .restart,
-                        title: action.progressLabel(for: step),
-                        tooltip: activeTooltip,
-                        symbolName: "arrow.trianglehead.2.clockwise",
-                        isProminent: true,
-                        isBusy: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stop,
-                        title: "Stop Server",
-                        tooltip: "Wait for the restart to finish before stopping.",
-                        symbolName: "stop.fill",
-                        isDisabled: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Stop Server and Quit",
-                        tooltip: "Wait for the restart to finish before quitting.",
-                        symbolName: "power",
-                        isDisabled: true
-                    ),
-                ]
+                activeKind = .restart
+                slots = [.restart, .stop, .stopAndQuit]
+                waitTooltip = "Wait for the restart to finish."
             case .stopping:
-                return [
-                    ServerHeaderAction(
-                        kind: .restart,
-                        title: "Restart Server",
-                        tooltip: "Wait for the server to stop before restarting.",
-                        symbolName: "arrow.trianglehead.2.clockwise",
-                        isDisabled: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stop,
+                activeKind = .stop
+                slots = [.restart, .stop, .stopAndQuit]
+                waitTooltip = "Wait for shutdown to finish."
+            }
+            let stopsOnQuit = action != .starting
+            return slots.map { kind in
+                if kind == activeKind {
+                    return headerAction(
+                        kind,
                         title: action.progressLabel(for: step),
-                        tooltip: activeTooltip,
-                        symbolName: "stop.fill",
+                        tooltip: action.tooltip(for: step),
                         isProminent: true,
-                        isBusy: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Stop Server and Quit",
-                        tooltip: "Wait for shutdown to finish before quitting.",
-                        symbolName: "power",
-                        isDisabled: true
-                    ),
-                ]
+                        isBusy: true,
+                        stopsOnQuit: stopsOnQuit
+                    )
+                }
+                return headerAction(
+                    kind,
+                    tooltip: waitTooltip,
+                    isDisabled: true,
+                    stopsOnQuit: stopsOnQuit
+                )
             }
         case let .failed(error, retryAction, previous):
             let wasHealthy = previous?.isLocalHealthy == true
@@ -736,117 +628,79 @@ public enum ServerSelectors {
             switch retryAction {
             case .startServer:
                 return [
-                    ServerHeaderAction(
-                        kind: .start,
-                        title: "Start Server",
-                        tooltip: retryTooltip,
-                        symbolName: "play.fill",
-                        isProminent: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .refresh,
-                        title: "Refresh Status",
-                        tooltip: "Check local server and network status.",
-                        symbolName: "arrow.clockwise"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Quit REED Companion",
-                        tooltip: "Quit REED Companion.",
-                        symbolName: "power"
-                    ),
+                    headerAction(.start, tooltip: retryTooltip, isProminent: true),
+                    headerAction(.refresh),
+                    headerAction(.stopAndQuit),
                 ]
             case .stopServer:
                 return [
-                    ServerHeaderAction(
-                        kind: .stop,
-                        title: "Stop Server",
-                        tooltip: retryTooltip,
-                        symbolName: "stop.fill",
-                        isProminent: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .refresh,
-                        title: "Refresh Status",
-                        tooltip: "Check local server and network status.",
-                        symbolName: "arrow.clockwise"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Stop Server and Quit",
-                        tooltip: "Stop the server and quit REED Companion.",
-                        symbolName: "power"
-                    ),
+                    headerAction(.stop, tooltip: retryTooltip, isProminent: true),
+                    headerAction(.refresh),
+                    headerAction(.stopAndQuit, stopsOnQuit: true),
                 ]
             case .restartServer:
                 return [
-                    ServerHeaderAction(
-                        kind: .restart,
-                        title: "Restart Server",
-                        tooltip: retryTooltip,
-                        symbolName: "arrow.trianglehead.2.clockwise",
-                        isProminent: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .stop,
-                        title: "Stop Server",
-                        tooltip: "Stop the local server and Tailscale Funnel.",
-                        symbolName: "stop.fill"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Stop Server and Quit",
-                        tooltip: "Stop the server and quit REED Companion.",
-                        symbolName: "power"
-                    ),
+                    headerAction(.restart, tooltip: retryTooltip, isProminent: true),
+                    headerAction(.stop),
+                    headerAction(.stopAndQuit, stopsOnQuit: true),
                 ]
             case .refresh:
                 if wasHealthy {
                     return [
-                        ServerHeaderAction(
-                            kind: .refresh,
-                            title: "Retry Status Check",
-                            tooltip: retryTooltip,
-                            symbolName: "arrow.clockwise",
-                            isProminent: true
-                        ),
-                        ServerHeaderAction(
-                            kind: .stop,
-                            title: "Stop Server",
-                            tooltip: "Stop the local server and Tailscale Funnel.",
-                            symbolName: "stop.fill"
-                        ),
-                        ServerHeaderAction(
-                            kind: .stopAndQuit,
-                            title: "Stop Server and Quit",
-                            tooltip: "Stop the server and quit REED Companion.",
-                            symbolName: "power"
-                        ),
+                        headerAction(.refresh, title: "Retry Status Check", tooltip: retryTooltip, isProminent: true),
+                        headerAction(.stop),
+                        headerAction(.stopAndQuit, stopsOnQuit: true),
                     ]
                 }
                 return [
-                    ServerHeaderAction(
-                        kind: .start,
-                        title: "Start Server",
-                        tooltip: "Start the local server and Tailscale Funnel.",
-                        symbolName: "play.fill",
-                        isProminent: true
-                    ),
-                    ServerHeaderAction(
-                        kind: .refresh,
-                        title: "Retry Status Check",
-                        tooltip: retryTooltip,
-                        symbolName: "arrow.clockwise"
-                    ),
-                    ServerHeaderAction(
-                        kind: .stopAndQuit,
-                        title: "Quit REED Companion",
-                        tooltip: "Quit REED Companion.",
-                        symbolName: "power"
-                    ),
+                    headerAction(.start, isProminent: true),
+                    headerAction(.refresh, title: "Retry Status Check", tooltip: retryTooltip),
+                    headerAction(.stopAndQuit),
                 ]
             }
         }
+    }
+
+    private static func runningHeaderActions() -> [ServerHeaderAction] {
+        [
+            headerAction(.restart),
+            headerAction(.stop),
+            headerAction(.stopAndQuit, stopsOnQuit: true),
+        ]
+    }
+
+    private static func headerAction(
+        _ kind: ServerHeaderActionKind,
+        title: String? = nil,
+        tooltip: String? = nil,
+        isProminent: Bool = false,
+        isBusy: Bool = false,
+        isDisabled: Bool = false,
+        stopsOnQuit: Bool = false
+    ) -> ServerHeaderAction {
+        let base: (title: String, tooltip: String, symbol: String) = switch kind {
+        case .start:
+            ("Start Server", "Start the local server and Tailscale Funnel.", "play.fill")
+        case .stop:
+            ("Stop Server", "Stop the local server and Tailscale Funnel.", "stop.fill")
+        case .restart:
+            ("Restart Server", "Restart the local server service.", "arrow.trianglehead.2.clockwise")
+        case .refresh:
+            ("Refresh Status", "Check local server and network status.", "arrow.clockwise")
+        case .stopAndQuit:
+            stopsOnQuit
+                ? ("Stop Server and Quit", "Stop the server and quit REED Companion.", "power")
+                : ("Quit REED Companion", "Quit REED Companion.", "power")
+        }
+        return ServerHeaderAction(
+            kind: kind,
+            title: title ?? base.title,
+            tooltip: tooltip ?? base.tooltip,
+            symbolName: base.symbol,
+            isProminent: isProminent,
+            isBusy: isBusy,
+            isDisabled: isDisabled
+        )
     }
 
     public static func queueSummary(in state: ServerState) -> QueueSummary {
