@@ -57,7 +57,7 @@ final class LibraryImporterTests: XCTestCase {
         let other = LibraryFile(url: fixture.root.appending(path: "other"), cache: fixture.root.appending(path: "cache"))
         await other.useCloudFolder(fixture.cloud)
         let second = LibraryImporter(file: other, storagePort: DevFolderStorage(platform: .mac, overrideRoot: fixture.cloud))
-        try await second.readChangedDeliveries(in: fixture.cloud, currentSnapshot: { read.snapshot }, write: read.write)
+        try await second.readChangedItemFolders(in: fixture.cloud, currentSnapshot: { read.snapshot }, write: read.write)
         XCTAssertEqual(read.snapshot.articles.count, 1)
     }
 
