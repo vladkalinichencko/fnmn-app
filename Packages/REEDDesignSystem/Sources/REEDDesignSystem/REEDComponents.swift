@@ -1099,7 +1099,7 @@ public struct REEDStateMessage<Description: View, Actions: View>: View {
             spacing: placement == .screen ? REEDSpacing.md : REEDSpacing.sm
         ) {
             Image(systemName: systemImage)
-                .font(placement == .screen ? .title2.weight(.semibold) : .title3.weight(.semibold))
+                .font(.system(size: placement == .screen ? 36 : 28, weight: .medium))
                 .foregroundStyle(REEDColor.metaText)
 
             VStack(alignment: .leading, spacing: REEDSpacing.xs) {
