@@ -292,16 +292,31 @@ def _validate_member_name(name: str) -> None:
         raise ValueError(f"invalid delivery path: {name}")
 
 
-def write_item_folder(folder: Path, delivery: Delivery) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
+def _iter_unique_delivery_files(files: Iterable[tuple[str, Path | bytes]]) -> Iterable[tuple[str, Path | bytes]]:
     seen: dict[str, Path | bytes | None] = {PACKAGE_NAME: None}
-    for name, source in delivery.files.items():
+    for name, source in files:
         _validate_member_name(name)
         if name in seen:
             if seen[name] == source:
                 continue
             raise ValueError(f"the delivery names {name} twice")
         seen[name] = source
+        yield name, source
+
+
+def _is_readable_article_package(data: object, material_id: str) -> bool:
+    if not isinstance(data, dict):
+        return False
+    material = data.get("material")
+    if not isinstance(material, dict) or material.get("id") != material_id or material.get("kind") != "article":
+        return False
+    body = data.get("body")
+    return bool((isinstance(body, str) and body.strip()) or data.get("blocks"))
+
+
+def write_item_folder(folder: Path, delivery: Delivery) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, source in _iter_unique_delivery_files(delivery.files.items()):
         target = folder / name
         target.parent.mkdir(parents=True, exist_ok=True)
         incoming = target.with_name(target.name + ".incoming")
@@ -321,11 +336,7 @@ def folder_contains_article(folder: Path, material_id: str, changed_ns: int) -> 
     if not package_path.is_file():
         return False
     data = json.loads(package_path.read_text(encoding="utf-8"))
-    material = data.get("material") if isinstance(data, dict) else None
-    if not isinstance(material, dict) or material.get("id") != material_id or material.get("kind") != "article":
-        return False
-    body = data.get("body")
-    return bool((isinstance(body, str) and body.strip()) or data.get("blocks")) and package_path.stat().st_ctime_ns == changed_ns
+    return _is_readable_article_package(data, material_id) and package_path.stat().st_ctime_ns == changed_ns
 
 
 def read_item_folder(folder: Path) -> Delivery:
@@ -354,17 +365,10 @@ def write_delivery(path: Path, delivery: Delivery) -> None:
 def write_delivery_from(path: Path, package: dict, files: Iterable[tuple[str, Path | bytes]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     incoming = path.with_suffix(".incoming")
-    seen: dict[str, Path | bytes | None] = {PACKAGE_NAME: None}
     try:
         with tarfile.open(incoming, "w", format=tarfile.USTAR_FORMAT) as archive:
             _add(archive, PACKAGE_NAME, json.dumps(package, ensure_ascii=False).encode())
-            for name, source in files:
-                _validate_member_name(name)
-                if name in seen:
-                    if seen[name] == source:
-                        continue
-                    raise ValueError(f"the delivery names {name} twice")
-                seen[name] = source
+            for name, source in _iter_unique_delivery_files(files):
                 if isinstance(source, bytes):
                     _add(archive, name, source)
                 else:
@@ -402,11 +406,7 @@ def contains_article(path: Path, material_id: str, changed_ns: int) -> bool:
         if source is None:
             return False
         data = json.load(source)
-    material = data.get("material") if isinstance(data, dict) else None
-    if not isinstance(material, dict) or material.get("id") != material_id or material.get("kind") != "article":
-        return False
-    body = data.get("body")
-    return bool((isinstance(body, str) and body.strip()) or data.get("blocks")) and path.stat().st_ctime_ns == changed_ns
+    return _is_readable_article_package(data, material_id) and path.stat().st_ctime_ns == changed_ns
 
 
 def read_delivery(path: Path) -> Delivery:

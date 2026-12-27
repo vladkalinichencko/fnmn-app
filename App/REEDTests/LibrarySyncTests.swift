@@ -13,7 +13,7 @@ final class LibrarySyncTests: XCTestCase {
         state = librarySyncReduce(state, .stageSucceeded(pending: 2))
         XCTAssertEqual(state, .syncing(step: .catalog, pending: 2))
         state = librarySyncReduce(state, .stageSucceeded(pending: 0))
-        XCTAssertEqual(state, .syncing(step: .deliveries, pending: 2))
+        XCTAssertEqual(state, .syncing(step: .items, pending: 2))
         state = librarySyncReduce(state, .stageSucceeded(pending: 3))
         XCTAssertEqual(state, .finished(pending: 5))
     }

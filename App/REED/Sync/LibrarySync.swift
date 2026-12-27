@@ -5,7 +5,7 @@ enum SyncStep: Equatable {
     case flush
     case articleStates
     case catalog
-    case deliveries
+    case items
 
     var label: String {
         switch self {
@@ -15,8 +15,8 @@ enum SyncStep: Equatable {
             "reading article state"
         case .catalog:
             "reading the catalog"
-        case .deliveries:
-            "reading deliveries"
+        case .items:
+            "reading items"
         }
     }
 }
@@ -45,8 +45,8 @@ func librarySyncReduce(_ state: SyncState, _ event: SyncEvent) -> SyncState {
         case .articleStates:
             .syncing(step: .catalog, pending: pending + foundPendingCount)
         case .catalog:
-            .syncing(step: .deliveries, pending: pending + foundPendingCount)
-        case .deliveries:
+            .syncing(step: .items, pending: pending + foundPendingCount)
+        case .items:
             .finished(pending: pending + foundPendingCount)
         }
     case let (.syncing(_, _), .failed(errorMessage)):
@@ -68,13 +68,11 @@ final class LibrarySync {
         let onStep: @MainActor (ImportStep) -> Void
     }
 
-    private let journal: JournalSync
     private let importer: LibraryImporter
     private let file: LibraryFile
     private var scannedPackages: [LibraryFile.ScannedPackageEntry]?
 
-    init(journal: JournalSync, importer: LibraryImporter, file: LibraryFile) {
-        self.journal = journal
+    init(importer: LibraryImporter, file: LibraryFile) {
         self.importer = importer
         self.file = file
     }
@@ -105,8 +103,8 @@ final class LibrarySync {
             return try await readArticleStates(host: host)
         case .catalog:
             return try await readCatalog(host: host)
-        case .deliveries:
-            return try await readDeliveries(host: host)
+        case .items:
+            return try await readItems(host: host)
         }
     }
 
@@ -166,7 +164,7 @@ final class LibrarySync {
         }
     }
 
-    private func readDeliveries(host: Host) async throws -> Int {
+    private func readItems(host: Host) async throws -> Int {
         let pendingURLs = try await importer.readChangedItemFolders(
             in: host.cloudFolder,
             scannedPackages: scannedPackages,

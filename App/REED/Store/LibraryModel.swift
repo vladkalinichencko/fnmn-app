@@ -127,7 +127,7 @@ final class LibraryModel {
             storagePort: storagePort ?? LibraryStorageFactory.defaultPort()
         )
         journal = JournalSync(file: libraryFile)
-        sync = LibrarySync(journal: journal, importer: importer, file: libraryFile)
+        sync = LibrarySync(importer: importer, file: libraryFile)
     }
 
     var deviceID: String {
