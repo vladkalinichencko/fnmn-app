@@ -4,6 +4,40 @@ import SwiftUI
 import Textual
 import REEDDesignSystem
 
+enum NarrationBlockAppearance: Equatable {
+    case none
+    case spoken
+    case active(cursor: NarrationCursor?, segment: NarrationSegment?)
+    case upcoming
+
+    var containerOpacity: Double? {
+        switch self {
+        case .none:
+            return nil
+        case .spoken:
+            return REEDColor.readOpacity
+        case .active:
+            return 1
+        case .upcoming:
+            return REEDColor.narrationDimmedOpacity
+        }
+    }
+
+    var activeCursor: NarrationCursor? {
+        if case let .active(cursor, _) = self {
+            return cursor
+        }
+        return nil
+    }
+
+    var activeSegment: NarrationSegment? {
+        if case let .active(_, segment) = self {
+            return segment
+        }
+        return nil
+    }
+}
+
 struct BlockView: View, Equatable {
     let block: DocumentBlock
     let index: Int
@@ -16,6 +50,8 @@ struct BlockView: View, Equatable {
     var finds: [TextSpan] = []
     var activeFind: TextSpan?
     var panGestures = true
+    var narration = NarrationBlockAppearance.none
+    var allowsNarrationTap = false
 
     var body: some View {
         switch block {
@@ -24,9 +60,10 @@ struct BlockView: View, Equatable {
                 index: index,
                 level: level,
                 title: title,
-                fold: fold
+                fold: fold,
+                allowsNarrationTap: allowsNarrationTap
             )
-            .grayed(readShare)
+            .headingEmphasis(readShare: readShare, narrationOpacity: narration.containerOpacity)
         case let .text(markdown):
             ArticleParagraph(
                 blockMarkdown: markdown,
@@ -38,7 +75,9 @@ struct BlockView: View, Equatable {
                 blockAnnotations: annotations,
                 finds: finds,
                 activeFind: activeFind,
-                panGestures: panGestures
+                panGestures: panGestures,
+                narration: narration,
+                allowsNarrationTap: allowsNarrationTap
             )
         case let .image(alt, path):
             StandaloneImage(url: resolve(path), alt: alt)
@@ -79,6 +118,14 @@ extension View {
             opacity(readShare >= 1 ? REEDColor.readOpacity : 1)
         }
     }
+    @ViewBuilder
+    func headingEmphasis(readShare: Double, narrationOpacity: Double?) -> some View {
+        if let narrationOpacity {
+            opacity(narrationOpacity)
+        } else {
+            grayed(readShare)
+        }
+    }
 }
 
 enum HeadingFold: Equatable {
@@ -92,6 +139,7 @@ private struct SectionHeading: View {
     let level: Int
     let title: String
     let fold: HeadingFold
+    var allowsNarrationTap = false
     @Environment(ReaderCoordinator.self) private var reader
 
     var body: some View {
@@ -100,12 +148,27 @@ private struct SectionHeading: View {
                 if fold != .none {
                     Color.clear
                         .contentShape(.rect)
-                        .onTapGesture { reader.send(.toggleSection(index)) }
+                        .onTapGesture {
+                            reader.send(.toggleSection(index))
+                        }
+                } else if allowsNarrationTap {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            if reader.canSeekOnNarrationTap() {
+                                reader.seekNarration(toPiece: index, fraction: 0)
+                            }
+                        }
                 }
             }
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = MarkedMarkdown.plainText(title, baseURL: nil)
+                }
+                if allowsNarrationTap {
+                    Button("Listen from Here", systemImage: "play.fill") {
+                        reader.seekNarration(toPiece: index, fraction: 0)
+                    }
                 }
             }
     }
@@ -170,6 +233,9 @@ private struct ParagraphRenderKey: Hashable {
     let boldsWordStarts: Bool
     let finds: [TextSpan]
     let activeFind: TextSpan?
+    let narrationPiece: Int?
+    let narrationWordIndex: Int?
+    let narrationFraction: Double?
 }
 
 private struct ArticleParagraph: View {
@@ -184,11 +250,16 @@ private struct ArticleParagraph: View {
     var finds: [TextSpan] = []
     var activeFind: TextSpan?
     var panGestures = true
+    var narration = NarrationBlockAppearance.none
+    var allowsNarrationTap = false
     @Environment(\.plateTextWidth) private var textWidth
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
 
     var body: some View {
+        let activeCursor = narration.activeCursor
+        let activeSegment = narration.activeSegment
+
         PlateView(
             blockIndex: blockIndex,
             isNoting: isNoting,
@@ -198,7 +269,16 @@ private struct ArticleParagraph: View {
             readShare: readShare,
             markedReadThrough: markedReadThrough,
             readThrough: { reader.send(.readThrough($0)) },
-            panGestures: panGestures
+            panGestures: panGestures,
+            narrationOpacity: narration.containerOpacity,
+            onNarrationTap: allowsNarrationTap && !isNoting
+                ? { fraction in
+                    guard reader.canSeekOnNarrationTap() else {
+                        return
+                    }
+                    reader.seekNarration(toPiece: blockIndex, fraction: fraction)
+                }
+                : nil
         ) {
             StructuredText(
                 blockMarkdown,
@@ -208,7 +288,9 @@ private struct ArticleParagraph: View {
                     width: textWidth,
                     boldsWordStarts: boldsWordStarts,
                     finds: finds,
-                    activeFind: activeFind
+                    activeFind: activeFind,
+                    narrationCursor: activeCursor,
+                    narrationSegment: activeSegment
                 )
             )
             .id(
@@ -217,7 +299,10 @@ private struct ArticleParagraph: View {
                     width: textWidth,
                     boldsWordStarts: boldsWordStarts,
                     finds: finds,
-                    activeFind: activeFind
+                    activeFind: activeFind,
+                    narrationPiece: activeCursor?.piece,
+                    narrationWordIndex: activeCursor?.wordIndex,
+                    narrationFraction: activeCursor?.segmentFraction
                 )
             )
             .plateText()
@@ -300,6 +385,8 @@ struct PlateView<Content: View>: View {
     var markedReadThrough = false
     var readThrough: ((Int?) -> Void)?
     var panGestures = true
+    var narrationOpacity: Double?
+    var onNarrationTap: ((Double) -> Void)?
     @ViewBuilder let content: () -> Content
     @Environment(LibraryModel.self) private var library
     @State private var drag: CGFloat = 0
@@ -418,7 +505,7 @@ struct PlateView<Content: View>: View {
         content()
             .padding(REEDMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .grayed(readShare)
+            .headingEmphasis(readShare: readShare, narrationOpacity: narrationOpacity)
             .reedSurface(.plate(cornerRadius: REEDRadius.plate))
             .overlay(alignment: .topTrailing) { noteMark }
             .contentShape(.interaction, .rect(cornerRadius: REEDRadius.plate, style: .continuous))
@@ -428,6 +515,14 @@ struct PlateView<Content: View>: View {
                     send(.done)
                 },
                 isEnabled: open
+            )
+            .simultaneousGesture(
+                SpatialTapGesture().onEnded { tapValue in
+                    let height = max(size.height, 1)
+                    let fraction = min(max(Double(tapValue.location.y / height), 0), 1)
+                    onNarrationTap?(fraction)
+                },
+                isEnabled: !open && onNarrationTap != nil
             )
             .sensoryFeedback(.selection, trigger: markedReadThrough)
     }

@@ -44,6 +44,8 @@ struct ReadingSession: View {
     @Environment(\.dismiss) private var dismiss
     let reader: ReaderCoordinator
     var narratedPiece: Int?
+    var narrationCursor: NarrationCursor?
+    var narrationSegment: NarrationSegment?
     var isMeasuringHeadings = false
     var hiddenHeadingPieces: Set<Int> = []
     var onHeadingFrameChange: ((Int, CGRect) -> Void)?
@@ -54,6 +56,7 @@ struct ReadingSession: View {
     @State private var didTriggerNext = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
+    @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
 
@@ -91,7 +94,7 @@ struct ReadingSession: View {
             maxContentWidth: containerWidth > 0 ? column.width(in: containerWidth) : nil,
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
-            tracksTextLines: activeReadingLine != nil,
+            tracksTextLines: reader.tracksLineLayout,
             disablesScrollToTop: true,
             onScrollViewReady: { resolvedScrollView in
                 reader.viewportHeight = { [weak resolvedScrollView] in
@@ -105,15 +108,25 @@ struct ReadingSession: View {
                         0
                     )
                 }
-                reader.scrollToY = { targetY in
-                    let minOffsetY = -resolvedScrollView.adjustedContentInset.top
-                    let maxOffsetY = max(
-                        resolvedScrollView.contentSize.height + resolvedScrollView.adjustedContentInset.bottom - resolvedScrollView.bounds.height,
-                        minOffsetY
+                reader.scrollToY = { [weak resolvedScrollView] targetY in
+                    guard let resolvedScrollView else {
+                        return
+                    }
+                    let clampedOffsetY = ReaderCoordinator.clampedContentOffsetY(
+                        forTargetY: targetY,
+                        contentHeight: resolvedScrollView.contentSize.height,
+                        viewportHeight: resolvedScrollView.bounds.height,
+                        topInset: resolvedScrollView.adjustedContentInset.top,
+                        bottomInset: resolvedScrollView.adjustedContentInset.bottom
                     )
-                    let clampedOffsetY = min(max(targetY - resolvedScrollView.adjustedContentInset.top, minOffsetY), maxOffsetY)
-                    resolvedScrollView.setContentOffset(CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY), animated: true)
+                    resolvedScrollView.setContentOffset(
+                        CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY),
+                        animated: true
+                    )
                 }
+            },
+            onScrollInteract: {
+                reader.noteUserScroll()
             },
             onScrollEnd: {
                 if isNextArmed, !didTriggerNext {
@@ -254,7 +267,9 @@ struct ReadingSession: View {
             annotations: annotationsByPiece[pieceIndex] ?? [],
             fold: fold(of: pieceIndex, in: document),
             finds: findsByPiece[pieceIndex] ?? [],
-            activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil
+            activeFind: activeFind?.piece == pieceIndex ? activeFind?.span : nil,
+            narration: narrationAppearance(for: pieceIndex),
+            allowsNarrationTap: narratedPiece != nil && !tapAdvancesLine
         )
         .equatable()
         .opacity(hiddenHeadingPieces.contains(pieceIndex) ? 0 : 1)
@@ -269,26 +284,36 @@ struct ReadingSession: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay {
-            if narratedPiece == pieceIndex {
-                RoundedRectangle(cornerRadius: REEDRadius.plate, style: .continuous)
-                    .strokeBorder(REEDColor.accent.opacity(0.65), lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-        }
         .padding(.bottom, REEDSpacing.gap)
-        .reedRowFrame(active: activeReadingLine != nil, in: Self.column) { frame in
+        .reedRowFrame(active: reader.tracksLineLayout, in: Self.column) { frame in
             reader.rowChanged(pieceIndex, frame)
         }
         .modifier(Reveal(isNew: reader.revealed.contains(pieceIndex)))
+    }
+
+    private func narrationAppearance(for pieceIndex: Int) -> NarrationBlockAppearance {
+        guard let narratedPiece else {
+            return .none
+        }
+        if pieceIndex < narratedPiece {
+            return .spoken
+        }
+        if pieceIndex == narratedPiece {
+            return .active(cursor: narrationCursor, segment: narrationSegment)
+        }
+        return .upcoming
     }
 
     @ViewBuilder
     private func returnToReadingButton(_ returnTarget: ReturnTarget?) -> some View {
         if let returnTarget {
             Button {
-                withAnimation(.smooth(duration: 0.3)) {
-                    reader.scroll(returnTarget.piece)
+                if reader.isNarrationActive, reader.narrationScrollMode == .detached {
+                    reader.resumeNarrationAutoScroll()
+                } else {
+                    withAnimation(.smooth(duration: 0.3)) {
+                        reader.scroll(returnTarget.piece)
+                    }
                 }
             } label: {
                 Image(

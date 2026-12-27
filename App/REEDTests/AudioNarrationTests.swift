@@ -225,6 +225,151 @@ final class AudioNarrationTests: XCTestCase {
         XCTAssertEqual(timeline.previousSegment(before: 15.0)?.piece, 2)
     }
 
+    func testTimelineDecodesLegacyPayloadWithoutWordsAndFallsBackProportionally() throws {
+        let legacyJSON = """
+        {
+          "item_id": "article:legacy",
+          "model": "kokoro",
+          "duration": 4.0,
+          "format": "wav",
+          "segments": [
+            { "piece": 1, "start": 0.0, "end": 4.0, "text": "Hello brave world." }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(NarrationTimeline.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decoded.alignment)
+        XCTAssertEqual(decoded.segments[0].words, [])
+
+        let cursor = try XCTUnwrap(decoded.cursor(at: 1.9))
+        XCTAssertEqual(cursor.piece, 1)
+        XCTAssertEqual(cursor.alignment, .proportional)
+        XCTAssertEqual(cursor.word?.text, "brave")
+
+        let highlight = try XCTUnwrap(
+            NarrationAligner.highlight(
+                for: cursor,
+                in: decoded.segments[0],
+                renderedText: "Hello brave world."
+            )
+        )
+        XCTAssertEqual(highlight.activeSpan, TextSpan(start: 6, length: 5))
+        XCTAssertEqual(highlight.spokenEnd, 11)
+    }
+
+    func testAlignmentPrefersModelWordsAndFallsBackWhenSpokenTextDiverges() throws {
+        let segment = NarrationSegment(
+            piece: 5,
+            start: 10.0,
+            end: 13.0,
+            text: "Formula.",
+            alignment: .model,
+            words: [NarrationWord(text: "Formula.", start: 10.0, end: 13.0, charStart: 0, charEnd: 8)]
+        )
+        let timeline = NarrationTimeline(
+            itemID: "article:math",
+            model: "aligned",
+            duration: 13.0,
+            format: "wav",
+            alignment: .model,
+            segments: [segment]
+        )
+
+        let cursor = try XCTUnwrap(timeline.cursor(at: 11.5))
+        XCTAssertEqual(cursor.alignment, .model)
+        XCTAssertEqual(cursor.word?.text, "Formula.")
+
+        let highlight = try XCTUnwrap(
+            NarrationAligner.highlight(
+                for: cursor,
+                in: segment,
+                renderedText: "E = mc^2"
+            )
+        )
+        XCTAssertGreaterThan(highlight.spokenEnd, 0)
+        XCTAssertLessThanOrEqual(highlight.spokenEnd, "E = mc^2".utf16.count)
+    }
+
+    @MainActor
+    func testSkipTenSecondsSeekToPieceAndCursorSync() async throws {
+        let cacheRoot = FileManager.default.temporaryDirectory.appending(path: "narration-sync-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: cacheRoot)
+        }
+        let connection = try ServerConnection(address: "https://reed.example.ts.net", token: "secret")
+        let port = FakeNarrationServerPort()
+        port.timeline = NarrationTimeline(
+            itemID: "article:sync",
+            model: "aligned",
+            duration: 40,
+            format: "wav",
+            alignment: .model,
+            segments: [
+                NarrationSegment(
+                    piece: 1,
+                    start: 0,
+                    end: 20,
+                    text: "One two three",
+                    alignment: .model,
+                    words: [
+                        NarrationWord(text: "One", start: 0, end: 6, charStart: 0, charEnd: 3),
+                        NarrationWord(text: "two", start: 6, end: 13, charStart: 4, charEnd: 7),
+                        NarrationWord(text: "three", start: 13, end: 20, charStart: 8, charEnd: 13),
+                    ]
+                ),
+                NarrationSegment(
+                    piece: 2,
+                    start: 20,
+                    end: 40,
+                    text: "Four five"
+                ),
+            ]
+        )
+        let engine = FakeNarrationAudioEngine()
+        engine.duration = 40
+        let player = AudioNarrationPlayer(
+            server: ServerLink(port: port, storage: StaticConnectionStorage(connection)),
+            cacheRoot: cacheRoot,
+            engine: engine,
+            pollStep: .milliseconds(5),
+            tickInterval: .seconds(60)
+        )
+
+        var cursors: [NarrationCursor] = []
+        player.onCursorChanged = { cursor in
+            cursors.append(cursor)
+        }
+
+        player.start(
+            itemID: "article:sync",
+            title: "Sync",
+            blocks: [NarrationBlock(index: 1, text: "One two three"), NarrationBlock(index: 2, text: "Four five")],
+            startPiece: 1
+        )
+        await waitUntil {
+            player.phase.isPlaying
+        }
+
+        XCTAssertEqual(NarrationState.skipInterval, 10)
+        player.skip(by: NarrationState.skipInterval)
+        XCTAssertEqual(engine.currentTime, 10)
+        XCTAssertEqual(player.cursor?.word?.text, "two")
+
+        player.skip(by: -NarrationState.skipInterval)
+        XCTAssertEqual(engine.currentTime, 0)
+        XCTAssertEqual(player.cursor?.word?.text, "One")
+
+        player.togglePlayPause()
+        XCTAssertFalse(player.phase.isPlaying)
+
+        player.seek(toPiece: 2, fraction: 0.5, resumeIfPaused: true)
+        XCTAssertTrue(player.phase.isPlaying)
+        XCTAssertEqual(player.phase.activePiece, 2)
+        XCTAssertGreaterThanOrEqual(engine.currentTime, 20)
+        XCTAssertTrue(cursors.contains { $0.piece == 2 })
+        player.stop()
+    }
+
     @MainActor
     func testPlayerGeneratesCachesReusesCacheAndAdvancesPieces() async throws {
         let cacheRoot = FileManager.default.temporaryDirectory.appending(path: "narration-cache-\(UUID().uuidString)")

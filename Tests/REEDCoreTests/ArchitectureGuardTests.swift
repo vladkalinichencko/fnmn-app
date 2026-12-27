@@ -974,6 +974,28 @@ final class ArchitectureGuardTests: XCTestCase {
             preparingBody.contains("REEDProgressLine("),
             "AudioNarrationBar preparingContent must use REEDProgressLine for determinate progress"
         )
+        let playbackBody = try XCTUnwrap(body(of: "private func playbackContent(", in: narrationSource))
+        XCTAssertTrue(
+            playbackBody.contains("gobackward.10") && playbackBody.contains("goforward.10"),
+            "AudioNarrationBar must use 10-second skip controls"
+        )
+        XCTAssertFalse(
+            playbackBody.contains("gobackward.15") || playbackBody.contains("goforward.15"),
+            "AudioNarrationBar must not keep legacy 15-second skip controls"
+        )
+        XCTAssertTrue(
+            playbackBody.contains("NarrationState.skipInterval"),
+            "AudioNarrationBar must drive skip buttons from NarrationState.skipInterval"
+        )
+        let sessionSource = try contents(of: "ReadingSession.swift")
+        XCTAssertTrue(
+            sessionSource.contains("ReaderCoordinator.clampedContentOffsetY("),
+            "ReadingSession must reuse ReaderCoordinator.clampedContentOffsetY for scroll clamping"
+        )
+        XCTAssertTrue(
+            sessionSource.contains("reader.noteUserScroll()"),
+            "ReadingSession must notify ReaderCoordinator when the user scrolls manually"
+        )
     }
 
     func testProgressLinesReuseREEDProgressLineWithoutLinearProgressViewOrAlias() throws {

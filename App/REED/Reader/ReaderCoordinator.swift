@@ -87,6 +87,7 @@ enum ReaderAction {
     case speedReading(Bool)
     case speedRead(ReadingLine)
     case narratedPiece(Int)
+    case narratedCursor(NarrationCursor)
     case find(Bool)
     case findQuery(String)
     case findStep(Int)
@@ -226,6 +227,19 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
             nextState.line = ReadingLine(piece: piece, fraction: 0)
         }
 
+    case let .narratedCursor(cursor):
+        guard document.blocks.indices.contains(cursor.piece) else {
+            return nextState
+        }
+        nextState.folded.subtract(document.headings(holding: cursor.piece))
+        nextState.folded.remove(cursor.piece)
+        nextState.keepsPlace = false
+        nextState.place = cursor.piece
+        nextState.furthestPlace = max(nextState.furthestPlace ?? cursor.piece, cursor.piece)
+        if nextState.showsLine {
+            nextState.line = ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction)
+        }
+
     case .mark, .ask, .copyPrompt:
         break
 
@@ -260,6 +274,11 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
     return nextState
 }
 
+enum NarrationScrollMode: Equatable {
+    case following
+    case detached
+}
+
 @MainActor @Observable
 final class ReaderCoordinator {
     static let tapAdvanceViewportFraction: CGFloat = 0.25
@@ -272,6 +291,18 @@ final class ReaderCoordinator {
         lineY - max(viewportHeight, 0) * viewportFraction
     }
 
+    static func clampedContentOffsetY(
+        forTargetY targetY: CGFloat,
+        contentHeight: CGFloat,
+        viewportHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat
+    ) -> CGFloat {
+        let minOffsetY = -topInset
+        let maxOffsetY = max(contentHeight + bottomInset - viewportHeight, minOffsetY)
+        return min(max(targetY - topInset, minOffsetY), maxOffsetY)
+    }
+
     let document: ReaderDocument
     let materialID: String
     let title: String
@@ -282,9 +313,13 @@ final class ReaderCoordinator {
     private(set) var visible: [Int]
     private(set) var findsByPiece: [Int: [TextSpan]] = [:]
     private(set) var lineLayoutTick = 0
+    private(set) var isNarrationActive = false
+    private(set) var narrationScrollMode = NarrationScrollMode.following
+    private(set) var narratedPiece: Int?
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
     @ObservationIgnored var scrollToY: ((CGFloat) -> Void)?
     @ObservationIgnored var viewportHeight: () -> CGFloat = { 0 }
+    @ObservationIgnored var onNarrationSeek: ((Int, Double) -> Void)?
     @ObservationIgnored var lineGripFrame: CGRect?
     @ObservationIgnored private(set) var revealed: Set<Int> = []
     @ObservationIgnored private(set) var rows: [Int: CGRect] = [:]
@@ -294,6 +329,9 @@ final class ReaderCoordinator {
     @ObservationIgnored private var stopsByPiece: [Int: BlockStops] = [:]
     @ObservationIgnored private var movedLineSinceSettle = false
     @ObservationIgnored private var tapAdvanceSuppressedUntil: Date?
+    @ObservationIgnored private var lastNarratedStop: Int?
+    @ObservationIgnored private var lastSavedNarrationPiece: Int?
+    @ObservationIgnored private var lastNarratedFraction: Double = 0
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private lazy var searchableText = Task.detached(priority: .userInitiated) { [document, plainText] in
@@ -438,6 +476,71 @@ final class ReaderCoordinator {
         readingPlaceTarget(place: state.place, visible: visible)
     }
 
+    var tracksLineLayout: Bool {
+        state.showsLine || isNarrationActive
+    }
+
+    func setNarrationActive(_ active: Bool) {
+        guard active != isNarrationActive else {
+            return
+        }
+        isNarrationActive = active
+        if active {
+            narrationScrollMode = .following
+            lastNarratedStop = nil
+            lastSavedNarrationPiece = nil
+            lastNarratedFraction = 0
+            lineLayoutTick &+= 1
+        } else {
+            narrationScrollMode = .following
+            narratedPiece = nil
+            lastNarratedStop = nil
+            lastSavedNarrationPiece = nil
+            lastNarratedFraction = 0
+        }
+    }
+
+    func noteUserScroll() {
+        guard isNarrationActive, narrationScrollMode != .detached else {
+            return
+        }
+        narrationScrollMode = .detached
+    }
+
+    func resumeNarrationAutoScroll() {
+        guard isNarrationActive else {
+            return
+        }
+        narrationScrollMode = .following
+        lastNarratedStop = nil
+        if let narratedPiece {
+            scrollToNarrationTarget(
+                ReadingLine(piece: narratedPiece, fraction: lastNarratedFraction),
+                foldedChanged: false
+            )
+        }
+    }
+
+    func seekNarration(toPiece piece: Int, fraction: Double = 0) {
+        guard isNarrationActive, document.blocks.indices.contains(piece) else {
+            return
+        }
+        let clampedFraction = min(max(fraction, 0), 1)
+        narrationScrollMode = .following
+        lastNarratedStop = nil
+        onNarrationSeek?(piece, clampedFraction)
+    }
+
+    func canSeekOnNarrationTap() -> Bool {
+        guard isNarrationActive, state.mode == .reading else {
+            return false
+        }
+        if let suppressedUntil = tapAdvanceSuppressedUntil, Date.now < suppressedUntil {
+            return false
+        }
+        return true
+    }
+
     func returnTarget(minimumBlockDistance: Int = 3) -> ReturnTarget? {
         guard state.column == .laidOut,
               let currentScroll = state.scrollID,
@@ -446,7 +549,9 @@ final class ReaderCoordinator {
         }
 
         let rawAnchor: Int?
-        if state.showsLine, let activeLine = state.line {
+        if isNarrationActive, narrationScrollMode == .detached, let narratedPiece {
+            rawAnchor = narratedPiece
+        } else if state.showsLine, let activeLine = state.line {
             rawAnchor = activeLine.piece
         } else if let readThroughPiece = library.progress.readThrough[materialID] {
             rawAnchor = visible.first { $0 > readThroughPiece } ?? readThroughPiece
@@ -463,7 +568,7 @@ final class ReaderCoordinator {
         }
 
         let blockDelta = targetVisibleIndex - currentVisibleIndex
-        guard abs(blockDelta) > minimumBlockDistance else {
+        guard isNarrationActive && narrationScrollMode == .detached || abs(blockDelta) > minimumBlockDistance else {
             return nil
         }
         return ReturnTarget(piece: targetPiece, direction: blockDelta < 0 ? .up : .down)
@@ -569,7 +674,37 @@ final class ReaderCoordinator {
             library.apply(.line(nextState.line, itemID: materialID))
             savePlace(nextState.place)
         }
+        if isNarrationActive {
+            narrationScrollMode = .following
+            lastNarratedStop = nil
+            onNarrationSeek?(targetLine.piece, targetLine.fraction)
+        }
         scrollLine(targetLine, viewportFraction: Self.tapAdvanceViewportFraction)
+    }
+
+    private func scrollToNarrationTarget(_ targetLine: ReadingLine, foldedChanged: Bool) {
+        let allStops = lineStops()
+        let resolvedStop = stopIndex(of: targetLine, in: allStops)
+        if let resolvedStop, resolvedStop == lastNarratedStop {
+            return
+        }
+        lastNarratedStop = resolvedStop
+
+        let performScroll = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.scrollLine(targetLine, viewportFraction: Self.tapAdvanceViewportFraction)
+        }
+
+        if foldedChanged {
+            Task { @MainActor in
+                await Task.yield()
+                performScroll()
+            }
+        } else {
+            performScroll()
+        }
     }
 
     private func scrollLine(_ activeLine: ReadingLine, viewportFraction: CGFloat) {
@@ -758,7 +893,7 @@ final class ReaderCoordinator {
         }
         rows[index] = row
         rebuildStop(for: index)
-        if state.showsLine {
+        if tracksLineLayout {
             lineLayoutTick &+= 1
         }
     }
@@ -772,13 +907,13 @@ final class ReaderCoordinator {
         for piece in blocks where rows[piece] != nil && stopsByPiece[piece] == nil {
             rebuildStop(for: piece)
         }
-        if state.showsLine {
+        if tracksLineLayout {
             lineLayoutTick &+= 1
         }
     }
 
     func textLinesChanged(_ lines: [ClosedRange<CGFloat>]) {
-        guard state.showsLine else {
+        guard tracksLineLayout else {
             return
         }
 
@@ -813,6 +948,7 @@ final class ReaderCoordinator {
              .speedReading,
              .speedRead,
              .narratedPiece,
+             .narratedCursor,
              .find,
              .findQuery,
              .findStep,
@@ -869,6 +1005,11 @@ final class ReaderCoordinator {
             if nextState.line != library.progress.lines[materialID] {
                 library.apply(.line(nextState.line, itemID: materialID))
                 savePlace(nextState.place)
+            }
+            if shouldScroll, isNarrationActive, let activeLine = nextState.line {
+                narrationScrollMode = .following
+                lastNarratedStop = nil
+                onNarrationSeek?(activeLine.piece, activeLine.fraction)
             }
             if shouldScroll, scrollToTop, let activeLine = nextState.line {
                 scrollLine(activeLine, viewportFraction: 0)
@@ -957,22 +1098,45 @@ final class ReaderCoordinator {
             }
 
         case let .narratedPiece(piece):
-            if nextState.folded != previousState.folded {
-                library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
-            }
+            handleNarratedTarget(
+                ReadingLine(piece: piece, fraction: 0),
+                from: previousState,
+                to: nextState
+            )
+
+        case let .narratedCursor(cursor):
+            handleNarratedTarget(
+                ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction),
+                from: previousState,
+                to: nextState
+            )
+        }
+    }
+
+    private func handleNarratedTarget(
+        _ targetLine: ReadingLine,
+        from previousState: ReaderState,
+        to nextState: ReaderState
+    ) {
+        let pieceChanged = targetLine.piece != lastSavedNarrationPiece
+        narratedPiece = targetLine.piece
+        lastNarratedFraction = targetLine.fraction
+
+        let foldedChanged = nextState.folded != previousState.folded
+        if foldedChanged {
+            library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
+        }
+        if pieceChanged {
+            lastSavedNarrationPiece = targetLine.piece
             if nextState.line != previousState.line {
                 library.apply(.line(nextState.line, itemID: materialID))
             }
             savePlace(nextState.place)
-            if nextState.folded != previousState.folded {
-                Task {
-                    await Task.yield()
-                    self.scroll(piece)
-                }
-            } else {
-                scroll(piece)
-            }
         }
+        guard narrationScrollMode == .following else {
+            return
+        }
+        scrollToNarrationTarget(targetLine, foldedChanged: foldedChanged)
     }
 
     private func savePlace(_ place: Int?) {

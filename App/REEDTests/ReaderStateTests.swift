@@ -646,6 +646,110 @@ final class ReaderStateTests: XCTestCase {
             ReaderCoordinator.scrollTargetY(forLineY: 400, viewportHeight: 0, viewportFraction: 0.25),
             400
         )
+        XCTAssertEqual(
+            ReaderCoordinator.clampedContentOffsetY(
+                forTargetY: 300,
+                contentHeight: 2000,
+                viewportHeight: 800,
+                topInset: 80,
+                bottomInset: 40
+            ),
+            220
+        )
+        XCTAssertEqual(
+            ReaderCoordinator.clampedContentOffsetY(
+                forTargetY: -100,
+                contentHeight: 2000,
+                viewportHeight: 800,
+                topInset: 80,
+                bottomInset: 40
+            ),
+            -80
+        )
+    }
+
+    @MainActor
+    func testNarrationTwoWaySyncReusesQuarterViewportScrollAndRespectsManualScroll() {
+        let document = ReaderDocument(
+            markdown: "# Book\n\nFirst line.\n\nSecond line.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-narration-sync-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: document,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        var scrollTargets: [CGFloat] = []
+        var seekCalls: [(Int, Double)] = []
+        coordinator.viewportHeight = { 800 }
+        coordinator.scrollToY = { targetY in
+            scrollTargets.append(targetY)
+        }
+        coordinator.onNarrationSeek = { piece, fraction in
+            seekCalls.append((piece, fraction))
+        }
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 100))
+        coordinator.rowChanged(2, CGRect(x: 0, y: 120, width: 320, height: 100))
+        coordinator.shownChanged([1, 2])
+        coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
+
+        coordinator.setNarrationActive(true)
+        let firstCursor = NarrationCursor(
+            piece: 1,
+            time: 1.0,
+            segmentFraction: 0.4,
+            wordIndex: 0,
+            word: nil,
+            alignment: .proportional
+        )
+        coordinator.send(.narratedCursor(firstCursor))
+        XCTAssertEqual(coordinator.state.line, ReadingLine(piece: 1, fraction: 0.4))
+        XCTAssertEqual(scrollTargets.count, 1)
+
+        coordinator.noteUserScroll()
+        XCTAssertEqual(coordinator.narrationScrollMode, .detached)
+        coordinator.send(.scrolled(2))
+        XCTAssertEqual(coordinator.returnTarget()?.piece, 1)
+
+        let secondCursor = NarrationCursor(
+            piece: 2,
+            time: 6.0,
+            segmentFraction: 0.5,
+            wordIndex: 0,
+            word: nil,
+            alignment: .proportional
+        )
+        coordinator.send(.narratedCursor(secondCursor))
+        XCTAssertEqual(coordinator.state.line, ReadingLine(piece: 2, fraction: 0.5))
+        XCTAssertEqual(scrollTargets.count, 1)
+
+        coordinator.resumeNarrationAutoScroll()
+        XCTAssertEqual(coordinator.narrationScrollMode, .following)
+        XCTAssertEqual(scrollTargets.count, 2)
+
+        coordinator.seekNarration(toPiece: 1, fraction: 0.25)
+        XCTAssertEqual(seekCalls.last?.0, 1)
+        XCTAssertEqual(seekCalls.last?.1, 0.25)
+
+        coordinator.noteUserScroll()
+        coordinator.send(.advanceLine)
+        XCTAssertEqual(coordinator.narrationScrollMode, .following)
+        XCTAssertEqual(seekCalls.count, 2)
     }
 
     @MainActor

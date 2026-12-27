@@ -1,4 +1,5 @@
 import io
+import itertools
 import os
 import tempfile
 import time
@@ -18,19 +19,28 @@ from narration import (
     MlxAudioNarrator,
     NarrationBlock,
     SynthesizedAudio,
+    WordTiming,
     narrate_blocks,
     narration_status,
     prepare_spoken_text,
+    proportional_word_timings,
 )
 from package import ImportFailure
 from service import app
 
 
 class FakeNarrator:
-    def __init__(self, sample_rate: int = 24000, seconds_per_block: float = 0.5, model: str = "fake-tts"):
+    def __init__(
+        self,
+        sample_rate: int = 24000,
+        seconds_per_block: float = 0.5,
+        model: str = "fake-tts",
+        words_by_text: dict[str, tuple[WordTiming, ...]] | None = None,
+    ):
         self._sample_rate = sample_rate
         self._seconds_per_block = seconds_per_block
         self._model = model
+        self._words_by_text = words_by_text or {}
         self.calls: list[tuple[str, str | None]] = []
 
     @property
@@ -41,7 +51,26 @@ class FakeNarrator:
         self.calls.append((text, voice))
         frame_count = round(self._sample_rate * self._seconds_per_block)
         pcm16 = b"\x10\x00" * frame_count
-        return SynthesizedAudio(pcm16=pcm16, sample_rate=self._sample_rate, channels=1)
+        return SynthesizedAudio(
+            pcm16=pcm16,
+            sample_rate=self._sample_rate,
+            channels=1,
+            words=self._words_by_text.get(text, ()),
+        )
+
+
+class CustomAligner:
+    @property
+    def name(self) -> str:
+        return "custom-forced"
+
+    def align(
+        self,
+        text: str,
+        duration: float,
+        words=(),
+    ) -> tuple[list[WordTiming], str]:
+        return [WordTiming(text=text, start=0.0, end=duration, char_start=0, char_end=len(text))], "model"
 
 
 class NarrationTextTests(unittest.TestCase):
@@ -95,19 +124,93 @@ class NarrationAssemblyTests(unittest.TestCase):
 
         self.assertEqual(progress, [("narrating", 0, 2), ("narrating", 1, 2), ("narrating", 2, 2)])
         self.assertEqual(narrator.calls, [("First Heading", "warm"), ("Second spoken paragraph.", "warm")])
+        self.assertEqual(result.timeline["item_id"], "article:abc")
+        self.assertEqual(result.timeline["model"], "test-model")
+        self.assertEqual(result.timeline["duration"], 1.25)
+        self.assertEqual(result.timeline["format"], "wav")
+        self.assertEqual(result.timeline["alignment"], "proportional")
+        segments = result.timeline["segments"]
+        self.assertEqual(len(segments), 2)
         self.assertEqual(
-            result.timeline,
-            {
-                "item_id": "article:abc",
-                "model": "test-model",
-                "duration": 1.25,
-                "format": "wav",
-                "segments": [
-                    {"piece": 0, "start": 0.0, "end": 0.5, "text": "First Heading"},
-                    {"piece": 3, "start": 0.75, "end": 1.25, "text": "Second spoken paragraph."},
-                ],
+            (segments[0]["piece"], segments[0]["start"], segments[0]["end"], segments[0]["text"], segments[0]["alignment"]),
+            (0, 0.0, 0.5, "First Heading", "proportional"),
+        )
+        self.assertEqual([word["text"] for word in segments[0]["words"]], ["First", "Heading"])
+        self.assertEqual(segments[0]["words"][0]["start"], 0.0)
+        self.assertEqual(segments[0]["words"][-1]["end"], 0.5)
+        self.assertEqual(
+            (segments[1]["piece"], segments[1]["start"], segments[1]["end"], segments[1]["text"], segments[1]["alignment"]),
+            (3, 0.75, 1.25, "Second spoken paragraph.", "proportional"),
+        )
+        self.assertEqual([word["text"] for word in segments[1]["words"]], ["Second", "spoken", "paragraph."])
+        self.assertEqual(segments[1]["words"][0]["start"], 0.75)
+        self.assertEqual(segments[1]["words"][-1]["end"], 1.25)
+
+    def test_narrate_blocks_uses_model_word_timestamps_and_reports_mixed_alignment(self):
+        blocks = [
+            NarrationBlock(0, "Hello world"),
+            NarrationBlock(1, "Fallback block"),
+        ]
+        narrator = FakeNarrator(
+            sample_rate=16000,
+            seconds_per_block=1.0,
+            model="aligned-model",
+            words_by_text={
+                "Hello world": (
+                    WordTiming(text="Hello", start=-0.2, end=0.4),
+                    WordTiming(text="world", start=0.35, end=1.4),
+                )
             },
         )
+        with tempfile.TemporaryDirectory() as folder:
+            result = narrate_blocks(
+                "article:aligned",
+                "Title",
+                blocks,
+                Path(folder),
+                narrator=narrator,
+                pause_seconds=0.25,
+            )
+        self.assertEqual(result.timeline["alignment"], "mixed")
+        first_segment = result.timeline["segments"][0]
+        second_segment = result.timeline["segments"][1]
+        self.assertEqual(first_segment["alignment"], "model")
+        self.assertEqual(
+            first_segment["words"],
+            [
+                {"text": "Hello", "start": 0.0, "end": 0.4, "char_start": 0, "char_end": 5},
+                {"text": "world", "start": 0.4, "end": 1.0, "char_start": 6, "char_end": 11},
+            ],
+        )
+        self.assertEqual(second_segment["alignment"], "proportional")
+        self.assertEqual(second_segment["words"][0]["start"], 1.25)
+        self.assertEqual(second_segment["words"][-1]["end"], 2.25)
+
+    def test_narrate_blocks_accepts_custom_alignment_adapter(self):
+        blocks = [NarrationBlock(2, "Plugged alignment")]
+        with tempfile.TemporaryDirectory() as folder:
+            result = narrate_blocks(
+                "article:custom-align",
+                "Title",
+                blocks,
+                Path(folder),
+                narrator=FakeNarrator(sample_rate=16000, seconds_per_block=0.5),
+                aligner=CustomAligner(),
+            )
+        self.assertEqual(result.timeline["alignment"], "model")
+        self.assertEqual(
+            result.timeline["segments"][0]["words"],
+            [{"text": "Plugged alignment", "start": 0.0, "end": 0.5, "char_start": 0, "char_end": 17}],
+        )
+
+    def test_proportional_word_timings_are_monotonic_and_cover_duration(self):
+        words = proportional_word_timings("Wait, really? Yes!", 2.0)
+        self.assertEqual([word.text for word in words], ["Wait,", "really?", "Yes!"])
+        self.assertEqual(words[0].start, 0.0)
+        self.assertAlmostEqual(words[-1].end, 2.0)
+        for previous, current in itertools.pairwise(words):
+            self.assertLessEqual(previous.end, current.start + 1e-9)
+        self.assertEqual(proportional_word_timings("   ", 2.0), [])
 
     def test_narrate_blocks_fails_explicitly_when_nothing_is_speakable(self):
         blocks = [NarrationBlock(0, "![Only image](assets/a.png)")]
@@ -255,13 +358,17 @@ class NarrationServiceTests(unittest.TestCase):
             self.assertEqual(timeline["model"], "fake-qwen")
             self.assertEqual(timeline["format"], "wav")
             self.assertEqual(timeline["duration"], 0.75)
+            self.assertEqual(timeline["alignment"], "proportional")
+            self.assertEqual(len(timeline["segments"]), 2)
             self.assertEqual(
-                timeline["segments"],
-                [
-                    {"piece": 0, "start": 0.0, "end": 0.25, "text": "Title"},
-                    {"piece": 2, "start": 0.5, "end": 0.75, "text": "Read aloud."},
-                ],
+                (timeline["segments"][0]["piece"], timeline["segments"][0]["start"], timeline["segments"][0]["end"], timeline["segments"][0]["text"]),
+                (0, 0.0, 0.25, "Title"),
             )
+            self.assertEqual(
+                (timeline["segments"][1]["piece"], timeline["segments"][1]["start"], timeline["segments"][1]["end"], timeline["segments"][1]["text"]),
+                (2, 0.5, 0.75, "Read aloud."),
+            )
+            self.assertEqual([word["text"] for word in timeline["segments"][1]["words"]], ["Read", "aloud."])
 
             job_dir = Path(folder) / job_id
             self.assertTrue((job_dir / "audio.wav").exists())

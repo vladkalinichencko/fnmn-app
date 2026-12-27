@@ -32,6 +32,7 @@ public enum REEDColor {
     public static let expandedFill = Color.primary.opacity(0.05)
     public static let imagePlaceholder = Color.secondary.opacity(0.1)
     public static let readOpacity = 0.6
+    public static let narrationDimmedOpacity = 0.42
     public static var wellFill: Color {
         #if canImport(UIKit)
         Color(

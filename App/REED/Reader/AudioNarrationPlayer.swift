@@ -99,7 +99,9 @@ final class AVAudioPlayerEngine: NSObject, NarrationAudioEngine, AVAudioPlayerDe
 final class AudioNarrationPlayer {
     private(set) var state = NarrationState()
     private(set) var timeline: NarrationTimeline?
+    private(set) var cursor: NarrationCursor?
     @ObservationIgnored var onActivePieceChanged: ((Int) -> Void)?
+    @ObservationIgnored var onCursorChanged: ((NarrationCursor) -> Void)?
 
     var phase: NarrationPhase {
         state.phase
@@ -113,6 +115,7 @@ final class AudioNarrationPlayer {
     @ObservationIgnored private var activeTask: Task<Void, Never>?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var lastReportedPiece: Int?
+    @ObservationIgnored private var lastReportedWord: (piece: Int, wordIndex: Int?)?
     @ObservationIgnored private var lastRequest: (narration: NarrationRequest, startPiece: Int?)?
 
     init(
@@ -120,7 +123,7 @@ final class AudioNarrationPlayer {
         cacheRoot: URL = AudioNarrationPlayer.defaultCacheRoot,
         engine: (any NarrationAudioEngine)? = nil,
         pollStep: Duration = .seconds(1),
-        tickInterval: Duration = .milliseconds(150)
+        tickInterval: Duration = .milliseconds(50)
     ) {
         self.server = server
         self.cacheRoot = cacheRoot
@@ -204,7 +207,9 @@ final class AudioNarrationPlayer {
         stopTicking()
         engine.stop()
         timeline = nil
+        cursor = nil
         lastReportedPiece = nil
+        lastReportedWord = nil
 
         let requestID = state.requestID + 1
         apply(.start(requestID: requestID))
@@ -241,6 +246,30 @@ final class AudioNarrationPlayer {
         seek(to: currentTime + delta, duration: duration)
     }
 
+    func seek(to time: TimeInterval) {
+        guard let duration = state.phase.duration else {
+            return
+        }
+        seek(to: time, duration: duration)
+    }
+
+    func seek(toPiece piece: Int, fraction: Double = 0, resumeIfPaused: Bool = true) {
+        guard let duration = state.phase.duration,
+              let targetTime = timeline?.time(forPiece: piece, fraction: fraction) else {
+            return
+        }
+        seek(to: targetTime, duration: duration)
+        if resumeIfPaused, case .paused = state.phase {
+            apply(.resume)
+            startTicking()
+            engine.play(at: min(max(targetTime, 0), max(duration, 0)), rate: state.rate)
+        }
+    }
+
+    func segment(forPiece piece: Int) -> NarrationSegment? {
+        timeline?.segment(forPiece: piece)
+    }
+
     func nextBlock() {
         guard let currentTime = state.phase.currentTime,
               let duration = state.phase.duration,
@@ -272,7 +301,9 @@ final class AudioNarrationPlayer {
         stopTicking()
         engine.stop()
         timeline = nil
+        cursor = nil
         lastReportedPiece = nil
+        lastReportedWord = nil
         apply(.stop)
     }
 
@@ -281,9 +312,15 @@ final class AudioNarrationPlayer {
             return
         }
         let currentTime = engine.currentTime
-        let activePiece = timeline?.segment(at: currentTime)?.piece ?? state.phase.activePiece ?? 0
+        let resolvedCursor = timeline?.cursor(at: currentTime)
+        let activePiece = resolvedCursor?.piece ?? state.phase.activePiece ?? 0
+        cursor = resolvedCursor
         apply(.tick(piece: activePiece, currentTime: currentTime, duration: engineDuration))
-        notifyPieceIfChanged(activePiece)
+        if let resolvedCursor {
+            notifyCursorIfChanged(resolvedCursor)
+        } else {
+            notifyPieceIfChanged(activePiece)
+        }
         if !engine.isPlaying {
             stopTicking()
             apply(.pause)
@@ -449,6 +486,8 @@ final class AudioNarrationPlayer {
             ?? narrationTimeline.segments.first
         let initialTime = min(max(initialSegment?.start ?? 0, 0), duration)
         let initialPiece = initialSegment?.piece ?? startPiece ?? 0
+        let initialCursor = narrationTimeline.cursor(at: initialTime)
+        cursor = initialCursor
 
         apply(
             .ready(
@@ -458,7 +497,11 @@ final class AudioNarrationPlayer {
                 duration: duration
             )
         )
-        notifyPieceIfChanged(initialPiece)
+        if let initialCursor {
+            notifyCursorIfChanged(initialCursor)
+        } else {
+            notifyPieceIfChanged(initialPiece)
+        }
         startTicking()
         engine.play(at: initialTime, rate: state.rate)
     }
@@ -467,9 +510,15 @@ final class AudioNarrationPlayer {
         let clampedDuration = max(duration, 0)
         let clampedTime = min(max(targetTime, 0), clampedDuration)
         engine.seek(to: clampedTime)
-        let targetPiece = timeline?.segment(at: clampedTime)?.piece ?? state.phase.activePiece ?? 0
+        let resolvedCursor = timeline?.cursor(at: clampedTime)
+        let targetPiece = resolvedCursor?.piece ?? state.phase.activePiece ?? 0
+        cursor = resolvedCursor
         apply(.seek(piece: targetPiece, time: clampedTime, duration: clampedDuration))
-        notifyPieceIfChanged(targetPiece)
+        if let resolvedCursor {
+            notifyCursorIfChanged(resolvedCursor)
+        } else {
+            notifyPieceIfChanged(targetPiece)
+        }
     }
 
     private func startTicking() {
@@ -492,6 +541,18 @@ final class AudioNarrationPlayer {
     private func stopTicking() {
         tickTask?.cancel()
         tickTask = nil
+    }
+
+    private func notifyCursorIfChanged(_ nextCursor: NarrationCursor) {
+        notifyPieceIfChanged(nextCursor.piece)
+        let key = (piece: nextCursor.piece, wordIndex: nextCursor.wordIndex)
+        if let lastReportedWord,
+           lastReportedWord.piece == key.piece,
+           lastReportedWord.wordIndex == key.wordIndex {
+            return
+        }
+        lastReportedWord = key
+        onCursorChanged?(nextCursor)
     }
 
     private func notifyPieceIfChanged(_ piece: Int) {
