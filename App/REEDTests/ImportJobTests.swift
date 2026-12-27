@@ -224,7 +224,7 @@ final class ImportJobTests: XCTestCase {
     }
 
     func testFailedPlaceholderWritesLeaveOneRetryAndNoServerWork() async throws {
-        for blockedDirectory in ["deliveries", "originals"] {
+        for blockedDirectory in ["items", "originals"] {
             let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             let cloud = root.appending(path: "REED")
             try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)

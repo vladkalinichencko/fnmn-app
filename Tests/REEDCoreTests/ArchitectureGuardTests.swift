@@ -1120,6 +1120,19 @@ final class ArchitectureGuardTests: XCTestCase {
             "Copy Error Details has been removed across App/REED"
         )
 
+        var deliveryURLViolations: [String] = []
+        for fileURL in try AppSources.files() {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            if source.contains("deliveryURL(") {
+                deliveryURLViolations.append(fileURL.lastPathComponent)
+            }
+        }
+        XCTAssertEqual(
+            deliveryURLViolations,
+            [],
+            "App/REED must read items/<hash>/package.json via packageFileURL instead of legacy deliveryURL"
+        )
+
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()

@@ -83,6 +83,11 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Compare on-device, Mac and authorized remote execution per operation. Check Foundation Models, Core ML, Core AI and typed classifiers against the same examples before choosing a runtime.
 - [ ] Connect symbols to relevant diagrams and interactive examples. Check whether a native view or an embedded figure preserves the equation and works offline.
 
+## Onboarding
+
+- [ ] Show a short contextual onboarding sheet or overlay on the first visit to each screen and mode (first app launch, Library and Shelf, normal reading, line-guide reading, speed reading, narration, annotations and notes, and video reader). Explain only the gestures and controls that apply in that exact place, using the same left-aligned layout and hierarchy as `REEDStateMessage`.
+- [ ] Persist per-surface onboarding completion so each guide shows once (with an option in Settings to reset and replay them), and verify no guide interrupts repeat opens or blocks content after dismissal.
+
 ## Mac companion and distribution
 
 - [ ] Verify desktop reading, import, shortcuts and window resizing on Catalyst before considering a separate Mac reader.

@@ -609,18 +609,23 @@ final class LibraryModel {
             throw LibraryError.cloudFolderMissing
         }
 
-        if await !file.isUnpacked(materialEntry) {
-            guard let archiveURL = await file.deliveryURL(of: materialEntry) else {
-                throw LibraryError.cloudFolderMissing
+        if let packageURL = await file.packageFileURL(of: materialEntry),
+           CloudFolder.contains(packageURL) {
+            if !CloudFolder.isLocal(packageURL) {
+                do {
+                    try await CloudFolder.download(packageURL, timeout: .seconds(120))
+                } catch CloudFolderError.notDownloaded(_, _) {
+                    throw CloudFolderError.notDownloaded(count: 1, name: materialEntry.material.title)
+                }
             }
-            do {
-                try await CloudFolder.download(archiveURL, timeout: .seconds(120))
-            } catch CloudFolderError.notDownloaded(_, _) {
-                throw CloudFolderError.notDownloaded(count: 1, name: materialEntry.material.title)
-            }
+            return try await file.openCloudArticle(materialEntry)
         }
 
-        return try await file.openCloudArticle(materialEntry)
+        if await file.isUnpacked(materialEntry) {
+            return try await file.openCloudArticle(materialEntry)
+        }
+
+        throw CloudFolderError.notDownloaded(count: 1, name: materialEntry.material.title)
     }
 
     private(set) var searchRevision = 0
