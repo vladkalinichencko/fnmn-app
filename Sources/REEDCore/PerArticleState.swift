@@ -583,7 +583,7 @@ public struct PerArticleStateStore: Sendable {
     }
 
     public func readState(at stateURL: URL) throws -> PerArticleState? {
-        try read(at: stateURL, merging: PerArticleState.merged)
+        try loadAndResolveConflicts(at: stateURL, merging: PerArticleState.merged)
     }
 
     public func readStateFast(at stateURL: URL, decoder: JSONDecoder = JSONDecoder()) throws -> PerArticleState? {
@@ -654,7 +654,7 @@ public struct PerArticleStateStore: Sendable {
     }
 
     public func readCollections() throws -> CollectionsIndex {
-        try read(at: collectionsFileURL, merging: CollectionsIndex.merged) ?? CollectionsIndex()
+        try loadAndResolveConflicts(at: collectionsFileURL, merging: CollectionsIndex.merged) ?? CollectionsIndex()
     }
 
     public func writeCollections(_ index: CollectionsIndex) throws {
@@ -662,7 +662,10 @@ public struct PerArticleStateStore: Sendable {
         try CoordinatedFileIO.writeAtomically(JSONEncoder().encode(merged), to: collectionsFileURL)
     }
 
-    private func read<Value: Codable>(at url: URL, merging merge: (Value, Value) -> Value) throws -> Value? {
+    private func loadAndResolveConflicts<Value: Codable>(
+        at url: URL,
+        merging merge: (Value, Value) -> Value
+    ) throws -> Value? {
         guard CloudFolder.contains(url) else {
             return nil
         }
@@ -680,17 +683,42 @@ public struct PerArticleStateStore: Sendable {
         return result
     }
 
-    static func duplicateConflictURLs(for url: URL) -> [URL] {
-        let directory = url.deletingLastPathComponent()
+    private static let stateDuplicateRegex = try? NSRegularExpression(pattern: "^state (?:\\d+|\\(\\d+\\))\\.json$")
+    private static let collectionsDuplicateRegex = try? NSRegularExpression(pattern: "^collections (?:\\d+|\\(\\d+\\))\\.json$")
+
+    private static func duplicateRegex(for url: URL) -> NSRegularExpression? {
+        let filename = url.lastPathComponent
+        if filename == "state.json" {
+            return stateDuplicateRegex
+        }
+        if filename == "collections.json" {
+            return collectionsDuplicateRegex
+        }
         let baseName = url.deletingPathExtension().lastPathComponent
         let fileExtension = url.pathExtension
-        guard let siblingNames = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return []
-        }
         let pattern = "^" + NSRegularExpression.escapedPattern(for: baseName)
             + " (?:\\d+|\\(\\d+\\))\\."
             + NSRegularExpression.escapedPattern(for: fileExtension) + "$"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+        return try? NSRegularExpression(pattern: pattern)
+    }
+
+    static func hasCommonDuplicateSibling(for url: URL) -> Bool {
+        let directory = url.deletingLastPathComponent()
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let fileExtension = url.pathExtension
+        for suffix in [" 2", " (2)"] {
+            let candidatePath = directory.appending(path: "\(baseName)\(suffix).\(fileExtension)").path
+            if access(candidatePath, F_OK) == 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func duplicateConflictURLs(for url: URL) -> [URL] {
+        let directory = url.deletingLastPathComponent()
+        guard let siblingNames = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              let regex = duplicateRegex(for: url) else {
             return []
         }
         return siblingNames

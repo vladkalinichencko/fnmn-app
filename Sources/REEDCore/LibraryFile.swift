@@ -121,12 +121,60 @@ public actor LibraryFile {
         let index: CollectionsIndex
     }
 
+    public struct ScannedPackageEntry: Equatable, Sendable {
+        public let folderName: String
+        public let url: URL
+        public let modified: Date?
+        public let isPending: Bool
+
+        public init(folderName: String, url: URL, modified: Date?, isPending: Bool) {
+            self.folderName = folderName
+            self.url = url
+            self.modified = modified
+            self.isPending = isPending
+        }
+    }
+
+    public struct ItemsFolderScan: Sendable {
+        public let states: [String: PerArticleState]
+        public let collections: CollectionsIndex
+        public let waiting: Int
+        public let packages: [ScannedPackageEntry]
+    }
+
     private struct ScannedArticleStates: Sendable {
         let states: [String: PerArticleState]
         let updatedStates: [URL: CachedArticleState]
         let collections: CollectionsIndex
         let updatedCollections: CachedCollections?
         let waiting: Int
+        let packages: [ScannedPackageEntry]
+    }
+
+    private enum DiskFileStatus: Equatable {
+        case missing
+        case pendingCloud
+        case local(modified: Date, size: Int)
+    }
+
+    private nonisolated static func inspectFile(
+        at url: URL,
+        placeholderName: String,
+        in folderURL: URL,
+        statBuffer: inout stat
+    ) -> DiskFileStatus {
+        if lstat(url.path, &statBuffer) != 0 {
+            let placeholderURL = folderURL.appending(path: placeholderName)
+            return FileManager.default.fileExists(atPath: placeholderURL.path) ? .pendingCloud : .missing
+        }
+        if (statBuffer.st_flags & UInt32(SF_DATALESS)) != 0 {
+            return .pendingCloud
+        }
+        let modified = Date(
+            timeIntervalSince1970: Double(statBuffer.st_mtimespec.tv_sec)
+                + Double(statBuffer.st_mtimespec.tv_nsec) / 1_000_000_000
+        )
+        return .local(modified: modified, size: Int(statBuffer.st_size))
     }
 
     public nonisolated let root: URL
@@ -784,21 +832,45 @@ public actor LibraryFile {
     }
 
     public func changedItemFolders(
-        in snapshot: LibrarySnapshot
+        in snapshot: LibrarySnapshot,
+        scannedPackages: [ScannedPackageEntry]? = nil
     ) async throws -> (
         changed: [URL],
         pending: [URL],
         presentFolderNames: Set<String>
     ) {
-        guard let cloudFolder else {
-            return ([], [], [])
+        let packages: [ScannedPackageEntry]
+        if let scannedPackages {
+            packages = scannedPackages
+        } else {
+            guard let cloudFolder else {
+                return ([], [], [])
+            }
+            let store = PerArticleStateStore(cloudRoot: cloudFolder)
+            guard FileManager.default.fileExists(atPath: store.itemsDirectory.path) else {
+                return ([], [], [])
+            }
+            let folderNames = try FileManager.default.contentsOfDirectory(atPath: store.itemsDirectory.path)
+            var statBuffer = stat()
+            packages = folderNames.compactMap { folderName in
+                let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
+                let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
+                switch Self.inspectFile(
+                    at: packageURL,
+                    placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
+                    in: folderURL,
+                    statBuffer: &statBuffer
+                ) {
+                case .missing:
+                    return nil
+                case .pendingCloud:
+                    return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true)
+                case let .local(modified, _):
+                    return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false)
+                }
+            }
         }
-        let store = PerArticleStateStore(cloudRoot: cloudFolder)
-        let itemsPath = store.itemsDirectory.path
-        guard FileManager.default.fileExists(atPath: itemsPath) else {
-            return ([], [], [])
-        }
-        let folderNames = try FileManager.default.contentsOfDirectory(atPath: itemsPath)
+
         var deliveredAtByFolder: [String: Date?] = [:]
         for entry in snapshot.articles {
             let folderName = PerArticleStateStore.folderName(for: entry.material.id)
@@ -813,44 +885,32 @@ public actor LibraryFile {
                 deletedAtByFolder[folderName] = deletedDate
             }
         }
+
         var changedURLs: [URL] = []
         var pendingURLs: [URL] = []
         var presentFolders: Set<String> = []
-        var fileStat = stat()
 
-        for folderName in folderNames {
-            let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
-            let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
-            let statStatus = lstat(packageURL.path, &fileStat)
-            if statStatus != 0 {
-                let placeholderURL = folderURL.appending(path: ".\(PerArticleStateStore.packageFileName).icloud")
-                if FileManager.default.fileExists(atPath: placeholderURL.path) {
-                    presentFolders.insert(folderName)
-                    pendingURLs.append(packageURL)
-                }
+        for entry in packages {
+            presentFolders.insert(entry.folderName)
+            if entry.isPending {
+                pendingURLs.append(entry.url)
                 continue
             }
-            presentFolders.insert(folderName)
-            if (fileStat.st_flags & UInt32(SF_DATALESS)) != 0 {
-                pendingURLs.append(packageURL)
+            guard let modified = entry.modified else {
                 continue
             }
-            let modified = Date(
-                timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
-                    + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
-            )
-            if let deletedAtDate = deletedAtByFolder[folderName], modified <= deletedAtDate {
+            if let deletedAtDate = deletedAtByFolder[entry.folderName], modified <= deletedAtDate {
                 continue
             }
-            switch deliveredAtByFolder[folderName] {
+            switch deliveredAtByFolder[entry.folderName] {
             case let recordedAt??:
                 if modified > recordedAt {
-                    changedURLs.append(packageURL)
+                    changedURLs.append(entry.url)
                 }
             case .some(nil):
                 continue
             case nil:
-                changedURLs.append(packageURL)
+                changedURLs.append(entry.url)
             }
         }
         return (changedURLs, pendingURLs, presentFolders)
@@ -1204,13 +1264,9 @@ public actor LibraryFile {
         stateCacheVersion += 1
     }
 
-    public func readPerArticleStatesAndCollections() async throws -> (
-        states: [String: PerArticleState],
-        collections: CollectionsIndex,
-        waiting: Int
-    ) {
+    public func scanItemsFolder() async throws -> ItemsFolderScan {
         guard let cloudRoot = cloudFolder else {
-            return ([:], CollectionsIndex(), 0)
+            return ItemsFolderScan(states: [:], collections: CollectionsIndex(), waiting: 0, packages: [])
         }
         let cachedStates = cachedArticleStates
         let cachedIndex = cachedCollections
@@ -1226,6 +1282,20 @@ public actor LibraryFile {
             cachedArticleStates = scanned.updatedStates
             cachedCollections = scanned.updatedCollections
         }
+        return ItemsFolderScan(
+            states: scanned.states,
+            collections: scanned.collections,
+            waiting: scanned.waiting,
+            packages: scanned.packages
+        )
+    }
+
+    public func readPerArticleStatesAndCollections() async throws -> (
+        states: [String: PerArticleState],
+        collections: CollectionsIndex,
+        waiting: Int
+    ) {
+        let scanned = try await scanItemsFolder()
         return (scanned.states, scanned.collections, scanned.waiting)
     }
 
@@ -1243,6 +1313,7 @@ public actor LibraryFile {
         var waitingCount = 0
         var statesByID: [String: PerArticleState] = [:]
         var updatedStates: [URL: CachedArticleState] = [:]
+        var packages: [ScannedPackageEntry] = []
         let itemsPath = store.itemsDirectory.path
         let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: itemsPath)) ?? []
         let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
@@ -1252,41 +1323,54 @@ public actor LibraryFile {
 
         for folderName in folderNames {
             let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
-            let stateURL = folderURL.appending(path: "state.json")
-            let statePath = stateURL.path
-            let statStatus = lstat(statePath, &fileStat)
-
-            if statStatus != 0 {
-                let placeholderURL = folderURL.appending(path: ".state.json.icloud")
-                if FileManager.default.fileExists(atPath: placeholderURL.path) {
-                    try? await CloudFolder.requestDownload(stateURL)
-                    waitingCount += 1
-                }
-                continue
+            let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
+            switch Self.inspectFile(
+                at: packageURL,
+                placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
+                in: folderURL,
+                statBuffer: &fileStat
+            ) {
+            case .missing:
+                break
+            case .pendingCloud:
+                packages.append(ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true))
+            case let .local(modified, _):
+                packages.append(ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false))
             }
 
-            if (fileStat.st_flags & UInt32(SF_DATALESS)) != 0 {
+            let stateURL = folderURL.appending(path: "state.json")
+            let stateStatus = Self.inspectFile(
+                at: stateURL,
+                placeholderName: ".state.json.icloud",
+                in: folderURL,
+                statBuffer: &fileStat
+            )
+            let modified: Date
+            let size: Int
+            switch stateStatus {
+            case .missing:
+                continue
+            case .pendingCloud:
                 try? await CloudFolder.requestDownload(stateURL)
                 waitingCount += 1
                 continue
+            case let .local(fileModified, fileSize):
+                modified = fileModified
+                size = fileSize
             }
 
-            let modified = Date(
-                timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
-                    + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
-            )
-            let size = Int(fileStat.st_size)
             let loadedState: PerArticleState?
+            let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: stateURL)
 
-            if let cached = cachedStates[stateURL],
+            if !hasCommonDuplicate,
+               let cached = cachedStates[stateURL],
                cached.modified == modified,
                cached.size == size {
                 loadedState = cached.state
                 updatedStates[stateURL] = cached
             } else {
-                let hasDuplicates = !PerArticleStateStore.duplicateConflictURLs(for: stateURL).isEmpty
                 let hasConflicts: Bool
-                if hasDuplicates {
+                if hasCommonDuplicate || !PerArticleStateStore.duplicateConflictURLs(for: stateURL).isEmpty {
                     hasConflicts = true
                 } else if let uncachedConflictURLs {
                     hasConflicts = uncachedConflictURLs.contains(stateURL.standardizedFileURL)
@@ -1317,8 +1401,10 @@ public actor LibraryFile {
         if CloudFolder.contains(collectionsURL) {
             if CloudFolder.isLocal(collectionsURL) {
                 let values = try? collectionsURL.resourceValues(forKeys: resourceKeys)
-                let hasDuplicates = !PerArticleStateStore.duplicateConflictURLs(for: collectionsURL).isEmpty
-                let hasConflicts = hasDuplicates || values?.ubiquitousItemHasUnresolvedConflicts == true
+                let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: collectionsURL)
+                let hasConflicts = hasCommonDuplicate
+                    || values?.ubiquitousItemHasUnresolvedConflicts == true
+                    || !PerArticleStateStore.duplicateConflictURLs(for: collectionsURL).isEmpty
                 let modified = values?.contentModificationDate
                 let size = values?.fileSize
                 if !hasConflicts,
@@ -1349,7 +1435,8 @@ public actor LibraryFile {
             updatedStates: updatedStates,
             collections: collections,
             updatedCollections: updatedCollections,
-            waiting: waitingCount
+            waiting: waitingCount,
+            packages: packages
         )
     }
 
