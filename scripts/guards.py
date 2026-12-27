@@ -15,6 +15,7 @@ below read every tracked file, comments included.
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -223,10 +224,23 @@ def browser_sandbox(root=ROOT):
     return problems
 
 
+def clean_git_env() -> dict[str, str]:
+    blocked = {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+    }
+    return {key: value for key, value in os.environ.items() if key not in blocked}
+
+
 def tracked_runtime_files(root=ROOT):
     """Generated files that git tracks: the working store, a logged-in browser profile, build products, caches.
     A profile in the repository would carry someone's sessions with it."""
-    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True)
+    env = clean_git_env() if root != ROOT else None
+    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True, env=env)
     if listed.returncode != 0:
         return []
     return [path for path in listed.stdout.splitlines() if any(part in f"/{path}" for part in RUNTIME_PATHS)]
@@ -263,7 +277,8 @@ def python_comments(path: Path, name: str) -> list[str]:
 
 def comments_in_sources(root=ROOT):
     """No comments anywhere in the tracked sources, not only in a change. The vendored packages keep theirs."""
-    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True)
+    env = clean_git_env() if root != ROOT else None
+    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True, env=env)
     if listed.returncode != 0:
         return []
     problems = []
@@ -280,7 +295,8 @@ def comments_in_sources(root=ROOT):
 
 def swift_style_in_sources(root=ROOT):
     """No one-line block bodies or comma-chained declarations anywhere in App/REED or Sources/REEDCore."""
-    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True)
+    env = clean_git_env() if root != ROOT else None
+    listed = subprocess.run(["git", "ls-files"], cwd=root, text=True, capture_output=True, env=env)
     if listed.returncode != 0:
         return []
     problems = []
@@ -350,30 +366,31 @@ def source_self_test():
         (root / "server" / "net" / "chrome.py").write_text('FLAGS = ["--remote-debugging-port=9222"]\n')
         if not browser_sandbox(root):
             raise GuardFailure("the browser check missed a reader with a fixed debugging port")
+    temp_env = clean_git_env()
     with TemporaryDirectory() as folder:
         root = Path(folder)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=temp_env)
         working = root / "server" / "digest" / "out" / "posts.jsonl"
         working.parent.mkdir(parents=True)
         working.write_text("")
-        subprocess.run(["git", "add", "-f", str(working)], cwd=root, check=True)
+        subprocess.run(["git", "add", "-f", str(working)], cwd=root, check=True, env=temp_env)
         if not tracked_runtime_files(root):
             raise GuardFailure("the runtime check missed a tracked working file")
     with TemporaryDirectory() as folder:
         root = Path(folder)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=temp_env)
         (root / "Sources").mkdir()
         swift = root / "Sources" / "A.swift"
         swift.write_text('let text = """\n// not a comment\n"""\n/// a doc comment\nlet x = 1\n')
         (root / "server").mkdir()
         (root / "server" / "a.py").write_text('markdown = "# not a comment"\n# a comment\n')
-        subprocess.run(["git", "add", "-f", str(swift), str(root / "server" / "a.py")], cwd=root, check=True)
+        subprocess.run(["git", "add", "-f", str(swift), str(root / "server" / "a.py")], cwd=root, check=True, env=temp_env)
         problems = comments_in_sources(root)
         if problems != ["Sources/A.swift:4 carries a comment", "server/a.py:2 carries a comment"]:
             raise GuardFailure(f"the comment check reads {problems}")
     with TemporaryDirectory() as folder:
         root = Path(folder)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=temp_env)
         (root / "Sources" / "REEDCore").mkdir(parents=True)
         swift = root / "Sources" / "REEDCore" / "Sample.swift"
         swift.write_text(
@@ -384,7 +401,7 @@ def source_self_test():
             "    var computed: Int { return filtered.count }\n"
             "}\n"
         )
-        subprocess.run(["git", "add", "-f", str(swift)], cwd=root, check=True)
+        subprocess.run(["git", "add", "-f", str(swift)], cwd=root, check=True, env=temp_env)
         problems = swift_style_in_sources(root)
         expected = [
             "Sources/REEDCore/Sample.swift:2 has a one-line block",
