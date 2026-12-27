@@ -240,6 +240,21 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(final_pkg["material"]["kind"], "article")
             self.assertEqual(final_pkg["material"]["title"], "Finished Book")
 
+    def test_completed_link_import_removes_superseded_pending_stub(self):
+        page_url = "https://example.com/upgraded-story"
+        article_id = "article:upgraded-story"
+        stub_folder = self.library / "items" / jobs.item_folder_name(f"link:{page_url}")
+        article_folder = self.library / "items" / jobs.item_folder_name(article_id)
+        finished = Delivery({"material": {"id": article_id, "kind": "article", "title": "Upgraded", "sourceURL": page_url}}, {})
+        with (
+            patch.object(jobs._POOL, "submit", side_effect=lambda fn, job: fn(job)),
+            patch("jobs.import_link", return_value=finished),
+        ):
+            job = jobs.submit(page_url, [], kind="import", companion=True)
+        self.assertEqual(job.phase, "done")
+        self.assertTrue((article_folder / "package.json").is_file())
+        self.assertFalse((stub_folder / "package.json").exists())
+
     def test_shared_image_is_read_from_the_delivery(self):
         status, result = self._package_of_file("photo.png", PICTURE)
         self.assertIsNone(status["error"])

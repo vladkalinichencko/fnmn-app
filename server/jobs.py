@@ -289,6 +289,14 @@ def _publish_to_library(job: Job, delivery: Delivery, upload_bytes: bytes | None
         write_item_folder(dest_folder, delivery)
     if not package_path.is_file():
         raise ImportFailure("saving", "The material folder was not saved in the REED library.")
+    material_kind = material.get("kind") if isinstance(material, dict) else None
+    if job.kind == "import" and material_kind and material_kind != "link":
+        stub_id = f"link:{job.url}"
+        if stub_id != material_id:
+            stub_folder = _LIBRARY / "items" / item_folder_name(stub_id)
+            (stub_folder / PACKAGE_NAME).unlink(missing_ok=True)
+            if stub_folder.is_dir() and not any(stub_folder.iterdir()):
+                stub_folder.rmdir()
     if job.kind == "file" and upload_bytes is not None:
         suffix = Path(job.url).suffix.lower()
         original_dest = _LIBRARY / "originals" / f"{folder_name}{suffix}"

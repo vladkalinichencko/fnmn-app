@@ -873,7 +873,7 @@ private func span(_ quote: String) -> AnnotationTarget {
     let entry = try #require(library.articles.first)
     let original = directory.appending(path: "REED/originals").appending(path: try #require(entry.originalName(pathExtension: "mp4")))
     #expect(try String(contentsOf: original, encoding: .utf8) == "mp4")
-    #expect(entry.originalStem.map { "\($0).tar" } == entry.delivery)
+    #expect(entry.originalStem == entry.delivery)
     #expect(!FileManager.default.fileExists(atPath: app.appending(path: "videos").path))
     #expect(await !file.holdsMaterialsInApp(library))
 }

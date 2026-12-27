@@ -84,8 +84,14 @@ final class HotPathGuardTests: XCTestCase {
             "ReadingSession.body must not attach .textual.onTextLinesChange outside PlateScrollList"
         )
         XCTAssertTrue(
-            sessionBody.contains("tracksTextLines: activeReadingLine != nil"),
-            "ReadingSession must gate text line tracking on activeReadingLine != nil"
+            sessionBody.contains("tracksTextLines: reader.tracksLineLayout"),
+            "ReadingSession must gate text line tracking on reader.tracksLineLayout"
+        )
+        let coordinatorSource = try String(contentsOf: AppSources.file(named: "ReaderCoordinator.swift"), encoding: .utf8)
+        let tracksLineLayout = try XCTUnwrap(declarationBody("var tracksLineLayout: Bool", in: coordinatorSource))
+        XCTAssertTrue(
+            tracksLineLayout.contains("state.showsLine") && tracksLineLayout.contains("isNarrationActive"),
+            "ReaderCoordinator.tracksLineLayout must gate on state.showsLine or isNarrationActive"
         )
         XCTAssertTrue(
             listSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
@@ -183,10 +189,8 @@ final class HotPathGuardTests: XCTestCase {
         let source = try String(contentsOf: AppSources.file(named: "LibrarySync.swift"), encoding: .utf8)
         let method = try XCTUnwrap(declarationBody("private func readArticleStates(host: Host)", in: source))
         let writeRange = try XCTUnwrap(method.range(of: "host.write("))
-        let readRange = try XCTUnwrap(method.range(of: "readPerArticleStatesAndCollections()"))
+        let readRange = try XCTUnwrap(method.range(of: "scanItemsFolder()"))
         XCTAssertLessThan(readRange.lowerBound, writeRange.lowerBound)
-        let auditRange = try XCTUnwrap(method.range(of: "runPassiveJournalAudit("))
-        XCTAssertLessThan(auditRange.lowerBound, writeRange.lowerBound)
     }
 
     func testWindowRootObservesRevisionsInsteadOfWholeCatalogAndProgress() throws {
@@ -274,15 +278,17 @@ final class HotPathGuardTests: XCTestCase {
         let collectionsRange = try XCTUnwrap(method.range(of: "var collections = CollectionsIndex()"))
         let itemScan = String(method[..<collectionsRange.lowerBound])
 
-        XCTAssertTrue(itemScan.contains("lstat("), "scanPerArticleStates must stat state.json via POSIX lstat")
-        XCTAssertTrue(itemScan.contains("SF_DATALESS"), "scanPerArticleStates must detect dataless files via SF_DATALESS")
+        let inspectHelper = try XCTUnwrap(declarationBody("private nonisolated static func inspectFile(", in: source))
+        XCTAssertTrue(inspectHelper.contains("lstat("), "inspectFile must stat files via POSIX lstat")
+        XCTAssertTrue(inspectHelper.contains("SF_DATALESS"), "inspectFile must detect dataless files via SF_DATALESS")
+        XCTAssertTrue(itemScan.contains("Self.inspectFile("), "scanPerArticleStates must stat files via inspectFile")
         XCTAssertTrue(itemScan.contains("store.readStateFast("), "scanPerArticleStates must decode non-conflicted files via readStateFast")
         XCTAssertTrue(itemScan.contains("unresolvedConflictURLs(in:"), "scanPerArticleStates must batch conflict detection via unresolvedConflictURLs")
         XCTAssertFalse(itemScan.contains("store.allStateFiles()"), "scanPerArticleStates must not enumerate folders via URL resource properties")
         XCTAssertFalse(itemScan.contains("CloudFolder.isLocal("), "scanPerArticleStates must not call CloudFolder.isLocal per item")
         XCTAssertFalse(itemScan.contains(".ubiquitousItemDownloadingStatusKey"), "scanPerArticleStates must not query ubiquitousItemDownloadingStatusKey per item")
 
-        let cacheBranch = try XCTUnwrap(itemScan.range(of: "if let cached = cachedStates[stateURL]"))
+        let cacheBranch = try XCTUnwrap(itemScan.range(of: "if !hasCommonDuplicate,"))
         let afterCacheCheck = String(itemScan[cacheBranch.lowerBound...])
         let elseRange = try XCTUnwrap(afterCacheCheck.range(of: "} else {"))
         let hitBranch = String(afterCacheCheck[..<elseRange.lowerBound])

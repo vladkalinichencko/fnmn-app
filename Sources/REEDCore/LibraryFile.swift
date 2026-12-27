@@ -738,9 +738,14 @@ public actor LibraryFile {
     }
 
     private static func changeDate(of file: URL) -> Date? {
-        var targetURL = file
-        targetURL.removeAllCachedResourceValues()
-        return try? targetURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        var fileStat = stat()
+        guard lstat(file.path, &fileStat) == 0 else {
+            return nil
+        }
+        return Date(
+            timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
+                + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
+        )
     }
 
     public func moveIntoCloud(_ snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
