@@ -411,19 +411,6 @@ public actor LibraryFile {
         in cloudFolder: URL,
         original: (file: URL, pathExtension: String)? = nil
     ) throws -> URL {
-        let previewPackage = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, _) in nil }
-        let store = PerArticleStateStore(cloudRoot: cloudFolder)
-        let folderName = PerArticleStateStore.folderName(for: previewPackage.material.id)
-        let itemFolderURL = store.itemFolder(for: previewPackage.material.id)
-        if let original {
-            let entry = ArticleEntry(previewPackage, delivery: folderName)
-            guard let originalName = entry.originalName(pathExtension: original.pathExtension) else {
-                throw LibraryError.cloudFolderMissing
-            }
-            let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
-            try placeInCloud(original.file, at: destination)
-        }
-        try FileManager.default.createDirectory(at: itemFolderURL, withIntermediateDirectories: true)
         let stagingFolder = FileManager.default.temporaryDirectory.appending(path: "reed-item-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: stagingFolder) }
         let package = try DeliveryArchive(url: archive).unpack { (_: ImportPackage, entryPath: String) in
@@ -432,6 +419,18 @@ public actor LibraryFile {
             }
             return destinationURL
         }
+        let store = PerArticleStateStore(cloudRoot: cloudFolder)
+        let folderName = PerArticleStateStore.folderName(for: package.material.id)
+        let itemFolderURL = store.itemFolder(for: package.material.id)
+        if let original {
+            let entry = ArticleEntry(package, delivery: folderName)
+            guard let originalName = entry.originalName(pathExtension: original.pathExtension) else {
+                throw LibraryError.cloudFolderMissing
+            }
+            let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
+            try placeInCloud(original.file, at: destination)
+        }
+        try FileManager.default.createDirectory(at: itemFolderURL, withIntermediateDirectories: true)
         let stagedFiles = (try? FileManager.default.subpathsOfDirectory(atPath: stagingFolder.path)) ?? []
         for relativePath in stagedFiles {
             let sourceURL = stagingFolder.appending(path: relativePath)
@@ -816,19 +815,23 @@ public actor LibraryFile {
     public func prepareItemFolder(_ packageURL: URL) throws -> PreparedDelivery {
         let data = try CoordinatedFileIO.readData(at: packageURL)
         let package = try decoder.decode(ImportPackage.self, from: data)
+        let itemFolderURL = packageURL.deletingLastPathComponent()
+        try cacheDerivedArtifacts(for: package, in: itemFolderURL)
+        return PreparedDelivery(
+            package: package,
+            deliveryName: itemFolderURL.lastPathComponent,
+            deliveredAt: Self.changeDate(of: packageURL)
+        )
+    }
+
+    private func cacheDerivedArtifacts(for package: ImportPackage, in itemFolderURL: URL) throws {
         if case let .articleFile(_, coverPath)? = package.cover {
-            let coverSourceURL = packageURL.deletingLastPathComponent().appending(path: coverPath)
+            let coverSourceURL = itemFolderURL.appending(path: coverPath)
             if CloudFolder.isLocal(coverSourceURL) {
                 try? writeThumbnail(of: coverSourceURL, to: Self.coverFile(root: root, materialID: package.material.id))
             }
         }
         try writeSearchBody(package)
-        let folderName = packageURL.deletingLastPathComponent().lastPathComponent
-        return PreparedDelivery(
-            package: package,
-            deliveryName: folderName,
-            deliveredAt: Self.changeDate(of: packageURL)
-        )
     }
 
     public func changedItemFolders(

@@ -71,6 +71,7 @@ final class LibrarySync {
     private let journal: JournalSync
     private let importer: LibraryImporter
     private let file: LibraryFile
+    private var scannedPackages: [LibraryFile.ScannedPackageEntry]?
 
     init(journal: JournalSync, importer: LibraryImporter, file: LibraryFile) {
         self.journal = journal
@@ -79,6 +80,7 @@ final class LibrarySync {
     }
 
     func run(host: Host) async -> SyncState {
+        scannedPackages = nil
         var currentState = librarySyncReduce(.idle, .begin)
         while case let .syncing(activeStep, _) = currentState {
             do {
@@ -113,7 +115,8 @@ final class LibrarySync {
             return 0
         }
 
-        let loaded = try await file.readPerArticleStatesAndCollections()
+        let loaded = try await file.scanItemsFolder()
+        scannedPackages = loaded.packages
         let (currentSnapshot, currentProgress) = host.currentSnapshotAndProgress()
         let uploadedCount = try await file.backfillNewerLocalProgress(
             from: currentProgress,
@@ -166,6 +169,7 @@ final class LibrarySync {
     private func readDeliveries(host: Host) async throws -> Int {
         let pendingURLs = try await importer.readChangedItemFolders(
             in: host.cloudFolder,
+            scannedPackages: scannedPackages,
             onStep: host.onStep,
             currentSnapshot: {
                 host.currentSnapshotAndProgress().0

@@ -107,6 +107,7 @@ final class LibraryImporter {
 
     func readChangedItemFolders(
         in folder: URL?,
+        scannedPackages: [LibraryFile.ScannedPackageEntry]? = nil,
         onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
         currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
         write: @escaping Write,
@@ -115,29 +116,44 @@ final class LibraryImporter {
         guard folder != nil else {
             return []
         }
-        let scan = try await file.changedItemFolders(in: currentSnapshot())
-        for pendingURL in scan.pending {
+        let scan = try await file.changedItemFolders(in: currentSnapshot(), scannedPackages: scannedPackages)
+        await requestPendingDownloads(scan.pending)
+        let failureMessages = try await applyChangedPackages(
+            scan.changed,
+            onStep: onStep,
+            checkpointEvery: checkpointEvery,
+            write: write
+        )
+        try await pruneMissingItems(presentFolderNames: scan.presentFolderNames, write: write)
+        guard failureMessages.isEmpty else {
+            throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
+        }
+        return scan.pending
+    }
+
+    private func requestPendingDownloads(_ pendingURLs: [URL]) async {
+        for pendingURL in pendingURLs {
             try? await storagePort.requestDownload(of: pendingURL)
         }
+    }
+
+    private func applyChangedPackages(
+        _ packageURLs: [URL],
+        onStep: @escaping @MainActor (ImportStep) -> Void,
+        checkpointEvery: Int,
+        write: @escaping Write
+    ) async throws -> [String] {
         var batch: [PreparedDelivery] = []
         var failureMessages: [String] = []
-        for (index, packageURL) in scan.changed.enumerated() {
+        for (index, packageURL) in packageURLs.enumerated() {
             if Task.isCancelled {
                 break
             }
-            onStep(.reading(index, of: scan.changed.count))
+            onStep(.reading(index, of: packageURLs.count))
             do {
-                let prepared = try await file.prepareItemFolder(packageURL)
-                batch.append(prepared)
+                batch.append(try await file.prepareItemFolder(packageURL))
                 if batch.count >= checkpointEvery {
-                    let queued = batch
-                    try await write(true) { snapshot in
-                        var updated = snapshot
-                        for item in queued {
-                            updated = try await self.file.applyPreparedDelivery(item, into: updated)
-                        }
-                        return updated
-                    }
+                    try await commitPreparedBatch(batch, write: write)
                     batch = []
                 }
             } catch {
@@ -145,33 +161,36 @@ final class LibraryImporter {
             }
         }
         if !batch.isEmpty {
-            let queued = batch
-            try await write(true) { snapshot in
-                var updated = snapshot
-                for item in queued {
-                    updated = try await self.file.applyPreparedDelivery(item, into: updated)
-                }
-                return updated
+            try await commitPreparedBatch(batch, write: write)
+        }
+        return failureMessages
+    }
+
+    private func commitPreparedBatch(_ batch: [PreparedDelivery], write: @escaping Write) async throws {
+        try await write(true) { snapshot in
+            var updated = snapshot
+            for item in batch {
+                updated = try await self.file.applyPreparedDelivery(item, into: updated)
             }
+            return updated
         }
-        if !scan.presentFolderNames.isEmpty {
-            let present = scan.presentFolderNames
-            try await write(true) { snapshot in
-                var updated = snapshot
-                updated.articles.removeAll { entry in
-                    guard entry.delivery != nil else {
-                        return false
-                    }
-                    let folderName = PerArticleStateStore.folderName(for: entry.material.id)
-                    return !present.contains(folderName)
+    }
+
+    private func pruneMissingItems(presentFolderNames: Set<String>, write: @escaping Write) async throws {
+        guard !presentFolderNames.isEmpty else {
+            return
+        }
+        try await write(true) { snapshot in
+            var updated = snapshot
+            updated.articles.removeAll { entry in
+                guard entry.delivery != nil else {
+                    return false
                 }
-                return updated
+                let folderName = PerArticleStateStore.folderName(for: entry.material.id)
+                return !presentFolderNames.contains(folderName)
             }
+            return updated
         }
-        guard failureMessages.isEmpty else {
-            throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
-        }
-        return scan.pending
     }
 
     func readChangedDeliveries(
