@@ -482,45 +482,34 @@ struct ServerMenuView: View {
     }
 
     private var footerSection: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-            HStack(spacing: REEDSpacing.sm) {
-                REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
-                    REEDIconButton("Pair Device", systemImage: "qrcode", size: .compact, variant: .glass) {
-                        showsPairingPopover.toggle()
-                    }
-                    .popover(isPresented: $showsPairingPopover, arrowEdge: .bottom) {
-                        pairingPopoverContent
-                    }
-
-                    REEDCopyIconButton(
-                        "Copy Diagnostic",
-                        systemImage: "doc.text.magnifyingglass",
-                        size: .compact,
-                        variant: .glass
-                    ) {
-                        coordinator.copyCompanionDiagnostic()
-                    }
+        HStack(spacing: REEDSpacing.sm) {
+            REEDGlassGroup(spacing: REEDMetrics.listRowSpacing) {
+                REEDIconButton("Pair Device", systemImage: "qrcode", size: .compact, variant: .glass) {
+                    showsPairingPopover.toggle()
+                }
+                .popover(isPresented: $showsPairingPopover, arrowEdge: .bottom) {
+                    pairingPopoverContent
                 }
 
-                Spacer(minLength: REEDSpacing.sm)
+                REEDCopyIconButton(
+                    "Copy Diagnostic",
+                    systemImage: "doc.text.magnifyingglass",
+                    size: .compact,
+                    variant: .glass
+                ) {
+                    coordinator.copyCompanionDiagnostic()
+                }
+            }
 
+            Spacer(minLength: REEDSpacing.sm)
+
+            if state.launchAtLogin.isAvailable {
                 Toggle("Launch at login", isOn: launchAtLoginBinding)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .font(.caption)
                     .foregroundStyle(REEDColor.metaText)
-                    .disabled(!state.launchAtLogin.isAvailable)
                     .help(launchAtLoginHelp)
-            }
-
-            if case .requiresApproval = state.launchAtLogin {
-                Text("Approve REED Companion in System Settings > Login Items.")
-                    .font(.caption2)
-                    .foregroundStyle(REEDColor.metaText)
-            } else if case let .unavailable(reason) = state.launchAtLogin {
-                Text(reason)
-                    .font(.caption2)
-                    .foregroundStyle(REEDColor.metaText)
             }
         }
         .padding(.horizontal, REEDSpacing.sm)
