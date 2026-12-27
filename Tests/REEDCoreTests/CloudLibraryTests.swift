@@ -388,3 +388,48 @@ func onlyTheArticleSurvivesBothDeliveryOrders(linkFirst: Bool, samePath: Bool) a
     #expect(!FileManager.default.fileExists(atPath: archive.path))
     try await file.removeDelivery(of: try #require(library.articles.first))
 }
+
+@Test func aDeletedLinkPlaceholderDoesNotHideTheRealArticleDelivery() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let cloud = root.appending(path: "REED")
+    try FileManager.default.createDirectory(at: cloud.appending(path: "deliveries"), withIntermediateDirectories: true)
+    let pageURL = URL(string: "https://example.com/upgraded")!
+    let articlePackage = ImportPackage(
+        material: Material(id: "article:upgraded", kind: .article, title: "Upgraded", sourceURL: pageURL),
+        sections: [],
+        blocks: [],
+        body: "A long enough body so the article is kept."
+    )
+    let articleArchive = cloud.appending(path: "deliveries/article.tar")
+    try writeDelivery(articlePackage, to: articleArchive)
+    let deliveredAt = Date(timeIntervalSince1970: 1_700_000_000)
+    try FileManager.default.setAttributes([.modificationDate: deliveredAt], ofItemAtPath: articleArchive.path)
+
+    let file = LibraryFile(url: root.appending(path: "library"), cache: root.appending(path: "cache"))
+    await file.useCloudFolder(cloud)
+
+    let linkPackage = ImportPackage.link(pageURL)
+    var snapshot = LibrarySnapshot()
+    try snapshot.importPackage(linkPackage, at: deliveredAt.addingTimeInterval(-60))
+    snapshot = try snapshot.applying(.delete(itemID: linkPackage.material.id), at: deliveredAt.addingTimeInterval(1))
+    #expect(snapshot.deletedAt["page:\(SourceIndex.key(pageURL))"] == nil)
+
+    snapshot.deletedAt["page:\(SourceIndex.key(pageURL))"] = deliveredAt.addingTimeInterval(10)
+    let found = try await file.changedDeliveries([articleArchive], in: snapshot)
+    #expect(found.deliveries == [articleArchive])
+}
+
+@Test func loadingRemovesObsoleteLocalSyncAndDigestFiles() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let syncURL = root.appending(path: "sync.json")
+    let digestsURL = root.appending(path: "digests.json")
+    try Data("{}".utf8).write(to: syncURL)
+    try Data("{}".utf8).write(to: digestsURL)
+
+    let file = LibraryFile(url: root, cache: root.appending(path: "cache"))
+    _ = try await file.load()
+
+    #expect(!FileManager.default.fileExists(atPath: syncURL.path))
+    #expect(!FileManager.default.fileExists(atPath: digestsURL.path))
+}

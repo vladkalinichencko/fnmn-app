@@ -250,6 +250,12 @@ public actor LibraryFile {
         if corruptPackageNames.isEmpty, FileManager.default.fileExists(atPath: legacyFolder.path) {
             try FileManager.default.removeItem(at: legacyFolder)
         }
+        for obsoleteFileName in ["sync.json", "digests.json"] {
+            let obsoleteURL = root.appending(path: obsoleteFileName)
+            if FileManager.default.fileExists(atPath: obsoleteURL.path) {
+                try? FileManager.default.removeItem(at: obsoleteURL)
+            }
+        }
         return (snapshot, progress)
     }
 
@@ -515,7 +521,9 @@ public actor LibraryFile {
         if let deletedAtDate = deletedAt[materialHead.id] {
             return changedAt.map { $0 > deletedAtDate } ?? false
         }
-        if let sourcePageKey = materialHead.page, let deletedAtDate = deletedAt["page:\(sourcePageKey)"] {
+        if materialHead.id.hasPrefix("link:"),
+           let sourcePageKey = materialHead.page,
+           let deletedAtDate = deletedAt["page:\(sourcePageKey)"] {
             return changedAt.map { $0 > deletedAtDate } ?? false
         }
         guard let changedAt, let recordedDeliveredAt = deliveredAt[materialHead.id] else {

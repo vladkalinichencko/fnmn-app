@@ -99,7 +99,7 @@ extension LibrarySnapshot {
         articleRevisions[itemID] = nil
         titles[itemID] = nil
         deletedAt[itemID] = date
-        if let sourcePageKey {
+        if let sourcePageKey, !itemID.hasPrefix("link:") {
             deletedAt["page:\(sourcePageKey)"] = date
         }
     }
