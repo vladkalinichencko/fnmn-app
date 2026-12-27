@@ -53,19 +53,19 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 .overlay {
                     contentOverlay()
                 }
+                .background {
+                    if disablesScrollToTop || onScrollViewReady != nil {
+                        ScrollToTopDisabler(
+                            disablesScrollToTop: disablesScrollToTop,
+                            onScrollViewReady: onScrollViewReady
+                        )
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .modifier(CoordinateSpaceModifier(name: coordinateSpaceName))
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .background {
-                if disablesScrollToTop || onScrollViewReady != nil {
-                    ScrollToTopDisabler(
-                        disablesScrollToTop: disablesScrollToTop,
-                        onScrollViewReady: onScrollViewReady
-                    )
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-                }
-            }
             .onAppear {
                 onProxyReady?(proxy)
             }
@@ -260,6 +260,11 @@ private struct ScrollToTopDisabler: UIViewRepresentable {
 
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
+            configureScrollView()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
             configureScrollView()
         }
 

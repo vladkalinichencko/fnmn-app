@@ -1144,6 +1144,23 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertTrue(stateMessageBody.contains(".multilineTextAlignment(.leading)"))
     }
 
+    func testScrollToTopDisablerLivesInsideScrollViewContent() throws {
+        let source = try contents(of: "PlateScrollList.swift")
+        let scrollRange = try XCTUnwrap(source.range(of: "ScrollView {"))
+        let edgeEffectRange = try XCTUnwrap(source.range(of: ".scrollEdgeEffectStyle("))
+        let disablerRange = try XCTUnwrap(source.range(of: "ScrollToTopDisabler("))
+        XCTAssertGreaterThan(
+            disablerRange.lowerBound,
+            scrollRange.upperBound,
+            "ScrollToTopDisabler must live inside ScrollView so its ancestor walk finds the UIScrollView"
+        )
+        XCTAssertLessThan(
+            disablerRange.lowerBound,
+            edgeEffectRange.lowerBound,
+            "ScrollToTopDisabler must be placed before ScrollView closes, not on ScrollView's outer background"
+        )
+    }
+
     func testCornerBadgesOverflowIconsSectionTitlesAndPlaceholderToken() throws {
         let selectionSource = try contents(of: "ItemSelection.swift")
         let collectionsSource = try contents(of: "Collections.swift")
