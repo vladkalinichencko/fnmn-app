@@ -15,6 +15,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var followID: ID?
     var followAnchor: UnitPoint = .center
     var followAnimates = true
+    var onFollowComplete: (() -> Void)?
     var tracksScrollTargets = false
     var tracksTextLines = false
     var disablesScrollToTop = false
@@ -85,6 +86,8 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                         proxy.scrollTo(targetID, anchor: followAnchor)
                     }
                 }
+                await Task.yield()
+                onFollowComplete?()
             }
             .onScrollPhaseChange { previousPhase, nextPhase in
                 if nextPhase == .interacting {
@@ -123,6 +126,7 @@ extension PlateScrollList where Item: Identifiable, ID == Item.ID, Header == Emp
             coordinateSpaceName: nil,
             followID: followID,
             followAnchor: followAnchor,
+            onFollowComplete: nil,
             tracksScrollTargets: false,
             onScrollInteract: onScrollInteract,
             onScrollEnd: nil,

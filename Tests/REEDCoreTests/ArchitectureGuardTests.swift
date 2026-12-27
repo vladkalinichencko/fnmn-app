@@ -887,6 +887,10 @@ final class ArchitectureGuardTests: XCTestCase {
             overlaySlice.contains("followAnimates: false"),
             "ContentsOverlay must jump instantly to the active heading before flying titles"
         )
+        XCTAssertTrue(
+            overlaySlice.contains("onFollowComplete: onFollowComplete"),
+            "ContentsOverlay must wait for PlateScrollList follow scroll to settle before starting title flight"
+        )
         let sessionSource = try contents(of: "ReadingSession.swift")
         XCTAssertTrue(
             sessionSource.contains(".setRead(true, itemID:"),
@@ -1209,8 +1213,8 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must define one isSectionRead helper for both heading rows and the article title header"
         )
         XCTAssertTrue(
-            helperBody.contains("shares.allSatisfy { $0 >= 1 }"),
-            "isSectionRead must derive read state from every dot share reaching 1"
+            helperBody.contains("shares.contains { $0 > 0 }"),
+            "isSectionRead must dim a heading as soon as any dot in its section starts turning gray"
         )
         XCTAssertTrue(
             helperBody.contains("activeHeadingPiece.map { headingPiece < $0 } ?? false"),
@@ -1238,7 +1242,7 @@ final class ArchitectureGuardTests: XCTestCase {
         )
         XCTAssertTrue(
             headerBody.contains(".opacity(isRead ? REEDColor.readOpacity : 1)"),
-            "articleTitleHeader must dim with REEDColor.readOpacity when all intro dots are read"
+            "articleTitleHeader must dim with REEDColor.readOpacity when any intro dot has started"
         )
     }
 

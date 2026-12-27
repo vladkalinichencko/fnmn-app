@@ -17,6 +17,8 @@ struct MaterialReader: View {
     @State private var contentsHeadingFrames: [ContentsTitleTarget: CGRect] = [:]
     @State private var contentsHeadingMeta: [ContentsTitleTarget: ContentsTitleMeta] = [:]
     @State private var flightOrigin: CGPoint = .zero
+    @State private var hasSettledContentsScroll = false
+    @State private var contentsFallbackTask: Task<Void, Never>?
 
     private static let contentsAnimation = Animation.smooth(duration: 0.38)
     private static let contentsMaxBlur: CGFloat = 12
@@ -151,6 +153,13 @@ struct MaterialReader: View {
                             fontSize: fontSize,
                             weight: weight
                         )
+                        if target == navTitleTarget {
+                            _ = startContentsOpenIfReady()
+                        }
+                    },
+                    onFollowComplete: {
+                        hasSettledContentsScroll = true
+                        _ = startContentsOpenIfReady()
                     },
                     onOpenReady: beginContentsOpen,
                     dismiss: { setContentsVisible(false) }
@@ -273,16 +282,22 @@ struct MaterialReader: View {
                     contentsReveal = 1
                 }
             } else {
+                contentsFallbackTask?.cancel()
+                contentsFallbackTask = nil
                 contentsReveal = 0
+                hasSettledContentsScroll = reader.activeHeading == nil
                 isContentsMounted = true
             }
         } else {
+            contentsFallbackTask?.cancel()
+            contentsFallbackTask = nil
             withAnimation(Self.contentsAnimation) {
                 showsContents = false
                 contentsReveal = 0
             } completion: {
                 if !showsContents {
                     isContentsMounted = false
+                    hasSettledContentsScroll = false
                     visibleHeadingFrames = [:]
                     contentsHeadingFrames = [:]
                     contentsHeadingMeta = [:]
@@ -295,10 +310,39 @@ struct MaterialReader: View {
         guard isContentsMounted, !showsContents else {
             return
         }
+        if startContentsOpenIfReady() {
+            return
+        }
+        contentsFallbackTask?.cancel()
+        contentsFallbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, isContentsMounted, !showsContents else {
+                return
+            }
+            contentsFallbackTask = nil
+            withAnimation(Self.contentsAnimation) {
+                showsContents = true
+                contentsReveal = 1
+            }
+        }
+    }
+
+    @discardableResult
+    private func startContentsOpenIfReady() -> Bool {
+        guard isContentsMounted, !showsContents, hasSettledContentsScroll else {
+            return false
+        }
+        if navTitleFrame.width > 1 {
+            guard let destinationFrame = contentsHeadingFrames[navTitleTarget],
+                  destinationFrame.width > 1 else {
+                return false
+            }
+        }
+        contentsFallbackTask?.cancel()
+        contentsFallbackTask = nil
         Task { @MainActor in
             await Task.yield()
-            await Task.yield()
-            guard isContentsMounted, !showsContents else {
+            guard isContentsMounted, !showsContents, hasSettledContentsScroll else {
                 return
             }
             withAnimation(Self.contentsAnimation) {
@@ -306,6 +350,7 @@ struct MaterialReader: View {
                 contentsReveal = 1
             }
         }
+        return true
     }
 
     private func toggleNarration() {
@@ -484,6 +529,7 @@ private struct ContentsOverlay: View {
     let revealProgress: CGFloat
     let hiddenTargets: Set<ContentsTitleTarget>
     let onTargetGeometryChange: (ContentsTitleTarget, String, CGRect, CGFloat, Font.Weight) -> Void
+    let onFollowComplete: () -> Void
     let onOpenReady: () -> Void
     let dismiss: () -> Void
 
@@ -534,7 +580,7 @@ private struct ContentsOverlay: View {
         activeHeadingPiece: Int?
     ) -> Bool {
         if !shares.isEmpty {
-            return shares.allSatisfy { $0 >= 1 }
+            return shares.contains { $0 > 0 }
         }
         return activeHeadingPiece.map { headingPiece < $0 } ?? false
     }
@@ -582,6 +628,7 @@ private struct ContentsOverlay: View {
                 followID: activeHeadingPiece,
                 followAnchor: .center,
                 followAnimates: false,
+                onFollowComplete: onFollowComplete,
                 disablesScrollToTop: true
             ) {
                 articleTitleHeader(
