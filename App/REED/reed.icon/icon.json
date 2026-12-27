@@ -13,15 +13,7 @@
               "value" : true
             }
           ],
-          "image-name-specializations" : [
-            {
-              "value" : "Mask group light 4.svg"
-            },
-            {
-              "idiom" : "square",
-              "value" : "final icon black.svg"
-            }
-          ],
+          "image-name" : "final icon black.svg",
           "name" : "final icon black",
           "opacity-specializations" : [
             {
@@ -36,15 +28,7 @@
         },
         {
           "glass" : false,
-          "image-name-specializations" : [
-            {
-              "value" : "Mask group 3.svg"
-            },
-            {
-              "idiom" : "square",
-              "value" : "final icon white.svg"
-            }
-          ],
+          "image-name" : "final icon white.svg",
           "name" : "final icon white",
           "opacity-specializations" : [
             {
