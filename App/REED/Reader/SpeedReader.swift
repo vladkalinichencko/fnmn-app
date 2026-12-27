@@ -730,16 +730,6 @@ struct SpeedReader: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
             }
         }
-        .overlay(alignment: .bottom) {
-            Text("Hold to play · Drag to tune speed · Swipe to scrub")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, REEDSpacing.md)
-                .opacity(press.isHolding || press.isScrubbing || player.isPlaying ? 0 : 1)
-                .animation(REEDMotion.snappy, value: press.isHolding)
-                .animation(REEDMotion.snappy, value: press.isScrubbing)
-                .allowsHitTesting(false)
-        }
         .animation(REEDMotion.snappy, value: press.isHolding)
         .gesture(stageGesture(tokenCount: speedText.tokens.count))
         .accessibilityElement()

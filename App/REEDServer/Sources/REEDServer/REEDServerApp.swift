@@ -29,7 +29,9 @@ struct REEDServerApp: App {
 
 enum CompanionMenuBarIcon {
     private static let canvasSize = NSSize(width: 18, height: 18)
-    private static let markRadius: CGFloat = 7.5
+    private static let markInset: CGFloat = 1.5
+    private static let darkAppearanceImage = loadAsset(pngName: "menubar-white", svgName: "menu bar icon white")
+    private static let lightAppearanceImage = loadAsset(pngName: "menubar-inverted", svgName: "menu bar icon inverted")
     private static let cachedImages: [MenuBarIconKind: NSImage] = [
         .idle: makeImage(for: .idle),
         .active: makeImage(for: .active),
@@ -40,44 +42,39 @@ enum CompanionMenuBarIcon {
         cachedImages[kind] ?? makeImage(for: kind)
     }
 
+    private static func loadAsset(pngName: String, svgName: String) -> NSImage? {
+        if let pngURL = Bundle.main.url(forResource: pngName, withExtension: "png"),
+           let image = NSImage(contentsOf: pngURL) {
+            return image
+        }
+        if let svgURL = Bundle.main.url(forResource: svgName, withExtension: "svg"),
+           let image = NSImage(contentsOf: svgURL) {
+            return image
+        }
+        return nil
+    }
+
+    private static func isDarkMenuBar() -> Bool {
+        let match = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua, .vibrantDark, .vibrantLight])
+        return match == .darkAqua || match == .vibrantDark
+    }
+
     private static func makeImage(for kind: MenuBarIconKind) -> NSImage {
         let image = NSImage(size: canvasSize, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else {
                 return false
             }
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            let circleRect = CGRect(
-                x: center.x - markRadius,
-                y: center.y - markRadius,
-                width: markRadius * 2,
-                height: markRadius * 2
-            )
-
-            let softAlpha: CGFloat = 1.0 - (0x24 / 255.0)
-            context.saveGState()
-            context.addEllipse(in: circleRect)
-            context.clip()
-            let colors = [
-                CGColor(gray: 0.0, alpha: 1.0),
-                CGColor(gray: 0.0, alpha: softAlpha),
-                CGColor(gray: 0.0, alpha: 1.0),
-                CGColor(gray: 0.0, alpha: softAlpha),
-            ] as CFArray
-            let locations: [CGFloat] = [0.10, 0.48, 0.49, 0.90]
-            if let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceGray(),
-                colors: colors,
-                locations: locations
-            ) {
-                context.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: center.x, y: circleRect.maxY),
-                    end: CGPoint(x: center.x, y: circleRect.minY),
-                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-                )
+            let isDark = isDarkMenuBar()
+            let drawRect = rect.insetBy(dx: markInset, dy: markInset)
+            let asset = isDark ? darkAppearanceImage : lightAppearanceImage
+            if let asset {
+                asset.draw(in: drawRect)
+            } else {
+                context.setFillColor(CGColor(gray: isDark ? 1.0 : 0.0, alpha: 1.0))
+                context.fillEllipse(in: drawRect)
             }
-            context.restoreGState()
 
+            let dotColor = CGColor(gray: isDark ? 1.0 : 0.0, alpha: 1.0)
             switch kind {
             case .idle:
                 break
@@ -85,22 +82,24 @@ enum CompanionMenuBarIcon {
                 drawBadgeDot(
                     in: context,
                     center: CGPoint(x: rect.maxX - 3.0, y: rect.minY + 3.0),
-                    radius: 2.3
+                    radius: 2.3,
+                    color: dotColor
                 )
             case .attention:
                 drawBadgeDot(
                     in: context,
                     center: CGPoint(x: rect.maxX - 3.0, y: rect.maxY - 3.0),
-                    radius: 2.6
+                    radius: 2.6,
+                    color: dotColor
                 )
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = false
         return image
     }
 
-    private static func drawBadgeDot(in context: CGContext, center: CGPoint, radius: CGFloat) {
+    private static func drawBadgeDot(in context: CGContext, center: CGPoint, radius: CGFloat, color: CGColor) {
         let dotRect = CGRect(
             x: center.x - radius,
             y: center.y - radius,
@@ -119,7 +118,7 @@ enum CompanionMenuBarIcon {
             )
         )
         context.setBlendMode(.normal)
-        context.setFillColor(CGColor(gray: 0.0, alpha: 1.0))
+        context.setFillColor(color)
         context.fillEllipse(in: dotRect)
         context.restoreGState()
     }

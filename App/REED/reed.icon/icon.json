@@ -13,8 +13,16 @@
               "value" : true
             }
           ],
-          "image-name" : "Mask group light 4.svg",
-          "name" : "Mask group light 4",
+          "image-name-specializations" : [
+            {
+              "value" : "Mask group light 4.svg"
+            },
+            {
+              "idiom" : "square",
+              "value" : "final icon black.svg"
+            }
+          ],
+          "name" : "final icon black",
           "opacity-specializations" : [
             {
               "appearance" : "dark",
@@ -28,8 +36,16 @@
         },
         {
           "glass" : false,
-          "image-name" : "Mask group 3.svg",
-          "name" : "Mask group 3",
+          "image-name-specializations" : [
+            {
+              "value" : "Mask group 3.svg"
+            },
+            {
+              "idiom" : "square",
+              "value" : "final icon white.svg"
+            }
+          ],
+          "name" : "final icon white",
           "opacity-specializations" : [
             {
               "value" : 0

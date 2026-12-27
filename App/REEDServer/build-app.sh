@@ -20,9 +20,37 @@ if [[ -e "$APP_BUNDLE" ]]; then
   mv "$APP_BUNDLE" "$TRASH_TARGET"
 fi
 
-mkdir -p "$APP_BUNDLE/Contents/MacOS"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BINARY_PATH" "$APP_BUNDLE/Contents/MacOS/REEDServer"
 chmod +x "$APP_BUNDLE/Contents/MacOS/REEDServer"
+
+ICON_SOURCE="$PACKAGE_DIR/companion.icon"
+if [[ -d "$ICON_SOURCE" ]]; then
+  TMP_PLIST="$APP_BUNDLE/Contents/Resources/.icon-partial.plist"
+  actool "$ICON_SOURCE" \
+    --compile "$APP_BUNDLE/Contents/Resources" \
+    --platform macosx \
+    --minimum-deployment-target 15.0 \
+    --app-icon companion \
+    --output-partial-info-plist "$TMP_PLIST" \
+    --enable-on-demand-resources NO \
+    --target-device mac >/dev/null
+  mv "$TMP_PLIST" "$HOME/.Trash/companion-partial-$(date +%Y%m%d-%H%M%S)-$$.plist"
+fi
+
+ICONS_DIR="$PACKAGE_DIR/icons"
+if [[ -f "$ICONS_DIR/menu bar icon white.svg" ]]; then
+  cp "$ICONS_DIR/menu bar icon white.svg" "$APP_BUNDLE/Contents/Resources/menu bar icon white.svg"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 36 -h 36 "$ICONS_DIR/menu bar icon white.svg" -o "$APP_BUNDLE/Contents/Resources/menubar-white.png"
+  fi
+fi
+if [[ -f "$ICONS_DIR/menu bar icon inverted.svg" ]]; then
+  cp "$ICONS_DIR/menu bar icon inverted.svg" "$APP_BUNDLE/Contents/Resources/menu bar icon inverted.svg"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 36 -h 36 "$ICONS_DIR/menu bar icon inverted.svg" -o "$APP_BUNDLE/Contents/Resources/menubar-inverted.png"
+  fi
+fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,6 +63,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <string>REED Companion</string>
   <key>CFBundleExecutable</key>
   <string>REEDServer</string>
+  <key>CFBundleIconFile</key>
+  <string>companion</string>
+  <key>CFBundleIconName</key>
+  <string>companion</string>
   <key>CFBundleIdentifier</key>
   <string>local.reed.server-ui</string>
   <key>CFBundleInfoDictionaryVersion</key>
