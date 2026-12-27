@@ -794,7 +794,7 @@ final class ImportJobTests: XCTestCase {
 
         let imports = ImportJobs(library: library, server: server)
         let lifecycle = AppLifecycleCoordinator(library: library, imports: imports)
-        await lifecycle.sync()
+        await lifecycle.sync().value
 
         XCTAssertEqual(imports.jobs.count, 1)
         XCTAssertEqual(imports.jobs.first?.serverJobID, "srv-failed-pdf")
@@ -802,7 +802,7 @@ final class ImportJobTests: XCTestCase {
         XCTAssertEqual(imports.jobs.first?.issue?.code, "pdf_failed")
 
         fakePort.activeJobReplies = []
-        await lifecycle.sync()
+        await lifecycle.sync().value
         XCTAssertTrue(imports.jobs.isEmpty)
     }
 

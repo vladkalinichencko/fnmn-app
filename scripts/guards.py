@@ -46,7 +46,7 @@ SERVER_LINT_PATHS = [
 CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 ONE_LINE_BLOCK = re.compile(
     r"^\s*(?:(?:public|private|fileprivate|internal|static|final|override|mutating|@ViewBuilder|@discardableResult)\s+)*"
-    r"(?:func|var|if|else|guard|for|while|init)\b.*\{[^{}]*\}\s*$"
+    r"(?:(?:func|if|else|guard|for|while|init)\b.*|var\b[^={]*)\{[^{}]*\}\s*$"
 )
 ELSE_ONE_LINE = re.compile(r"^\s*\}\s*else\b.*\{[^{}]*\}\s*$")
 AMONG = re.compile(r"\bamong\s*:|\?\?\s*items\b")
@@ -376,12 +376,20 @@ def source_self_test():
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         (root / "Sources" / "REEDCore").mkdir(parents=True)
         swift = root / "Sources" / "REEDCore" / "Sample.swift"
-        swift.write_text("func f() {\n    if true { return }\n    let a = 1, b = 2\n}\n")
+        swift.write_text(
+            "func f() {\n"
+            "    if true { return }\n"
+            "    let a = 1, b = 2\n"
+            "    var filtered = [1, 2].filter { $0 > 1 }\n"
+            "    var computed: Int { return filtered.count }\n"
+            "}\n"
+        )
         subprocess.run(["git", "add", "-f", str(swift)], cwd=root, check=True)
         problems = swift_style_in_sources(root)
         expected = [
             "Sources/REEDCore/Sample.swift:2 has a one-line block",
             "Sources/REEDCore/Sample.swift:3 has comma-chained declarations",
+            "Sources/REEDCore/Sample.swift:5 has a one-line block",
         ]
         if problems != expected:
             raise GuardFailure(f"the swift style source check reads {problems}")
@@ -488,12 +496,29 @@ def run_app_tests():
         "-destination", f"id={udid}", "-configuration", "Debug",
         "-only-testing:REEDTests", "test", "CODE_SIGNING_ALLOWED=NO",
     ]
+    executed_pattern = re.compile(r"Executed \d+ test")
     for attempt in (1, 2):
         print(f"==> test REED app (attempt {attempt})", flush=True)
         run(["xcrun", "simctl", "bootstatus", udid, "-b"])
-        completed = subprocess.run(command, cwd=ROOT)
-        if completed.returncode == 0:
+        saw_executed = False
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        assert process.stdout is not None
+        for line in process.stdout:
+            sys.stdout.write(line)
+            if not saw_executed and executed_pattern.search(line):
+                saw_executed = True
+        sys.stdout.flush()
+        returncode = process.wait()
+        if returncode == 0:
             return
+        if saw_executed:
+            raise GuardFailure("test REED app")
         if attempt == 1:
             print("retrying test REED app after simulator reset", flush=True)
             run(["xcrun", "simctl", "shutdown", udid])

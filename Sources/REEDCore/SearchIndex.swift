@@ -307,12 +307,25 @@ public struct SearchIndex: Sendable {
     private static func computeSignature(for bodies: [String: SearchBody]) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(schemaVersion.utf8))
+        let separator = Data([0])
         for key in bodies.keys.sorted() {
             guard let body = bodies[key] else {
                 continue
             }
-            let descriptor = "\(key):\(body.paragraphs.count):\(body.cues.count);"
-            hasher.update(data: Data(descriptor.utf8))
+            hasher.update(data: Data(key.utf8))
+            hasher.update(data: separator)
+            hasher.update(data: Data("\(body.paragraphs.count):\(body.cues.count)".utf8))
+            hasher.update(data: separator)
+            for paragraph in body.paragraphs {
+                hasher.update(data: Data("\(paragraph.piece):".utf8))
+                hasher.update(data: Data(paragraph.markdown.utf8))
+                hasher.update(data: separator)
+            }
+            for cue in body.cues {
+                hasher.update(data: Data("\(cue.seconds):".utf8))
+                hasher.update(data: Data(cue.text.utf8))
+                hasher.update(data: separator)
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

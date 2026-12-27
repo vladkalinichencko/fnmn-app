@@ -64,9 +64,10 @@ final class AppLifecycleCoordinator {
         }
     }
 
-    func sync() async {
+    @discardableResult
+    func sync() async -> Task<Void, Never> {
         await library.syncWithOtherDevices()
-        Task {
+        return Task {
             await checkImports()
         }
     }
