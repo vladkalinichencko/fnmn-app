@@ -879,6 +879,22 @@ final class ArchitectureGuardTests: XCTestCase {
             barsSlice.contains("Circle()"),
             "ContentsChapterBars must render circular chapter progress dots"
         )
+        XCTAssertFalse(
+            barsSlice.contains("dotSize * share"),
+            "ContentsChapterBars must render binary read or unread dots instead of half-filled dots"
+        )
+        XCTAssertFalse(
+            source.contains("contentsReveal < 0.999"),
+            "MaterialReader must keep ContentsTitleFlight mounted with explicit flight state instead of gating on animatable contentsReveal"
+        )
+        XCTAssertTrue(
+            source.contains("sourceFrame.minY >= minimumBodyY"),
+            "MaterialReader must exclude headings partially behind the navigation bar so the real nav bar title flies"
+        )
+        XCTAssertFalse(
+            overlaySlice.contains("rowTarget == matchedTarget"),
+            "ContentsOverlay must not pin the unmatched destination row visible before scroll settles"
+        )
         XCTAssertTrue(
             overlaySlice.contains("disablesScrollToTop: true"),
             "ContentsOverlay must disable UIKit scrollsToTop inside its own scroll list"
@@ -1213,8 +1229,8 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must define one isSectionRead helper for both heading rows and the article title header"
         )
         XCTAssertTrue(
-            helperBody.contains("shares.contains { $0 > 0 }"),
-            "isSectionRead must dim a heading as soon as any dot in its section starts turning gray"
+            helperBody.contains("shares.contains { $0 >= 1 }"),
+            "isSectionRead must dim a heading once at least one dot in its section is fully read"
         )
         XCTAssertTrue(
             helperBody.contains("activeHeadingPiece.map { headingPiece < $0 } ?? false"),
