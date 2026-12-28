@@ -273,17 +273,14 @@ struct ReadingSession: View {
         )
         .equatable()
         .opacity(hiddenHeadingPieces.contains(pieceIndex) ? 0 : 1)
-        .overlay {
-            if isMeasuringHeadings, case .heading = document.blocks[pieceIndex] {
-                Color.clear
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .global)
-                    } action: { frame in
-                        onHeadingFrameChange?(pieceIndex, frame)
-                    }
-                    .allowsHitTesting(false)
-            }
-        }
+        .environment(
+            \.headingFrameReporter,
+            isMeasuringHeadings
+                ? HeadingFrameReporter(isActive: true) { piece, frame in
+                    onHeadingFrameChange?(piece, frame)
+                }
+                : nil
+        )
         .padding(.bottom, REEDSpacing.gap)
         .reedRowFrame(active: reader.tracksLineLayout, in: Self.column) { frame in
             reader.rowChanged(pieceIndex, frame)

@@ -211,6 +211,33 @@ enum ReaderFont: String, CaseIterable, Identifiable {
         return .custom(face, size: Self.defaultSize(of: style), relativeTo: style)
     }
 
+    func font(size: CGFloat, weight: Font.Weight) -> Font {
+        guard let face else {
+            return .system(size: size, weight: weight, design: design)
+        }
+        return .custom(face, size: size).weight(weight)
+    }
+
+    static func pointSize(of style: Font.TextStyle) -> CGFloat {
+        let platformStyle: UIFont.TextStyle = switch style {
+        case .extraLargeTitle2: .extraLargeTitle2
+        case .extraLargeTitle: .extraLargeTitle
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .body: .body
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        @unknown default: .body
+        }
+        return UIFont.preferredFont(forTextStyle: platformStyle).pointSize
+    }
+
     private static func defaultSize(of style: Font.TextStyle) -> CGFloat {
         let platformStyle: UIFont.TextStyle = switch style {
         case .extraLargeTitle2: .extraLargeTitle2

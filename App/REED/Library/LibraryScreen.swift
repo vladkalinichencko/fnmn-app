@@ -70,11 +70,7 @@ struct LibraryScreen: View {
 
             if !continueItems.isEmpty {
                 LibrarySection("Continue") {
-                    if layout == .grid {
-                        ItemGrid(items: continueItems, showsEmptyProgress: true)
-                    } else {
-                        ItemList(items: continueItems, showsEmptyProgress: true)
-                    }
+                    ItemCollection(items: continueItems, showsEmptyProgress: true)
                 }
             }
 
@@ -209,18 +205,13 @@ private struct SourceGrid: View {
 
 private struct UnsortedSection: View {
     @Environment(LibraryModel.self) private var library
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
 
     var body: some View {
         let visibleUnsortedItems = library.queries.unsortedItems
 
         if !visibleUnsortedItems.isEmpty {
             LibrarySection("Unsorted") {
-                if layout == .grid {
-                    ItemGrid(items: visibleUnsortedItems)
-                } else {
-                    ItemList(items: visibleUnsortedItems)
-                }
+                ItemCollection(items: visibleUnsortedItems)
             }
         }
     }

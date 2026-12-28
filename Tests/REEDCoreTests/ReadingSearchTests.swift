@@ -34,3 +34,9 @@ import Testing
     #expect(await ReadingSearch.matches(of: "model", in: [:]).isEmpty)
     #expect(await ReadingSearch.matches(of: "model", in: [0: ""]).isEmpty)
 }
+
+@Test func fuzzyMatchesHandlesSmallTyposInTitles() {
+    #expect(ReadingSearch.fuzzyMatches(query: "alan key", in: "Alan Kay - Programming and Scaling"))
+    #expect(ReadingSearch.fuzzyMatches(query: "programing scaling", in: "Alan Kay - Programming and Scaling"))
+    #expect(!ReadingSearch.fuzzyMatches(query: "completely unrelated", in: "Alan Kay - Programming and Scaling"))
+}

@@ -46,6 +46,7 @@ struct SearchResults: View {
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
     @AppStorage("collectionSort") private var sort = GroupSort.standard
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var state = SearchScreenState.idle
     @State private var collectionGroups: [SearchCollectionGroup] = []
     @State private var expandedArticleIDs: Set<String> = []
@@ -144,14 +145,18 @@ struct SearchResults: View {
         VStack(alignment: .leading, spacing: REEDSpacing.sm) {
             if visibleWells.isEmpty {
                 if let item = library.queries.item(articleGroup.itemID) {
-                    REEDCardColumns(items: [item], idealWidth: REEDMetrics.cardIdealWidth) { libraryItem in
-                        ItemTile(item: libraryItem, query: query)
-                    }
+                    ItemCollection(items: [item], query: query)
                 }
             } else {
                 articleHeader(articleGroup)
-                REEDCardColumns(items: visibleWells, idealWidth: REEDMetrics.cardIdealWidth) { well in
-                    matchWellButton(well)
+                if layout == .grid {
+                    REEDCardColumns(items: visibleWells, idealWidth: REEDMetrics.cardIdealWidth) { well in
+                        matchWellButton(well)
+                    }
+                } else {
+                    CardList(items: visibleWells) { well in
+                        matchWellRow(well)
+                    }
                 }
                 if hasMore {
                     Button {
@@ -196,21 +201,38 @@ struct SearchResults: View {
             navigation.open(well.route)
         } label: {
             REEDMatchWell {
-                VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                    if let seconds = well.seconds {
-                        Text(ResultRow.time(seconds))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(REEDColor.metaText)
-                    }
-                    Text(well.attributedText)
-                        .font(.callout)
-                        .foregroundStyle(REEDColor.metaText)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
+                matchWellContent(well, fillHeight: true)
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func matchWellRow(_ well: PreparedMatchWell) -> some View {
+        Button {
+            navigation.open(well.route)
+        } label: {
+            matchWellContent(well, fillHeight: false)
+                .padding(.horizontal, REEDSpacing.md)
+                .padding(.vertical, 10)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func matchWellContent(_ well: PreparedMatchWell, fillHeight: Bool) -> some View {
+        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
+            if let seconds = well.seconds {
+                Text(ResultRow.time(seconds))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(REEDColor.metaText)
+            }
+            Text(well.attributedText)
+                .font(.callout)
+                .foregroundStyle(REEDColor.metaText)
+                .multilineTextAlignment(.leading)
+                .lineLimit(fillHeight ? nil : 3)
+                .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
+        }
     }
 
     private struct PreparedMatchWell: Identifiable {

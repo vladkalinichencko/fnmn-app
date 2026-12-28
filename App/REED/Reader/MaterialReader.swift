@@ -9,6 +9,7 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     @State private var narration: AudioNarrationPlayer?
+    @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
     @State private var contentsPhase = ContentsPhase.closed
     @State private var contentsReveal: CGFloat = 0
     @State private var flightReveal: CGFloat = 0
@@ -112,16 +113,7 @@ struct MaterialReader: View {
     }
 
     private func bodyHeadingFontSize(for level: Int) -> CGFloat {
-        switch level {
-        case 1:
-            return 28
-        case 2:
-            return 22
-        case 3:
-            return 20
-        default:
-            return 17
-        }
+        ReaderFont.pointSize(of: HeadingView.textStyle(for: level))
     }
 
     var body: some View {
@@ -213,6 +205,7 @@ struct MaterialReader: View {
                                         endFrame: resolvedEndFrame,
                                         startFontSize: flight.startFontSize,
                                         startWeight: flight.startWeight,
+                                        startReaderFont: flight.sourcePiece != nil ? readerFont : .system,
                                         endFontSize: flight.endFontSize,
                                         endWeight: flight.endWeight,
                                         startOpacity: flight.startOpacity,
@@ -937,6 +930,7 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
     let endFrame: CGRect
     let startFontSize: CGFloat
     let startWeight: Font.Weight
+    let startReaderFont: ReaderFont
     let endFontSize: CGFloat
     let endWeight: Font.Weight
     let startOpacity: Double
@@ -960,10 +954,11 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
         let currentFontSize = startFontSize + (endFontSize - startFontSize) * clamped
         let currentOpacity = startOpacity + (endOpacity - startOpacity) * Double(clamped)
         let weight: Font.Weight = clamped > 0.5 ? endWeight : startWeight
+        let activeFont: ReaderFont = clamped > 0.5 ? .system : startReaderFont
         let isSingleLineDestination = endFrame.height < endFontSize * 1.8
 
         Text(title)
-            .font(.system(size: currentFontSize, weight: weight))
+            .font(activeFont.font(size: currentFontSize, weight: weight))
             .foregroundStyle(.primary.opacity(currentOpacity))
             .lineLimit(isSingleLineDestination ? 1 : (clamped > 0.35 ? 3 : 1))
             .multilineTextAlignment(.leading)

@@ -8,7 +8,6 @@ struct ArrangedItems: View {
     @Environment(LibraryModel.self) private var library
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var arrangedSections: [ItemSection] = []
 
     private struct ArrangeKey: Equatable {
@@ -44,11 +43,7 @@ struct ArrangedItems: View {
                         Text(sectionTitle)
                             .font(REEDTypography.sectionTitle)
                     }
-                    if layout == .grid {
-                        ItemGrid(items: section.items, album: album)
-                    } else {
-                        ItemList(items: section.items, album: album)
-                    }
+                    ItemCollection(items: section.items, album: album)
                 }
             }
         }

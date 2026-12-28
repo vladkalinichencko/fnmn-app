@@ -141,7 +141,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testMaterialContainersOfferSelection() throws {
-        let tiles = ["ItemGrid(", "ItemList(", "ItemTile(", "ItemRow(", "SearchResults("]
+        let tiles = ["ItemGrid(", "ItemList(", "ItemCollection(", "ItemTile(", "ItemRow(", "SearchResults("]
         let components: Set<String> = ["ItemTile.swift", "ItemList.swift"]
         for file in try AppSources.files() {
             let source = try String(contentsOf: file, encoding: .utf8)
@@ -1377,5 +1377,32 @@ final class ArchitectureGuardTests: XCTestCase {
         let statusLineForegrounds = statusLineBody.components(separatedBy: "\n").filter { $0.contains(".foregroundStyle(") }
         XCTAssertEqual(statusLineForegrounds.count, 1)
         XCTAssertFalse(statusLineBody.contains(".imageScale("))
+    }
+
+    func testSearchResultsInheritGlobalLayoutAndHeadingFrameMeasuresTextDirectly() throws {
+        let searchResults = try contents(of: "SearchResults.swift")
+        XCTAssertTrue(
+            searchResults.contains("ItemCollection("),
+            "SearchResults must reuse ItemCollection so item-only results honor the global grid or list layout"
+        )
+        XCTAssertTrue(
+            searchResults.contains("CardList(items: visibleWells)"),
+            "SearchResults must render match wells as rows in list layout"
+        )
+        XCTAssertFalse(
+            searchResults.contains("REEDCardColumns(items: [item]"),
+            "SearchResults must not hardcode a grid card for item-only results"
+        )
+
+        let blockView = try contents(of: "BlockView.swift")
+        XCTAssertTrue(
+            blockView.contains("struct HeadingFrameReporter"),
+            "BlockView must define HeadingFrameReporter so heading flights measure InlineText without padding or chevron"
+        )
+        let readingSession = try contents(of: "ReadingSession.swift")
+        XCTAssertTrue(
+            readingSession.contains("\\.headingFrameReporter"),
+            "ReadingSession must report heading text frames through headingFrameReporter"
+        )
     }
 }

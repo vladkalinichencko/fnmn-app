@@ -91,6 +91,35 @@ struct ItemList: View {
     }
 }
 
+struct ItemCollection: View {
+    let items: [LibraryItem]
+    var album: String?
+    var query = ""
+    var dimmed = false
+    var showsEmptyProgress = false
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+
+    var body: some View {
+        if layout == .grid {
+            ItemGrid(
+                items: items,
+                album: album,
+                query: query,
+                dimmed: dimmed,
+                showsEmptyProgress: showsEmptyProgress
+            )
+        } else {
+            ItemList(
+                items: items,
+                album: album,
+                query: query,
+                dimmed: dimmed,
+                showsEmptyProgress: showsEmptyProgress
+            )
+        }
+    }
+}
+
 struct ItemRow: View {
     let item: LibraryItem
     var album: String?

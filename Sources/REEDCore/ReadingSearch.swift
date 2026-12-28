@@ -78,4 +78,60 @@ public enum ReadingSearch {
         }
         return CharacterSet.alphanumerics.contains(scalar)
     }
+
+    public static func fuzzyMatches(query: String, in text: String) -> Bool {
+        let queryTokens = normalizedTokens(in: query)
+        guard !queryTokens.isEmpty else {
+            return false
+        }
+        let textTokens = normalizedTokens(in: text)
+        guard !textTokens.isEmpty else {
+            return false
+        }
+        return queryTokens.allSatisfy { queryToken in
+            let maxDistance = queryToken.count >= 6 ? 2 : (queryToken.count >= 3 ? 1 : 0)
+            return textTokens.contains { candidate in
+                if abs(candidate.count - queryToken.count) > maxDistance {
+                    return false
+                }
+                if candidate == queryToken {
+                    return true
+                }
+                return maxDistance > 0 && editDistance(Array(queryToken), Array(candidate), limit: maxDistance) <= maxDistance
+            }
+        }
+    }
+
+    private static func normalizedTokens(in text: String) -> [String] {
+        TextFold.folded(text)
+            .split { character in
+                !(character.isLetter || character.isNumber)
+            }
+            .map(String.init)
+            .filter { !$0.isEmpty }
+    }
+
+    private static func editDistance(_ source: [Character], _ target: [Character], limit: Int) -> Int {
+        var previousRow = Array(0 ... target.count)
+        var currentRow = Array(repeating: 0, count: target.count + 1)
+
+        for sourceIndex in 1 ... source.count {
+            currentRow[0] = sourceIndex
+            var rowMinimum = currentRow[0]
+            for targetIndex in 1 ... target.count {
+                let substitutionCost = source[sourceIndex - 1] == target[targetIndex - 1] ? 0 : 1
+                currentRow[targetIndex] = min(
+                    previousRow[targetIndex] + 1,
+                    currentRow[targetIndex - 1] + 1,
+                    previousRow[targetIndex - 1] + substitutionCost
+                )
+                rowMinimum = min(rowMinimum, currentRow[targetIndex])
+            }
+            if rowMinimum > limit {
+                return limit + 1
+            }
+            swap(&previousRow, &currentRow)
+        }
+        return previousRow[target.count]
+    }
 }

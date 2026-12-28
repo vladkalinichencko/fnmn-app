@@ -67,11 +67,7 @@ struct ShelfScreen: View {
                     }
                     if !readItems.isEmpty {
                         ShelfSection("Read", route: .read) {
-                            if layout == .grid {
-                                ItemGrid(items: Array(readItems.prefix(readLimit)), dimmed: true)
-                            } else {
-                                ItemList(items: Array(readItems.prefix(readLimit)), dimmed: true)
-                            }
+                            ItemCollection(items: Array(readItems.prefix(readLimit)), dimmed: true)
                         }
                     }
                 }
@@ -261,14 +257,8 @@ struct ReadScreen: View {
         )
 
         ScrollView {
-            Group {
-                if layout == .grid {
-                    ItemGrid(items: filteredReadItems, query: debouncedQuery, dimmed: true)
-                } else {
-                    ItemList(items: filteredReadItems, query: debouncedQuery, dimmed: true)
-                }
-            }
-            .reedPageColumn(layout.pageWidth)
+            ItemCollection(items: filteredReadItems, query: debouncedQuery, dimmed: true)
+                .reedPageColumn(layout.pageWidth)
         }
         .background(REEDColor.canvas)
         .noResults(for: debouncedQuery, when: filteredReadItems.isEmpty)

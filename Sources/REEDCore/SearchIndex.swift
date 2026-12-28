@@ -451,6 +451,26 @@ public struct SearchIndex: Sendable {
             await yield(materialHitsByItemID[hit.itemID] ?? [hit])
         }
 
+        if collectedHits.isEmpty {
+            let fuzzyHits: [SearchHit] = articles.compactMap { article in
+                guard ReadingSearch.fuzzyMatches(query: query, in: article.searchText) else {
+                    return nil
+                }
+                let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
+                return SearchHit(itemID: article.material.id, source: .material, text: summaryText)
+            }
+            if !fuzzyHits.isEmpty {
+                collectedHits = fuzzyHits
+                for hit in fuzzyHits where !yieldedItemIDs.contains(hit.itemID) {
+                    guard !Task.isCancelled else {
+                        return []
+                    }
+                    yieldedItemIDs.insert(hit.itemID)
+                    await yield([hit])
+                }
+            }
+        }
+
         let sourceOrder = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })
         return collectedHits.sorted { left, right in
             let leftOrder = sourceOrder[left.source] ?? 0

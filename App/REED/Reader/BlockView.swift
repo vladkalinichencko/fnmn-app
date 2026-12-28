@@ -143,7 +143,7 @@ private struct SectionHeading: View {
     @Environment(ReaderCoordinator.self) private var reader
 
     var body: some View {
-        HeadingView(level: level, title: title, fold: fold)
+        HeadingView(level: level, title: title, fold: fold, pieceIndex: index)
             .overlay {
                 if fold != .none {
                     Color.clear
@@ -174,10 +174,32 @@ private struct SectionHeading: View {
     }
 }
 
+struct HeadingFrameReporter: Sendable {
+    let isActive: Bool
+    let report: @MainActor @Sendable (Int, CGRect) -> Void
+}
+
+private struct HeadingFrameReporterKey: EnvironmentKey {
+    static let defaultValue: HeadingFrameReporter? = nil
+}
+
+extension EnvironmentValues {
+    var headingFrameReporter: HeadingFrameReporter? {
+        get {
+            self[HeadingFrameReporterKey.self]
+        }
+        set {
+            self[HeadingFrameReporterKey.self] = newValue
+        }
+    }
+}
+
 struct HeadingView: View {
     let level: Int
     let title: String
     var fold = HeadingFold.none
+    var pieceIndex: Int?
+    @Environment(\.headingFrameReporter) private var headingFrameReporter
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
     @ScaledMetric(relativeTo: .subheadline) private var chevronWidth: CGFloat = 18
 
@@ -186,6 +208,17 @@ struct HeadingView: View {
             InlineText(markdown: title, syntaxExtensions: [.math])
                 .font(font)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    if let headingFrameReporter, headingFrameReporter.isActive, let pieceIndex {
+                        Color.clear
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .global)
+                            } action: { frame in
+                                headingFrameReporter.report(pieceIndex, frame)
+                            }
+                            .allowsHitTesting(false)
+                    }
+                }
             if case let .closed(hidden) = fold, hidden > 0 {
                 Text(hidden, format: .number)
                     .font(font)
@@ -203,13 +236,16 @@ struct HeadingView: View {
     }
 
     private var font: Font {
-        let style: Font.TextStyle = switch level {
+        readerFont.font(Self.textStyle(for: level)).bold()
+    }
+
+    static func textStyle(for level: Int) -> Font.TextStyle {
+        switch level {
         case 1: .title
         case 2: .title2
         case 3: .title3
         default: .headline
         }
-        return readerFont.font(style).bold()
     }
 }
 
