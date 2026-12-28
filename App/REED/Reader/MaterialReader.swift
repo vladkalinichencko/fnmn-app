@@ -9,9 +9,9 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     @State private var narration: AudioNarrationPlayer?
-    @State private var showsContents = false
-    @State private var isContentsMounted = false
+    @State private var contentsPhase = ContentsPhase.closed
     @State private var contentsReveal: CGFloat = 0
+    @State private var flightReveal: CGFloat = 0
     @State private var navTitleFrame: CGRect = .zero
     @State private var visibleHeadingFrames: [Int: CGRect] = [:]
     @State private var contentsHeadingFrames: [ContentsTitleTarget: CGRect] = [:]
@@ -22,10 +22,21 @@ struct MaterialReader: View {
     @State private var titleFlights: [TitleFlight] = []
     @State private var contentsFallbackTask: Task<Void, Never>?
     @State private var contentsAnimationTask: Task<Void, Never>?
+    @State private var contentsTransitionID = 0
 
-    private static let contentsAnimation = Animation.smooth(duration: 0.38)
+    private static let contentsAnimation = Animation.spring(duration: 0.26, bounce: 0.0)
+    private static let flightAnimation = Animation.spring(duration: 0.22, bounce: 0.08)
+    private static let contentsCloseAnimation = Animation.spring(duration: 0.2, bounce: 0.0)
     private static let contentsMaxBlur: CGFloat = 12
     private static let contentsBackgroundOpacityDrop: CGFloat = 0.56
+
+    private var isContentsMounted: Bool {
+        contentsPhase != .closed
+    }
+
+    private var showsContents: Bool {
+        contentsPhase == .open
+    }
 
     private var navTitleTarget: ContentsTitleTarget {
         if let passedHeading = reader.passedHeading {
@@ -153,6 +164,9 @@ struct MaterialReader: View {
                     revealProgress: contentsReveal,
                     hiddenTargets: hiddenContentsTargets,
                     onTargetGeometryChange: { target, title, frame, fontSize, weight, opacity in
+                        guard contentsPhase != .closing else {
+                            return
+                        }
                         contentsHeadingFrames[target] = frame
                         contentsHeadingMeta[target] = ContentsTitleMeta(
                             title: title,
@@ -160,15 +174,19 @@ struct MaterialReader: View {
                             weight: weight,
                             opacity: opacity
                         )
-                        if target == navTitleTarget {
+                        if contentsPhase == .preparing, target == navTitleTarget {
                             _ = startContentsOpenIfReady()
                         }
                     },
                     onFollowComplete: {
+                        guard contentsPhase == .preparing else {
+                            return
+                        }
                         hasSettledContentsScroll = true
                         _ = startContentsOpenIfReady()
                     },
                     onOpenReady: beginContentsOpen,
+                    onSelectHeading: dismissAndJump,
                     dismiss: { setContentsVisible(false) }
                 )
                 .allowsHitTesting(showsContents)
@@ -186,17 +204,20 @@ struct MaterialReader: View {
                         if isTitleFlying {
                             ZStack(alignment: .topLeading) {
                                 ForEach(titleFlights) { flight in
+                                    let resolvedEndFrame = contentsHeadingFrames[flight.id]
+                                        .map { $0.offsetBy(dx: -flightOrigin.x, dy: -flightOrigin.y) }
+                                        ?? flight.endFrame
                                     ContentsTitleFlight(
                                         title: flight.title,
                                         startFrame: flight.startFrame,
-                                        endFrame: flight.endFrame,
+                                        endFrame: resolvedEndFrame,
                                         startFontSize: flight.startFontSize,
                                         startWeight: flight.startWeight,
                                         endFontSize: flight.endFontSize,
                                         endWeight: flight.endWeight,
                                         startOpacity: flight.startOpacity,
                                         endOpacity: flight.endOpacity,
-                                        progress: contentsReveal
+                                        progress: flightReveal
                                     )
                                 }
                             }
@@ -288,28 +309,58 @@ struct MaterialReader: View {
 
     private func setContentsVisible(_ visible: Bool) {
         if visible {
-            if isContentsMounted {
-                animateContents(to: true)
-            } else {
+            switch contentsPhase {
+            case .closed:
                 contentsFallbackTask?.cancel()
                 contentsFallbackTask = nil
                 contentsAnimationTask?.cancel()
                 contentsAnimationTask = nil
                 contentsReveal = 0
+                flightReveal = 0
                 isTitleFlightActive = false
                 titleFlights = []
                 hasSettledContentsScroll = reader.activeHeading == nil
-                isContentsMounted = true
+                contentsPhase = .preparing
+            case .closing:
+                contentsFallbackTask?.cancel()
+                contentsFallbackTask = nil
+                animateContents(to: true)
+            case .preparing, .open:
+                break
             }
         } else {
+            guard contentsPhase == .open || contentsPhase == .preparing else {
+                return
+            }
             contentsFallbackTask?.cancel()
             contentsFallbackTask = nil
             animateContents(to: false)
         }
     }
 
+    private func dismissAndJump(to headingPiece: Int) {
+        contentsTransitionID &+= 1
+        let transitionID = contentsTransitionID
+        contentsFallbackTask?.cancel()
+        contentsFallbackTask = nil
+        contentsAnimationTask?.cancel()
+        contentsAnimationTask = nil
+        isTitleFlightActive = false
+        titleFlights = []
+        contentsPhase = .closing
+        reader.send(.jumpToHeading(headingPiece))
+        withAnimation(Self.contentsCloseAnimation, completionCriteria: .removed) {
+            contentsReveal = 0
+            flightReveal = 0
+        } completion: {
+            if transitionID == contentsTransitionID, contentsPhase == .closing {
+                resetContentsState()
+            }
+        }
+    }
+
     private func beginContentsOpen() {
-        guard isContentsMounted, !showsContents else {
+        guard contentsPhase == .preparing else {
             return
         }
         if startContentsOpenIfReady() {
@@ -317,8 +368,8 @@ struct MaterialReader: View {
         }
         contentsFallbackTask?.cancel()
         contentsFallbackTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled, isContentsMounted, !showsContents else {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, contentsPhase == .preparing else {
                 return
             }
             contentsFallbackTask = nil
@@ -328,7 +379,7 @@ struct MaterialReader: View {
 
     @discardableResult
     private func startContentsOpenIfReady() -> Bool {
-        guard isContentsMounted, !showsContents, hasSettledContentsScroll else {
+        guard contentsPhase == .preparing, hasSettledContentsScroll else {
             return false
         }
         if navTitleFrame.width > 1 {
@@ -347,7 +398,7 @@ struct MaterialReader: View {
         contentsAnimationTask?.cancel()
         contentsAnimationTask = Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, isContentsMounted, !showsContents else {
+            guard !Task.isCancelled, contentsPhase == .preparing else {
                 return
             }
             animateContents(to: true)
@@ -356,35 +407,50 @@ struct MaterialReader: View {
 
     private func animateContents(to targetVisible: Bool) {
         contentsAnimationTask?.cancel()
+        contentsTransitionID &+= 1
+        let transitionID = contentsTransitionID
         let flights = activeTitleFlights
         titleFlights = flights
         isTitleFlightActive = !flights.isEmpty
-        contentsAnimationTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, isContentsMounted else {
+        if !targetVisible {
+            contentsPhase = .closing
+        }
+        DispatchQueue.main.async {
+            guard transitionID == contentsTransitionID else {
                 return
             }
             contentsAnimationTask = nil
+            let targetProgress: CGFloat = targetVisible ? 1 : 0
+            if targetVisible {
+                contentsPhase = .open
+            }
             withAnimation(Self.contentsAnimation) {
-                showsContents = targetVisible
-                contentsReveal = targetVisible ? 1 : 0
+                contentsReveal = targetProgress
+            }
+            withAnimation(Self.flightAnimation, completionCriteria: .removed) {
+                flightReveal = targetProgress
             } completion: {
+                guard transitionID == contentsTransitionID else {
+                    return
+                }
                 if targetVisible {
-                    if showsContents {
-                        isTitleFlightActive = false
-                        titleFlights = []
-                    }
-                } else if !showsContents {
                     isTitleFlightActive = false
                     titleFlights = []
-                    isContentsMounted = false
-                    hasSettledContentsScroll = false
-                    visibleHeadingFrames = [:]
-                    contentsHeadingFrames = [:]
-                    contentsHeadingMeta = [:]
+                } else {
+                    resetContentsState()
                 }
             }
         }
+    }
+
+    private func resetContentsState() {
+        isTitleFlightActive = false
+        titleFlights = []
+        contentsPhase = .closed
+        hasSettledContentsScroll = false
+        visibleHeadingFrames = [:]
+        contentsHeadingFrames = [:]
+        contentsHeadingMeta = [:]
     }
 
     private func toggleNarration() {
@@ -455,6 +521,13 @@ struct MaterialReader: View {
             }
         }
     }
+}
+
+private enum ContentsPhase: Equatable {
+    case closed
+    case preparing
+    case open
+    case closing
 }
 
 private enum ContentsTitleTarget: Hashable {
@@ -538,7 +611,7 @@ private struct SectionTitle: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .animation(.smooth(duration: 0.3), value: showsContents)
+            .animation(.spring(duration: 0.24, bounce: 0.06), value: showsContents)
         }
     }
 
@@ -568,6 +641,7 @@ private struct ContentsOverlay: View {
     let onTargetGeometryChange: (ContentsTitleTarget, String, CGRect, CGFloat, Font.Weight, Double) -> Void
     let onFollowComplete: () -> Void
     let onOpenReady: () -> Void
+    let onSelectHeading: (Int) -> Void
     let dismiss: () -> Void
 
     private static let maxWaveSteps = 10
@@ -694,8 +768,7 @@ private struct ContentsOverlay: View {
 
                 VStack(alignment: .leading, spacing: REEDSpacing.xs) {
                     Button {
-                        dismiss()
-                        reader.send(.jumpToHeading(heading.piece))
+                        onSelectHeading(heading.piece)
                     } label: {
                         matchedTitleText(
                             headingTitle,
@@ -933,8 +1006,8 @@ private struct ContentsRevealRow: ViewModifier, @preconcurrency Animatable {
     let waveCount: Int
     let isPinned: Bool
 
-    private static let rowRevealSpan: CGFloat = 0.45
-    private static let maxRevealBlur: CGFloat = 6
+    private static let rowRevealSpan: CGFloat = 0.55
+    private static let maxRevealBlur: CGFloat = 4
 
     var animatableData: CGFloat {
         get {

@@ -87,6 +87,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     }
                 }
                 await Task.yield()
+                await Task.yield()
                 onFollowComplete?()
             }
             .onScrollPhaseChange { previousPhase, nextPhase in

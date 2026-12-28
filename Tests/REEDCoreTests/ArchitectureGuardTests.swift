@@ -896,6 +896,14 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must not pin the unmatched destination row visible before scroll settles"
         )
         XCTAssertTrue(
+            source.contains("guard contentsPhase == .preparing"),
+            "MaterialReader must ignore follow and geometry open triggers outside the preparing phase"
+        )
+        XCTAssertTrue(
+            source.contains("private func dismissAndJump(to headingPiece: Int)"),
+            "MaterialReader must close Contents cleanly via dismissAndJump when jumping to a heading"
+        )
+        XCTAssertTrue(
             overlaySlice.contains("disablesScrollToTop: true"),
             "ContentsOverlay must disable UIKit scrollsToTop inside its own scroll list"
         )
