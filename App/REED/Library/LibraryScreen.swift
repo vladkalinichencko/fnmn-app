@@ -54,6 +54,23 @@ struct LibraryScreen: View {
         } destination: { route in
             RouteScreen(route: route)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            let qaRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] ?? ""
+            if qaRoute == "search-list" {
+                layout = .list
+                try? await Task.sleep(for: .milliseconds(300))
+                query = "hi"
+            } else if qaRoute == "search-grid" {
+                layout = .grid
+                try? await Task.sleep(for: .milliseconds(300))
+                query = "hi"
+            } else if qaRoute == "library" {
+                layout = .grid
+                query = ""
+            }
+        }
+        #endif
     }
 
     private var sections: some View {

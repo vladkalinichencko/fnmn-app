@@ -101,7 +101,7 @@ def seed_fixture(fixture_dir: Path) -> Path:
                     "## The hidden assumption\n\n"
                     "Most non-fiction assumes reading a sentence once transfers understanding. "
                     "Without practice or spaced prompts, the details fade within days.\n\n"
-                    "## What works better\n\n"
+                    "## What works better when building dynamic media for long-term memory\n\n"
                     "Dynamic media can ask small questions right after a paragraph and reveal "
                     "whether the reader actually absorbed the mechanism behind the claim.\n\n"
                     "## Looking ahead\n\n"
@@ -231,6 +231,39 @@ def seed_fixture(fixture_dir: Path) -> Path:
                 "isReadUpdatedAt": recent,
                 "lastOpened": older,
                 "lastOpenedUpdatedAt": older,
+                "folded": [],
+                "annotations": [],
+                "deletedAnnotationTimestamps": [],
+                "collections": ["ML Theory"],
+                "collectionsUpdatedAt": older,
+                "addedAt": older,
+            },
+        ),
+        (
+            {
+                "version": 1,
+                "material": {
+                    "id": "article:qa-dlt",
+                    "kind": "article",
+                    "title": "The Principles of Deep Learning Theory",
+                    "sourceURL": "https://example.org/dlt",
+                    "byline": "Daniel A. Roberts",
+                    "source": {"name": "Example Lab", "homepage": "https://example.org/"},
+                },
+                "sections": [],
+                "blocks": [],
+                "folders": ["ML Theory"],
+                "body": (
+                    "# The Principles of Deep Learning Theory\n\n"
+                    "The dynamical equation reduces to $z_i(x; t+1) - z_i(x; t) = -\\sum_j Hi j z_j$ "
+                    "and clarifies how the Hi matrix controls convergence at initialization.\n\n"
+                    "A quick hi check confirms that plain text rows keep inline equations readable "
+                    "without cramped boxes, and the total count stays beside the final word of the title."
+                ),
+            },
+            {
+                "itemID": "article:qa-dlt",
+                "isRead": False,
                 "folded": [],
                 "annotations": [],
                 "deletedAnnotationTimestamps": [],
@@ -386,18 +419,27 @@ def cmd_tour(args: argparse.Namespace) -> None:
 
     screenshots: list[str] = []
     shots = [
-        ("01-library", "library"),
-        ("02-shelf", "shelf"),
-        ("03-read", "read"),
-        ("04-annotations", "annotations"),
-        ("05-settings", "settings"),
+        ("01-library", "library", args.wait),
+        ("02-search-list", "search-list", args.wait + 1.5),
+        ("03-search-grid", "search-grid", args.wait + 1.5),
+        ("04-shelf", "shelf", args.wait),
+        ("05-read", "read", args.wait),
+        ("06-annotations", "annotations", args.wait),
+        ("07-settings", "settings", args.wait),
+        ("08-reader", "reader", args.wait + 0.5),
+        ("09-reader-line", "reader-line", args.wait + 0.5),
+        ("10-reader-contents", "reader-contents", args.wait + 2.0),
+        ("11-reader-note", "reader-note", args.wait + 2.2),
+        ("12-speed-horizontal", "reader-speed-h", args.wait + 2.0),
+        ("13-speed-bubble", "reader-speed-bubble", args.wait + 2.0),
+        ("14-speed-vertical", "reader-speed-v", args.wait + 2.0),
     ]
-    for name, route in shots:
+    for name, route, delay in shots:
         launch_with_fixture(udid, fixture_dir, route=route)
-        time.sleep(args.wait)
+        time.sleep(delay)
         screenshots.append(str(capture_screenshot(udid, run_dir / f"{name}.png")))
 
-    video_path = run_dir / "06-open-reader.mp4"
+    video_path = run_dir / "15-open-reader.mp4"
     launch_with_fixture(udid, fixture_dir, route="continue-delayed")
     time.sleep(max(args.wait - 1.0, 2.0))
     proc = start_recording(udid, video_path)
@@ -406,9 +448,8 @@ def cmd_tour(args: argparse.Namespace) -> None:
     finally:
         stop_recording(proc, video_path)
 
-    strip_path = run_dir / "06-open-reader-strip.png"
+    strip_path = run_dir / "15-open-reader-strip.png"
     build_contact_sheet(video_path, strip_path, args.strip_frames, args.strip_width)
-    screenshots.append(str(capture_screenshot(udid, run_dir / "07-reader.png")))
 
     manifest = {
         "udid": udid,

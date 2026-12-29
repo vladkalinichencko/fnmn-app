@@ -298,10 +298,24 @@ private struct WindowRoot: View {
         case "annotations":
             navigation.tab = .shelf
             navigation.shelf = [.annotations]
-        case "continue":
+        case "continue",
+             "reader",
+             "reader-line",
+             "reader-contents",
+             "reader-note",
+             "reader-speed-h",
+             "reader-speed-v",
+             "reader-speed-bubble":
+            if target == "reader-line" {
+                UserDefaults.standard.set(true, forKey: ReaderAppearance.lineKey)
+                UserDefaults.standard.set(true, forKey: ReaderAppearance.tapAdvanceLineKey)
+            }
             navigation.enqueueContinue(phase: library.phase) {
                 continuedRoute()
             }
+        case "search-list", "search-grid":
+            navigation.tab = .library
+            navigation.library = []
         case "album":
             if let name = queryItems.first(where: { $0.name == "name" })?.value {
                 navigation.tab = .library
