@@ -13,8 +13,8 @@ struct MaterialReader: View {
     @State private var contentsReveal: CGFloat = 0
     @State private var contentsTransitionID = 0
 
-    private static let contentsAnimation = Animation.spring(duration: 0.26, bounce: 0.0)
-    private static let contentsCloseAnimation = Animation.spring(duration: 0.2, bounce: 0.0)
+    private static let contentsAnimation = REEDMotion.contentsReveal
+    private static let contentsCloseAnimation = REEDMotion.smooth
     private static let contentsMaxBlur: CGFloat = 12
     private static let contentsBackgroundOpacityDrop: CGFloat = 0.56
 
@@ -295,21 +295,21 @@ private struct SectionTitle: View {
             plainTitle
         } else {
             Button(action: toggleContents) {
-                HStack(spacing: 8) {
-                    Text(headingLabel)
+                HStack(spacing: REEDSpacing.sm) {
+                    Text(showsContents ? "Contents" : headingLabel)
                         .font(.headline)
                         .lineLimit(1)
-                        .opacity(showsContents ? 0 : 1)
-                        .blur(radius: showsContents ? Self.hiddenTitleBlur : 0)
+                        .id(showsContents ? "__contents__" : headingLabel)
+                        .transition(.blurReplace)
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: REEDSpacing.sm)
 
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(REEDColor.metaText)
                         .rotationEffect(.degrees(showsContents ? 180 : 0))
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, REEDSpacing.sm)
                 .frame(maxWidth: .infinity)
                 .contentShape(.rect)
             }
@@ -427,9 +427,6 @@ private struct ContentsOverlay: View {
                 topPadding: REEDSpacing.sm,
                 bottomPadding: REEDSpacing.section,
                 maxContentWidth: REEDMetrics.listMaxWidth,
-                followID: activeHeadingPiece,
-                followAnchor: .center,
-                followAnimates: false,
                 disablesScrollToTop: true
             ) {
                 articleTitleHeader(
@@ -575,7 +572,6 @@ private struct ContentsChapterBars: View {
 
     private static let dotSize: CGFloat = 6
     private static let dotSpacing: CGFloat = 5
-    private static let readDotOpacity: Double = 0.18
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -590,7 +586,7 @@ private struct ContentsChapterBars: View {
 
     private func chapterDot(share: Double) -> some View {
         Circle()
-            .fill(Color.primary.opacity(share >= 1 ? Self.readDotOpacity : 1))
+            .fill(Color.primary.opacity(share >= 1 ? REEDColor.readOpacity : 1))
             .frame(width: Self.dotSize, height: Self.dotSize)
     }
 }
