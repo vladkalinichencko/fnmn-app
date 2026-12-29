@@ -618,8 +618,8 @@ final class ArchitectureGuardTests: XCTestCase {
             encoding: .utf8
         )
         XCTAssertTrue(
-            componentsSource.contains("HStack(alignment: .lastTextBaseline"),
-            "REEDCountTitle must align counts to the last line baseline of wrapped titles"
+            componentsSource.contains("\\u{00A0}\\u{00A0}\\(count.formatted(.number))"),
+            "REEDCountTitle must render counts inline immediately after the last line of wrapped titles"
         )
         if let pillRange = componentsSource.range(of: "func reedCaptionPill(") {
             let pillEnd = componentsSource.index(

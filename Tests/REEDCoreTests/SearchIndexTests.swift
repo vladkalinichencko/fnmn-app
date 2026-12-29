@@ -248,4 +248,96 @@ struct SearchIndexTests {
         let matched = fuzzySpans[0].range(in: "Entropy drives diffusion models.").map { String("Entropy drives diffusion models."[$0]) }
         #expect(matched == "diffusion")
     }
+
+    @Test func openExistingReusesManifestIndexedDatabaseWithoutRebuilding() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "reed-search-open-existing-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let storageURL = folder.appending(path: "index.sqlite")
+
+        let missing = await SearchIndex.openExisting(storageURL: storageURL, expectedManifestSignature: "manifest-1")
+        #expect(missing == nil)
+        #expect(!FileManager.default.fileExists(atPath: storageURL.path))
+
+        let bodies = ["article:one": searchBody(["A paragraph about entropy."], id: "article:one")]
+        _ = await SearchIndex.load(
+            bodies: bodies,
+            plainText: SearchIndex.fastPlainText,
+            storageURL: storageURL,
+            manifestSignature: "manifest-1",
+            incomplete: true
+        )
+
+        let fresh = await SearchIndex.openExisting(storageURL: storageURL, expectedManifestSignature: "manifest-1")
+        #expect(fresh?.isUpToDate == true)
+        #expect(fresh?.incomplete == true)
+        let freshHits = await fresh?.index.hits(query: "entropy", articles: [], annotations: [], addedAt: [:]) ?? []
+        #expect(freshHits.count == 1)
+
+        let stale = await SearchIndex.openExisting(storageURL: storageURL, expectedManifestSignature: "manifest-2")
+        #expect(stale?.isUpToDate == false)
+        let staleHits = await stale?.index.hits(query: "entropy", articles: [], annotations: [], addedAt: [:]) ?? []
+        #expect(staleHits.count == 1)
+    }
+
+    @Test func fastPlainTextCollapsesMultilineLatexSpacingAndPunctuation() {
+        let raw = "Equation\n\n$$z_i(x \\; , (t+1)) = \\sum_{j=1}^{n} \\left( H_{ij} \\; \\right) \\dots$$\n\nwith bold Hi!"
+        let cleaned = SearchIndex.fastPlainText(raw)
+        #expect(!cleaned.contains("\n"))
+        #expect(!cleaned.contains("\\;"))
+        #expect(!cleaned.contains("  "))
+        #expect(!cleaned.contains(" ,"))
+        #expect(!cleaned.contains(" ;"))
+        #expect(!cleaned.contains("( "))
+        #expect(!cleaned.contains(" )"))
+        #expect(cleaned.contains("…"))
+        #expect(cleaned.contains("Hi!"))
+    }
+
+    @Test func searchExcerptCollapsesMultilineWhitespaceWhilePreservingSpan() {
+        let raw = "Intro line\n\n   with   entropy   here."
+        let nsRaw = raw as NSString
+        let range = nsRaw.range(of: "entropy")
+        let excerpt = SearchExcerpt.around(raw, span: TextSpan(start: range.location, length: range.length))
+        #expect(!excerpt.text.contains("\n"))
+        #expect(!excerpt.text.contains("  "))
+        let sliced = (excerpt.text as NSString).substring(with: NSRange(location: excerpt.span.start, length: excerpt.span.length))
+        #expect(sliced == "entropy")
+    }
+
+    @Test func streamQueryDoesNotDuplicateMaterialHitsAcrossMultipleChunks() async {
+        let paragraphs = (0 ..< 40).map { "Paragraph \($0) about entropy." }
+        let bodies = ["article:big": searchBody(paragraphs, id: "article:big")]
+        let index = await SearchIndex.load(bodies: bodies, plainText: identity)
+        var batches: [[SearchHit]] = []
+        _ = await index.hits(
+            query: "entropy",
+            articles: [articleEntry("Entropy book", id: "article:big")],
+            annotations: [],
+            addedAt: [:]
+        ) { batch in
+            batches.append(batch)
+        }
+        #expect(batches.count >= 2)
+        let materialHits = batches.flatMap(\.self).filter { $0.source == .material }
+        #expect(materialHits.count == 1)
+    }
+
+    @Test func bodyHitsMatchesWithoutSQLiteIndex() {
+        let package = ImportPackage(
+            material: Material(id: "article:cold", kind: .article, title: "Cold", sourceURL: URL(string: "https://x.org/a")),
+            sections: [],
+            blocks: [Block(id: "t1", sectionID: nil, kind: .transcript, html: "Entropy rising.", startSeconds: 12)],
+            body: "A paragraph\n\nabout entropy."
+        )
+        let body = SearchBody(package)
+        let hits = SearchIndex.bodyHits(in: body, query: "entropy", plainText: SearchIndex.fastPlainText)
+        #expect(hits.map(\.source) == [.text, .transcript])
+        #expect(hits[1].seconds == 12)
+        let textHit = hits[0]
+        let span = textHit.span
+        #expect(span.map { (textHit.text as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) } == "entropy")
+    }
 }

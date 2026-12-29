@@ -1033,20 +1033,24 @@ public struct REEDCountTitle: View {
         self.lineLimit = lineLimit
     }
 
-    public var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: REEDSpacing.sm) {
-            Text(title)
-                .foregroundStyle(.primary)
-                .lineLimit(lineLimit)
-                .multilineTextAlignment(.leading)
-            if let count, count > 0 {
-                Text(count, format: .number)
-                    .foregroundStyle(REEDColor.metaText)
-                    .monospacedDigit()
-            }
-            Spacer(minLength: 0)
+    private var combinedTitle: AttributedString {
+        var result = title
+        if let count, count > 0 {
+            var suffix = AttributedString("\u{00A0}\u{00A0}\(count.formatted(.number))")
+            suffix.foregroundColor = REEDColor.metaText
+            suffix.font = font.monospacedDigit()
+            result.append(suffix)
         }
-        .font(font)
+        return result
+    }
+
+    public var body: some View {
+        Text(combinedTitle)
+            .font(font)
+            .foregroundStyle(.primary)
+            .lineLimit(lineLimit)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

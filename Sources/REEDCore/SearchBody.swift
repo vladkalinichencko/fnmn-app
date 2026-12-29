@@ -77,19 +77,17 @@ public struct SearchExcerpt: Equatable, Sendable {
 
 extension SearchExcerpt {
     public static func around(_ text: String, span: TextSpan, limit: Int = 180) -> SearchExcerpt {
-        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let leadingTrimCount = Self.leadingWhitespaceUTF16Count(in: text)
-        let trimmedParagraph = trimmedText as NSString
-        let adjustedStart = max(span.start - leadingTrimCount, 0)
-        let adjustedLength = max(span.length, 0)
+        let collapsed = Self.collapseWhitespace(in: text, span: span)
+        let collapsedText = collapsed.text
+        let trimmedParagraph = collapsedText as NSString
         let clampedRange = NSIntersectionRange(
-            NSRange(location: adjustedStart, length: adjustedLength),
+            NSRange(location: collapsed.span.start, length: max(collapsed.span.length, 0)),
             NSRange(location: 0, length: trimmedParagraph.length)
         )
         guard trimmedParagraph.length > limit else {
             let safeLocation = clampedRange.length > 0 ? clampedRange.location : 0
             return SearchExcerpt(
-                text: trimmedText,
+                text: collapsedText,
                 span: TextSpan(start: safeLocation, length: clampedRange.length)
             )
         }
@@ -135,16 +133,75 @@ extension SearchExcerpt {
         )
     }
 
-    private static func leadingWhitespaceUTF16Count(in text: String) -> Int {
-        var count = 0
+    private static func collapseWhitespace(in text: String, span: TextSpan) -> SearchExcerpt {
+        let whitespaceSet = CharacterSet.whitespacesAndNewlines
+        if !Self.needsWhitespaceCollapse(text, whitespaceSet: whitespaceSet) {
+            return SearchExcerpt(text: text, span: span)
+        }
+        let spanStart = max(span.start, 0)
+        let spanEnd = max(spanStart, spanStart + max(span.length, 0))
+
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        var inputOffset = 0
+        var outputOffset = 0
+        var pendingSpace = false
+        var mappedStart: Int?
+        var mappedEnd: Int?
+
         for scalar in text.unicodeScalars {
-            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                count += scalar.utf16.count
+            let scalarWidth = scalar.utf16.count
+            let isWhitespace = whitespaceSet.contains(scalar)
+            if isWhitespace {
+                if !result.isEmpty {
+                    pendingSpace = true
+                }
             } else {
-                break
+                if pendingSpace {
+                    result.append(" ")
+                    outputOffset += 1
+                    pendingSpace = false
+                }
+                if mappedStart == nil, inputOffset + scalarWidth > spanStart, inputOffset < spanEnd {
+                    mappedStart = outputOffset
+                }
+                result.unicodeScalars.append(scalar)
+                outputOffset += scalarWidth
+                if inputOffset < spanEnd {
+                    mappedEnd = outputOffset
+                }
+            }
+            inputOffset += scalarWidth
+        }
+
+        if let mappedStart, let mappedEnd, mappedEnd > mappedStart {
+            return SearchExcerpt(
+                text: result,
+                span: TextSpan(start: mappedStart, length: mappedEnd - mappedStart)
+            )
+        }
+        return SearchExcerpt(text: result, span: TextSpan(start: 0, length: 0))
+    }
+
+    private static func needsWhitespaceCollapse(_ text: String, whitespaceSet: CharacterSet) -> Bool {
+        guard let first = text.unicodeScalars.first, let last = text.unicodeScalars.last else {
+            return false
+        }
+        if whitespaceSet.contains(first) || whitespaceSet.contains(last) {
+            return true
+        }
+        var previousWasSpace = false
+        for scalar in text.unicodeScalars {
+            if whitespaceSet.contains(scalar) {
+                if scalar != " " || previousWasSpace {
+                    return true
+                }
+                previousWasSpace = true
+            } else {
+                previousWasSpace = false
             }
         }
-        return count
+        return false
     }
 }
 

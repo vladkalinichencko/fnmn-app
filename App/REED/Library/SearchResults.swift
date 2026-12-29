@@ -212,10 +212,9 @@ struct SearchResults: View {
         Button {
             navigation.open(well.route)
         } label: {
-            matchWellContent(well, fillHeight: false)
-                .padding(.horizontal, REEDSpacing.md)
-                .padding(.vertical, 10)
-                .contentShape(.rect)
+            REEDMatchWell(cornerRadius: REEDRadius.row, aspectRatio: nil) {
+                matchWellContent(well, fillHeight: false)
+            }
         }
         .buttonStyle(.plain)
     }

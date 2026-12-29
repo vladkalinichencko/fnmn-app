@@ -169,6 +169,7 @@ final class LibraryModel {
             refreshQueries()
             await relinkCloudFolder()
             loadState = .ready
+            scheduleSearchWarm()
             if cloudFolder != nil {
                 startFolderObservation()
                 await syncWithOtherDevices()
@@ -428,14 +429,11 @@ final class LibraryModel {
         }
 
         var indexed = false
-        defer {
-            if indexed {
-                searchIndex = nil
-                searchRevision += 1
-            }
-        }
         for materialEntry in snapshot.articles {
             guard !Task.isCancelled else {
+                if indexed {
+                    await warmSearchIndexPass()
+                }
                 return
             }
             guard materialEntry.material.kind.hasSearchableBody,
@@ -450,6 +448,9 @@ final class LibraryModel {
             if (try? await file.indexSearchBody(of: materialEntry)) != nil {
                 indexed = true
             }
+        }
+        if indexed {
+            await awaitSearchWarm()
         }
     }
 
@@ -498,6 +499,7 @@ final class LibraryModel {
     func store(archive: URL) async throws -> String {
         let itemID = try await importer.store(archive: archive, write: self.write)
         ImageFiles.invalidate(url: coverFile(itemID))
+        await awaitSearchWarm()
         return itemID
     }
 
@@ -629,10 +631,66 @@ final class LibraryModel {
     }
 
     private(set) var searchRevision = 0
-    private var searchIndex: (index: SearchIndex, incomplete: Bool)?
+    private var searchIndex: SearchIndex?
+    private(set) var searchIncomplete = false
+    @ObservationIgnored private var searchWarmTask: Task<Void, Never>?
+    @ObservationIgnored private var searchWarmPending = false
 
-    var searchIncomplete: Bool {
-        searchIndex?.incomplete == true
+    func scheduleSearchWarm() {
+        if searchWarmTask != nil {
+            searchWarmPending = true
+            return
+        }
+        searchWarmTask = Task(priority: .utility) { [weak self] in
+            repeat {
+                guard let self else {
+                    return
+                }
+                self.searchWarmPending = false
+                await self.warmSearchIndexPass()
+            } while self?.searchWarmPending == true
+            self?.searchWarmTask = nil
+        }
+    }
+
+    private func awaitSearchWarm() async {
+        scheduleSearchWarm()
+        while let activeTask = searchWarmTask {
+            await activeTask.value
+        }
+    }
+
+    private func warmSearchIndexPass() async {
+        let manifest = await file.searchManifestSignature()
+        if let existing = searchIndex, let manifest, existing.isCurrent(forManifest: manifest) {
+            return
+        }
+        if searchIndex == nil,
+           let opened = await SearchIndex.openExisting(
+               storageURL: file.searchIndexURL,
+               expectedManifestSignature: manifest
+           ) {
+            searchIndex = opened.index
+            searchIncomplete = opened.incomplete
+            if opened.isUpToDate {
+                return
+            }
+        }
+        let queriesSnapshot = queries
+        let loaded = await file.searchBodies(in: queriesSnapshot)
+        let rebuilt = await SearchIndex.load(
+            bodies: loaded.bodies,
+            plainText: SearchIndex.fastPlainText,
+            storageURL: file.searchIndexURL,
+            manifestSignature: manifest,
+            incomplete: loaded.incomplete
+        )
+        let hadIndex = searchIndex != nil
+        searchIndex = rebuilt
+        searchIncomplete = loaded.incomplete
+        if hadIndex {
+            searchRevision += 1
+        }
     }
 
     func search(_ query: String, yield: @MainActor @escaping ([SearchHit]) -> Void = { _ in }) async -> [SearchHit] {
@@ -640,34 +698,98 @@ final class LibraryModel {
             return []
         }
 
-        let revision = searchRevision
-        if searchIndex == nil || searchIncomplete {
-            let loaded = await file.searchBodies(in: queries)
-            let index = await SearchIndex.load(
-                bodies: loaded.bodies,
-                plainText: SearchIndex.fastPlainText,
-                storageURL: file.searchIndexURL
-            )
-            guard revision == searchRevision else {
-                return []
+        let validItemIDs = Set(snapshot.articles.map(\.material.id))
+        let manifest = await file.searchManifestSignature()
+        if searchIndex == nil,
+           let opened = await SearchIndex.openExisting(
+               storageURL: file.searchIndexURL,
+               expectedManifestSignature: manifest
+           ) {
+            searchIndex = opened.index
+            searchIncomplete = opened.incomplete
+            if !opened.isUpToDate {
+                scheduleSearchWarm()
             }
-            searchIndex = (index, loaded.incomplete)
-            guard !Task.isCancelled else {
-                return []
-            }
+        } else if let existing = searchIndex,
+                  let manifest,
+                  !existing.isCurrent(forManifest: manifest) {
+            await awaitSearchWarm()
         }
 
         guard let searchIndex else {
-            return []
+            return await streamColdSearch(query: query, validItemIDs: validItemIDs, yield: yield)
         }
 
-        return await searchIndex.index.hits(
+        let found = await searchIndex.hits(
+            query: query,
+            articles: snapshot.articles,
+            annotations: snapshot.annotations,
+            addedAt: snapshot.addedAt
+        ) { incoming in
+            let filtered = incoming.filter { validItemIDs.contains($0.itemID) }
+            if !filtered.isEmpty {
+                yield(filtered)
+            }
+        }
+        return found.filter { validItemIDs.contains($0.itemID) }
+    }
+
+    private func streamColdSearch(
+        query: String,
+        validItemIDs: Set<String>,
+        yield: @MainActor @escaping ([SearchHit]) -> Void
+    ) async -> [SearchHit] {
+        scheduleSearchWarm()
+        let emptyIndex = await SearchIndex.load(bodies: [:], plainText: SearchIndex.fastPlainText)
+        let inMemoryHits = await emptyIndex.hits(
             query: query,
             articles: snapshot.articles,
             annotations: snapshot.annotations,
             addedAt: snapshot.addedAt,
             yield: yield
         )
+        var collected = inMemoryHits
+        let listing = await file.searchBodyURLs()
+        var hadUnreadable = listing.incomplete
+        for url in listing.urls {
+            guard !Task.isCancelled else {
+                return []
+            }
+            guard let body = await file.loadSearchBody(at: url) else {
+                hadUnreadable = true
+                continue
+            }
+            guard validItemIDs.contains(body.materialID) else {
+                continue
+            }
+            let bodyMatches = SearchIndex.bodyHits(
+                in: body,
+                query: query,
+                plainText: SearchIndex.fastPlainText
+            )
+            if !bodyMatches.isEmpty {
+                collected += bodyMatches
+                yield(bodyMatches)
+            }
+        }
+        searchIncomplete = hadUnreadable
+        let sourceOrder = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })
+        return collected.sorted { left, right in
+            let leftOrder = sourceOrder[left.source] ?? 0
+            let rightOrder = sourceOrder[right.source] ?? 0
+            if leftOrder != rightOrder {
+                return leftOrder < rightOrder
+            }
+            let leftDate = snapshot.addedAt[left.itemID] ?? .distantPast
+            let rightDate = snapshot.addedAt[right.itemID] ?? .distantPast
+            if leftDate != rightDate {
+                return leftDate > rightDate
+            }
+            if left.piece != right.piece {
+                return (left.piece ?? 0) < (right.piece ?? 0)
+            }
+            return (left.seconds ?? 0) < (right.seconds ?? 0)
+        }
     }
 
     func recordReadingMode(_ event: ReadingModeEvent) async {
@@ -703,6 +825,7 @@ final class LibraryModel {
     private func removeDeleted(_ deletedTarget: (entry: ArticleEntry, original: URL?)) async {
         try? await file.removeDelivery(of: deletedTarget.entry)
         await file.removeSearchBody(deletedTarget.entry.material.id)
+        scheduleSearchWarm()
         if let originalURL = deletedTarget.original {
             try? await file.removeOriginal(originalURL)
         }
@@ -775,7 +898,7 @@ final class LibraryModel {
             || updatedSnapshot.albums != currentSnapshot.albums
             || updatedSnapshot.annotations != currentSnapshot.annotations
         if searchContentChanged {
-            searchIndex = nil
+            scheduleSearchWarm()
         }
         if searchMetadataChanged {
             searchRevision += 1

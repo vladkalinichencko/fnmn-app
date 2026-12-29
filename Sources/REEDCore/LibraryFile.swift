@@ -998,6 +998,54 @@ public actor LibraryFile {
         return package
     }
 
+    public func searchManifestSignature() -> String? {
+        let searchFiles: [URL]
+        do {
+            searchFiles = try FileManager.default.contentsOfDirectory(
+                at: searchFolder,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+            )
+        } catch CocoaError.fileReadNoSuchFile {
+            return SHA256.hash(data: Data()).map { String(format: "%02x", $0) }.joined()
+        } catch {
+            return nil
+        }
+        var hasher = SHA256()
+        let jsonFiles = searchFiles
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for searchFileURL in jsonFiles {
+            let values = try? searchFileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let modified = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            let fileSize = values?.fileSize ?? 0
+            let line = "\(searchFileURL.lastPathComponent)|\(modified)|\(fileSize)\n"
+            hasher.update(data: Data(line.utf8))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func searchBodyURLs() -> (urls: [URL], incomplete: Bool) {
+        let searchFiles: [URL]
+        do {
+            searchFiles = try FileManager.default.contentsOfDirectory(at: searchFolder, includingPropertiesForKeys: nil)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], false)
+        } catch {
+            return ([], true)
+        }
+        let sorted = searchFiles
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return (sorted, false)
+    }
+
+    public func loadSearchBody(at url: URL) -> SearchBody? {
+        guard let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        return try? decoder.decode(SearchBody.self, from: data)
+    }
+
     public func searchBodies(in library: LibraryQueries) -> (bodies: [String: SearchBody], incomplete: Bool) {
         let searchFiles: [URL]
         do {
