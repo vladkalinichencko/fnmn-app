@@ -49,7 +49,6 @@ struct ReadingSession: View {
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @State private var bottomOverscroll: CGFloat = 0
-    @State private var viewportMetrics = ScrollViewportMetrics()
     @State private var isNextArmed = false
     @State private var didTriggerNext = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
@@ -64,13 +63,14 @@ struct ReadingSession: View {
         let document = reader.document
         let visibleIndices = reader.visible
         let activeReadingLine = reader.state.showsLine ? reader.state.line : nil
+        let displayReadingLine = activeReadingLine.map(reader.normalizedLine)
         let currentPieceIndex = reader.current(in: visibleIndices)
         let annotationsByPiece = library.queries.annotations(for: reader.materialID)
         let progress = library.progress
-        let markedReadThroughPiece: Int? = if let activeReadingLine {
-            activeReadingLine.fraction == 0
-                ? visibleIndices.last { $0 < activeReadingLine.piece }
-                : activeReadingLine.fraction >= 1 ? activeReadingLine.piece : nil
+        let markedReadThroughPiece: Int? = if let displayReadingLine {
+            displayReadingLine.fraction == 0
+                ? visibleIndices.last { $0 < displayReadingLine.piece }
+                : displayReadingLine.fraction >= 1 ? displayReadingLine.piece : nil
         } else {
             progress.readThrough[reader.materialID]
         }
@@ -118,7 +118,7 @@ struct ReadingSession: View {
                         bottomInset: resolvedScrollView.adjustedContentInset.bottom
                     )
                     UIView.animate(
-                        withDuration: 0.13,
+                        withDuration: ReaderCoordinator.tapAdvanceDuration,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
                     ) {
@@ -145,9 +145,6 @@ struct ReadingSession: View {
                     isNextArmed = armed
                 }
             },
-            onViewportMetricsChange: { metrics in
-                viewportMetrics = metrics
-            },
             onVisibleIDsChange: { visiblePieceIndices in
                 reader.shownChanged(visiblePieceIndices)
                 if let topPieceIndex = visiblePieceIndices.min() {
@@ -166,14 +163,13 @@ struct ReadingSession: View {
         ) {
             articleHeader(document: document)
         } row: { pieceIndex in
-            let readShare = activeReadingLine.map {
+            let readShare = displayReadingLine.map {
                 progress.readShare(of: pieceIndex, in: reader.materialID, line: $0)
             } ?? (progress.isPieceRead(pieceIndex, of: reader.materialID, current: currentPieceIndex) ? 1 : 0)
 
             articleRow(
                 pieceIndex: pieceIndex,
                 document: document,
-                activeReadingLine: activeReadingLine,
                 readShare: readShare,
                 markedReadThroughPiece: markedReadThroughPiece,
                 annotationsByPiece: annotationsByPiece,
@@ -184,6 +180,7 @@ struct ReadingSession: View {
             EmptyView()
         } contentOverlay: {
             if activeReadingLine != nil {
+                ReadingLineView(reader: reader)
                 TapAdvanceInstaller(
                     isEnabled: tapAdvancesLine && reader.state.mode == .reading,
                     reader: reader,
@@ -195,11 +192,6 @@ struct ReadingSession: View {
         }
 
         articleList
-        .overlay {
-            if activeReadingLine != nil {
-                ReadingLineView(reader: reader, viewportMetrics: viewportMetrics)
-            }
-        }
         .overlay(alignment: .bottom) {
             nextArticleBubble(nextItem: nextContinueItem)
         }
@@ -268,7 +260,6 @@ struct ReadingSession: View {
     private func articleRow(
         pieceIndex: Int,
         document: ReaderDocument,
-        activeReadingLine: ReadingLine?,
         readShare: Double,
         markedReadThroughPiece: Int?,
         annotationsByPiece: [Int: [Annotation]],

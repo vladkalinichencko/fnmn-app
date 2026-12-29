@@ -282,6 +282,8 @@ enum NarrationScrollMode: Equatable {
 @MainActor @Observable
 final class ReaderCoordinator {
     static let tapAdvanceViewportFraction: CGFloat = 0.25
+    static let tapAdvanceDuration: TimeInterval = 0.14
+    static let tapAdvanceAnimation = Animation.timingCurve(0, 0, 0.58, 1, duration: tapAdvanceDuration)
 
     static func scrollTargetY(
         forLineY lineY: CGFloat,
@@ -582,6 +584,43 @@ final class ReaderCoordinator {
         return AnnotationTarget(materialID: materialID, piece: piece, text: text, span: span)
     }
 
+    func normalizedLine(_ line: ReadingLine) -> ReadingLine {
+        guard visible.contains(line.piece),
+              let blockStops = stops(of: line.piece) else {
+            return line
+        }
+        if line.fraction <= 0 {
+            return ReadingLine(piece: line.piece, fraction: 0)
+        }
+        if line.fraction >= 1 {
+            return ReadingLine(piece: line.piece, fraction: 1)
+        }
+        let contentHeight = max(Double(blockStops.row.height - REEDSpacing.gap), 1)
+        let verticalPosition = Double(blockStops.row.minY) + line.fraction * contentHeight
+        var candidateStops = blockStops.inside.map { stopRange in
+            let candidateY = min(max(verticalPosition, stopRange.lowerBound), stopRange.upperBound)
+            return candidateY
+        }
+        if blockStops.hasMeasuredLines {
+            candidateStops.append(blockStops.top)
+        }
+        guard let snappedY = candidateStops.min(by: { abs($0 - verticalPosition) < abs($1 - verticalPosition) }) else {
+            if blockStops.hasMeasuredLines {
+                return ReadingLine(piece: line.piece, fraction: line.fraction < 0.5 ? 0 : 1)
+            }
+            return line
+        }
+        if blockStops.hasMeasuredLines && snappedY == blockStops.top {
+            return ReadingLine(piece: line.piece, fraction: 0)
+        }
+        let bottomEdge = Double(blockStops.row.maxY - REEDSpacing.gap / 2)
+        if line.piece == visible.last && snappedY == bottomEdge {
+            return ReadingLine(piece: line.piece, fraction: 1)
+        }
+        let snappedFraction = min(max((snappedY - Double(blockStops.row.minY)) / contentHeight, 0), 1)
+        return ReadingLine(piece: line.piece, fraction: snappedFraction)
+    }
+
     func y(of line: ReadingLine) -> CGFloat? {
         _ = lineLayoutTick
         let visibleBlocks = visible
@@ -596,14 +635,16 @@ final class ReaderCoordinator {
         guard let blockStops = stops(of: line.piece) else {
             return nil
         }
-        guard line.fraction > 0 else {
+        let resolvedLine = normalizedLine(line)
+        guard resolvedLine.fraction > 0 else {
             return CGFloat(blockStops.top)
         }
-        guard line.fraction < 1 else {
+        guard resolvedLine.fraction < 1 else {
             return blockStops.row.maxY - REEDSpacing.gap / 2
         }
 
-        let verticalPosition = Double(blockStops.row.minY + line.fraction * (blockStops.row.height - REEDSpacing.gap))
+        let contentHeight = max(Double(blockStops.row.height - REEDSpacing.gap), 1)
+        let verticalPosition = Double(blockStops.row.minY) + resolvedLine.fraction * contentHeight
         return CGFloat(ReadingLine.nearest(to: verticalPosition, in: blockStops.inside) ?? verticalPosition)
     }
 
@@ -615,7 +656,7 @@ final class ReaderCoordinator {
             let contentHeight = max(Double(blockStops.row.height - REEDSpacing.gap), 1)
             let lineCandidates = blockStops.inside.map { stopRange in
                 let candidateY = min(max(targetY, stopRange.lowerBound), stopRange.upperBound)
-                let fraction = min((candidateY - Double(blockStops.row.minY)) / contentHeight, 1)
+                let fraction = min(max((candidateY - Double(blockStops.row.minY)) / contentHeight, 0), 1)
                 return (candidateY, fraction)
             }
 
@@ -646,9 +687,10 @@ final class ReaderCoordinator {
         guard state.showsLine,
               state.mode == .reading,
               let currentLine = state.line,
-              let targetLine = nextLine(after: currentLine) else {
+              let rawTargetLine = nextLine(after: currentLine) else {
             return
         }
+        let targetLine = normalizedLine(rawTargetLine)
         movedLineSinceSettle = false
 
         let previousState = state
@@ -664,7 +706,9 @@ final class ReaderCoordinator {
         }
 
         if nextState != previousState {
-            state = nextState
+            withAnimation(Self.tapAdvanceAnimation) {
+                state = nextState
+            }
         }
 
         if nextState.folded != previousState.folded {
@@ -868,7 +912,8 @@ final class ReaderCoordinator {
             piece: piece,
             row: rowFrame,
             top: (contentRange.lowerBound - Double(REEDSpacing.gap) + firstLineTop) / 2,
-            inside: piece == visible.last ? insideStops + [bottomEdge...bottomEdge] : insideStops
+            inside: piece == visible.last ? insideStops + [bottomEdge...bottomEdge] : insideStops,
+            hasMeasuredLines: !isTextBlock || !matchingTextLines.isEmpty
         )
     }
 
@@ -885,6 +930,7 @@ final class ReaderCoordinator {
         let row: CGRect
         let top: Double
         let inside: [ClosedRange<Double>]
+        let hasMeasuredLines: Bool
     }
 
     func rowChanged(_ index: Int, _ row: CGRect) {

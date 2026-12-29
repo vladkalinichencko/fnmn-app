@@ -49,11 +49,9 @@ enum ReadingLineSide: String, CaseIterable, Identifiable {
 
 struct ReadingLineView: View {
     let reader: ReaderCoordinator
-    var viewportMetrics: ScrollViewportMetrics?
     @State private var dragStartOffset: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
-    @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
 
     private static let pinSize = CGSize(width: 22, height: 9)
     private static let gripSize: CGFloat = 44
@@ -67,35 +65,9 @@ struct ReadingLineView: View {
         colorScheme == .dark ? 3 : 5
     }
 
-    private func displayedY(contentY: CGFloat) -> CGFloat {
-        guard let metrics = viewportMetrics else {
-            return contentY
-        }
-        let usableHeight = max(metrics.viewportHeight - metrics.topInset - metrics.bottomInset, 0)
-        if tapAdvancesLine && dragStartOffset == nil && usableHeight > 0 {
-            let targetY = ReaderCoordinator.scrollTargetY(
-                forLineY: contentY,
-                viewportHeight: usableHeight,
-                viewportFraction: ReaderCoordinator.tapAdvanceViewportFraction
-            )
-            let clampedOffsetY = ReaderCoordinator.clampedContentOffsetY(
-                forTargetY: targetY,
-                contentHeight: metrics.contentHeight,
-                viewportHeight: metrics.viewportHeight,
-                topInset: metrics.topInset,
-                bottomInset: metrics.bottomInset
-            )
-            if abs((clampedOffsetY + metrics.topInset) - targetY) < 0.5 {
-                return usableHeight * ReaderCoordinator.tapAdvanceViewportFraction
-            }
-        }
-        return contentY - (metrics.contentOffsetY + metrics.topInset)
-    }
-
     var body: some View {
         if let activeLine = reader.state.line,
            let contentY = reader.y(of: activeLine) {
-            let verticalOffset = displayedY(contentY: contentY)
             ZStack(alignment: side.alignment) {
                 Rectangle()
                     .fill(REEDColor.accent)
@@ -118,7 +90,7 @@ struct ReadingLineView: View {
             }
             .frame(height: Self.gripSize)
             .padding(side.edge, Self.edgeInset)
-            .offset(y: verticalOffset - Self.gripSize / 2)
+            .offset(y: contentY - Self.gripSize / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: side.opposite)
             .onDisappear {

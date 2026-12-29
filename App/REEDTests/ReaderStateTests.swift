@@ -1,4 +1,5 @@
 import REEDCore
+import REEDDesignSystem
 import XCTest
 @testable import REED
 
@@ -791,5 +792,150 @@ final class ReaderStateTests: XCTestCase {
 
         coordinator.send(.advanceLine)
         XCTAssertEqual(scrollTargets, [31 - 200])
+    }
+
+    @MainActor
+    func testTapAdvanceNormalizedFractionMatchesExactInterLineStopAndMaskBoundary() throws {
+        let twoParagraphDocument = ReaderDocument(
+            markdown: "# Book\n\nFirst block.\n\nSecond block.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-stop-invariant-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: twoParagraphDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        let rowFrames: [Int: CGRect] = [
+            1: CGRect(x: 0, y: 0, width: 320, height: 120),
+            2: CGRect(x: 0, y: 140, width: 320, height: 100),
+        ]
+        coordinator.send(.opened)
+        for (piece, frame) in rowFrames {
+            coordinator.rowChanged(piece, frame)
+        }
+        coordinator.shownChanged([1, 2])
+        coordinator.textLinesChanged([
+            12 ... 30,
+            38 ... 56,
+            64 ... 82,
+            152 ... 170,
+            178 ... 196,
+        ])
+
+        let expectedInteriorStops = Set<Double>([34, 60, 174])
+        var interiorStopCount = 0
+
+        for _ in 0 ..< 6 {
+            coordinator.send(.advanceLine)
+            guard let activeLine = coordinator.state.line,
+                  let lineY = coordinator.y(of: activeLine),
+                  let rowFrame = rowFrames[activeLine.piece] else {
+                XCTFail("Expected active reading line with valid Y and row frame")
+                return
+            }
+            XCTAssertEqual(coordinator.normalizedLine(activeLine), activeLine)
+            if activeLine.fraction > 0 && activeLine.fraction < 1 {
+                interiorStopCount += 1
+                let contentHeight = rowFrame.height - REEDSpacing.gap
+                let maskSplitY = rowFrame.minY + activeLine.fraction * contentHeight
+                XCTAssertEqual(maskSplitY, lineY, accuracy: 0.001)
+                XCTAssertTrue(expectedInteriorStops.contains(Double(lineY)))
+            }
+        }
+
+        XCTAssertEqual(interiorStopCount, 3)
+
+        let driftedLine = ReadingLine(piece: 1, fraction: 0.4)
+        let normalizedDrifted = coordinator.normalizedLine(driftedLine)
+        let driftedLineY = try XCTUnwrap(coordinator.y(of: driftedLine))
+        let rowOneFrame = try XCTUnwrap(rowFrames[1])
+        let rowOneContentHeight = rowOneFrame.height - REEDSpacing.gap
+        let normalizedMaskSplitY = rowOneFrame.minY + normalizedDrifted.fraction * rowOneContentHeight
+        XCTAssertEqual(normalizedMaskSplitY, driftedLineY, accuracy: 0.001)
+        XCTAssertEqual(driftedLineY, 34, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testSingleLineMeasuredBlockSnapsMidBlockFractionToPlateGap() {
+        let oneLineDocument = ReaderDocument(
+            markdown: "# Book\n\nShort line.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-single-line-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let coordinator = ReaderCoordinator(
+            document: oneLineDocument,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 1,
+            opening: 1,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        coordinator.send(.opened)
+        coordinator.rowChanged(1, CGRect(x: 0, y: 0, width: 320, height: 60))
+        coordinator.shownChanged([1])
+        coordinator.textLinesChanged([12 ... 30])
+
+        let upperMidLine = ReadingLine(piece: 1, fraction: 0.3)
+        XCTAssertEqual(coordinator.normalizedLine(upperMidLine), ReadingLine(piece: 1, fraction: 0))
+        XCTAssertEqual(coordinator.y(of: upperMidLine), -REEDSpacing.gap / 2)
+
+        let lowerMidLine = ReadingLine(piece: 1, fraction: 0.7)
+        XCTAssertEqual(coordinator.normalizedLine(lowerMidLine), ReadingLine(piece: 1, fraction: 1))
+        XCTAssertEqual(coordinator.y(of: lowerMidLine), 60 - REEDSpacing.gap / 2)
+    }
+
+    func testReadingLineUsesSingleContentCoordinateSystemInsideContentOverlay() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let readerDir = repoRoot.appending(path: "App/REED/Reader")
+        let plateScrollSource = try String(contentsOf: readerDir.appending(path: "PlateScrollList.swift"), encoding: .utf8)
+        let lineViewSource = try String(contentsOf: readerDir.appending(path: "ReadingLineView.swift"), encoding: .utf8)
+        let sessionSource = try String(contentsOf: readerDir.appending(path: "ReadingSession.swift"), encoding: .utf8)
+
+        let removedSymbols = [
+            "ScrollViewportMetrics",
+            "ViewportMetricsModifier",
+            "onViewportMetricsChange",
+            "displayedY",
+        ]
+        for symbol in removedSymbols {
+            XCTAssertFalse(plateScrollSource.contains(symbol))
+            XCTAssertFalse(lineViewSource.contains(symbol))
+            XCTAssertFalse(sessionSource.contains(symbol))
+        }
+
+        let overlayStart = try XCTUnwrap(sessionSource.range(of: "contentOverlay: {"))
+        let overlaySlice = sessionSource[overlayStart.upperBound...]
+        let installerRange = try XCTUnwrap(overlaySlice.range(of: "TapAdvanceInstaller("))
+        let lineViewRange = try XCTUnwrap(overlaySlice.range(of: "ReadingLineView(reader: reader)"))
+        XCTAssertLessThan(lineViewRange.lowerBound, installerRange.lowerBound)
+        XCTAssertFalse(lineViewSource.contains("viewportMetrics"))
+        XCTAssertTrue(lineViewSource.contains("shouldBeRequiredToFailBy"))
     }
 }
