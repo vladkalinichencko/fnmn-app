@@ -1,5 +1,32 @@
 import Foundation
 
+public enum SpeedOrientation: String, CaseIterable, Sendable {
+    case horizontal
+    case vertical
+}
+
+public struct SpeedRow: Equatable, Sendable {
+    public let range: Range<Int>
+    public let text: String
+    public let block: Int
+    public let pause: SpeedPause
+    public let startsSentence: Bool
+
+    public init(
+        range: Range<Int>,
+        text: String,
+        block: Int,
+        pause: SpeedPause,
+        startsSentence: Bool
+    ) {
+        self.range = range
+        self.text = text
+        self.block = block
+        self.pause = pause
+        self.startsSentence = startsSentence
+    }
+}
+
 public enum SpeedPause: Int, Comparable, Sendable {
     case none, comma, clause, sentence, paragraph
 
@@ -98,6 +125,97 @@ public struct SpeedText: Sendable {
             frameEnd += 1
         }
         return index..<frameEnd
+    }
+
+    public func rows(for orientation: SpeedOrientation) -> [SpeedRow] {
+        guard !tokens.isEmpty else {
+            return []
+        }
+        if orientation == .horizontal {
+            return tokens.indices.map { index in
+                let token = tokens[index]
+                return SpeedRow(
+                    range: index..<(index + 1),
+                    text: token.text,
+                    block: token.block,
+                    pause: token.pause,
+                    startsSentence: token.startsSentence
+                )
+            }
+        }
+        var resultRows: [SpeedRow] = []
+        var cursor = 0
+        while cursor < tokens.count {
+            let current = tokens[cursor]
+            let canPairNext = cursor + 1 < tokens.count
+                && current.pause == .none
+                && !tokens[cursor + 1].startsSentence
+                && tokens[cursor + 1].block == current.block
+                && Self.isShortGlueWord(current.text)
+                && Self.isShortGlueWord(tokens[cursor + 1].text)
+            if canPairNext {
+                let next = tokens[cursor + 1]
+                resultRows.append(
+                    SpeedRow(
+                        range: cursor..<(cursor + 2),
+                        text: current.text + " " + next.text,
+                        block: current.block,
+                        pause: next.pause,
+                        startsSentence: current.startsSentence
+                    )
+                )
+                cursor += 2
+            } else {
+                resultRows.append(
+                    SpeedRow(
+                        range: cursor..<(cursor + 1),
+                        text: current.text,
+                        block: current.block,
+                        pause: current.pause,
+                        startsSentence: current.startsSentence
+                    )
+                )
+                cursor += 1
+            }
+        }
+        return resultRows
+    }
+
+    public static func rowIndex(forToken tokenIndex: Int, in rows: [SpeedRow]) -> Int {
+        guard !rows.isEmpty else {
+            return 0
+        }
+        if let exactIndex = rows.firstIndex(where: { $0.range.contains(tokenIndex) }) {
+            return exactIndex
+        }
+        if tokenIndex < rows[0].range.lowerBound {
+            return 0
+        }
+        return rows.count - 1
+    }
+
+    private static let shortFunctionWords: Set<String> = [
+        "the", "and", "for", "but", "nor", "yet", "not", "was", "are", "has",
+        "had", "can", "may", "all", "its", "our", "out", "off", "per", "via"
+    ]
+
+    static func isShortGlueWord(_ word: String) -> Bool {
+        let stripped = word
+            .trimmingCharacters(in: closing)
+            .filter { $0.isLetter || $0.isNumber }
+        guard !stripped.isEmpty else {
+            return false
+        }
+        if stripped.contains(where: \.isNumber) {
+            return false
+        }
+        if stripped.count <= 2 {
+            return true
+        }
+        if stripped.count == 3 {
+            return shortFunctionWords.contains(stripped.lowercased())
+        }
+        return false
     }
 
     public static let rampDeltaWPM = 50.0

@@ -197,4 +197,42 @@ final class SpeedPlayerTests: XCTestCase {
         XCTAssertFalse(player.canStepBackward)
         XCTAssertTrue(player.canStepForward)
     }
+
+    func testImmediatePlayAdvancesFirstWordWithoutLongSleepAtSlowSpeed() async {
+        let player = await loaded("One. Two. Three.")
+        player.wordsPerMinute = 150
+        player.pauseProfile = SpeedPauseProfile(.regular)
+
+        player.play(ramping: true, advanceImmediately: true)
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertGreaterThan(player.frame.lowerBound, 0)
+        player.pause()
+    }
+
+    func testScrubbingBackwardUpdatesShownReadingLine() async {
+        let player = await loaded("One two three four five.")
+        player.scrub(to: 4)
+        let farLine = player.shown
+        XCTAssertEqual(player.token?.text, "five.")
+
+        player.scrub(to: 1)
+        let backLine = player.shown
+        XCTAssertEqual(player.token?.text, "two")
+        XCTAssertNotNil(farLine)
+        XCTAssertNotNil(backLine)
+        XCTAssertLessThan(backLine?.fraction ?? 1, farLine?.fraction ?? 0)
+    }
+
+    func testSwitchingOrientationPreservesCurrentToken() async {
+        let player = await loaded("We walked in the dark forest.")
+        player.scrub(to: 3)
+        XCTAssertEqual(player.token?.text, "the")
+
+        player.orientation = .vertical
+        XCTAssertEqual(player.rows[player.activeRowIndex].text, "in the")
+        XCTAssertTrue(player.rows[player.activeRowIndex].range.contains(3))
+
+        player.orientation = .horizontal
+        XCTAssertEqual(player.token?.text, "in")
+    }
 }

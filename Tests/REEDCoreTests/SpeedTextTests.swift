@@ -197,4 +197,51 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(SpeedText.chapterProgress(at: 1, share: 1, in: document) == 1)
 }
 
+@Test func horizontalRowsStayOneTokenPerRow() {
+    let text = SpeedText(tokens: SpeedText.tokens(in: .text("We are in the quiet forest."), at: 0))
+    let horizontalRows = text.rows(for: .horizontal)
+    #expect(horizontalRows.map(\.text) == ["We", "are", "in", "the", "quiet", "forest."])
+    #expect(horizontalRows.map(\.range) == [0..<1, 1..<2, 2..<3, 3..<4, 4..<5, 5..<6])
+}
+
+@Test func verticalRowsPairConsecutiveShortGlueWordsInEnglishAndRussian() {
+    let english = SpeedText(tokens: SpeedText.tokens(in: .text("I walked in the quiet forest and sat on a log."), at: 0))
+    let englishRows = english.rows(for: .vertical)
+    #expect(englishRows.map(\.text) == ["I", "walked", "in the", "quiet", "forest", "and", "sat", "on a", "log."])
+    #expect(SpeedText.rowIndex(forToken: 2, in: englishRows) == 2)
+    #expect(SpeedText.rowIndex(forToken: 3, in: englishRows) == 2)
+    #expect(SpeedText.rowIndex(forToken: 4, in: englishRows) == 3)
+
+    let nonLatin = "\u{0438} \u{0432} \u{043A}\u{043E}\u{043C}\u{043D}\u{0430}\u{0442}\u{0435} \u{043D}\u{043E} \u{043D}\u{0435} \u{043D}\u{0430}"
+    let nonLatinRows = SpeedText(tokens: SpeedText.tokens(in: .text(nonLatin), at: 0)).rows(for: .vertical)
+    #expect(nonLatinRows.map(\.text) == ["\u{0438} \u{0432}", "\u{043A}\u{043E}\u{043C}\u{043D}\u{0430}\u{0442}\u{0435}", "\u{043D}\u{043E} \u{043D}\u{0435}", "\u{043D}\u{0430}"])
+}
+
+@Test func verticalRowsNeverPairAcrossPausesSentencesOrBlocks() {
+    let paused = SpeedText(tokens: SpeedText.tokens(in: .text("a, b. C d"), at: 0))
+    #expect(paused.rows(for: .vertical).map(\.text) == ["a,", "b.", "C d"])
+
+    let crossBlock = SpeedText(
+        tokens: SpeedText.tokens(in: .text("in"), at: 0) + SpeedText.tokens(in: .text("the"), at: 1)
+    )
+    #expect(crossBlock.rows(for: .vertical).map(\.text) == ["in", "the"])
+}
+
+@Test func readingLineRoundTripsThroughStartIndexAndRows() {
+    let document = ReaderDocument(markdown: "One two three four.\n\nIn the dark room.", title: "Doc")
+    let text = SpeedText(document: document)
+    let startLine = ReadingLine(piece: 0, fraction: text.tokens[1].share)
+    let startTokenIndex = text.startIndex(for: startLine)
+    #expect(text.tokens[startTokenIndex].text == "three")
+
+    let verticalRows = text.rows(for: .vertical)
+    let resumedRowIndex = SpeedText.rowIndex(forToken: startTokenIndex, in: verticalRows)
+    #expect(verticalRows[resumedRowIndex].range.contains(startTokenIndex))
+
+    let lastTokenInRow = text.tokens[verticalRows[resumedRowIndex].range.upperBound - 1]
+    let savedLine = ReadingLine(piece: lastTokenInRow.block, fraction: lastTokenInRow.share)
+    let nextStartIndex = text.startIndex(for: savedLine)
+    #expect(text.tokens[nextStartIndex].text == "four.")
+}
+
 

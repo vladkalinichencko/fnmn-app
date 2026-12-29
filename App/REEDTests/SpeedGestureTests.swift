@@ -184,4 +184,111 @@ final class SpeedGestureTests: XCTestCase {
         XCTAssertEqual(player.text?.tokens.count, totalTokens)
         XCTAssertEqual(player.mode, .paused)
     }
+
+    func testVerticalModeScrubsOnYAxisAndStillAdjustsSpeedOnXAxis() async {
+        let player = await loaded("One two three four five six.")
+        player.orientation = .vertical
+        var press = SpeedPress()
+        _ = press.land(at: CGPoint(x: 200, y: 300))
+
+        let horizontalJitter = press.move(
+            to: CGPoint(x: 224, y: 304),
+            currentIndex: player.activeRowIndex,
+            tokenCount: player.rows.count,
+            orientation: .vertical
+        )
+        XCTAssertFalse(press.isScrubbing)
+        XCTAssertNil(horizontalJitter.scrubIndex)
+
+        let verticalScrub = press.move(
+            to: CGPoint(x: 204, y: 240),
+            currentIndex: player.activeRowIndex,
+            tokenCount: player.rows.count,
+            orientation: .vertical
+        )
+        XCTAssertTrue(press.isScrubbing)
+        XCTAssertEqual(verticalScrub.scrubIndex, 2)
+        XCTAssertNotNil(verticalScrub.scrubPosition)
+
+        let verticalCoast = press.end(
+            at: CGPoint(x: 204, y: 240),
+            predictedLocation: CGPoint(x: 204, y: 120),
+            orientation: .vertical
+        )
+        XCTAssertEqual(verticalCoast.coastBy, 4)
+
+        var speedPress = SpeedPress()
+        _ = speedPress.land(at: CGPoint(x: 200, y: 300))
+        _ = speedPress.hold(baseWordsPerMinute: 250)
+        let speedChange = speedPress.move(
+            to: CGPoint(x: 240, y: 300),
+            currentIndex: 0,
+            tokenCount: player.rows.count,
+            orientation: .vertical
+        )
+        XCTAssertGreaterThan(speedChange.wordsPerMinute ?? 0, 250)
+    }
+
+    func testReleasePreservesFinalSpeedFlickWithoutLag() {
+        var press = SpeedPress()
+        _ = press.land(at: CGPoint(x: 150, y: 300))
+        _ = press.hold(baseWordsPerMinute: 250)
+
+        let endUpdate = press.end(
+            at: CGPoint(x: 196, y: 300),
+            predictedLocation: CGPoint(x: 240, y: 300),
+            velocityX: 480,
+            orientation: .horizontal
+        )
+        XCTAssertTrue(endUpdate.pausesPlayback)
+        XCTAssertGreaterThan(endUpdate.wordsPerMinute ?? 0, 300)
+        XCTAssertEqual(press.phase, .idle)
+    }
+
+    func testBubblePhysicsRubberBandsPastEdgesAndTiltsWithInertia() {
+        XCTAssertEqual(
+            SpeedBubblePhysics.rubberBand(value: 100, minBound: 50, maxBound: 300),
+            100
+        )
+        let leftPull = SpeedBubblePhysics.rubberBand(value: 0, minBound: 50, maxBound: 300)
+        XCTAssertLessThan(leftPull, 50)
+        XCTAssertGreaterThan(leftPull, 50 - SpeedBubblePhysics.edgeLimit)
+
+        let harderLeftPull = SpeedBubblePhysics.rubberBand(value: -200, minBound: 50, maxBound: 300)
+        XCTAssertLessThan(harderLeftPull, leftPull)
+        XCTAssertGreaterThan(harderLeftPull, 50 - SpeedBubblePhysics.edgeLimit)
+
+        let rightPull = SpeedBubblePhysics.rubberBand(value: 500, minBound: 50, maxBound: 300)
+        XCTAssertGreaterThan(rightPull, 300)
+        XCTAssertLessThan(rightPull, 300 + SpeedBubblePhysics.edgeLimit)
+
+        XCTAssertEqual(SpeedBubblePhysics.tiltAngle(velocityX: 0), 0)
+        let rightTilt = SpeedBubblePhysics.tiltAngle(velocityX: 900)
+        XCTAssertLessThan(rightTilt, 0)
+        XCTAssertGreaterThanOrEqual(rightTilt, -SpeedBubblePhysics.maxTiltDegrees)
+
+        let leftTilt = SpeedBubblePhysics.tiltAngle(velocityX: -900)
+        XCTAssertGreaterThan(leftTilt, 0)
+        XCTAssertLessThanOrEqual(leftTilt, SpeedBubblePhysics.maxTiltDegrees)
+    }
+
+    func testScrubPositionDampsBeyondListBounds() {
+        let startOverscroll = SpeedPress.scrubPosition(
+            anchor: 0,
+            delta: 180,
+            itemCount: 5,
+            orientation: .horizontal
+        )
+        XCTAssertLessThan(startOverscroll, 0)
+        XCTAssertGreaterThan(startOverscroll, -0.75)
+
+        let endOverscroll = SpeedPress.scrubPosition(
+            anchor: 4,
+            delta: -180,
+            itemCount: 5,
+            orientation: .horizontal
+        )
+        XCTAssertGreaterThan(endOverscroll, 4)
+        XCTAssertLessThan(endOverscroll, 4.75)
+    }
 }
