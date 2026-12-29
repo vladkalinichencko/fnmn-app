@@ -347,7 +347,14 @@ public struct SearchIndex: Sendable {
                 return nil
             }
             let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-            return SearchHit(itemID: article.material.id, source: .material, text: summaryText)
+            let summarySpan = ReadingSearch.spans(of: query, in: summaryText, wholeWords: true).first
+                ?? ReadingSearch.spans(of: query, in: summaryText).first
+            return SearchHit(
+                itemID: article.material.id,
+                source: .material,
+                text: summaryText,
+                span: summarySpan
+            )
         }
         var materialHitsByItemID: [String: [SearchHit]] = [:]
         for hit in materialHits {
@@ -457,7 +464,13 @@ public struct SearchIndex: Sendable {
                     return nil
                 }
                 let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-                return SearchHit(itemID: article.material.id, source: .material, text: summaryText)
+                let summarySpan = ReadingSearch.fuzzySpans(query: query, in: summaryText).first
+                return SearchHit(
+                    itemID: article.material.id,
+                    source: .material,
+                    text: summaryText,
+                    span: summarySpan
+                )
             }
             if !fuzzyHits.isEmpty {
                 collectedHits = fuzzyHits

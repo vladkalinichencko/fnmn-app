@@ -64,13 +64,14 @@ struct SearchResults: View {
     }
 
     private var summaryText: String? {
-        guard case .ready = state else {
+        guard case let .ready(completedQuery, allHits) = state,
+              completedQuery == query else {
             return nil
         }
         let articleIDs = Set(collectionGroups.flatMap { group in
             group.articles.map(\.itemID)
         })
-        let totalMatches = state.all.count
+        let totalMatches = allHits.count
         guard !articleIDs.isEmpty else {
             return nil
         }
@@ -82,7 +83,7 @@ struct SearchResults: View {
     var body: some View {
         SearchResultsList(
             query: query,
-            searching: state.isSearching,
+            searching: state.isSearching(for: query),
             empty: collectionGroups.isEmpty,
             summary: summaryText,
             incomplete: library.searchIncomplete
@@ -106,7 +107,6 @@ struct SearchResults: View {
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                 }
             }
-            .animation(REEDMotion.snappy, value: collectionGroups.map(\.id))
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { measuredWidth in
@@ -117,7 +117,8 @@ struct SearchResults: View {
             await search()
         }
         .onChange(of: sort) {
-            guard case .ready = state else {
+            guard case let .ready(completedQuery, _) = state,
+                  completedQuery == query else {
                 return
             }
             withAnimation(REEDMotion.snappy) {
@@ -257,6 +258,162 @@ struct SearchResults: View {
         let articles: [SearchArticleGroup]
 
         @MainActor
+        static func matchSpans(of query: String, in text: String) -> [TextSpan] {
+            let wholeWordSpans = ReadingSearch.spans(of: query, in: text, wholeWords: true)
+            if !wholeWordSpans.isEmpty {
+                return wholeWordSpans
+            }
+            let substringSpans = ReadingSearch.spans(of: query, in: text)
+            if !substringSpans.isEmpty {
+                return substringSpans
+            }
+            return ReadingSearch.fuzzySpans(query: query, in: text)
+        }
+
+        @MainActor
+        private static func makeWell(
+            hit: SearchHit,
+            id: String,
+            query: String
+        ) -> PreparedMatchWell? {
+            guard !hit.text.isEmpty else {
+                return nil
+            }
+            if hit.source == .material {
+                let materialSpans = hit.span.map { [$0] } ?? matchSpans(of: query, in: hit.text)
+                guard !materialSpans.isEmpty else {
+                    return nil
+                }
+                return PreparedMatchWell(
+                    id: id,
+                    route: hit.route,
+                    seconds: hit.seconds,
+                    attributedText: highlightedMatch(hit.text, spans: materialSpans)
+                )
+            }
+            let spans = hit.span.map { [$0] } ?? matchSpans(of: query, in: hit.text)
+            return PreparedMatchWell(
+                id: id,
+                route: hit.route,
+                seconds: hit.seconds,
+                attributedText: highlightedMatch(hit.text, spans: spans)
+            )
+        }
+
+        @MainActor
+        static func makeArticleGroup(
+            itemID: String,
+            articleHits: [SearchHit],
+            collectionName: String,
+            query: String,
+            titleOf: (String) -> String
+        ) -> SearchArticleGroup {
+            let title = titleOf(itemID)
+            let titleSpans = matchSpans(of: query, in: title)
+            let groupID = "\(collectionName)#\(itemID)"
+            let wells = articleHits.enumerated().compactMap { offset, hit in
+                makeWell(hit: hit, id: "\(groupID)#\(offset)", query: query)
+            }
+            return SearchArticleGroup(
+                id: groupID,
+                itemID: itemID,
+                firstHit: articleHits.first,
+                totalHits: articleHits.count,
+                highlightedTitle: titleSpans.isEmpty ? nil : highlightedMatch(title, spans: titleSpans),
+                wells: wells
+            )
+        }
+
+        @MainActor
+        static func appending(
+            _ incomingHits: [SearchHit],
+            to existingGroups: [SearchCollectionGroup],
+            query: String,
+            titleOf: (String) -> String,
+            collectionsOf: (String) -> [String]
+        ) -> [SearchCollectionGroup] {
+            var groups = existingGroups
+            var groupIndexByName = Dictionary(uniqueKeysWithValues: groups.enumerated().map { ($1.name, $0) })
+            var incomingByCollectionAndArticle: [String: [String: [SearchHit]]] = [:]
+            var collectionOrder: [String] = []
+            var articleOrderByCollection: [String: [String]] = [:]
+
+            for hit in incomingHits {
+                for collectionName in collectionsOf(hit.itemID) {
+                    if incomingByCollectionAndArticle[collectionName] == nil {
+                        collectionOrder.append(collectionName)
+                        articleOrderByCollection[collectionName] = []
+                        incomingByCollectionAndArticle[collectionName] = [:]
+                    }
+                    if incomingByCollectionAndArticle[collectionName]?[hit.itemID] == nil {
+                        articleOrderByCollection[collectionName]?.append(hit.itemID)
+                        incomingByCollectionAndArticle[collectionName]?[hit.itemID] = []
+                    }
+                    incomingByCollectionAndArticle[collectionName]?[hit.itemID]?.append(hit)
+                }
+            }
+
+            for collectionName in collectionOrder {
+                let articleIDs = articleOrderByCollection[collectionName] ?? []
+                let existingIndex = groupIndexByName[collectionName]
+                var articles = existingIndex.map { groups[$0].articles } ?? []
+                var articleIndexByID = Dictionary(uniqueKeysWithValues: articles.enumerated().map { ($1.itemID, $0) })
+
+                for itemID in articleIDs {
+                    let batchHits = incomingByCollectionAndArticle[collectionName]?[itemID] ?? []
+                    guard !batchHits.isEmpty else {
+                        continue
+                    }
+                    if let currentArticleIndex = articleIndexByID[itemID] {
+                        let current = articles[currentArticleIndex]
+                        let groupID = current.id
+                        let startOffset = current.totalHits
+                        let newWells = batchHits.enumerated().compactMap { offset, hit in
+                            makeWell(hit: hit, id: "\(groupID)#\(startOffset + offset)", query: query)
+                        }
+                        articles[currentArticleIndex] = SearchArticleGroup(
+                            id: current.id,
+                            itemID: current.itemID,
+                            firstHit: current.firstHit ?? batchHits.first,
+                            totalHits: current.totalHits + batchHits.count,
+                            highlightedTitle: current.highlightedTitle,
+                            wells: current.wells + newWells
+                        )
+                    } else {
+                        let created = makeArticleGroup(
+                            itemID: itemID,
+                            articleHits: batchHits,
+                            collectionName: collectionName,
+                            query: query,
+                            titleOf: titleOf
+                        )
+                        articleIndexByID[itemID] = articles.count
+                        articles.append(created)
+                    }
+                }
+
+                if let existingIndex {
+                    groups[existingIndex] = SearchCollectionGroup(
+                        id: collectionName,
+                        name: collectionName,
+                        articles: articles
+                    )
+                } else {
+                    groupIndexByName[collectionName] = groups.count
+                    groups.append(
+                        SearchCollectionGroup(
+                            id: collectionName,
+                            name: collectionName,
+                            articles: articles
+                        )
+                    )
+                }
+            }
+
+            return groups
+        }
+
+        @MainActor
         static func grouped(
             _ hits: [SearchHit],
             query: String,
@@ -288,29 +445,12 @@ struct SearchResults: View {
             let groups = collectionOrder.map { collectionName in
                 let articleIDs = articleOrderByCollection[collectionName] ?? []
                 let articles = articleIDs.map { itemID in
-                    let articleHits = hitsByCollectionAndArticle[collectionName]?[itemID] ?? []
-                    let title = titleOf(itemID)
-                    let titleSpans = ReadingSearch.spans(of: query, in: title, wholeWords: true)
-                    let groupID = "\(collectionName)#\(itemID)"
-                    let wells: [PreparedMatchWell] = articleHits.enumerated().compactMap { offset, hit in
-                        guard hit.source != .material, !hit.text.isEmpty else {
-                            return nil
-                        }
-                        let spans = hit.span.map { [$0] } ?? ReadingSearch.spans(of: query, in: hit.text, wholeWords: true)
-                        return PreparedMatchWell(
-                            id: "\(groupID)#\(offset)",
-                            route: hit.route,
-                            seconds: hit.seconds,
-                            attributedText: highlightedMatch(hit.text, spans: spans)
-                        )
-                    }
-                    return SearchArticleGroup(
-                        id: groupID,
+                    makeArticleGroup(
                         itemID: itemID,
-                        firstHit: articleHits.first,
-                        totalHits: articleHits.count,
-                        highlightedTitle: titleSpans.isEmpty ? nil : highlightedMatch(title, spans: titleSpans),
-                        wells: wells
+                        articleHits: hitsByCollectionAndArticle[collectionName]?[itemID] ?? [],
+                        collectionName: collectionName,
+                        query: query,
+                        titleOf: titleOf
                     )
                 }
                 let orderedArticles = sortedArticles(
@@ -468,28 +608,45 @@ struct SearchResults: View {
             collectionGroups = []
             return
         }
+        let activeQuery = query
+        state = .searching(activeQuery, [])
         try? await Task.sleep(for: .milliseconds(160))
         guard !Task.isCancelled else {
             return
         }
-        let activeQuery = query
-        state = .searching(activeQuery, [])
         collectionGroups = []
         let searchHits = await library.search(activeQuery) { incomingHits in
             guard !Task.isCancelled else {
                 return
             }
-            state.absorb(incomingHits, needle: activeQuery)
-            withAnimation(REEDMotion.snappy) {
-                rebuildGroups()
+            let filteredHits = incomingHits.filter { searchHit in
+                include?(searchHit) ?? true
             }
+            state.absorb(incomingHits, needle: activeQuery)
+            guard !filteredHits.isEmpty else {
+                return
+            }
+            collectionGroups = SearchCollectionGroup.appending(
+                filteredHits,
+                to: collectionGroups,
+                query: activeQuery,
+                titleOf: { itemID in
+                    library.queries.item(itemID)?.title ?? itemID
+                },
+                collectionsOf: { itemID in
+                    let albums = library.snapshot.albums(of: itemID)
+                    return albums.isEmpty ? ["Unsorted"] : albums
+                }
+            )
         }
 
         guard !Task.isCancelled else {
             return
         }
-        state = .ready(searchHits)
-        withAnimation(REEDMotion.snappy) {
+        state = .ready(activeQuery, searchHits)
+        if sort != .standard {
+            rebuildGroups()
+        } else if collectionGroups.isEmpty && !searchHits.isEmpty {
             rebuildGroups()
         }
     }
@@ -504,13 +661,13 @@ extension SearchHit {
 enum SearchScreenState: Equatable {
     case idle
     case searching(String, [SearchHit])
-    case ready([SearchHit])
+    case ready(String, [SearchHit])
 
     var all: [SearchHit] {
         switch self {
         case .idle:
             []
-        case let .searching(_, searchHits), let .ready(searchHits):
+        case let .searching(_, searchHits), let .ready(_, searchHits):
             searchHits
         }
     }
@@ -520,6 +677,18 @@ enum SearchScreenState: Equatable {
             return true
         }
         return false
+    }
+
+    func isSearching(for query: String) -> Bool {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        switch self {
+        case .idle, .searching:
+            return true
+        case let .ready(completedQuery, _):
+            return completedQuery != query
+        }
     }
 
     mutating func absorb(_ newHits: [SearchHit], needle: String) {

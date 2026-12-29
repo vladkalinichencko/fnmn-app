@@ -286,7 +286,8 @@ func itemText(_ text: String, matching query: String, breakDomains: Bool = false
     guard !query.isEmpty else {
         return Text(breakDomains ? DisplayTitle.breakable(text) : text)
     }
-    let matchedSpans = ReadingSearch.spans(of: query, in: text)
+    let exactSpans = ReadingSearch.spans(of: query, in: text)
+    let matchedSpans = exactSpans.isEmpty ? ReadingSearch.fuzzySpans(query: query, in: text) : exactSpans
     return Text(AttributedString.highlighted(text, spans: matchedSpans, breakDomains: breakDomains))
 }
 

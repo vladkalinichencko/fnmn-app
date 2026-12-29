@@ -769,10 +769,17 @@ final class LibraryModel {
     ) {
         snapshot = updatedSnapshot
         snapshotRevision += 1
-        if updatedSnapshot.articles != currentSnapshot.articles || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions {
+        let searchContentChanged = updatedSnapshot.articles != currentSnapshot.articles
+            || updatedSnapshot.articleRevisions != currentSnapshot.articleRevisions
+        let searchMetadataChanged = searchContentChanged
+            || updatedSnapshot.albums != currentSnapshot.albums
+            || updatedSnapshot.annotations != currentSnapshot.annotations
+        if searchContentChanged {
             searchIndex = nil
         }
-        searchRevision += 1
+        if searchMetadataChanged {
+            searchRevision += 1
+        }
         if annotationsOnly {
             queries = queries.updatingAnnotations(from: updatedSnapshot)
         } else {

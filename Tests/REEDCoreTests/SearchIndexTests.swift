@@ -221,4 +221,31 @@ struct SearchIndexTests {
         }
         #expect(best < 120, "hits over the collected bodies took \(best) ms at best")
     }
+
+    @Test func materialAndFuzzyHitsReturnMatchedWordSpans() async {
+        let bylinePackage = ImportPackage(
+            material: Material(
+                id: "article:byline",
+                kind: .article,
+                title: "Plain title",
+                sourceURL: URL(string: "https://x.org/a"),
+                byline: "Diffusion Lab"
+            ),
+            sections: [],
+            blocks: [],
+            body: ""
+        )
+        let entry = ArticleEntry(bylinePackage)
+        let index = await SearchIndex.load(bodies: [:], plainText: identity)
+        let exactHits = await index.hits(query: "diffusion", articles: [entry], annotations: [], addedAt: [:])
+        #expect(exactHits.first?.span != nil)
+
+        let fuzzyHits = await index.hits(query: "difusion", articles: [entry], annotations: [], addedAt: [:])
+        #expect(fuzzyHits.first?.span != nil)
+
+        let fuzzySpans = ReadingSearch.fuzzySpans(query: "difusion", in: "Entropy drives diffusion models.")
+        #expect(fuzzySpans.count == 1)
+        let matched = fuzzySpans[0].range(in: "Entropy drives diffusion models.").map { String("Entropy drives diffusion models."[$0]) }
+        #expect(matched == "diffusion")
+    }
 }

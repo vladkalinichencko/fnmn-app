@@ -80,26 +80,71 @@ public enum ReadingSearch {
     }
 
     public static func fuzzyMatches(query: String, in text: String) -> Bool {
+        !fuzzySpans(query: query, in: text).isEmpty
+    }
+
+    public static func fuzzySpans(query: String, in text: String) -> [TextSpan] {
         let queryTokens = normalizedTokens(in: query)
         guard !queryTokens.isEmpty else {
-            return false
+            return []
         }
-        let textTokens = normalizedTokens(in: text)
-        guard !textTokens.isEmpty else {
-            return false
+        let textTokenRanges = tokenRanges(in: text)
+        guard !textTokenRanges.isEmpty else {
+            return []
         }
-        return queryTokens.allSatisfy { queryToken in
+        let nsText = text as NSString
+        var matchedSpans: [TextSpan] = []
+
+        for queryToken in queryTokens {
             let maxDistance = queryToken.count >= 6 ? 2 : (queryToken.count >= 3 ? 1 : 0)
-            return textTokens.contains { candidate in
-                if abs(candidate.count - queryToken.count) > maxDistance {
-                    return false
+            let queryCharacters = Array(queryToken)
+            let matchesForToken = textTokenRanges.compactMap { entry -> TextSpan? in
+                if abs(entry.folded.count - queryToken.count) > maxDistance {
+                    return nil
                 }
-                if candidate == queryToken {
-                    return true
+                if entry.folded == queryToken {
+                    return entry.span
                 }
-                return maxDistance > 0 && editDistance(Array(queryToken), Array(candidate), limit: maxDistance) <= maxDistance
+                guard maxDistance > 0,
+                      editDistance(queryCharacters, Array(entry.folded), limit: maxDistance) <= maxDistance else {
+                    return nil
+                }
+                return entry.span
+            }
+            guard !matchesForToken.isEmpty else {
+                return []
+            }
+            matchedSpans.append(contentsOf: matchesForToken)
+        }
+
+        return matchedSpans
+            .filter { $0.start >= 0 && $0.start + $0.length <= nsText.length }
+            .sorted { left, right in
+                left.start < right.start
+            }
+    }
+
+    private static func tokenRanges(in text: String) -> [(folded: String, span: TextSpan)] {
+        let nsText = text as NSString
+        var result: [(folded: String, span: TextSpan)] = []
+        var currentIndex = 0
+        while currentIndex < nsText.length {
+            while currentIndex < nsText.length, !isWordUnit(nsText.character(at: currentIndex)) {
+                currentIndex += 1
+            }
+            let start = currentIndex
+            while currentIndex < nsText.length, isWordUnit(nsText.character(at: currentIndex)) {
+                currentIndex += 1
+            }
+            if start < currentIndex {
+                let rawToken = nsText.substring(with: NSRange(location: start, length: currentIndex - start))
+                let folded = TextFold.folded(rawToken)
+                if !folded.isEmpty {
+                    result.append((folded: folded, span: TextSpan(start: start, length: currentIndex - start)))
+                }
             }
         }
+        return result
     }
 
     private static func normalizedTokens(in text: String) -> [String] {
