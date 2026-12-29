@@ -38,7 +38,8 @@ struct SpeedPress: Equatable {
     static let maxMomentumDistance: CGFloat = 216
     static let speedRange = 150...600
     static let speedStep = 5
-    static let holdDelay = Duration.milliseconds(140)
+    static let holdDelay = Duration.milliseconds(90)
+    static let bubbleIdleDuration = Duration.milliseconds(1500)
 
     private(set) var phase = Phase.idle
 
@@ -108,7 +109,8 @@ struct SpeedPress: Equatable {
     mutating func move(
         to location: CGPoint,
         currentIndex: Int,
-        tokenCount: Int
+        tokenCount: Int,
+        velocityX: CGFloat = 0
     ) -> Update {
         switch phase {
         case .idle:
@@ -146,7 +148,8 @@ struct SpeedPress: Equatable {
                 : min(deltaX + Self.dragSlop, 0)
             let updatedSpeed = Self.adjustedSpeed(
                 from: baseWordsPerMinute,
-                deltaX: effectiveDeltaX
+                deltaX: effectiveDeltaX,
+                velocityX: velocityX
             )
             return Update(wordsPerMinute: updatedSpeed)
 
@@ -198,9 +201,20 @@ struct SpeedPress: Equatable {
         min(max(wordsPerMinute, speedRange.lowerBound), speedRange.upperBound)
     }
 
-    static func adjustedSpeed(from baseWordsPerMinute: Int, deltaX: CGFloat) -> Int {
-        let steps = Int((deltaX / pointsPerFiveWPM).rounded())
-        return clampSpeed(baseWordsPerMinute + steps * speedStep)
+    static func adjustedSpeed(
+        from baseWordsPerMinute: Int,
+        deltaX: CGFloat,
+        velocityX: CGFloat = 0
+    ) -> Int {
+        let sign: CGFloat = deltaX >= 0 ? 1 : -1
+        let magnitude = abs(deltaX)
+        let linearSteps = magnitude / pointsPerFiveWPM
+        let acceleratedSteps = (magnitude * magnitude) / (pointsPerFiveWPM * 75)
+        let velocityBoost = min(abs(velocityX) / 280, 1.8) * (magnitude > 0 ? 6 : 0)
+        let signedVelocity = velocityX >= 0 ? velocityBoost : -velocityBoost
+        let rawSteps = sign * (linearSteps + acceleratedSteps) + signedVelocity
+        let roundedSteps = Int(rawSteps.rounded())
+        return clampSpeed(baseWordsPerMinute + roundedSteps * speedStep)
     }
 
     static func scrubIndex(
@@ -235,6 +249,9 @@ final class SpeedPlayer {
     @ObservationIgnored private var coastTask: Task<Void, Never>?
     @ObservationIgnored private var rampStartedAt: Date?
     private(set) var backs = 0
+    private(set) var scrubTick = 0
+    private(set) var scrubDirection = 1
+    @ObservationIgnored private var startIndex = 0
     @ObservationIgnored private var priorShownWords = 0
     @ObservationIgnored private var reportedWords = 0
     @ObservationIgnored private var reportedBacks = 0
@@ -250,29 +267,35 @@ final class SpeedPlayer {
         }
         reportedAt = .now
         let loadedText = await Task.detached(priority: .userInitiated) {
-            SpeedText(document: document, from: start)
+            SpeedText(document: document)
         }.value
+        let initialIndex = loadedText.startIndex(for: start)
+        startIndex = initialIndex
         text = loadedText
-        frame = loadedText.frame(at: 0, words: wordsPerFrame)
+        frame = loadedText.frame(at: initialIndex, words: wordsPerFrame)
         enter(.paused)
     }
 
     func jump(toHeading piece: Int, in document: ReaderDocument) async {
         enter(.paused)
         if let currentText = text,
-           let firstBlock = currentText.tokens.first?.block,
-           firstBlock <= piece,
            let targetIndex = currentText.tokens.firstIndex(where: { $0.block >= piece }) {
+            let priorCount = furthest.map { max($0 - startIndex + 1, 0) } ?? 0
+            priorShownWords += priorCount
+            furthest = nil
+            startIndex = targetIndex
             show(targetIndex)
             return
         }
         let reloadedText = await Task.detached(priority: .userInitiated) {
-            SpeedText(document: document, from: ReadingLine(piece: piece, fraction: 0))
+            SpeedText(document: document)
         }.value
-        priorShownWords += (furthest ?? -1) + 1
+        let targetIndex = reloadedText.startIndex(for: ReadingLine(piece: piece, fraction: 0))
+        priorShownWords += furthest.map { max($0 - startIndex + 1, 0) } ?? 0
         furthest = nil
+        startIndex = targetIndex
         text = reloadedText
-        frame = reloadedText.frame(at: 0, words: wordsPerFrame)
+        frame = reloadedText.frame(at: targetIndex, words: wordsPerFrame)
         markShown()
         enter(.paused)
     }
@@ -346,6 +369,8 @@ final class SpeedPlayer {
         guard targetIndex != frame.lowerBound else {
             return
         }
+        scrubDirection = targetIndex > frame.lowerBound ? 1 : -1
+        scrubTick &+= 1
         show(targetIndex)
     }
 
@@ -383,7 +408,7 @@ final class SpeedPlayer {
     }
 
     func summary(itemID: String, wordsPerMinute: Int, pauses: String) -> ReadingModeEvent {
-        let shownTokenCount = priorShownWords + (furthest ?? -1) + 1
+        let shownTokenCount = priorShownWords + (furthest.map { max($0 - startIndex + 1, 0) } ?? 0)
         let modeEvent = ReadingModeEvent(
             itemID: itemID,
             mode: .rsvp,
@@ -460,7 +485,7 @@ final class SpeedPlayer {
         guard !frame.isEmpty else {
             return
         }
-        furthest = max(furthest ?? 0, frame.upperBound - 1)
+        furthest = max(furthest ?? startIndex, frame.upperBound - 1)
     }
 
     private func run() async {
@@ -498,6 +523,8 @@ final class SpeedPlayer {
                 coastTask = nil
                 return
             }
+            scrubDirection = direction
+            scrubTick &+= 1
             show(nextIndex)
         }
         coastTask = nil
@@ -512,11 +539,15 @@ struct SpeedReader: View {
     @State private var player = SpeedPlayer()
     @State private var press = SpeedPress()
     @State private var holdTask: Task<Void, Never>?
+    @State private var bubbleShowsSpeed = false
+    @State private var bubbleIdleTask: Task<Void, Never>?
+    @State private var lastDragSample: (location: CGPoint, time: Date)?
     @State private var stageSize = CGSize.zero
     @AppStorage private var wordsPerMinute: Int
     @AppStorage private var wordsPerFrame: Int
     @AppStorage private var pauseProfileJSON: String
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
+    @AppStorage(ReaderAppearance.typeSizeKey) private var typeSize = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
 
     init(reader: ReaderCoordinator, start: ReadingLine) {
@@ -708,15 +739,54 @@ struct SpeedReader: View {
         let adjacentWordText = { (neighborToken: SpeedToken?) in
             neighborToken.flatMap { $0.block != token.block ? nil : $0.text } ?? ""
         }
+        let aboveContext = scrubContextLine(in: speedText, before: frame.lowerBound, block: token.block)
+        let belowContext = scrubContextLine(in: speedText, after: frame.upperBound, block: token.block)
+        let slideOffset: CGFloat = player.scrubDirection >= 0 ? 18 : -18
 
-        return PivotWord(
-            text: displayedWords,
-            before: adjacentWordText(previousToken),
-            after: adjacentWordText(nextToken)
-        )
-        .font(font.font(.largeTitle))
-        .id(frame.lowerBound)
-        .transition(.opacity)
+        return ZStack {
+            if press.isScrubbing {
+                VStack(spacing: REEDSpacing.section) {
+                    if !aboveContext.isEmpty {
+                        Text(aboveContext)
+                            .font(font.font(.body))
+                            .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .padding(.horizontal, REEDSpacing.md)
+                    }
+                    Spacer()
+                        .frame(height: 64)
+                    if !belowContext.isEmpty {
+                        Text(belowContext)
+                            .font(font.font(.body))
+                            .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .padding(.horizontal, REEDSpacing.md)
+                    }
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
+            PivotWord(
+                text: displayedWords,
+                before: adjacentWordText(previousToken),
+                after: adjacentWordText(nextToken)
+            )
+            .font(font.font(.largeTitle, scale: ReaderAppearance.sizeScale(for: typeSize)))
+            .id(frame.lowerBound)
+            .transition(
+                press.isScrubbing
+                    ? .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: slideOffset)),
+                        removal: .opacity.combined(with: .offset(x: -slideOffset))
+                    )
+                    : .opacity
+            )
+        }
+        .animation(press.isScrubbing ? REEDMotion.snappy : nil, value: frame.lowerBound)
+        .animation(REEDMotion.snappy, value: press.isScrubbing)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -731,11 +801,34 @@ struct SpeedReader: View {
             }
         }
         .animation(REEDMotion.snappy, value: press.isHolding)
+        .sensoryFeedback(.selection, trigger: player.scrubTick)
         .gesture(stageGesture(tokenCount: speedText.tokens.count))
         .accessibilityElement()
         .accessibilityLabel(displayedWords)
         .accessibilityHint("Hold to play, or activate to toggle playback")
         .accessibilityAction { player.toggle() }
+    }
+
+    private func scrubContextLine(in speedText: SpeedText, before index: Int, block: Int) -> String {
+        let lowerBound = max(index - 9, 0)
+        guard lowerBound < index else {
+            return ""
+        }
+        return speedText.tokens[lowerBound..<index]
+            .filter { $0.block == block }
+            .map(\.text)
+            .joined(separator: " ")
+    }
+
+    private func scrubContextLine(in speedText: SpeedText, after index: Int, block: Int) -> String {
+        let upperBound = min(index + 9, speedText.tokens.count)
+        guard index < upperBound else {
+            return ""
+        }
+        return speedText.tokens[index..<upperBound]
+            .filter { $0.block == block }
+            .map(\.text)
+            .joined(separator: " ")
     }
 
     private func speedBubble(at location: CGPoint) -> some View {
@@ -744,29 +837,25 @@ struct SpeedReader: View {
             max(stageSize.width - Self.bubbleHalfWidth, Self.bubbleHalfWidth)
         )
         let clampedY = max(location.y - Self.bubbleVerticalOffset, Self.bubbleHalfHeight)
-        let baseSpeed = press.baseWordsPerMinute ?? wordsPerMinute
-        let iconName: String
-        if !press.isAdjustingSpeed {
-            iconName = "play.fill"
-        } else if wordsPerMinute >= baseSpeed {
-            iconName = "gauge.with.dots.needle.67percent"
-        } else {
-            iconName = "gauge.with.dots.needle.33percent"
-        }
 
-        return HStack(spacing: REEDSpacing.xs) {
-            Image(systemName: iconName)
-                .font(.subheadline.weight(.semibold))
-                .contentTransition(.symbolEffect(.replace))
-            Text("\(wordsPerMinute) wpm")
-                .font(REEDTypography.meta.monospacedDigit())
-                .contentTransition(.numericText(value: Double(wordsPerMinute)))
+        return Group {
+            if bubbleShowsSpeed {
+                Text("\(wordsPerMinute)")
+                    .font(.title2.weight(.bold).monospacedDigit())
+                    .contentTransition(.numericText(value: Double(wordsPerMinute)))
+            } else {
+                Image(systemName: "play.fill")
+                    .font(.title3.weight(.semibold))
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, REEDSpacing.md)
+        .padding(.horizontal, bubbleShowsSpeed ? REEDSpacing.md : REEDSpacing.sm)
         .padding(.vertical, REEDSpacing.sm)
+        .frame(minWidth: 48, minHeight: 48)
         .glassEffect(.regular, in: Capsule())
         .position(x: clampedX, y: clampedY)
+        .animation(REEDMotion.snappy, value: bubbleShowsSpeed)
         .animation(REEDMotion.snappy, value: wordsPerMinute)
         .allowsHitTesting(false)
     }
@@ -774,14 +863,25 @@ struct SpeedReader: View {
     private func stageGesture(tokenCount: Int) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { dragValue in
+                let now = Date.now
+                var velocityX: CGFloat = 0
+                if let previousSample = lastDragSample {
+                    let elapsed = now.timeIntervalSince(previousSample.time)
+                    if elapsed > 0.004 {
+                        velocityX = (dragValue.location.x - previousSample.location.x) / CGFloat(elapsed)
+                    }
+                }
+                lastDragSample = (location: dragValue.location, time: now)
                 let update = press.move(
                     to: dragValue.location,
                     currentIndex: player.frame.lowerBound,
-                    tokenCount: tokenCount
+                    tokenCount: tokenCount,
+                    velocityX: velocityX
                 )
                 apply(update)
             }
             .onEnded { dragValue in
+                lastDragSample = nil
                 let update = press.end(predictedLocation: dragValue.predictedEndLocation)
                 apply(update)
             }
@@ -803,14 +903,24 @@ struct SpeedReader: View {
                 apply(holdUpdate)
             }
         }
-        if let updatedSpeed = update.wordsPerMinute, updatedSpeed != wordsPerMinute {
-            wordsPerMinute = updatedSpeed
-            player.wordsPerMinute = updatedSpeed
+        if let updatedSpeed = update.wordsPerMinute {
+            bubbleShowsSpeed = true
+            scheduleBubbleIdleRevert()
+            if updatedSpeed != wordsPerMinute {
+                wordsPerMinute = updatedSpeed
+                player.wordsPerMinute = updatedSpeed
+            }
         }
         if update.startsPlayback {
+            bubbleShowsSpeed = false
+            bubbleIdleTask?.cancel()
+            bubbleIdleTask = nil
             player.play(ramping: true)
         }
         if update.pausesPlayback {
+            bubbleShowsSpeed = false
+            bubbleIdleTask?.cancel()
+            bubbleIdleTask = nil
             player.pause()
         }
         if let scrubIndex = update.scrubIndex {
@@ -818,6 +928,18 @@ struct SpeedReader: View {
         }
         if update.coastBy != 0 {
             player.coast(by: update.coastBy)
+        }
+    }
+
+    private func scheduleBubbleIdleRevert() {
+        bubbleIdleTask?.cancel()
+        bubbleIdleTask = Task { @MainActor in
+            try? await Task.sleep(for: SpeedPress.bubbleIdleDuration)
+            guard !Task.isCancelled, press.isHolding else {
+                return
+            }
+            bubbleShowsSpeed = false
+            bubbleIdleTask = nil
         }
     }
 

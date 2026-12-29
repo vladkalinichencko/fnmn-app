@@ -61,19 +61,28 @@ public struct SpeedToken: Equatable, Sendable {
 public struct SpeedText: Sendable {
     public let tokens: [SpeedToken]
 
-    public init(document: ReaderDocument, from start: ReadingLine) {
+    public init(document: ReaderDocument) {
         var collectedTokens: [SpeedToken] = []
-        for blockIndex in document.plates where blockIndex >= start.piece {
-            let blockTokens = Self.tokens(in: document.blocks[blockIndex], at: blockIndex)
-            collectedTokens += blockIndex == start.piece
-                ? blockTokens.filter { $0.share > start.fraction }
-                : blockTokens
+        for blockIndex in document.plates {
+            collectedTokens += Self.tokens(in: document.blocks[blockIndex], at: blockIndex)
         }
         self.init(tokens: collectedTokens)
     }
 
     public init(tokens: [SpeedToken]) {
         self.tokens = tokens
+    }
+
+    public func startIndex(for start: ReadingLine) -> Int {
+        guard !tokens.isEmpty else {
+            return 0
+        }
+        return tokens.firstIndex { token in
+            if token.block > start.piece {
+                return true
+            }
+            return token.block == start.piece && token.share > start.fraction
+        } ?? (tokens.count - 1)
     }
 
     public func frame(at index: Int, words: Int) -> Range<Int> {
@@ -91,16 +100,19 @@ public struct SpeedText: Sendable {
         return index..<frameEnd
     }
 
-    public static let rampStartFactor = 0.6
-    public static let rampDuration = 0.4
+    public static let rampDeltaWPM = 50.0
+    public static let rampDuration = 0.25
+    public static let minimumEffectiveWPM = 60.0
 
-    public static func rampFactor(elapsed: Double) -> Double {
-        guard elapsed > 0 else {
-            return rampStartFactor
+    public static func effectiveWordsPerMinute(target: Int, elapsed: Double) -> Double {
+        let base = Double(max(target, 1))
+        guard elapsed < rampDuration else {
+            return base
         }
-        let progress = min(elapsed / rampDuration, 1)
+        let progress = min(max(elapsed / rampDuration, 0), 1)
         let eased = 1 - pow(1 - progress, 2)
-        return rampStartFactor + (1 - rampStartFactor) * eased
+        let startSpeed = max(base - rampDeltaWPM, min(base, minimumEffectiveWPM))
+        return startSpeed + (base - startSpeed) * eased
     }
 
     public static func chapterProgress(
@@ -139,9 +151,10 @@ public struct SpeedText: Sendable {
         rampElapsed: Double? = nil
     ) -> Double {
         let beats = tokens[frame].reduce(0) { $0 + 1 + $1.extraBeats(pauses) }
-        let factor = rampElapsed.map(Self.rampFactor(elapsed:)) ?? 1
-        let effectiveWordsPerMinute = Double(max(wordsPerMinute, 1)) * factor
-        return beats * 60 / effectiveWordsPerMinute
+        let effectiveWPM = rampElapsed.map {
+            Self.effectiveWordsPerMinute(target: wordsPerMinute, elapsed: $0)
+        } ?? Double(max(wordsPerMinute, 1))
+        return beats * 60 / max(effectiveWPM, 1)
     }
 
     public func sentenceStart(before index: Int) -> Int {

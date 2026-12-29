@@ -63,8 +63,12 @@ final class SpeedGestureTests: XCTestCase {
             tokenCount: 10
         )
         XCTAssertTrue(press.isAdjustingSpeed)
-        XCTAssertEqual(faster.wordsPerMinute, 350)
+        XCTAssertGreaterThan(faster.wordsPerMinute ?? 0, 350)
         XCTAssertEqual(press.bubbleLocation, CGPoint(x: 192, y: 250))
+
+        let fastFlick = SpeedPress.adjustedSpeed(from: 300, deltaX: 30, velocityX: 600)
+        let slowDrag = SpeedPress.adjustedSpeed(from: 300, deltaX: 30, velocityX: 0)
+        XCTAssertGreaterThan(fastFlick, slowDrag)
 
         let clampedHigh = press.move(
             to: CGPoint(x: 900, y: 250),
@@ -166,9 +170,18 @@ final class SpeedGestureTests: XCTestCase {
         player.pauseProfile = SpeedPauseProfile(.off)
         await player.load(document, from: ReadingLine(piece: 4, fraction: 0))
         XCTAssertEqual(player.token?.text, "Second")
+        XCTAssertTrue(player.canStepBackward)
 
+        let totalTokens = player.text?.tokens.count
+        player.scrub(to: 0)
+        XCTAssertEqual(player.token?.text, "First")
+        XCTAssertEqual(player.text?.tokens.count, totalTokens)
+
+        await player.jump(toHeading: 3, in: document)
+        XCTAssertEqual(player.token?.text, "Second")
         await player.jump(toHeading: 1, in: document)
         XCTAssertEqual(player.token?.text, "First")
+        XCTAssertEqual(player.text?.tokens.count, totalTokens)
         XCTAssertEqual(player.mode, .paused)
     }
 }

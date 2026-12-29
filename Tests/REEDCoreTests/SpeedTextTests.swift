@@ -51,11 +51,14 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
 
 @Test func theTextStartsPastWhatTheLineHasRead() {
     let document = ReaderDocument(markdown: "# Doc\n\n## One\n\nOne two three four.\n\nFive six.", title: "Doc")
-    let text = SpeedText(document: document, from: ReadingLine(piece: 2, fraction: 0.5))
-    #expect(words(text.tokens) == ["three", "four.", "Five", "six."])
-    #expect(text.tokens.map(\.block) == [2, 2, 3, 3])
-    let fromHeading = SpeedText(document: document, from: ReadingLine(piece: 1, fraction: 0))
-    #expect(fromHeading.tokens.count == 6)
+    let text = SpeedText(document: document)
+    let midIndex = text.startIndex(for: ReadingLine(piece: 2, fraction: 0.5))
+    #expect(words(Array(text.tokens[midIndex...])) == ["three", "four.", "Five", "six."])
+    #expect(words(Array(text.tokens[..<midIndex])) == ["One", "two"])
+    #expect(text.tokens.map(\.block) == [2, 2, 2, 2, 3, 3])
+    let fromHeading = text.startIndex(for: ReadingLine(piece: 1, fraction: 0))
+    #expect(fromHeading == 0)
+    #expect(text.tokens.count == 6)
 }
 
 @Test func aFrameHoldsUpToTwoWordsOfOneSentence() {
@@ -134,15 +137,15 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(SpeedText.pivot(of: "") == 0)
 }
 
-@Test func rampFactorEasesSmoothlyFromStartToFullSpeed() {
-    let start = SpeedText.rampFactor(elapsed: 0)
-    let midpoint = SpeedText.rampFactor(elapsed: SpeedText.rampDuration / 2)
-    let full = SpeedText.rampFactor(elapsed: SpeedText.rampDuration)
-    let pastFull = SpeedText.rampFactor(elapsed: SpeedText.rampDuration * 2)
-    #expect(start == SpeedText.rampStartFactor)
-    #expect(midpoint > start && midpoint < 1)
-    #expect(full == 1)
-    #expect(pastFull == 1)
+@Test func rampEasesByFixedDeltaFromTargetSpeed() {
+    let start = SpeedText.effectiveWordsPerMinute(target: 500, elapsed: 0)
+    let midpoint = SpeedText.effectiveWordsPerMinute(target: 500, elapsed: SpeedText.rampDuration / 2)
+    let full = SpeedText.effectiveWordsPerMinute(target: 500, elapsed: SpeedText.rampDuration)
+    let pastFull = SpeedText.effectiveWordsPerMinute(target: 500, elapsed: SpeedText.rampDuration * 2)
+    #expect(start == 500 - SpeedText.rampDeltaWPM)
+    #expect(midpoint > start && midpoint < 500)
+    #expect(full == 500)
+    #expect(pastFull == 500)
 
     let text = SpeedText(tokens: SpeedText.tokens(in: .text("word"), at: 0))
     let pauses = SpeedPauseProfile(.off)
