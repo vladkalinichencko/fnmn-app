@@ -12,7 +12,6 @@ struct MaterialReader: View {
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
     @State private var contentsPhase = ContentsPhase.closed
     @State private var contentsReveal: CGFloat = 0
-    @State private var flightReveal: CGFloat = 0
     @State private var navTitleFrame: CGRect = .zero
     @State private var visibleHeadingFrames: [Int: CGRect] = [:]
     @State private var contentsHeadingFrames: [ContentsTitleTarget: CGRect] = [:]
@@ -26,7 +25,6 @@ struct MaterialReader: View {
     @State private var contentsTransitionID = 0
 
     private static let contentsAnimation = Animation.spring(duration: 0.26, bounce: 0.0)
-    private static let flightAnimation = Animation.spring(duration: 0.22, bounce: 0.08)
     private static let contentsCloseAnimation = Animation.spring(duration: 0.2, bounce: 0.0)
     private static let contentsMaxBlur: CGFloat = 12
     private static let contentsBackgroundOpacityDrop: CGFloat = 0.56
@@ -51,11 +49,21 @@ struct MaterialReader: View {
             return []
         }
 
+        let headings = reader.document.headings
+        let headingPositions = Dictionary(
+            uniqueKeysWithValues: headings.enumerated().map { index, heading in
+                (heading.piece, index)
+            }
+        )
+        let activeListIndex = reader.activeHeading.flatMap { headingPositions[$0] }
+        let waveStartIndex = activeListIndex.map { max($0 - ContentsOverlay.leadRowsBeforeActive, 0) } ?? 0
+        let waveCount = min(max(headings.count + 1 - waveStartIndex, 1), ContentsOverlay.maxWaveSteps)
+
         var flights: [TitleFlight] = []
         var claimedTargets: Set<ContentsTitleTarget> = []
         let minimumBodyY = navTitleFrame.width > 1 ? navTitleFrame.maxY + 8 : 0
 
-        for heading in reader.document.headings {
+        for heading in headings {
             guard let sourceFrame = visibleHeadingFrames[heading.piece],
                   sourceFrame.width > 1,
                   sourceFrame.height > 1,
@@ -68,6 +76,8 @@ struct MaterialReader: View {
                   let destinationMeta = contentsHeadingMeta[target] else {
                 continue
             }
+            let headingIndex = headingPositions[heading.piece] ?? 0
+            let waveIndex = max(headingIndex + 1 - waveStartIndex, 0)
             claimedTargets.insert(target)
             flights.append(
                 TitleFlight(
@@ -81,7 +91,9 @@ struct MaterialReader: View {
                     endFontSize: destinationMeta.fontSize,
                     endWeight: destinationMeta.weight,
                     startOpacity: 1,
-                    endOpacity: destinationMeta.opacity
+                    endOpacity: destinationMeta.opacity,
+                    waveIndex: waveIndex,
+                    waveCount: waveCount
                 )
             )
         }
@@ -92,6 +104,12 @@ struct MaterialReader: View {
            let destinationFrame = contentsHeadingFrames[topTarget],
            destinationFrame.width > 1,
            let destinationMeta = contentsHeadingMeta[topTarget] {
+            let topWaveIndex: Int
+            if case let .heading(piece) = topTarget, let headingIndex = headingPositions[piece] {
+                topWaveIndex = max(headingIndex + 1 - waveStartIndex, 0)
+            } else {
+                topWaveIndex = 0
+            }
             flights.append(
                 TitleFlight(
                     id: topTarget,
@@ -104,7 +122,9 @@ struct MaterialReader: View {
                     endFontSize: destinationMeta.fontSize,
                     endWeight: destinationMeta.weight,
                     startOpacity: 1,
-                    endOpacity: destinationMeta.opacity
+                    endOpacity: destinationMeta.opacity,
+                    waveIndex: topWaveIndex,
+                    waveCount: waveCount
                 )
             )
         }
@@ -210,7 +230,9 @@ struct MaterialReader: View {
                                         endWeight: flight.endWeight,
                                         startOpacity: flight.startOpacity,
                                         endOpacity: flight.endOpacity,
-                                        progress: flightReveal
+                                        waveIndex: flight.waveIndex,
+                                        waveCount: flight.waveCount,
+                                        progress: contentsReveal
                                     )
                                 }
                             }
@@ -309,7 +331,6 @@ struct MaterialReader: View {
                 contentsAnimationTask?.cancel()
                 contentsAnimationTask = nil
                 contentsReveal = 0
-                flightReveal = 0
                 isTitleFlightActive = false
                 titleFlights = []
                 hasSettledContentsScroll = reader.activeHeading == nil
@@ -344,7 +365,6 @@ struct MaterialReader: View {
         reader.send(.jumpToHeading(headingPiece))
         withAnimation(Self.contentsCloseAnimation, completionCriteria: .removed) {
             contentsReveal = 0
-            flightReveal = 0
         } completion: {
             if transitionID == contentsTransitionID, contentsPhase == .closing {
                 resetContentsState()
@@ -417,11 +437,8 @@ struct MaterialReader: View {
             if targetVisible {
                 contentsPhase = .open
             }
-            withAnimation(Self.contentsAnimation) {
+            withAnimation(Self.contentsAnimation, completionCriteria: .removed) {
                 contentsReveal = targetProgress
-            }
-            withAnimation(Self.flightAnimation, completionCriteria: .removed) {
-                flightReveal = targetProgress
             } completion: {
                 guard transitionID == contentsTransitionID else {
                     return
@@ -547,6 +564,8 @@ private struct TitleFlight: Identifiable {
     let endWeight: Font.Weight
     let startOpacity: Double
     let endOpacity: Double
+    let waveIndex: Int
+    let waveCount: Int
 }
 
 private struct SectionTitle: View {
@@ -637,8 +656,8 @@ private struct ContentsOverlay: View {
     let onSelectHeading: (Int) -> Void
     let dismiss: () -> Void
 
-    private static let maxWaveSteps = 10
-    private static let leadRowsBeforeActive = 5
+    fileprivate static let maxWaveSteps = 10
+    fileprivate static let leadRowsBeforeActive = 5
     private static let headingIndentStep: CGFloat = 20
 
     private var minimumHeadingLevel: Int {
@@ -924,6 +943,24 @@ private struct ContentsOverlay: View {
     }
 }
 
+private func contentsWaveProgress(
+    progress: CGFloat,
+    waveIndex: Int,
+    waveCount: Int,
+    rowSpan: CGFloat = 0.55
+) -> CGFloat {
+    let clampedProgress = min(max(progress, 0), 1)
+    let maxDelay = max(1 - rowSpan, 0)
+    let normalizedIndex: CGFloat
+    if waveCount > 1 {
+        normalizedIndex = CGFloat(min(max(waveIndex, 0), waveCount - 1)) / CGFloat(waveCount - 1)
+    } else {
+        normalizedIndex = 0
+    }
+    let start = normalizedIndex * maxDelay
+    return min(max((clampedProgress - start) / rowSpan, 0), 1)
+}
+
 private struct ContentsTitleFlight: View, @preconcurrency Animatable {
     let title: String
     let startFrame: CGRect
@@ -935,7 +972,13 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
     let endWeight: Font.Weight
     let startOpacity: Double
     let endOpacity: Double
+    let waveIndex: Int
+    let waveCount: Int
     var progress: CGFloat
+
+    private static let maxArcOffset: CGFloat = 22
+    private static let midFlightScaleDrop: CGFloat = 0.14
+    private static let midFlightOpacityDrop: Double = 0.52
 
     var animatableData: CGFloat {
         get {
@@ -947,25 +990,40 @@ private struct ContentsTitleFlight: View, @preconcurrency Animatable {
     }
 
     var body: some View {
-        let clamped = min(max(progress, 0), 1)
-        let currentX = startFrame.minX + (endFrame.minX - startFrame.minX) * clamped
-        let currentY = startFrame.minY + (endFrame.minY - startFrame.minY) * clamped
-        let currentWidth = startFrame.width + (endFrame.width - startFrame.width) * clamped
-        let currentFontSize = startFontSize + (endFontSize - startFontSize) * clamped
-        let currentOpacity = startOpacity + (endOpacity - startOpacity) * Double(clamped)
-        let weight: Font.Weight = clamped > 0.5 ? endWeight : startWeight
-        let activeFont: ReaderFont = clamped > 0.5 ? .system : startReaderFont
+        let local = contentsWaveProgress(
+            progress: progress,
+            waveIndex: waveIndex,
+            waveCount: waveCount
+        )
+        let arc = sin(local * .pi)
+        let deltaX = endFrame.minX - startFrame.minX
+        let deltaY = endFrame.minY - startFrame.minY
+        let distance = hypot(deltaX, deltaY)
+        let arcMagnitude = min(distance * 0.16, Self.maxArcOffset) * arc
+        let arcDirection: CGFloat = waveIndex.isMultiple(of: 2) ? 1 : -1
+        let curveOffsetX = distance > 1 ? (-deltaY / distance) * arcMagnitude * arcDirection : 0
+        let curveOffsetY = distance > 1 ? (deltaX / distance) * arcMagnitude * arcDirection : 0
+        let currentX = startFrame.minX + deltaX * local + curveOffsetX
+        let currentY = startFrame.minY + deltaY * local + curveOffsetY
+        let currentWidth = startFrame.width + (endFrame.width - startFrame.width) * local
+        let currentFontSize = startFontSize + (endFontSize - startFontSize) * local
+        let baseOpacity = startOpacity + (endOpacity - startOpacity) * Double(local)
+        let depthOpacity = baseOpacity * (1 - Self.midFlightOpacityDrop * Double(arc))
+        let depthScale = 1 - Self.midFlightScaleDrop * arc
+        let weight: Font.Weight = local > 0.5 ? endWeight : startWeight
+        let activeFont: ReaderFont = local > 0.5 ? .system : startReaderFont
         let isSingleLineDestination = endFrame.height < endFontSize * 1.8
 
         Text(title)
             .font(activeFont.font(size: currentFontSize, weight: weight))
-            .foregroundStyle(.primary.opacity(currentOpacity))
-            .lineLimit(isSingleLineDestination ? 1 : (clamped > 0.35 ? 3 : 1))
+            .foregroundStyle(.primary.opacity(depthOpacity))
+            .lineLimit(isSingleLineDestination ? 1 : (local > 0.35 ? 3 : 1))
             .multilineTextAlignment(.leading)
             .frame(
                 width: max(isSingleLineDestination ? currentWidth + 24 : currentWidth, 1),
                 alignment: .topLeading
             )
+            .scaleEffect(depthScale, anchor: .topLeading)
             .offset(x: currentX, y: currentY)
     }
 }
@@ -1025,15 +1083,11 @@ private struct ContentsRevealRow: ViewModifier, @preconcurrency Animatable {
     }
 
     private var localProgress: CGFloat {
-        let clampedProgress = min(max(progress, 0), 1)
-        let maxDelay = max(1 - Self.rowRevealSpan, 0)
-        let normalizedIndex: CGFloat
-        if waveCount > 1 {
-            normalizedIndex = CGFloat(min(max(waveIndex, 0), waveCount - 1)) / CGFloat(waveCount - 1)
-        } else {
-            normalizedIndex = 0
-        }
-        let start = normalizedIndex * maxDelay
-        return min(max((clampedProgress - start) / Self.rowRevealSpan, 0), 1)
+        contentsWaveProgress(
+            progress: progress,
+            waveIndex: waveIndex,
+            waveCount: waveCount,
+            rowSpan: Self.rowRevealSpan
+        )
     }
 }
