@@ -879,6 +879,14 @@ struct SpeedReader: View {
         .tint(REEDColor.accent)
         .environment(reader)
         .task {
+            #if DEBUG && targetEnvironment(simulator)
+            let qaRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] ?? ""
+            if qaRoute == "reader-speed-v" {
+                orientation = .vertical
+            } else if qaRoute == "reader-speed-h" || qaRoute == "reader-speed-bubble" {
+                orientation = .horizontal
+            }
+            #endif
             let initialLine = reader.state.showsLine ? (reader.state.line ?? start) : start
             player.wordsPerMinute = wordsPerMinute
             player.wordsPerFrame = 1
@@ -1095,6 +1103,12 @@ struct SpeedReader: View {
             ? 20 * wordScale
             : 18 * wordScale
         let fitWidth = max(stageSize.width - REEDSpacing.gutter, 120)
+        #if DEBUG && targetEnvironment(simulator)
+        let showsPreviewBubble = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-speed-bubble"
+        #else
+        let showsPreviewBubble = false
+        #endif
+        let showsBubble = press.isHolding || showsPreviewBubble
 
         return ZStack {
             SpeedRibbonView(
@@ -1121,16 +1135,19 @@ struct SpeedReader: View {
             Color.clear
                 .frame(width: 0, height: 0)
                 .overlay(alignment: .bottom) {
-                    if press.isHolding {
-                        speedBubble()
+                    if showsBubble {
+                        speedBubble(forcesDigits: showsPreviewBubble)
                             .transition(
                                 .scale(scale: 0.42, anchor: .bottom)
                                     .combined(with: .opacity)
                             )
                     }
                 }
-                .animation(REEDMotion.snappy, value: press.isHolding)
-                .offset(x: bubbleAnchor.x, y: bubbleAnchor.y)
+                .animation(REEDMotion.snappy, value: showsBubble)
+                .offset(
+                    x: showsPreviewBubble && bubbleAnchor == .zero ? stageSize.width * 0.5 : bubbleAnchor.x,
+                    y: showsPreviewBubble && bubbleAnchor == .zero ? stageSize.height * 0.62 : bubbleAnchor.y
+                )
                 .allowsHitTesting(false)
         }
         .sensoryFeedback(.selection, trigger: player.scrubTick)
@@ -1162,9 +1179,10 @@ struct SpeedReader: View {
         }
     }
 
-    private func speedBubble() -> some View {
-        Group {
-            if bubbleShowsSpeed {
+    private func speedBubble(forcesDigits: Bool = false) -> some View {
+        let showsDigits = bubbleShowsSpeed || forcesDigits
+        return Group {
+            if showsDigits {
                 Text("\(wordsPerMinute)")
                     .font(.title2.weight(.bold).monospacedDigit())
                     .contentTransition(.numericText(value: Double(wordsPerMinute)))
@@ -1176,7 +1194,7 @@ struct SpeedReader: View {
             }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, bubbleShowsSpeed ? REEDSpacing.md : REEDSpacing.sm)
+        .padding(.horizontal, showsDigits ? REEDSpacing.md : REEDSpacing.sm)
         .padding(.vertical, REEDSpacing.sm)
         .frame(minWidth: REEDMetrics.touchTarget, minHeight: REEDMetrics.touchTarget)
         .glassEffect(.regular, in: Capsule())
@@ -1187,7 +1205,7 @@ struct SpeedReader: View {
             anchor: .bottom
         )
         .rotationEffect(.degrees(bubbleTilt), anchor: .bottom)
-        .animation(REEDMotion.snappy, value: bubbleShowsSpeed)
+        .animation(REEDMotion.snappy, value: showsDigits)
         .animation(REEDMotion.snappy, value: wordsPerMinute)
         .allowsHitTesting(false)
     }
@@ -1374,21 +1392,30 @@ struct SpeedReader: View {
 
     private var controls: some View {
         HStack(spacing: REEDSpacing.md) {
-            Button("Slower", systemImage: "minus") {
+            Button {
                 persistSpeed(wordsPerMinute - Self.controlStep)
+            } label: {
+                Image(systemName: "minus")
+                    .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
             }
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Slower")
             .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
             Text("\(wordsPerMinute) wpm")
                 .font(REEDTypography.meta.monospacedDigit())
                 .contentTransition(.numericText(value: Double(wordsPerMinute)))
                 .fixedSize()
-            Button("Faster", systemImage: "plus") {
+            Button {
                 persistSpeed(wordsPerMinute + Self.controlStep)
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
             }
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Faster")
             .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
         }
         .frame(maxWidth: .infinity)
-        .labelStyle(.iconOnly)
         .buttonStyle(.glass)
         .controlSize(.large)
         .animation(REEDMotion.snappy, value: wordsPerMinute)
@@ -1487,9 +1514,13 @@ private struct RibbonWord: View {
     var body: some View {
         let emphasis = max(0, 1 - distance)
         let inkOpacity = if emphasis > 0 {
-            0.25 + 0.75 * emphasis
+            REEDColor.ribbonNeighborOpacity
+                + (REEDColor.ribbonActiveOpacity - REEDColor.ribbonNeighborOpacity) * emphasis
         } else {
-            max(0.10, 0.25 - (distance - 1) * 0.04)
+            max(
+                REEDColor.ribbonMinOpacity,
+                REEDColor.ribbonNeighborOpacity - (distance - 1) * REEDColor.ribbonFalloffStep
+            )
         }
 
         wordText(emphasis: emphasis)
@@ -1581,7 +1612,7 @@ private struct SpeedRibbonLayout: Layout {
                 )
             case .vertical:
                 subviews[index].place(
-                    at: CGPoint(x: bounds.minX + REEDSpacing.gutter, y: bounds.midY + axisOffset),
+                    at: CGPoint(x: bounds.minX, y: bounds.midY + axisOffset),
                     anchor: .leading,
                     proposal: ProposedViewSize(width: size.width, height: size.height)
                 )
