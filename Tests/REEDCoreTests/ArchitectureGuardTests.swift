@@ -1396,6 +1396,7 @@ final class ArchitectureGuardTests: XCTestCase {
 
     func testMaterialReaderUsesTitlePlacementAndSharedTrailingChevron() throws {
         let materialReader = try contents(of: "MaterialReader.swift")
+        let speedReader = try contents(of: "SpeedReader.swift")
         XCTAssertFalse(
             materialReader.contains("ToolbarItem(placement: .principal)"),
             "MaterialReader must use .title placement instead of centered .principal"
@@ -1405,8 +1406,16 @@ final class ArchitectureGuardTests: XCTestCase {
             "MaterialReader must left-align the title with .title placement"
         )
         XCTAssertTrue(
-            materialReader.contains("ContentsChevronButton"),
-            "MaterialReader must anchor the contents chevron inside the trailing toolbar pill"
+            materialReader.contains(".sharedBackgroundVisibility(.hidden)"),
+            "MaterialReader must keep the disclosure chevron outside the trailing glass pill"
+        )
+        XCTAssertTrue(
+            speedReader.contains("ReaderHeaderTitle(") && speedReader.contains("ReaderHeaderChevron("),
+            "SpeedReader must reuse the shared ReaderHeaderTitle and ReaderHeaderChevron components"
+        )
+        XCTAssertTrue(
+            speedReader.contains(".sharedBackgroundVisibility(.hidden)"),
+            "SpeedReader must keep the disclosure chevron outside the trailing glass pill"
         )
     }
 }

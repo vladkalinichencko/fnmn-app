@@ -99,6 +99,7 @@ struct MaterialReader: View {
                         toggleContents: { setContentsVisible(!showsContents) }
                     )
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             #endif
 
@@ -307,6 +308,35 @@ private enum ContentsPhase: Equatable {
     case closing
 }
 
+struct ReaderHeaderTitle: View {
+    let text: String
+    var transitionID: String?
+
+    var body: some View {
+        Text(text)
+            .font(.headline)
+            .lineLimit(1)
+            .id(transitionID ?? text)
+            .transition(.blurReplace)
+            .foregroundStyle(.primary)
+            .contentShape(.rect)
+    }
+}
+
+struct ReaderHeaderChevron: View {
+    var isOpen = false
+
+    var body: some View {
+        Label(
+            isOpen ? "Close Contents" : "Open Contents",
+            systemImage: "chevron.down"
+        )
+        .labelStyle(.iconOnly)
+        .foregroundStyle(.primary)
+        .rotationEffect(.degrees(isOpen ? 180 : 0))
+    }
+}
+
 private struct SectionTitleButton: View {
     let reader: ReaderCoordinator
     let showsContents: Bool
@@ -329,21 +359,17 @@ private struct SectionTitleButton: View {
             if let passedHeading {
                 let headingTitle = reader.headingTitle(at: passedHeading.index)
                     ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
-                Text(headingTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .id(passedHeading.index)
-                    .transition(.blurReplace)
+                ReaderHeaderTitle(
+                    text: headingTitle,
+                    transitionID: String(passedHeading.index)
+                )
             }
         } else {
             Button(action: toggleContents) {
-                Text(showsContents ? "Contents" : headingLabel)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .id(showsContents ? "__contents__" : headingLabel)
-                    .transition(.blurReplace)
-                    .foregroundStyle(.primary)
-                    .contentShape(.rect)
+                ReaderHeaderTitle(
+                    text: showsContents ? "Contents" : headingLabel,
+                    transitionID: showsContents ? "__contents__" : headingLabel
+                )
             }
             .buttonStyle(.plain)
             .animation(REEDMotion.snappy, value: showsContents)
@@ -357,13 +383,7 @@ private struct ContentsChevronButton: View {
 
     var body: some View {
         Button(action: toggleContents) {
-            Label(
-                showsContents ? "Close Contents" : "Open Contents",
-                systemImage: "chevron.down"
-            )
-            .labelStyle(.iconOnly)
-            .foregroundStyle(.primary)
-            .rotationEffect(.degrees(showsContents ? 180 : 0))
+            ReaderHeaderChevron(isOpen: showsContents)
         }
         .animation(REEDMotion.snappy, value: showsContents)
     }

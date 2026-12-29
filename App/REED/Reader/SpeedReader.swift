@@ -107,8 +107,9 @@ struct SpeedPress: Equatable {
     static let maxMomentumDistance: CGFloat = 216
     static let speedRange = 150...600
     static let speedStep = 5
-    static let holdDelay = Duration.milliseconds(40)
+    static let holdDelay = Duration.milliseconds(25)
     static let bubbleIdleDuration = Duration.milliseconds(1500)
+    static let bubbleRevealAnimation = Animation.spring(response: 0.14, dampingFraction: 0.72)
 
     private(set) var phase = Phase.idle
 
@@ -674,10 +675,10 @@ final class SpeedPlayer {
         let clampedToken = text.clampedIndex(tokenIndex)
         let rowIndex = SpeedText.rowIndex(forToken: clampedToken, in: builtRows)
         activeRowIndex = rowIndex
-        if orientation == .vertical, builtRows.indices.contains(rowIndex) {
+        if builtRows.indices.contains(rowIndex) {
             frame = builtRows[rowIndex].range
         } else {
-            frame = text.frame(at: clampedToken, words: wordsPerFrame)
+            frame = 0..<0
         }
     }
 
@@ -718,7 +719,7 @@ final class SpeedPlayer {
         let clampedToken = text.clampedIndex(tokenIndex)
         let rowIndex = SpeedText.rowIndex(forToken: clampedToken, in: rows)
         activeRowIndex = rowIndex
-        if orientation == .vertical, rows.indices.contains(rowIndex) {
+        if rows.indices.contains(rowIndex) {
             frame = rows[rowIndex].range
         } else {
             frame = text.frame(at: clampedToken, words: wordsPerFrame)
@@ -864,18 +865,64 @@ struct SpeedReader: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            bar
-            stage
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(ReaderAppearanceModifier())
-            controls
-                .padding(.bottom, REEDSpacing.sm)
-            chapterProgressBar
-                .padding(.bottom, REEDSpacing.xs)
+        let activeBlock = player.token?.block ?? start.piece
+        let title = sectionTitle(of: activeBlock)
+
+        NavigationStack {
+            VStack(spacing: 0) {
+                stage
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(ReaderAppearanceModifier())
+                controls
+                    .padding(.bottom, REEDSpacing.sm)
+                chapterProgressBar
+                    .padding(.bottom, REEDSpacing.xs)
+            }
+            .padding(.horizontal, REEDSpacing.gutter)
+            .reedCanvasBackground(background.canvas)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done", systemImage: "xmark") {
+                        apply(press.cancel())
+                        persistSpeed(player.wordsPerMinute)
+                        saveShown()
+                        reader.send(.speedReading(false))
+                    }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.primary)
+                }
+
+                ToolbarItem(placement: .title) {
+                    if reader.document.headings.isEmpty {
+                        ReaderHeaderTitle(text: title)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Menu {
+                            chapterMenuItems(activeBlock: activeBlock)
+                        } label: {
+                            ReaderHeaderTitle(text: title)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                if !reader.document.headings.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            chapterMenuItems(activeBlock: activeBlock)
+                        } label: {
+                            ReaderHeaderChevron()
+                        }
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    speedOptionsMenu
+                }
+            }
         }
-        .padding(.horizontal, REEDSpacing.gutter)
-        .reedCanvasBackground(background.canvas)
         .tint(REEDColor.accent)
         .environment(reader)
         .task {
@@ -956,99 +1003,60 @@ struct SpeedReader: View {
         }
     }
 
-    private var bar: some View {
-        GlassEffectContainer(spacing: REEDSpacing.md) {
-            HStack(spacing: REEDSpacing.sm) {
-                Button("Done") {
-                    apply(press.cancel())
-                    persistSpeed(player.wordsPerMinute)
-                    saveShown()
-                    reader.send(.speedReading(false))
-                }
-                .buttonStyle(.glass)
-                chapterMenu
-                Spacer(minLength: REEDSpacing.sm)
-                Menu("Speed Reading Options", systemImage: "slider.horizontal.3") {
-                    Picker("Layout", selection: orientationBinding) {
-                        Label("Horizontal", systemImage: "arrow.left.and.right")
-                            .tag(SpeedOrientation.horizontal)
-                        Label("Vertical", systemImage: "arrow.up.and.down")
-                            .tag(SpeedOrientation.vertical)
-                    }
-                    .pickerStyle(.palette)
-                    Menu("Pauses", systemImage: "pause.circle") {
-                        ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
-                            Section(kind.name) {
-                                Picker("Level", selection: Binding(
-                                    get: { pauseProfile[kind] },
-                                    set: { set($0, for: kind) }
-                                )) {
-                                    ForEach(SpeedPauseLevel.allCases, id: \.self) { level in
-                                        Text(level.name).tag(level)
-                                    }
-                                }
-                                Text(kind.detail)
+    private var speedOptionsMenu: some View {
+        Menu("Speed Reading Options", systemImage: "slider.horizontal.3") {
+            Picker("Layout", selection: orientationBinding) {
+                Label("Horizontal", systemImage: "arrow.left.and.right")
+                    .tag(SpeedOrientation.horizontal)
+                Label("Vertical", systemImage: "arrow.up.and.down")
+                    .tag(SpeedOrientation.vertical)
+            }
+            .pickerStyle(.palette)
+            Menu("Pauses", systemImage: "pause.circle") {
+                ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
+                    Section(kind.name) {
+                        Picker("Level", selection: Binding(
+                            get: { pauseProfile[kind] },
+                            set: { set($0, for: kind) }
+                        )) {
+                            ForEach(SpeedPauseLevel.allCases, id: \.self) { level in
+                                Text(level.name).tag(level)
                             }
                         }
+                        Text(kind.detail)
                     }
-                    ReaderAppearanceControls(showsColumn: false)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
             }
-            .controlSize(.large)
+            ReaderAppearanceControls(showsColumn: false)
         }
-        .padding(.top, REEDSpacing.sm)
+        .labelStyle(.iconOnly)
+        .foregroundStyle(.primary)
     }
 
     @ViewBuilder
-    private var chapterMenu: some View {
-        let activeBlock = player.token?.block ?? start.piece
-        let title = sectionTitle(of: activeBlock)
+    private func chapterMenuItems(activeBlock: Int) -> some View {
+        let activeHeadingPiece = reader.document.heading(before: activeBlock)?.index
+        let baseLevel = reader.document.headings.map(\.level).min() ?? 1
 
-        if reader.document.headings.isEmpty {
-            Text(title)
-                .font(.headline)
-                .lineLimit(1)
-        } else {
-            let activeHeadingPiece = reader.document.heading(before: activeBlock)?.index
-            let baseLevel = reader.document.headings.map(\.level).min() ?? 1
+        ForEach(reader.document.headings) { heading in
+            let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
+            let headingTitle = reader.headingTitle(at: heading.piece)
+                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
 
-            Menu {
-                ForEach(reader.document.headings) { heading in
-                    let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
-                    let headingTitle = reader.headingTitle(at: heading.piece)
-                        ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
-
-                    Button {
-                        apply(press.cancel())
-                        Task {
-                            await player.jump(toHeading: heading.piece, in: reader.document)
-                            snapRibbonPosition()
-                            saveShown()
-                        }
-                    } label: {
-                        if heading.piece == activeHeadingPiece {
-                            Label(indent + headingTitle, systemImage: "checkmark")
-                        } else {
-                            Text(indent + headingTitle)
-                        }
-                    }
+            Button {
+                apply(press.cancel())
+                Task {
+                    await player.jump(toHeading: heading.piece, in: reader.document)
+                    snapRibbonPosition()
+                    saveShown()
                 }
             } label: {
-                HStack(spacing: REEDSpacing.xs) {
-                    Text(title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                if heading.piece == activeHeadingPiece {
+                    Label(indent + headingTitle, systemImage: "checkmark")
+                } else {
+                    Text(indent + headingTitle)
                 }
-                .foregroundStyle(.primary)
-                .padding(.vertical, REEDSpacing.xs)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -1143,7 +1151,7 @@ struct SpeedReader: View {
                             )
                     }
                 }
-                .animation(REEDMotion.snappy, value: showsBubble)
+                .animation(SpeedPress.bubbleRevealAnimation, value: showsBubble)
                 .offset(
                     x: showsPreviewBubble && bubbleAnchor == .zero ? stageSize.width * 0.5 : bubbleAnchor.x,
                     y: showsPreviewBubble && bubbleAnchor == .zero ? stageSize.height * 0.62 : bubbleAnchor.y
@@ -1194,9 +1202,9 @@ struct SpeedReader: View {
             }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, showsDigits ? REEDSpacing.md : REEDSpacing.sm)
-        .padding(.vertical, REEDSpacing.sm)
-        .frame(minWidth: REEDMetrics.touchTarget, minHeight: REEDMetrics.touchTarget)
+        .padding(.horizontal, showsDigits ? REEDSpacing.section : REEDSpacing.md)
+        .padding(.vertical, REEDSpacing.md)
+        .frame(minWidth: 96, minHeight: 70)
         .glassEffect(.regular, in: Capsule())
         .fixedSize()
         .scaleEffect(
@@ -1396,7 +1404,8 @@ struct SpeedReader: View {
                 persistSpeed(wordsPerMinute - Self.controlStep)
             } label: {
                 Image(systemName: "minus")
-                    .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 24, height: 24)
             }
             .buttonBorderShape(.circle)
             .accessibilityLabel("Slower")
@@ -1409,7 +1418,8 @@ struct SpeedReader: View {
                 persistSpeed(wordsPerMinute + Self.controlStep)
             } label: {
                 Image(systemName: "plus")
-                    .frame(width: REEDMetrics.touchTarget, height: REEDMetrics.touchTarget)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 24, height: 24)
             }
             .buttonBorderShape(.circle)
             .accessibilityLabel("Faster")
@@ -1417,7 +1427,6 @@ struct SpeedReader: View {
         }
         .frame(maxWidth: .infinity)
         .buttonStyle(.glass)
-        .controlSize(.large)
         .animation(REEDMotion.snappy, value: wordsPerMinute)
     }
 
