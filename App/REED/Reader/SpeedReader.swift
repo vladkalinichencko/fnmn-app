@@ -107,7 +107,7 @@ struct SpeedPress: Equatable {
     static let maxMomentumDistance: CGFloat = 216
     static let speedRange = 150...600
     static let speedStep = 5
-    static let holdDelay = Duration.milliseconds(80)
+    static let holdDelay = Duration.milliseconds(40)
     static let bubbleIdleDuration = Duration.milliseconds(1500)
 
     private(set) var phase = Phase.idle
@@ -875,9 +875,7 @@ struct SpeedReader: View {
                 .padding(.bottom, REEDSpacing.xs)
         }
         .padding(.horizontal, REEDSpacing.gutter)
-        .background {
-            background.canvas.ignoresSafeArea()
-        }
+        .reedCanvasBackground(background.canvas)
         .tint(REEDColor.accent)
         .environment(reader)
         .task {
@@ -904,13 +902,16 @@ struct SpeedReader: View {
                 return
             }
             let target = Double(player.activeRowIndex)
-            let animation: Animation = if player.isPlaying {
-                .easeOut(duration: min(0.11, max(0.045, player.lastStepDuration * 0.38)))
+            if player.isPlaying {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    ribbonPosition = target
+                }
             } else {
-                .spring(response: 0.24, dampingFraction: 0.84)
-            }
-            withAnimation(animation) {
-                ribbonPosition = target
+                withAnimation(REEDMotion.snappy) {
+                    ribbonPosition = target
+                }
             }
         }
         .onChange(of: player.mode) { _, nextMode in
@@ -958,8 +959,15 @@ struct SpeedReader: View {
                 }
                 .buttonStyle(.glass)
                 chapterMenu
-                    .frame(maxWidth: .infinity)
+                Spacer(minLength: REEDSpacing.sm)
                 Menu("Speed Reading Options", systemImage: "slider.horizontal.3") {
+                    Picker("Layout", selection: orientationBinding) {
+                        Label("Horizontal", systemImage: "arrow.left.and.right")
+                            .tag(SpeedOrientation.horizontal)
+                        Label("Vertical", systemImage: "arrow.up.and.down")
+                            .tag(SpeedOrientation.vertical)
+                    }
+                    .pickerStyle(.palette)
                     Menu("Pauses", systemImage: "pause.circle") {
                         ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
                             Section(kind.name) {
@@ -1160,6 +1168,7 @@ struct SpeedReader: View {
                 Text("\(wordsPerMinute)")
                     .font(.title2.weight(.bold).monospacedDigit())
                     .contentTransition(.numericText(value: Double(wordsPerMinute)))
+                    .fixedSize()
             } else {
                 Image(systemName: "play.fill")
                     .font(.title3.weight(.semibold))
@@ -1169,8 +1178,9 @@ struct SpeedReader: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, bubbleShowsSpeed ? REEDSpacing.md : REEDSpacing.sm)
         .padding(.vertical, REEDSpacing.sm)
-        .frame(minWidth: 48, minHeight: 48)
+        .frame(minWidth: REEDMetrics.touchTarget, minHeight: REEDMetrics.touchTarget)
         .glassEffect(.regular, in: Capsule())
+        .fixedSize()
         .scaleEffect(
             x: 1 + bubbleStretch,
             y: 1 - bubbleStretch * 0.6,
@@ -1363,27 +1373,21 @@ struct SpeedReader: View {
     }
 
     private var controls: some View {
-        HStack {
+        HStack(spacing: REEDSpacing.md) {
             Button("Slower", systemImage: "minus") {
                 persistSpeed(wordsPerMinute - Self.controlStep)
             }
             .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
             Text("\(wordsPerMinute) wpm")
-                .monospacedDigit()
+                .font(REEDTypography.meta.monospacedDigit())
                 .contentTransition(.numericText(value: Double(wordsPerMinute)))
-                .frame(minWidth: 80)
+                .fixedSize()
             Button("Faster", systemImage: "plus") {
                 persistSpeed(wordsPerMinute + Self.controlStep)
             }
             .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
-            Spacer()
-            Picker("Layout", selection: orientationBinding) {
-                Text("Horizontal").tag(SpeedOrientation.horizontal)
-                Text("Vertical").tag(SpeedOrientation.vertical)
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
         }
+        .frame(maxWidth: .infinity)
         .labelStyle(.iconOnly)
         .buttonStyle(.glass)
         .controlSize(.large)
@@ -1489,7 +1493,7 @@ private struct RibbonWord: View {
         }
 
         wordText(emphasis: emphasis)
-            .font(font)
+            .font(font.weight(.bold))
             .lineLimit(1)
             .minimumScaleFactor(0.35)
             .opacity(inkOpacity)
@@ -1568,17 +1572,20 @@ private struct SpeedRibbonLayout: Layout {
         for index in subviews.indices {
             let axisOffset = centers[index] - focusCenter
             let size = fittedSizes[index]
-            let placement = switch orientation {
+            switch orientation {
             case .horizontal:
-                CGPoint(x: bounds.midX + axisOffset, y: bounds.midY)
+                subviews[index].place(
+                    at: CGPoint(x: bounds.midX + axisOffset, y: bounds.midY),
+                    anchor: .center,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
             case .vertical:
-                CGPoint(x: bounds.midX, y: bounds.midY + axisOffset)
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX + REEDSpacing.gutter, y: bounds.midY + axisOffset),
+                    anchor: .leading,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
             }
-            subviews[index].place(
-                at: placement,
-                anchor: .center,
-                proposal: ProposedViewSize(width: size.width, height: size.height)
-            )
         }
     }
 

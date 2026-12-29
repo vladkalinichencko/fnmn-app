@@ -207,7 +207,7 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
 @Test func verticalRowsPairConsecutiveShortGlueWordsInEnglishAndRussian() {
     let english = SpeedText(tokens: SpeedText.tokens(in: .text("I walked in the quiet forest and sat on a log."), at: 0))
     let englishRows = english.rows(for: .vertical)
-    #expect(englishRows.map(\.text) == ["I", "walked", "in the", "quiet", "forest", "and", "sat", "on a", "log."])
+    #expect(englishRows.map(\.text) == ["I", "walked", "in the", "quiet", "forest", "and sat", "on a", "log."])
     #expect(SpeedText.rowIndex(forToken: 2, in: englishRows) == 2)
     #expect(SpeedText.rowIndex(forToken: 3, in: englishRows) == 2)
     #expect(SpeedText.rowIndex(forToken: 4, in: englishRows) == 3)

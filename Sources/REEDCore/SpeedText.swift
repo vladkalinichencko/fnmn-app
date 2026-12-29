@@ -194,28 +194,17 @@ public struct SpeedText: Sendable {
         return rows.count - 1
     }
 
-    private static let shortFunctionWords: Set<String> = [
-        "the", "and", "for", "but", "nor", "yet", "not", "was", "are", "has",
-        "had", "can", "may", "all", "its", "our", "out", "off", "per", "via"
-    ]
+    private static let maxVerticalGlueLength = 3
 
     static func isShortGlueWord(_ word: String) -> Bool {
         let stripped = word
             .trimmingCharacters(in: closing)
             .filter { $0.isLetter || $0.isNumber }
-        guard !stripped.isEmpty else {
+        guard !stripped.isEmpty,
+              !stripped.contains(where: \.isNumber) else {
             return false
         }
-        if stripped.contains(where: \.isNumber) {
-            return false
-        }
-        if stripped.count <= 2 {
-            return true
-        }
-        if stripped.count == 3 {
-            return shortFunctionWords.contains(stripped.lowercased())
-        }
-        return false
+        return stripped.count <= maxVerticalGlueLength
     }
 
     public static let rampDeltaWPM = 50.0
