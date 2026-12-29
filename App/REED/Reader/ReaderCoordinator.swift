@@ -702,7 +702,9 @@ final class ReaderCoordinator {
         }
 
         if nextState != previousState {
-            state = nextState
+            withAnimation(Self.tapAdvanceAnimation) {
+                state = nextState
+            }
         }
 
         if nextState.folded != previousState.folded {

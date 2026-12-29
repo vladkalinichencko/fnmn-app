@@ -112,6 +112,11 @@ final class LibraryUITests: XCTestCase {
         XCTAssertLessThanOrEqual(ProgressLine.rowMaxWidth, 180)
         XCTAssertEqual(REEDMetrics.cardShadowOpacity, 0)
         XCTAssertEqual(REEDMetrics.cardShadowRadius, 0)
+        XCTAssertGreaterThan(REEDColor.readOpacity, 0)
+        XCTAssertLessThan(REEDColor.readOpacity, 1)
+        XCTAssertGreaterThan(REEDColor.ribbonNeighborOpacity, REEDColor.ribbonMinOpacity)
+        XCTAssertLessThan(REEDColor.ribbonNeighborOpacity, REEDColor.ribbonActiveOpacity)
+        XCTAssertGreaterThan(REEDColor.lineGlowLightOpacity, REEDColor.lineGlowDarkOpacity)
     }
 
     func testDomainTitlesBreakAtDotsAndSlashesWhilePreservingProseAndSearchHighlights() {

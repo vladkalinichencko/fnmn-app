@@ -54,11 +54,12 @@ struct ReadingLineView: View {
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
 
     private static let pinSize = CGSize(width: 22, height: 9)
-    private static let gripSize: CGFloat = 44
     private static let edgeInset: CGFloat = 4
 
     private var glowColor: Color {
-        REEDColor.accent.opacity(colorScheme == .dark ? 0.6 : 0.9)
+        REEDColor.accent.opacity(
+            colorScheme == .dark ? REEDColor.lineGlowDarkOpacity : REEDColor.lineGlowLightOpacity
+        )
     }
 
     private var glowRadius: CGFloat {
@@ -79,7 +80,11 @@ struct ReadingLineView: View {
                     .fill(REEDColor.accent)
                     .frame(width: Self.pinSize.width, height: Self.pinSize.height)
                     .shadow(color: glowColor, radius: glowRadius + 1)
-                    .frame(width: Self.gripSize, height: Self.gripSize, alignment: side.alignment)
+                    .frame(
+                        width: REEDMetrics.touchTarget,
+                        height: REEDMetrics.touchTarget,
+                        alignment: side.alignment
+                    )
                     .contentShape(.rect)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
@@ -88,9 +93,9 @@ struct ReadingLineView: View {
                     }
                     .gesture(dragGesture(from: contentY))
             }
-            .frame(height: Self.gripSize)
+            .frame(height: REEDMetrics.touchTarget)
             .padding(side.edge, Self.edgeInset)
-            .offset(y: contentY - Self.gripSize / 2)
+            .offset(y: contentY - REEDMetrics.touchTarget / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: side.opposite)
             .onDisappear {

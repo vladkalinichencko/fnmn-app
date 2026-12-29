@@ -244,4 +244,16 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(text.tokens[nextStartIndex].text == "four.")
 }
 
+@Test func verticalChunksRespectPerceptualCharacterLimitAndPauseRatios() {
+    let sample = SpeedText(tokens: SpeedText.tokens(in: .text("It is a bit of an art, not just luck."), at: 0))
+    for row in sample.rows(for: .vertical) {
+        if row.range.count > 1 {
+            #expect(row.text.count <= 15)
+        }
+    }
+    #expect(SpeedPause.comma < SpeedPause.clause)
+    #expect(SpeedPause.clause < SpeedPause.sentence)
+    #expect(SpeedPause.sentence < SpeedPause.paragraph)
+}
+
 
