@@ -200,6 +200,7 @@ struct HeadingView: View {
     var fold = HeadingFold.none
     var pieceIndex: Int?
     @Environment(\.headingFrameReporter) private var headingFrameReporter
+    @Environment(\.readerTextScale) private var textScale
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
     @ScaledMetric(relativeTo: .subheadline) private var chevronWidth: CGFloat = 18
 
@@ -236,7 +237,7 @@ struct HeadingView: View {
     }
 
     private var font: Font {
-        readerFont.font(Self.textStyle(for: level)).bold()
+        readerFont.font(Self.textStyle(for: level), scale: textScale).bold()
     }
 
     static func textStyle(for level: Int) -> Font.TextStyle {

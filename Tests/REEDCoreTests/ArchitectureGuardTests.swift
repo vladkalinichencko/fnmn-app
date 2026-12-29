@@ -745,6 +745,10 @@ final class ArchitectureGuardTests: XCTestCase {
             lineSource.contains("ReaderAppearance.lineAutoScrollKey"),
             "ReadingLineView must gate auto-scroll on ReaderAppearance.lineAutoScrollKey"
         )
+        XCTAssertTrue(
+            readerSettingsSource.contains(".textual.fontScale(scale)"),
+            "ReaderAppearanceModifier must scale Textual explicitly so resizing works on Mac Catalyst"
+        )
 
         if let animationStart = coordinatorSource.range(of: "private func animation(for action: ReaderAction)") {
             let animationSlice = coordinatorSource[animationStart.lowerBound...]

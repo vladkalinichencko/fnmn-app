@@ -204,7 +204,10 @@ enum ReaderFont: String, CaseIterable, Identifiable {
         }
     }
 
-    func font(_ style: Font.TextStyle) -> Font {
+    func font(_ style: Font.TextStyle, scale: CGFloat = 1) -> Font {
+        guard scale == 1 else {
+            return font(size: Self.defaultSize(of: style) * scale, weight: .regular)
+        }
         guard let face else {
             return .system(style, design: design)
         }
@@ -366,7 +369,27 @@ enum ReaderAppearance {
     }
 
     static let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
+    static let sizeScales: [CGFloat] = [0.82, 0.90, 0.95, 1.0, 1.12, 1.24, 1.38]
     static let defaultSize = 3
+
+    static func sizeScale(for index: Int) -> CGFloat {
+        sizeScales[min(max(index, 0), sizeScales.count - 1)]
+    }
+}
+
+private struct ReaderTextScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    var readerTextScale: CGFloat {
+        get {
+            self[ReaderTextScaleKey.self]
+        }
+        set {
+            self[ReaderTextScaleKey.self] = newValue
+        }
+    }
 }
 
 struct ReaderAppearanceControls: View {
@@ -543,11 +566,13 @@ struct ReaderAppearanceModifier: ViewModifier {
     @AppStorage(ReaderAppearance.lineSpacingKey) private var spacing = ReaderLineSpacing.regular
 
     func body(content: Content) -> some View {
+        let scale = ReaderAppearance.sizeScale(for: size)
         content
-            .dynamicTypeSize(ReaderAppearance.sizes[min(max(size, 0), ReaderAppearance.sizes.count - 1)])
             .font(font.font(.body))
+            .textual.fontScale(scale)
             .textual.paragraphStyle(ReaderParagraph(lineSpacing: spacing.share))
             .background(background.canvas)
+            .environment(\.readerTextScale, scale)
             .environment(\.plateTint, background.plate)
             .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))
     }
