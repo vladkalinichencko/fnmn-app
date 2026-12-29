@@ -260,4 +260,13 @@ public enum REEDMetrics {
 public enum REEDMotion {
     public static let snappy = Animation.snappy(duration: 0.2)
     public static let smooth = Animation.smooth(duration: 0.25)
+    public static let contentsReveal = Animation.spring(duration: 0.38, bounce: 0.0)
+}
+
+public extension View {
+    func reedCanvasBackground(_ color: Color = REEDColor.canvas) -> some View {
+        background {
+            color.ignoresSafeArea()
+        }
+    }
 }

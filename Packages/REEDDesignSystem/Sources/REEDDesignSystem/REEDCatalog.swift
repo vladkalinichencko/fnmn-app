@@ -72,7 +72,7 @@ public enum REEDCatalog {
             }
         }
         .padding(REEDSpacing.gutter)
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 
     static var controlsSheet: some View {
@@ -95,7 +95,7 @@ public enum REEDCatalog {
             REEDNoticeBanner(message: "Server is offline", tone: .error, actionTitle: "Retry", onAction: {})
         }
         .padding(REEDSpacing.gutter)
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 
     static var rowsSheet: some View {
@@ -122,7 +122,7 @@ public enum REEDCatalog {
             REEDJobRow(title: "example.com/blocked", symbolName: "exclamationmark.circle.fill", statusText: "Failed", tone: .failed)
         }
         .padding(REEDSpacing.gutter)
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 
     static var tileSheet: some View {
@@ -189,7 +189,7 @@ public enum REEDCatalog {
             }
         }
         .padding(REEDSpacing.gutter)
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 
     static var readerSheet: some View {
@@ -207,7 +207,7 @@ public enum REEDCatalog {
             }
         }
         .reedSurface(.floatingBar())
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 
     static var widgetsSheet: some View {
@@ -230,7 +230,7 @@ public enum REEDCatalog {
                 .reedSurface(.subtle())
         }
         .padding(REEDSpacing.gutter)
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
     }
 }
 

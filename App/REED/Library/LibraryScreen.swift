@@ -17,7 +17,7 @@ struct LibraryScreen: View {
             ScrollView {
                 sections
             }
-            .background(REEDColor.canvas)
+            .reedCanvasBackground()
             .searchResults(query: $query) { searchQuery in
                 SearchResults(
                     query: searchQuery,

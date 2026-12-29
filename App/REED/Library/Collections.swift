@@ -341,7 +341,7 @@ struct GroupScreen: View {
             ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
                 .reedPageColumn(layout.pageWidth)
         }
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -381,7 +381,7 @@ struct AlbumScreen: View {
                     ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
                         .reedPageColumn(layout.pageWidth)
                 }
-                .background(REEDColor.canvas)
+                .reedCanvasBackground()
                 .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
             } else {
                 REEDStateMessage("This collection is gone", systemImage: "rectangle.stack.badge.minus")
@@ -442,7 +442,7 @@ struct AlbumPicker: View {
                 .reedPageColumn(layout.pageWidth)
                 .padding(.vertical, REEDSpacing.gap)
             }
-            .background(REEDColor.canvas)
+            .reedCanvasBackground()
             .navigationTitle("Collections")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -508,7 +508,7 @@ struct SourceScreen: View {
             ArrangedItems(items: matchingItems, scope: "source:\(id)")
                 .reedPageColumn(layout.pageWidth)
         }
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)

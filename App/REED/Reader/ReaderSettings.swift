@@ -568,9 +568,7 @@ struct ReaderAppearanceModifier: ViewModifier {
             .font(font.font(.body))
             .textual.fontScale(scale)
             .textual.paragraphStyle(ReaderParagraph(lineSpacing: spacing.share))
-            .background {
-                background.canvas.ignoresSafeArea()
-            }
+            .reedCanvasBackground(background.canvas)
             .environment(\.readerTextScale, scale)
             .environment(\.plateTint, background.plate)
             .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))

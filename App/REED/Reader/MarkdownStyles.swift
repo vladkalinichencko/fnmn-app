@@ -63,7 +63,7 @@ private struct PlateCode: StructuredText.CodeBlockStyle {
                 .padding(.vertical, 10)
                 .padding(.horizontal, 14)
         }
-        .background(Color.primary.opacity(0.05), in: codeBlockShape)
+        .background(REEDColor.expandedFill, in: codeBlockShape)
         .clipShape(codeBlockShape)
         .textual.blockSpacing(.fontScaled(top: 0.88, bottom: 0))
     }

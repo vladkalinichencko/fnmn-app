@@ -79,7 +79,7 @@ struct ShelfScreen: View {
                 .reedPageColumn(layout.pageWidth)
                 .padding(.bottom, REEDSpacing.section)
             }
-            .background(REEDColor.canvas)
+            .reedCanvasBackground()
         case .settling:
             REEDLoadingView()
         case let .waiting(pendingCount):
@@ -203,7 +203,7 @@ struct AnnotationsScreen: View {
             .reedPageColumn(layout.pageWidth)
             .padding(.vertical, REEDSpacing.gap)
         }
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: annotationGroups.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -260,7 +260,7 @@ struct ReadScreen: View {
             ItemCollection(items: filteredReadItems, query: debouncedQuery, dimmed: true)
                 .reedPageColumn(layout.pageWidth)
         }
-        .background(REEDColor.canvas)
+        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: filteredReadItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
