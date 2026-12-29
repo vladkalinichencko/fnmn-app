@@ -287,7 +287,7 @@ final class ReaderStateTests: XCTestCase {
         state.showsLine = true
         state.line = ReadingLine(piece: 2, fraction: 0)
 
-        let settled = readerReduce(state, .settleLine(scrollToTop: false), document: nested)
+        let settled = readerReduce(state, .settleLine, document: nested)
         XCTAssertFalse(settled.folded.contains(2))
         XCTAssertTrue(settled.folded.contains(3))
     }
@@ -450,7 +450,7 @@ final class ReaderStateTests: XCTestCase {
     }
 
     @MainActor
-    func testSettlingAfterMovingLineScrollsToTopAndSkipsScrollWithoutMove() {
+    func testSettlingAfterMovingLineDoesNotScrollToTop() {
         let longDocument = ReaderDocument(
             markdown: "# Book\n\nP1.\n\nP2.\n\nP3.\n\nP4.",
             title: "Book"
@@ -481,23 +481,16 @@ final class ReaderStateTests: XCTestCase {
         coordinator.send(.opened)
         scrolls.removeAll()
 
-        coordinator.send(.settleLine(scrollToTop: true))
+        coordinator.send(.settleLine)
         XCTAssertTrue(scrolls.isEmpty)
 
         coordinator.send(.moveLine(ReadingLine(piece: 2, fraction: 0)))
-        coordinator.send(.settleLine(scrollToTop: false))
+        coordinator.send(.settleLine)
         XCTAssertTrue(scrolls.isEmpty)
 
-        coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 0)))
-        coordinator.send(.settleLine(scrollToTop: true))
-        XCTAssertEqual(scrolls, [3])
-
-        coordinator.send(.settleLine(scrollToTop: true))
-        XCTAssertEqual(scrolls, [3])
-
         coordinator.send(.moveLine(ReadingLine(piece: 3, fraction: 1)))
-        coordinator.send(.settleLine(scrollToTop: true))
-        XCTAssertEqual(scrolls, [3, 4])
+        coordinator.send(.settleLine)
+        XCTAssertTrue(scrolls.isEmpty)
     }
 
     @MainActor
@@ -789,17 +782,14 @@ final class ReaderStateTests: XCTestCase {
         coordinator.textLinesChanged([10 ... 28, 34 ... 52, 130 ... 148, 154 ... 172])
 
         coordinator.send(.moveLine(ReadingLine(piece: 2, fraction: 0)))
-        coordinator.send(.settleLine(scrollToTop: false))
+        coordinator.send(.settleLine)
         XCTAssertTrue(scrollTargets.isEmpty)
 
         coordinator.send(.moveLine(ReadingLine(piece: 1, fraction: 0)))
-        coordinator.send(.settleLine(scrollToTop: true))
-        XCTAssertEqual(scrollTargets, [-7])
+        coordinator.send(.settleLine)
+        XCTAssertTrue(scrollTargets.isEmpty)
 
         coordinator.send(.advanceLine)
-        XCTAssertEqual(scrollTargets, [-7, 31 - 200])
-
-        coordinator.send(.settleLine(scrollToTop: true))
-        XCTAssertEqual(scrollTargets, [-7, 31 - 200])
+        XCTAssertEqual(scrollTargets, [31 - 200])
     }
 }

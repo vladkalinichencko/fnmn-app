@@ -3,6 +3,14 @@ import SwiftUI
 import Textual
 import UIKit
 
+struct ScrollViewportMetrics: Equatable {
+    var contentOffsetY: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+    var topInset: CGFloat = 0
+    var bottomInset: CGFloat = 0
+}
+
 struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View, Overlay: View>: View {
     let items: [Item]
     let id: KeyPath<Item, ID>
@@ -23,6 +31,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var onScrollInteract: (() -> Void)?
     var onScrollEnd: (() -> Void)?
     var onBottomOverscrollChange: ((CGFloat) -> Void)?
+    var onViewportMetricsChange: ((ScrollViewportMetrics) -> Void)?
     var onVisibleIDsChange: (([ID]) -> Void)?
     var onContentWidthChange: ((CGFloat) -> Void)?
     var onTextLinesChange: (([ClosedRange<CGFloat>]) -> Void)?
@@ -99,6 +108,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 }
             }
             .modifier(BottomOverscrollModifier(onChange: onBottomOverscrollChange))
+            .modifier(ViewportMetricsModifier(onChange: onViewportMetricsChange))
             .modifier(VisibleIDsModifier(onChange: onVisibleIDsChange))
         }
     }
@@ -307,6 +317,29 @@ private struct BottomOverscrollModifier: ViewModifier {
                 return max(currentOffset - maxOffset, 0)
             } action: { _, overscroll in
                 onChange(overscroll)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ViewportMetricsModifier: ViewModifier {
+    let onChange: ((ScrollViewportMetrics) -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onChange {
+            content.onScrollGeometryChange(for: ScrollViewportMetrics.self) { geometry in
+                ScrollViewportMetrics(
+                    contentOffsetY: geometry.contentOffset.y,
+                    contentHeight: geometry.contentSize.height,
+                    viewportHeight: geometry.containerSize.height,
+                    topInset: geometry.contentInsets.top,
+                    bottomInset: geometry.contentInsets.bottom
+                )
+            } action: { _, metrics in
+                onChange(metrics)
             }
         } else {
             content

@@ -737,13 +737,17 @@ final class ArchitectureGuardTests: XCTestCase {
 
         let readerSettingsSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderSettings.swift"), encoding: .utf8)
         let lineSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReadingLineView.swift"), encoding: .utf8)
-        XCTAssertTrue(
-            readerSettingsSource.contains("ReaderAppearance.lineAutoScrollKey"),
-            "ReaderMenu must expose the Scroll Line to Top toggle inside the reader"
+        XCTAssertFalse(
+            readerSettingsSource.contains("Scroll Line to Top"),
+            "ReaderMenu must not expose the removed Scroll Line to Top toggle"
         )
-        XCTAssertTrue(
-            lineSource.contains("ReaderAppearance.lineAutoScrollKey"),
-            "ReadingLineView must gate auto-scroll on ReaderAppearance.lineAutoScrollKey"
+        XCTAssertFalse(
+            readerSettingsSource.contains("lineAutoScrollKey"),
+            "ReaderAppearance must not define the removed lineAutoScrollKey"
+        )
+        XCTAssertFalse(
+            lineSource.contains("lineAutoScrollKey"),
+            "ReadingLineView must not reference the removed lineAutoScrollKey"
         )
         XCTAssertTrue(
             readerSettingsSource.contains(".textual.fontScale(scale)"),

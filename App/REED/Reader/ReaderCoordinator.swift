@@ -80,7 +80,7 @@ enum ReaderAction {
     case readThrough(Int?)
     case showLine(Bool)
     case moveLine(ReadingLine)
-    case settleLine(scrollToTop: Bool)
+    case settleLine
     case advanceLine
     case ask(String, piece: Int)
     case copyPrompt(String, piece: Int)
@@ -996,7 +996,7 @@ final class ReaderCoordinator {
                 library.apply(.fold(nextState.folded.sorted(), itemID: materialID))
             }
 
-        case .settleLine(let scrollToTop):
+        case .settleLine:
             let shouldScroll = movedLineSinceSettle
             movedLineSinceSettle = false
             if nextState.folded != previousState.folded {
@@ -1010,9 +1010,6 @@ final class ReaderCoordinator {
                 narrationScrollMode = .following
                 lastNarratedStop = nil
                 onNarrationSeek?(activeLine.piece, activeLine.fraction)
-            }
-            if shouldScroll, scrollToTop, let activeLine = nextState.line {
-                scrollLine(activeLine, viewportFraction: 0)
             }
 
         case let .ask(passage, piece):

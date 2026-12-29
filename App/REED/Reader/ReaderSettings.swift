@@ -332,7 +332,6 @@ enum ReaderAppearance {
     static let columnKey = "readerColumn"
     static let lineKey = "readerLine"
     static let lineSideKey = "readerLineSide"
-    static let lineAutoScrollKey = "readerLineAutoScroll"
     static let tapAdvanceLineKey = "readerTapAdvanceLine"
     static let wordStartsKey = "readerWordStarts"
     static let speedKey = "readerSpeedWordsPerMinute"
@@ -462,7 +461,6 @@ struct ReaderMenu: View {
     var isListening = false
     var onListen: (() -> Void)?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
-    @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
 
@@ -493,7 +491,6 @@ struct ReaderMenu: View {
                 if isColumn {
                     Toggle("Reading Line", systemImage: "ruler", isOn: $showsLine)
                     if showsLine {
-                        Toggle("Scroll Line to Top", systemImage: "arrow.up.to.line", isOn: $autoScrollsLine)
                         Toggle("Tap to Advance", systemImage: "hand.tap", isOn: $tapAdvancesLine)
                     }
                 }

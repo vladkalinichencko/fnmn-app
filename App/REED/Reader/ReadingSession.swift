@@ -52,6 +52,7 @@ struct ReadingSession: View {
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @State private var bottomOverscroll: CGFloat = 0
+    @State private var viewportMetrics = ScrollViewportMetrics()
     @State private var isNextArmed = false
     @State private var didTriggerNext = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
@@ -119,10 +120,16 @@ struct ReadingSession: View {
                         topInset: resolvedScrollView.adjustedContentInset.top,
                         bottomInset: resolvedScrollView.adjustedContentInset.bottom
                     )
-                    resolvedScrollView.setContentOffset(
-                        CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY),
-                        animated: true
-                    )
+                    UIView.animate(
+                        withDuration: 0.13,
+                        delay: 0,
+                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+                    ) {
+                        resolvedScrollView.setContentOffset(
+                            CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY),
+                            animated: false
+                        )
+                    }
                 }
             },
             onScrollInteract: {
@@ -140,6 +147,9 @@ struct ReadingSession: View {
                 if armed != isNextArmed {
                     isNextArmed = armed
                 }
+            },
+            onViewportMetricsChange: { metrics in
+                viewportMetrics = metrics
             },
             onVisibleIDsChange: { visiblePieceIndices in
                 reader.shownChanged(visiblePieceIndices)
@@ -177,11 +187,22 @@ struct ReadingSession: View {
             EmptyView()
         } contentOverlay: {
             if activeReadingLine != nil {
-                ReadingLineView(reader: reader)
+                TapAdvanceInstaller(
+                    isEnabled: tapAdvancesLine && reader.state.mode == .reading,
+                    reader: reader,
+                    mediaPresenter: mediaPresenter
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
             }
         }
 
         articleList
+        .overlay {
+            if activeReadingLine != nil {
+                ReadingLineView(reader: reader, viewportMetrics: viewportMetrics)
+            }
+        }
         .overlay(alignment: .bottom) {
             nextArticleBubble(nextItem: nextContinueItem)
         }

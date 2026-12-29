@@ -49,11 +49,10 @@ enum ReadingLineSide: String, CaseIterable, Identifiable {
 
 struct ReadingLineView: View {
     let reader: ReaderCoordinator
+    var viewportMetrics: ScrollViewportMetrics?
     @State private var dragStartOffset: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.mediaPresenter) private var mediaPresenter
     @AppStorage(ReaderAppearance.lineSideKey) private var side = ReadingLineSide.left
-    @AppStorage(ReaderAppearance.lineAutoScrollKey) private var autoScrollsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
 
     private static let pinSize = CGSize(width: 22, height: 9)
@@ -68,9 +67,35 @@ struct ReadingLineView: View {
         colorScheme == .dark ? 3 : 5
     }
 
+    private func displayedY(contentY: CGFloat) -> CGFloat {
+        guard let metrics = viewportMetrics else {
+            return contentY
+        }
+        let usableHeight = max(metrics.viewportHeight - metrics.topInset - metrics.bottomInset, 0)
+        if tapAdvancesLine && dragStartOffset == nil && usableHeight > 0 {
+            let targetY = ReaderCoordinator.scrollTargetY(
+                forLineY: contentY,
+                viewportHeight: usableHeight,
+                viewportFraction: ReaderCoordinator.tapAdvanceViewportFraction
+            )
+            let clampedOffsetY = ReaderCoordinator.clampedContentOffsetY(
+                forTargetY: targetY,
+                contentHeight: metrics.contentHeight,
+                viewportHeight: metrics.viewportHeight,
+                topInset: metrics.topInset,
+                bottomInset: metrics.bottomInset
+            )
+            if abs((clampedOffsetY + metrics.topInset) - targetY) < 0.5 {
+                return usableHeight * ReaderCoordinator.tapAdvanceViewportFraction
+            }
+        }
+        return contentY - (metrics.contentOffsetY + metrics.topInset)
+    }
+
     var body: some View {
         if let activeLine = reader.state.line,
-           let verticalOffset = reader.y(of: activeLine) {
+           let contentY = reader.y(of: activeLine) {
+            let verticalOffset = displayedY(contentY: contentY)
             ZStack(alignment: side.alignment) {
                 Rectangle()
                     .fill(REEDColor.accent)
@@ -89,22 +114,13 @@ struct ReadingLineView: View {
                     } action: { frame in
                         reader.lineGripFrame = frame
                     }
-                    .gesture(dragGesture(from: verticalOffset))
+                    .gesture(dragGesture(from: contentY))
             }
             .frame(height: Self.gripSize)
             .padding(side.edge, Self.edgeInset)
             .offset(y: verticalOffset - Self.gripSize / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: side.opposite)
-            .background {
-                TapAdvanceInstaller(
-                    isEnabled: tapAdvancesLine && reader.state.mode == .reading,
-                    reader: reader,
-                    mediaPresenter: mediaPresenter
-                )
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-            }
             .onDisappear {
                 reader.lineGripFrame = nil
             }
@@ -118,7 +134,7 @@ struct ReadingLineView: View {
     }
 
     private func dragGesture(from verticalOffset: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(ReadingSession.column))
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { dragValue in
                 let initialOffset = dragStartOffset ?? verticalOffset
                 dragStartOffset = initialOffset
@@ -131,12 +147,12 @@ struct ReadingLineView: View {
             }
             .onEnded { _ in
                 dragStartOffset = nil
-                reader.send(.settleLine(scrollToTop: autoScrollsLine))
+                reader.send(.settleLine)
             }
     }
 }
 
-private struct TapAdvanceInstaller: UIViewRepresentable {
+struct TapAdvanceInstaller: UIViewRepresentable {
     let isEnabled: Bool
     let reader: ReaderCoordinator
     let mediaPresenter: MediaPresenter?
@@ -232,19 +248,12 @@ private struct TapAdvanceInstaller: UIViewRepresentable {
         }
 
         @objc private func handleTap() {
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else {
-                        return
-                    }
-                    guard self.isEnabled,
-                          self.reader.canAdvanceOnTap(),
-                          self.mediaPresenter?.media == nil else {
-                        return
-                    }
-                    self.reader.send(.advanceLine)
-                }
+            guard isEnabled,
+                  reader.canAdvanceOnTap(),
+                  mediaPresenter?.media == nil else {
+                return
             }
+            reader.send(.advanceLine)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -278,6 +287,17 @@ private struct TapAdvanceInstaller: UIViewRepresentable {
                 return false
             }
             return otherTap.numberOfTapsRequired == 1
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard isEnabled,
+                  let otherTap = otherGestureRecognizer as? UITapGestureRecognizer else {
+                return false
+            }
+            return otherTap.numberOfTapsRequired >= 2
         }
     }
 }
