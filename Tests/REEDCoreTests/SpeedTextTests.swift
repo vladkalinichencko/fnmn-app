@@ -197,20 +197,25 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(SpeedText.chapterProgress(at: 1, share: 1, in: document) == 1)
 }
 
-@Test func horizontalRowsStayOneTokenPerRow() {
+@Test func horizontalAndVerticalRowsShareUnifiedGlueChunking() {
     let text = SpeedText(tokens: SpeedText.tokens(in: .text("We are in the quiet forest."), at: 0))
     let horizontalRows = text.rows(for: .horizontal)
-    #expect(horizontalRows.map(\.text) == ["We", "are", "in", "the", "quiet", "forest."])
-    #expect(horizontalRows.map(\.range) == [0..<1, 1..<2, 2..<3, 3..<4, 4..<5, 5..<6])
+    let verticalRows = text.rows(for: .vertical)
+    #expect(horizontalRows == verticalRows)
+    #expect(horizontalRows.map(\.text) == ["We are", "in the", "quiet", "forest."])
+    #expect(horizontalRows.map(\.range) == [0..<2, 2..<4, 4..<5, 5..<6])
+
+    let phrase = SpeedText(tokens: SpeedText.tokens(in: .text("to arrive and stick. A sentence once."), at: 0))
+    #expect(phrase.rows(for: .vertical).map(\.text) == ["to arrive", "and stick.", "A sentence", "once."])
 }
 
 @Test func verticalRowsPairConsecutiveShortGlueWordsInEnglishAndRussian() {
     let english = SpeedText(tokens: SpeedText.tokens(in: .text("I walked in the quiet forest and sat on a log."), at: 0))
     let englishRows = english.rows(for: .vertical)
-    #expect(englishRows.map(\.text) == ["I", "walked", "in the", "quiet", "forest", "and sat", "on a", "log."])
-    #expect(SpeedText.rowIndex(forToken: 2, in: englishRows) == 2)
-    #expect(SpeedText.rowIndex(forToken: 3, in: englishRows) == 2)
-    #expect(SpeedText.rowIndex(forToken: 4, in: englishRows) == 3)
+    #expect(englishRows.map(\.text) == ["I walked", "in the", "quiet", "forest", "and sat", "on a", "log."])
+    #expect(SpeedText.rowIndex(forToken: 2, in: englishRows) == 1)
+    #expect(SpeedText.rowIndex(forToken: 3, in: englishRows) == 1)
+    #expect(SpeedText.rowIndex(forToken: 4, in: englishRows) == 2)
 
     let nonLatin = "\u{0438} \u{0432} \u{043A}\u{043E}\u{043C}\u{043D}\u{0430}\u{0442}\u{0435} \u{043D}\u{043E} \u{043D}\u{0435} \u{043D}\u{0430}"
     let nonLatinRows = SpeedText(tokens: SpeedText.tokens(in: .text(nonLatin), at: 0)).rows(for: .vertical)

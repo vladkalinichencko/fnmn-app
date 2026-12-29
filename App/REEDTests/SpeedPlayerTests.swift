@@ -140,18 +140,18 @@ final class SpeedPlayerTests: XCTestCase {
     }
 
     func testTheTransportStepsOneWordAtATime() async {
-        let player = await loaded("One two three. Four five six.")
-        XCTAssertEqual(player.token?.text, "One")
+        let player = await loaded("Alpha beta gamma. Delta epsilon zeta.")
+        XCTAssertEqual(player.token?.text, "Alpha")
 
         player.wordForward()
-        XCTAssertEqual(player.token?.text, "two")
+        XCTAssertEqual(player.token?.text, "beta")
         player.wordForward()
-        XCTAssertEqual(player.token?.text, "three.")
+        XCTAssertEqual(player.token?.text, "gamma.")
         player.wordForward()
-        XCTAssertEqual(player.token?.text, "Four")
+        XCTAssertEqual(player.token?.text, "Delta")
 
         player.wordBack()
-        XCTAssertEqual(player.token?.text, "three.")
+        XCTAssertEqual(player.token?.text, "gamma.")
         XCTAssertEqual(player.backs, 1)
     }
 
@@ -185,7 +185,7 @@ final class SpeedPlayerTests: XCTestCase {
         XCTAssertFalse(unloaded.canStepBackward)
         XCTAssertFalse(unloaded.canStepForward)
 
-        let player = await loaded("One two.")
+        let player = await loaded("Alpha beta.")
         XCTAssertFalse(player.canStepBackward)
         XCTAssertTrue(player.canStepForward)
 
@@ -210,14 +210,14 @@ final class SpeedPlayerTests: XCTestCase {
     }
 
     func testScrubbingBackwardUpdatesShownReadingLine() async {
-        let player = await loaded("One two three four five.")
+        let player = await loaded("Alpha beta gamma delta epsilon.")
         player.scrub(to: 4)
         let farLine = player.shown
-        XCTAssertEqual(player.token?.text, "five.")
+        XCTAssertEqual(player.token?.text, "epsilon.")
 
         player.scrub(to: 1)
         let backLine = player.shown
-        XCTAssertEqual(player.token?.text, "two")
+        XCTAssertEqual(player.token?.text, "beta")
         XCTAssertNotNil(farLine)
         XCTAssertNotNil(backLine)
         XCTAssertLessThan(backLine?.fraction ?? 1, farLine?.fraction ?? 0)
@@ -226,13 +226,15 @@ final class SpeedPlayerTests: XCTestCase {
     func testSwitchingOrientationPreservesCurrentToken() async {
         let player = await loaded("We walked in the dark forest.")
         player.scrub(to: 3)
-        XCTAssertEqual(player.token?.text, "the")
+        XCTAssertEqual(player.rows[player.activeRowIndex].text, "in the")
+        XCTAssertTrue(player.rows[player.activeRowIndex].range.contains(3))
 
         player.orientation = .vertical
         XCTAssertEqual(player.rows[player.activeRowIndex].text, "in the")
         XCTAssertTrue(player.rows[player.activeRowIndex].range.contains(3))
 
         player.orientation = .horizontal
-        XCTAssertEqual(player.token?.text, "in")
+        XCTAssertEqual(player.rows[player.activeRowIndex].text, "in the")
+        XCTAssertTrue(player.rows[player.activeRowIndex].range.contains(3))
     }
 }

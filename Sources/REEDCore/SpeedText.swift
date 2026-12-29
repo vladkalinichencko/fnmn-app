@@ -131,29 +131,17 @@ public struct SpeedText: Sendable {
         guard !tokens.isEmpty else {
             return []
         }
-        if orientation == .horizontal {
-            return tokens.indices.map { index in
-                let token = tokens[index]
-                return SpeedRow(
-                    range: index..<(index + 1),
-                    text: token.text,
-                    block: token.block,
-                    pause: token.pause,
-                    startsSentence: token.startsSentence
-                )
-            }
-        }
         var resultRows: [SpeedRow] = []
         var cursor = 0
         while cursor < tokens.count {
             let current = tokens[cursor]
-            let canPairNext = cursor + 1 < tokens.count
+            let canAttachNext = cursor + 1 < tokens.count
                 && current.pause == .none
                 && !tokens[cursor + 1].startsSentence
                 && tokens[cursor + 1].block == current.block
                 && Self.isShortGlueWord(current.text)
-                && Self.isShortGlueWord(tokens[cursor + 1].text)
-            if canPairNext {
+                && current.text.count + 1 + tokens[cursor + 1].text.count <= Self.maxChunkCharacters
+            if canAttachNext {
                 let next = tokens[cursor + 1]
                 resultRows.append(
                     SpeedRow(
@@ -195,6 +183,7 @@ public struct SpeedText: Sendable {
     }
 
     private static let maxVerticalGlueLength = 3
+    public static let maxChunkCharacters = 15
 
     static func isShortGlueWord(_ word: String) -> Bool {
         let stripped = word
