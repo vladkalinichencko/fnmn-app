@@ -892,20 +892,8 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsChapterBars must render binary read or unread dots instead of half-filled dots"
         )
         XCTAssertFalse(
-            source.contains("contentsReveal < 0.999"),
-            "MaterialReader must keep ContentsTitleFlight mounted with explicit flight state instead of gating on animatable contentsReveal"
-        )
-        XCTAssertTrue(
-            source.contains("sourceFrame.minY >= minimumBodyY"),
-            "MaterialReader must exclude headings partially behind the navigation bar so the real nav bar title flies"
-        )
-        XCTAssertFalse(
-            overlaySlice.contains("rowTarget == matchedTarget"),
-            "ContentsOverlay must not pin the unmatched destination row visible before scroll settles"
-        )
-        XCTAssertTrue(
-            source.contains("guard contentsPhase == .preparing"),
-            "MaterialReader must ignore follow and geometry open triggers outside the preparing phase"
+            source.contains("ContentsTitleFlight"),
+            "MaterialReader must not run cross-bar flying heading animations"
         )
         XCTAssertTrue(
             source.contains("private func dismissAndJump(to headingPiece: Int)"),
@@ -915,13 +903,13 @@ final class ArchitectureGuardTests: XCTestCase {
             overlaySlice.contains("disablesScrollToTop: true"),
             "ContentsOverlay must disable UIKit scrollsToTop inside its own scroll list"
         )
-        XCTAssertTrue(
-            overlaySlice.contains("followAnimates: false"),
-            "ContentsOverlay must jump instantly to the active heading before flying titles"
+        XCTAssertFalse(
+            overlaySlice.contains(".lineLimit(3)"),
+            "ContentsOverlay must let long heading titles wrap without truncation"
         )
         XCTAssertTrue(
-            overlaySlice.contains("onFollowComplete: onFollowComplete"),
-            "ContentsOverlay must wait for PlateScrollList follow scroll to settle before starting title flight"
+            sectionTitleSlice.contains("Spacer("),
+            "SectionTitle must separate the leading title from the trailing disclosure chevron"
         )
         let sessionSource = try contents(of: "ReadingSession.swift")
         XCTAssertTrue(
@@ -948,17 +936,9 @@ final class ArchitectureGuardTests: XCTestCase {
             overlaySlice.contains("format: .number"),
             "ContentsOverlay must not render numeric paragraph counts next to headings"
         )
-        XCTAssertTrue(
-            overlaySlice.contains("onGeometryChange(for: CGRect.self)"),
-            "ContentsOverlay must measure its destination title frame in global coordinates for cross-bar title flight"
-        )
         XCTAssertFalse(
             overlaySlice.contains("matchedGeometryEffect("),
             "ContentsOverlay must not rely on matchedGeometryEffect across the UIKit navigation bar boundary"
-        )
-        XCTAssertTrue(
-            sectionTitleSlice.contains("onGeometryChange(for: CGRect.self)"),
-            "SectionTitle must measure its source title frame in global coordinates for cross-bar title flight"
         )
         XCTAssertTrue(
             sessionSource.contains("disablesScrollToTop: true"),
@@ -1403,14 +1383,14 @@ final class ArchitectureGuardTests: XCTestCase {
         )
 
         let blockView = try contents(of: "BlockView.swift")
-        XCTAssertTrue(
+        XCTAssertFalse(
             blockView.contains("struct HeadingFrameReporter"),
-            "BlockView must define HeadingFrameReporter so heading flights measure InlineText without padding or chevron"
+            "BlockView must not keep removed HeadingFrameReporter machinery"
         )
         let readingSession = try contents(of: "ReadingSession.swift")
-        XCTAssertTrue(
+        XCTAssertFalse(
             readingSession.contains("\\.headingFrameReporter"),
-            "ReadingSession must report heading text frames through headingFrameReporter"
+            "ReadingSession must not reference removed headingFrameReporter"
         )
     }
 }

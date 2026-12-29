@@ -46,9 +46,6 @@ struct ReadingSession: View {
     var narratedPiece: Int?
     var narrationCursor: NarrationCursor?
     var narrationSegment: NarrationSegment?
-    var isMeasuringHeadings = false
-    var hiddenHeadingPieces: Set<Int> = []
-    var onHeadingFrameChange: ((Int, CGRect) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @State private var bottomOverscroll: CGFloat = 0
@@ -293,15 +290,6 @@ struct ReadingSession: View {
             allowsNarrationTap: narratedPiece != nil && !tapAdvancesLine
         )
         .equatable()
-        .opacity(hiddenHeadingPieces.contains(pieceIndex) ? 0 : 1)
-        .environment(
-            \.headingFrameReporter,
-            isMeasuringHeadings
-                ? HeadingFrameReporter(isActive: true) { piece, frame in
-                    onHeadingFrameChange?(piece, frame)
-                }
-                : nil
-        )
         .padding(.bottom, REEDSpacing.gap)
         .reedRowFrame(active: reader.tracksLineLayout, in: Self.column) { frame in
             reader.rowChanged(pieceIndex, frame)
