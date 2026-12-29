@@ -848,7 +848,7 @@ final class ArchitectureGuardTests: XCTestCase {
 
     func testContentsOverlayStaysTranslucentWithTrailingCountsAndTitleMorph() throws {
         let source = try contents(of: "MaterialReader.swift")
-        let sectionTitleStart = try XCTUnwrap(source.range(of: "private struct SectionTitle:"))
+        let sectionTitleStart = try XCTUnwrap(source.range(of: "private struct SectionTitleButton:"))
         let overlayStart = try XCTUnwrap(source.range(of: "private struct ContentsOverlay:"))
         let revealStart = try XCTUnwrap(source.range(of: "private struct ContentsRevealRow:"))
 
@@ -908,8 +908,8 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must let long heading titles wrap without truncation"
         )
         XCTAssertTrue(
-            sectionTitleSlice.contains("Spacer("),
-            "SectionTitle must separate the leading title from the trailing disclosure chevron"
+            sectionTitleSlice.contains("ContentsChevronButton"),
+            "MaterialReader must separate the leading title from the trailing disclosure chevron button"
         )
         let sessionSource = try contents(of: "ReadingSession.swift")
         XCTAssertTrue(
@@ -1391,6 +1391,22 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertFalse(
             readingSession.contains("\\.headingFrameReporter"),
             "ReadingSession must not reference removed headingFrameReporter"
+        )
+    }
+
+    func testMaterialReaderUsesTitlePlacementAndSharedTrailingChevron() throws {
+        let materialReader = try contents(of: "MaterialReader.swift")
+        XCTAssertFalse(
+            materialReader.contains("ToolbarItem(placement: .principal)"),
+            "MaterialReader must use .title placement instead of centered .principal"
+        )
+        XCTAssertTrue(
+            materialReader.contains("ToolbarItem(placement: .title)"),
+            "MaterialReader must left-align the title with .title placement"
+        )
+        XCTAssertTrue(
+            materialReader.contains("ContentsChevronButton"),
+            "MaterialReader must anchor the contents chevron inside the trailing toolbar pill"
         )
     }
 }

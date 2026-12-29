@@ -83,12 +83,22 @@ struct MaterialReader: View {
         #endif
         .toolbar {
             #if !targetEnvironment(macCatalyst)
-            ToolbarItem(placement: .principal) {
-                SectionTitle(
+            ToolbarItem(placement: .title) {
+                SectionTitleButton(
                     reader: reader,
                     showsContents: showsContents,
                     toggleContents: { setContentsVisible(!showsContents) }
                 )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !reader.document.headings.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ContentsChevronButton(
+                        showsContents: showsContents,
+                        toggleContents: { setContentsVisible(!showsContents) }
+                    )
+                }
             }
             #endif
 
@@ -130,6 +140,32 @@ struct MaterialReader: View {
                 await library.saveProgress()
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            let qaRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] ?? ""
+            guard !qaRoute.isEmpty else {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+            switch qaRoute {
+            case "reader-contents":
+                setContentsVisible(true)
+            case "reader-note":
+                if let firstTextPiece = reader.document.plates.first(where: { index in
+                    if case .text = reader.document.blocks[index] {
+                        return true
+                    }
+                    return false
+                }) {
+                    reader.send(.plate(.note(firstTextPiece)))
+                }
+            case "reader-speed-h", "reader-speed-v", "reader-speed-bubble":
+                reader.send(.speedReading(true))
+            default:
+                break
+            }
+        }
+        #endif
     }
 
     private func setContentsVisible(_ visible: Bool) {
@@ -271,12 +307,10 @@ private enum ContentsPhase: Equatable {
     case closing
 }
 
-private struct SectionTitle: View {
+private struct SectionTitleButton: View {
     let reader: ReaderCoordinator
     let showsContents: Bool
     let toggleContents: () -> Void
-
-    private static let hiddenTitleBlur: CGFloat = 6
 
     private var passedHeading: (index: Int, title: String)? {
         reader.passedHeading
@@ -292,34 +326,6 @@ private struct SectionTitle: View {
 
     var body: some View {
         if reader.document.headings.isEmpty {
-            plainTitle
-        } else {
-            Button(action: toggleContents) {
-                HStack(spacing: REEDSpacing.sm) {
-                    Text(showsContents ? "Contents" : headingLabel)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .id(showsContents ? "__contents__" : headingLabel)
-                        .transition(.blurReplace)
-
-                    Spacer(minLength: REEDSpacing.sm)
-
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(REEDColor.metaText)
-                        .rotationEffect(.degrees(showsContents ? 180 : 0))
-                }
-                .padding(.vertical, REEDSpacing.sm)
-                .frame(maxWidth: .infinity)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .animation(.smooth(duration: 0.22), value: showsContents)
-        }
-    }
-
-    private var plainTitle: some View {
-        ZStack(alignment: .leading) {
             if let passedHeading {
                 let headingTitle = reader.headingTitle(at: passedHeading.index)
                     ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
@@ -329,9 +335,37 @@ private struct SectionTitle: View {
                     .id(passedHeading.index)
                     .transition(.blurReplace)
             }
+        } else {
+            Button(action: toggleContents) {
+                Text(showsContents ? "Contents" : headingLabel)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .id(showsContents ? "__contents__" : headingLabel)
+                    .transition(.blurReplace)
+                    .foregroundStyle(.primary)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .animation(REEDMotion.snappy, value: showsContents)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.smooth(duration: 0.35), value: passedHeading?.index)
+    }
+}
+
+private struct ContentsChevronButton: View {
+    let showsContents: Bool
+    let toggleContents: () -> Void
+
+    var body: some View {
+        Button(action: toggleContents) {
+            Label(
+                showsContents ? "Close Contents" : "Open Contents",
+                systemImage: "chevron.down"
+            )
+            .labelStyle(.iconOnly)
+            .foregroundStyle(.primary)
+            .rotationEffect(.degrees(showsContents ? 180 : 0))
+        }
+        .animation(REEDMotion.snappy, value: showsContents)
     }
 }
 
