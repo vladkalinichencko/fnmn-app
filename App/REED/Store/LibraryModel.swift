@@ -167,10 +167,11 @@ final class LibraryModel {
             snapshotRevision += 1
             progressRevision += 1
             refreshQueries()
-            await relinkCloudFolder()
+            cloudFolder = await importer.relinkedFolder()
             loadState = .ready
             scheduleSearchWarm()
             if cloudFolder != nil {
+                finishCloudRelinkInBackground()
                 startFolderObservation()
                 await syncWithOtherDevices()
             }
@@ -832,16 +833,14 @@ final class LibraryModel {
         await readOriginals()
     }
 
-    private func relinkCloudFolder() async {
-        guard let cloudFolderURL = await importer.relinkedFolder() else {
-            return
-        }
-        cloudFolder = cloudFolderURL
-        do {
-            try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
-            try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-        } catch {
-            reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
+    private func finishCloudRelinkInBackground() {
+        Task { @MainActor in
+            do {
+                try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
+                try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
+            } catch {
+                reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
+            }
         }
     }
 

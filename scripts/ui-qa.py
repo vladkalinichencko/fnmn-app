@@ -246,6 +246,9 @@ def seed_fixture(fixture_dir: Path) -> Path:
         digest = hashlib.sha256(item_id.encode("utf-8")).hexdigest()
         write_ustar_delivery(deliveries / f"{digest}.tar", package)
         write_item_state(items_dir, state)
+        (items_dir / digest / "package.json").write_text(
+            json.dumps(package, ensure_ascii=False) + "\n"
+        )
 
     return fixture_dir
 

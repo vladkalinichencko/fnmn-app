@@ -938,4 +938,35 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertFalse(lineViewSource.contains("viewportMetrics"))
         XCTAssertTrue(lineViewSource.contains("shouldBeRequiredToFailBy"))
     }
+
+    @MainActor
+    func testReopeningPreservesSavedReadingLineWhenTopVisibleBlockDiffers() {
+        let multiBlock = ReaderDocument(
+            markdown: "# Book\n\nOne.\n\nTwo.\n\nThree.",
+            title: "Book"
+        )
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-line-persist-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LibraryModel(storageURL: root.appending(path: "app"), cacheURL: root.appending(path: "cache"))
+        let savedLine = ReadingLine(piece: 3, fraction: 0.5)
+        library.apply(.line(savedLine, itemID: "article:book"))
+
+        let reopened = ReaderCoordinator(
+            document: multiBlock,
+            materialID: "article:book",
+            title: "Book",
+            source: nil,
+            baseURL: root,
+            kind: .article,
+            place: 2,
+            opening: 2,
+            showsLine: true,
+            library: library,
+            plainText: { $0 }
+        )
+
+        XCTAssertEqual(reopened.state.line, savedLine)
+    }
 }

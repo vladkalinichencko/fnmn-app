@@ -393,10 +393,6 @@ final class ReaderCoordinator {
         }
 
         state.line = library.progress.lines[materialID]
-        if opening == place, place != nil, state.line?.piece != place {
-            state.line = nil
-        }
-
         state = readerReduce(state, .showLine(showsLine), document: document)
     }
 
@@ -706,9 +702,7 @@ final class ReaderCoordinator {
         }
 
         if nextState != previousState {
-            withAnimation(Self.tapAdvanceAnimation) {
-                state = nextState
-            }
+            state = nextState
         }
 
         if nextState.folded != previousState.folded {

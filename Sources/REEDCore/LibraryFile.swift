@@ -270,7 +270,9 @@ public actor LibraryFile {
             try writeText(package, revision: snapshot.articleRevisions[package.material.id])
         }
         snapshot.articles.append(contentsOf: migratedPackages.map { ArticleEntry($0) })
-        try sweepArticleRevisions(snapshot)
+        if !migratedPackages.isEmpty {
+            try sweepArticleRevisions(snapshot)
+        }
 
         let foldedNotes = absorbLegacyNotes(legacyNotes, into: &snapshot)
         let hasStoredProgress = FileManager.default.fileExists(atPath: progressURL.path)
