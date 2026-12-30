@@ -76,7 +76,8 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     let off = SpeedPauseProfile(.off)
     #expect(text.duration(of: 0..<1, wordsPerMinute: 240, pauses: regular) == 0.25)
     #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: off) == 0.25)
-    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) > 0.25 * 2)
+    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) > 0.25 * 1.5)
+    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) < 0.25 * 2)
     #expect(text.duration(of: 2..<3, wordsPerMinute: 240, pauses: regular) > text.duration(of: 0..<1, wordsPerMinute: 240, pauses: regular))
 }
 

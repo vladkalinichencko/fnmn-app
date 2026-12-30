@@ -47,10 +47,10 @@ public enum SpeedPause: Int, Comparable, Sendable {
     var beats: Double {
         switch self {
         case .none: 0
-        case .comma: 0.75
-        case .clause: 1.1
-        case .sentence: 1.5
-        case .paragraph: 2.5
+        case .comma: 0.35
+        case .clause: 0.50
+        case .sentence: 0.85
+        case .paragraph: 1.20
         }
     }
 }
@@ -78,8 +78,8 @@ public struct SpeedToken: Equatable, Sendable {
 
     public func extraBeats(_ profile: SpeedPauseProfile) -> Double {
         let alphanumericCount = text.filter { $0.isLetter || $0.isNumber }.count
-        let longWordDelay = min(Double(max(alphanumericCount - 7, 0)) * 0.08, 0.6) * profile.share(.longWords)
-        let numberDelay = (text.contains(where: \.isNumber) ? 0.3 : 0) * profile.share(.numbers)
+        let longWordDelay = min(Double(max(alphanumericCount - 7, 0)) * 0.04, 0.35) * profile.share(.longWords)
+        let numberDelay = (text.contains(where: \.isNumber) ? 0.15 : 0) * profile.share(.numbers)
         let punctuationDelay = pause.kind.map { pause.beats * profile.share($0) } ?? 0
         return longWordDelay + numberDelay + punctuationDelay
     }
