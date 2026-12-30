@@ -1191,6 +1191,7 @@ struct SpeedReader: View {
             if showsDigits {
                 Text("\(wordsPerMinute)")
                     .font(.title2.weight(.bold).monospacedDigit())
+                    .contentTransition(.numericText(value: Double(wordsPerMinute)))
                     .fixedSize()
             } else {
                 Image(systemName: "play.fill")
@@ -1210,6 +1211,7 @@ struct SpeedReader: View {
             anchor: .bottom
         )
         .animation(SpeedPress.bubbleRevealAnimation, value: showsDigits)
+        .animation(REEDMotion.snappy, value: wordsPerMinute)
         .allowsHitTesting(false)
     }
 
