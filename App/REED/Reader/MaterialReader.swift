@@ -316,9 +316,11 @@ struct ReaderHeaderTitle: View {
         Text(text)
             .font(.headline)
             .lineLimit(1)
+            .truncationMode(.tail)
             .id(transitionID ?? text)
             .transition(.blurReplace)
             .foregroundStyle(.primary)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
     }
 }
@@ -327,13 +329,11 @@ struct ReaderHeaderChevron: View {
     var isOpen = false
 
     var body: some View {
-        Label(
-            isOpen ? "Close Contents" : "Open Contents",
-            systemImage: "chevron.down"
-        )
-        .labelStyle(.iconOnly)
-        .foregroundStyle(.primary)
-        .rotationEffect(.degrees(isOpen ? 180 : 0))
+        Image(systemName: "chevron.down")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(REEDColor.metaText)
+            .rotationEffect(.degrees(isOpen ? 180 : 0))
+            .accessibilityLabel(isOpen ? "Close Contents" : "Open Contents")
     }
 }
 
