@@ -315,11 +315,13 @@ final class ReaderCoordinator {
     private(set) var visible: [Int]
     private(set) var findsByPiece: [Int: [TextSpan]] = [:]
     private(set) var lineLayoutTick = 0
+    @ObservationIgnored var setDirectLineY: ((CGFloat?, Bool) -> Void)?
     private(set) var isNarrationActive = false
     private(set) var narrationScrollMode = NarrationScrollMode.following
     private(set) var narratedPiece: Int?
     @ObservationIgnored var scroll: (Int) -> Void = { _ in }
-    @ObservationIgnored var scrollToY: ((CGFloat) -> Void)?
+    @ObservationIgnored var scrollToY: ((CGFloat, CGFloat?, CGFloat?) -> Void)?
+    @ObservationIgnored var cancelTapAdvanceScroll: (() -> Void)?
     @ObservationIgnored var viewportHeight: () -> CGFloat = { 0 }
     @ObservationIgnored var onNarrationSeek: ((Int, Double) -> Void)?
     @ObservationIgnored var lineGripFrame: CGRect?
@@ -421,6 +423,7 @@ final class ReaderCoordinator {
         }
 
         if case .moveLine = action, nextState != previousState {
+            cancelTapAdvanceScroll?()
             movedLineSinceSettle = true
         }
 
@@ -499,6 +502,7 @@ final class ReaderCoordinator {
     }
 
     func noteUserScroll() {
+        cancelTapAdvanceScroll?()
         guard isNarrationActive, narrationScrollMode != .detached else {
             return
         }
@@ -686,6 +690,7 @@ final class ReaderCoordinator {
               let rawTargetLine = nextLine(after: currentLine) else {
             return
         }
+        let previousLineY = y(of: currentLine)
         let targetLine = normalizedLine(rawTargetLine)
         movedLineSinceSettle = false
 
@@ -702,7 +707,12 @@ final class ReaderCoordinator {
         }
 
         if nextState != previousState {
-            withAnimation(Self.tapAdvanceAnimation) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if let previousLineY {
+                    setDirectLineY?(previousLineY, true)
+                }
                 state = nextState
             }
         }
@@ -719,7 +729,11 @@ final class ReaderCoordinator {
             lastNarratedStop = nil
             onNarrationSeek?(targetLine.piece, targetLine.fraction)
         }
-        scrollLine(targetLine, viewportFraction: Self.tapAdvanceViewportFraction)
+        scrollLine(
+            targetLine,
+            viewportFraction: Self.tapAdvanceViewportFraction,
+            fromLineY: previousLineY
+        )
     }
 
     private func scrollToNarrationTarget(_ targetLine: ReadingLine, foldedChanged: Bool) {
@@ -747,15 +761,20 @@ final class ReaderCoordinator {
         }
     }
 
-    private func scrollLine(_ activeLine: ReadingLine, viewportFraction: CGFloat) {
+    private func scrollLine(
+        _ activeLine: ReadingLine,
+        viewportFraction: CGFloat,
+        fromLineY: CGFloat? = nil
+    ) {
         if let scrollToY, let lineY = y(of: activeLine) {
             let targetY = Self.scrollTargetY(
                 forLineY: lineY,
                 viewportHeight: viewportHeight(),
                 viewportFraction: viewportFraction
             )
-            scrollToY(targetY)
+            scrollToY(targetY, fromLineY, lineY)
         } else {
+            setDirectLineY?(nil, false)
             let targetPiece = activeLine.fraction >= 1
                 ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
                 : activeLine.piece

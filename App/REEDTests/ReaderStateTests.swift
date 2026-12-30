@@ -570,7 +570,7 @@ final class ReaderStateTests: XCTestCase {
 
         var scrollTargets: [CGFloat] = []
         coordinator.viewportHeight = { 600 }
-        coordinator.scrollToY = { targetY in
+        coordinator.scrollToY = { targetY, _, _ in
             scrollTargets.append(targetY)
         }
         coordinator.send(.opened)
@@ -617,7 +617,7 @@ final class ReaderStateTests: XCTestCase {
 
         var scrollTargets: [CGFloat] = []
         coordinator.viewportHeight = { 800 }
-        coordinator.scrollToY = { targetY in
+        coordinator.scrollToY = { targetY, _, _ in
             scrollTargets.append(targetY)
         }
         coordinator.send(.opened)
@@ -690,7 +690,7 @@ final class ReaderStateTests: XCTestCase {
         var scrollTargets: [CGFloat] = []
         var seekCalls: [(Int, Double)] = []
         coordinator.viewportHeight = { 800 }
-        coordinator.scrollToY = { targetY in
+        coordinator.scrollToY = { targetY, _, _ in
             scrollTargets.append(targetY)
         }
         coordinator.onNarrationSeek = { piece, fraction in
@@ -773,7 +773,7 @@ final class ReaderStateTests: XCTestCase {
 
         var scrollTargets: [CGFloat] = []
         coordinator.viewportHeight = { 800 }
-        coordinator.scrollToY = { targetY in
+        coordinator.scrollToY = { targetY, _, _ in
             scrollTargets.append(targetY)
         }
         coordinator.send(.opened)

@@ -56,6 +56,7 @@ struct ReadingSession: View {
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
+    @State private var tapAdvanceDriver = TapAdvanceScrollDriver()
 
     private static let nextPullThreshold: CGFloat = 72
 
@@ -106,8 +107,11 @@ struct ReadingSession: View {
                         0
                     )
                 }
-                reader.scrollToY = { [weak resolvedScrollView] targetY in
-                    guard let resolvedScrollView else {
+                reader.cancelTapAdvanceScroll = { [tapAdvanceDriver] in
+                    tapAdvanceDriver.cancel()
+                }
+                reader.scrollToY = { [weak resolvedScrollView, weak reader, tapAdvanceDriver] targetY, fromLineY, toLineY in
+                    guard let resolvedScrollView, let reader else {
                         return
                     }
                     let clampedOffsetY = ReaderCoordinator.clampedContentOffsetY(
@@ -117,19 +121,18 @@ struct ReadingSession: View {
                         topInset: resolvedScrollView.adjustedContentInset.top,
                         bottomInset: resolvedScrollView.adjustedContentInset.bottom
                     )
-                    UIView.animate(
-                        withDuration: ReaderCoordinator.tapAdvanceDuration,
-                        delay: 0,
-                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
-                    ) {
-                        resolvedScrollView.setContentOffset(
-                            CGPoint(x: resolvedScrollView.contentOffset.x, y: clampedOffsetY),
-                            animated: false
-                        )
-                    }
+                    tapAdvanceDriver.animate(
+                        scrollView: resolvedScrollView,
+                        reader: reader,
+                        targetOffsetY: clampedOffsetY,
+                        fromLineY: fromLineY,
+                        toLineY: toLineY,
+                        duration: ReaderCoordinator.tapAdvanceDuration
+                    )
                 }
             },
             onScrollInteract: {
+                tapAdvanceDriver.cancel()
                 reader.noteUserScroll()
             },
             onScrollEnd: {
@@ -194,6 +197,10 @@ struct ReadingSession: View {
         articleList
         .overlay(alignment: .bottom) {
             nextArticleBubble(nextItem: nextContinueItem)
+        }
+        .onDisappear {
+            tapAdvanceDriver.cancel()
+            reader.cancelTapAdvanceScroll = nil
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: isNextArmed) { _, armed in
             armed
@@ -433,6 +440,87 @@ private struct Reveal: ViewModifier {
                     isRevealed = true
                 }
             }
+    }
+}
+
+@MainActor
+private final class TapAdvanceScrollDriver {
+    private var displayLink: CADisplayLink?
+    private weak var scrollView: UIScrollView?
+    private weak var reader: ReaderCoordinator?
+    private var startTime: CFTimeInterval = 0
+    private var duration: CFTimeInterval = 0.14
+    private var startOffsetY: CGFloat = 0
+    private var targetOffsetY: CGFloat = 0
+    private var startLineY: CGFloat?
+    private var targetLineY: CGFloat?
+
+    func animate(
+        scrollView: UIScrollView,
+        reader: ReaderCoordinator,
+        targetOffsetY: CGFloat,
+        fromLineY: CGFloat?,
+        toLineY: CGFloat?,
+        duration: TimeInterval
+    ) {
+        cancel()
+        self.scrollView = scrollView
+        self.reader = reader
+        self.startTime = CACurrentMediaTime()
+        self.duration = max(duration, 0.01)
+        self.startOffsetY = scrollView.contentOffset.y
+        self.targetOffsetY = targetOffsetY
+        self.startLineY = fromLineY
+        self.targetLineY = toLineY
+
+        if let fromLineY {
+            reader.setDirectLineY?(fromLineY, true)
+        }
+
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func cancel() {
+        displayLink?.invalidate()
+        displayLink = nil
+        reader?.setDirectLineY?(nil, false)
+        scrollView = nil
+        reader = nil
+    }
+
+    @objc private func step() {
+        guard let scrollView, let reader else {
+            cancel()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - startTime
+        let progress = min(max(elapsed / duration, 0), 1)
+        let eased = CGFloat(1 - pow(1 - progress, 3))
+        let nextOffsetY = startOffsetY + (targetOffsetY - startOffsetY) * eased
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrollView.setContentOffset(
+            CGPoint(x: scrollView.contentOffset.x, y: nextOffsetY),
+            animated: false
+        )
+        if let startLineY, let targetLineY {
+            if progress < 1 {
+                let nextLineY = startLineY + (targetLineY - startLineY) * eased
+                reader.setDirectLineY?(nextLineY, true)
+            } else {
+                reader.setDirectLineY?(targetLineY, false)
+            }
+        }
+        CATransaction.commit()
+        if progress >= 1 {
+            displayLink?.invalidate()
+            displayLink = nil
+            self.scrollView = nil
+            self.reader = nil
+        }
     }
 }
 

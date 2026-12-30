@@ -281,13 +281,22 @@ final class ArchitectureGuardTests: XCTestCase {
             readerSettings.contains("ReaderOptionsPopover"),
             "ReaderSettings must not reintroduce a divergent custom popover alongside ReaderAppearanceControls"
         )
-        for fileName in ["SpeedReader.swift", "VideoReaderView.swift"] {
+        for fileName in ["VideoReaderView.swift"] {
             let source = try contents(of: fileName)
             XCTAssertTrue(
                 source.contains("ReaderAppearanceControls("),
                 "\(fileName) must reuse ReaderAppearanceControls"
             )
         }
+        let speedReader = try contents(of: "SpeedReader.swift")
+        XCTAssertTrue(
+            speedReader.contains("struct SpeedReaderMenuControls"),
+            "SpeedReader must expose SpeedReaderMenuControls for ReaderMenu"
+        )
+        XCTAssertTrue(
+            readerMenu.contains("SpeedReaderMenuControls("),
+            "ReaderMenu must embed SpeedReaderMenuControls inline in Fast mode"
+        )
     }
 
     func testSettingsToolbarButtonsAvoidAccentFill() throws {
@@ -868,7 +877,7 @@ final class ArchitectureGuardTests: XCTestCase {
             "ContentsOverlay must use progressive top-to-bottom reveal instead of a top-slide transition"
         )
         let contentsMountSlice = try XCTUnwrap(source.range(of: "if isContentsMounted")).upperBound
-        let findBarSlice = try XCTUnwrap(source.range(of: "if reader.state.find != nil")).lowerBound
+        let findBarSlice = try XCTUnwrap(source.range(of: "if reader.state.speedStart == nil, reader.state.find != nil")).lowerBound
         XCTAssertFalse(
             String(source[contentsMountSlice ..< findBarSlice]).contains(".move(edge: .top)"),
             "MaterialReader must mount ContentsOverlay without a top-slide transition"
@@ -1401,21 +1410,39 @@ final class ArchitectureGuardTests: XCTestCase {
             materialReader.contains("ToolbarItem(placement: .principal)"),
             "MaterialReader must use .title placement instead of centered .principal"
         )
+        XCTAssertFalse(
+            materialReader.contains(".fullScreenCover("),
+            "MaterialReader must swap SpeedReader in place instead of presenting a fullScreenCover"
+        )
         XCTAssertTrue(
             materialReader.contains("ToolbarItem(placement: .title)"),
             "MaterialReader must left-align the title with .title placement"
         )
         XCTAssertTrue(
+            materialReader.contains("idealWidth: 1000, maxWidth: .infinity, alignment: .leading"),
+            "MaterialReader must keep short navigation titles left-aligned with an expanding ideal width"
+        )
+        XCTAssertTrue(
+            materialReader.contains("completionCriteria: .removed"),
+            "ReaderHeaderTitle must wait for fade-out removal before swapping text"
+        )
+        XCTAssertTrue(
             materialReader.contains(".sharedBackgroundVisibility(.hidden)"),
             "MaterialReader must keep the disclosure chevron outside the trailing glass pill"
         )
-        XCTAssertTrue(
-            speedReader.contains("ReaderHeaderTitle(") && speedReader.contains("ReaderHeaderChevron("),
-            "SpeedReader must reuse the shared ReaderHeaderTitle and ReaderHeaderChevron components"
+        XCTAssertFalse(
+            speedReader.contains("NavigationStack") || speedReader.contains(".toolbar {"),
+            "SpeedReader must reuse MaterialReader's navigation bar and contents overlay"
+        )
+        let readingSession = try contents(of: "ReadingSession.swift")
+        let coordinator = try contents(of: "ReaderCoordinator.swift")
+        XCTAssertFalse(
+            coordinator.contains("tapAdvanceLineY"),
+            "ReaderCoordinator must not drive the reading line through SwiftUI state during scroll"
         )
         XCTAssertTrue(
-            speedReader.contains(".sharedBackgroundVisibility(.hidden)"),
-            "SpeedReader must keep the disclosure chevron outside the trailing glass pill"
+            readingSession.contains("CATransaction.setDisableActions(true)") && readingSession.contains("setDirectLineY"),
+            "TapAdvanceScrollDriver must update contentOffset and reading line inside one CATransaction"
         )
     }
 }
