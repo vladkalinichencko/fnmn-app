@@ -9,6 +9,7 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     @State private var narration: AudioNarrationPlayer?
+    @State private var speedPlayer = SpeedPlayer()
     @State private var contentsPhase = ContentsPhase.closed
     @State private var contentsReveal: CGFloat = 0
     @State private var contentsTransitionID = 0
@@ -36,12 +37,20 @@ struct MaterialReader: View {
             narration?.segment(forPiece: piece)
         }
 
-        ReadingSession(
-            reader: reader,
-            narratedPiece: activeNarrationPiece,
-            narrationCursor: activeNarrationCursor,
-            narrationSegment: activeNarrationSegment
-        )
+        let activeContent = Group {
+            if let speedStart = reader.state.speedStart {
+                SpeedReader(reader: reader, player: speedPlayer, start: speedStart)
+            } else {
+                ReadingSession(
+                    reader: reader,
+                    narratedPiece: activeNarrationPiece,
+                    narrationCursor: activeNarrationCursor,
+                    narrationSegment: activeNarrationSegment
+                )
+            }
+        }
+
+        activeContent
         .blur(radius: contentsReveal * Self.contentsMaxBlur)
         .opacity(1 - contentsReveal * Self.contentsBackgroundOpacityDrop)
         .allowsHitTesting(!showsContents)
@@ -58,13 +67,13 @@ struct MaterialReader: View {
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) {
-            if reader.state.find != nil {
+            if reader.state.speedStart == nil, reader.state.find != nil {
                 FindBar(reader: reader)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            if let narration, narration.phase.isActive {
+            if reader.state.speedStart == nil, let narration, narration.phase.isActive {
                 AudioNarrationBar(player: narration)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -86,10 +95,13 @@ struct MaterialReader: View {
             ToolbarItem(placement: .title) {
                 SectionTitleButton(
                     reader: reader,
+                    activeTitleOverride: reader.state.speedStart.map { speedStart in
+                        reader.sectionTitle(before: speedPlayer.token?.block ?? speedStart.piece)
+                    },
                     showsContents: showsContents,
                     toggleContents: { setContentsVisible(!showsContents) }
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
             }
 
             if !reader.document.headings.isEmpty {
@@ -108,23 +120,9 @@ struct MaterialReader: View {
                     reader: reader,
                     page: sourceURL,
                     isListening: isNarrationActive,
-                    onListen: toggleNarration
+                    onListen: toggleNarration,
+                    speedPlayer: speedPlayer
                 )
-            }
-        }
-        .fullScreenCover(
-            isPresented: Binding(
-                get: { reader.state.speedStart != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        reader.send(.speedReading(false))
-                    }
-                }
-            )
-        ) {
-            if let speedStart = reader.state.speedStart {
-                SpeedReader(reader: reader, start: speedStart)
-                    .environment(library)
             }
         }
         .onChange(of: isNarrationActive) { _, active in
@@ -200,7 +198,16 @@ struct MaterialReader: View {
         contentsTransitionID &+= 1
         let transitionID = contentsTransitionID
         contentsPhase = .closing
-        reader.send(.jumpToHeading(headingPiece))
+        if reader.state.speedStart != nil {
+            Task {
+                await speedPlayer.jump(toHeading: headingPiece, in: reader.document)
+                if let shownLine = speedPlayer.shown {
+                    reader.send(.speedRead(shownLine))
+                }
+            }
+        } else {
+            reader.send(.jumpToHeading(headingPiece))
+        }
         withAnimation(Self.contentsCloseAnimation, completionCriteria: .removed) {
             contentsReveal = 0
         } completion: {
@@ -272,6 +279,9 @@ struct MaterialReader: View {
     }
 
     private var currentHeadingTitle: String {
+        if let speedStart = reader.state.speedStart {
+            return reader.sectionTitle(before: speedPlayer.token?.block ?? speedStart.piece)
+        }
         if let passedHeading = reader.passedHeading {
             return reader.headingTitle(at: passedHeading.index)
                 ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
@@ -290,7 +300,7 @@ struct MaterialReader: View {
                 ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
 
             Button {
-                reader.send(.jumpToHeading(heading.piece))
+                dismissAndJump(to: heading.piece)
             } label: {
                 if heading.piece == activeHeadingPiece {
                     Label(indent + headingTitle, systemImage: "checkmark")
@@ -310,18 +320,51 @@ private enum ContentsPhase: Equatable {
 
 struct ReaderHeaderTitle: View {
     let text: String
-    var transitionID: String?
+    @State private var displayedText: String
+    @State private var opacity: Double = 1
+    @State private var swapID = 0
+
+    init(text: String) {
+        self.text = text
+        _displayedText = State(initialValue: text)
+    }
 
     var body: some View {
-        Text(text)
+        Text(displayedText)
             .font(.headline)
             .lineLimit(1)
             .truncationMode(.tail)
-            .id(transitionID ?? text)
-            .transition(.blurReplace)
             .foregroundStyle(.primary)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .opacity(opacity)
+            .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
+            .onChange(of: text) { _, nextText in
+                guard nextText != displayedText else {
+                    if opacity < 1 {
+                        withAnimation(.easeIn(duration: 0.12)) {
+                            opacity = 1
+                        }
+                    }
+                    return
+                }
+                swapID &+= 1
+                let activeSwapID = swapID
+                withAnimation(.easeOut(duration: 0.08), completionCriteria: .removed) {
+                    opacity = 0
+                } completion: {
+                    guard activeSwapID == swapID else {
+                        return
+                    }
+                    var swapTransaction = Transaction()
+                    swapTransaction.disablesAnimations = true
+                    withTransaction(swapTransaction) {
+                        displayedText = nextText
+                    }
+                    withAnimation(.easeIn(duration: 0.12)) {
+                        opacity = 1
+                    }
+                }
+            }
     }
 }
 
@@ -333,12 +376,14 @@ struct ReaderHeaderChevron: View {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(REEDColor.metaText)
             .rotationEffect(.degrees(isOpen ? 180 : 0))
+            .frame(width: 24, height: 24, alignment: .trailing)
             .accessibilityLabel(isOpen ? "Close Contents" : "Open Contents")
     }
 }
 
 private struct SectionTitleButton: View {
     let reader: ReaderCoordinator
+    var activeTitleOverride: String?
     let showsContents: Bool
     let toggleContents: () -> Void
 
@@ -347,6 +392,9 @@ private struct SectionTitleButton: View {
     }
 
     private var headingLabel: String {
+        if let activeTitleOverride {
+            return activeTitleOverride
+        }
         if let passedHeading {
             return reader.headingTitle(at: passedHeading.index)
                 ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
@@ -356,20 +404,16 @@ private struct SectionTitleButton: View {
 
     var body: some View {
         if reader.document.headings.isEmpty {
-            if let passedHeading {
+            if let activeTitleOverride {
+                ReaderHeaderTitle(text: activeTitleOverride)
+            } else if let passedHeading {
                 let headingTitle = reader.headingTitle(at: passedHeading.index)
                     ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
-                ReaderHeaderTitle(
-                    text: headingTitle,
-                    transitionID: String(passedHeading.index)
-                )
+                ReaderHeaderTitle(text: headingTitle)
             }
         } else {
             Button(action: toggleContents) {
-                ReaderHeaderTitle(
-                    text: showsContents ? "Contents" : headingLabel,
-                    transitionID: showsContents ? "__contents__" : headingLabel
-                )
+                ReaderHeaderTitle(text: showsContents ? "Contents" : headingLabel)
             }
             .buttonStyle(.plain)
             .animation(REEDMotion.snappy, value: showsContents)

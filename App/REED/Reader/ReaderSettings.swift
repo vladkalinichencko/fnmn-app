@@ -460,6 +460,7 @@ struct ReaderMenu: View {
     let page: URL?
     var isListening = false
     var onListen: (() -> Void)?
+    var speedPlayer: SpeedPlayer?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
@@ -469,7 +470,8 @@ struct ReaderMenu: View {
     }
 
     var body: some View {
-        let isColumn = reader.state.speedStart == nil
+        let isFast = reader.state.speedStart != nil
+        let isColumn = !isFast
         Menu {
             Picker("Reading Mode", selection: mode) {
                 Label("Reader", systemImage: "doc.plaintext")
@@ -483,8 +485,12 @@ struct ReaderMenu: View {
             }
             .pickerStyle(.palette)
 
+            if isFast, let speedPlayer {
+                SpeedReaderMenuControls(kind: reader.kind, player: speedPlayer)
+            }
+
             Section {
-                ReaderAppearanceControls()
+                ReaderAppearanceControls(showsColumn: isColumn)
             }
 
             Section {

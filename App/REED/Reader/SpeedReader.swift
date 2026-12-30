@@ -10,11 +10,10 @@ enum SpeedPlayback: Equatable {
 }
 
 enum SpeedBubblePhysics {
-    static let followSpring = Animation.spring(response: 0.22, dampingFraction: 0.68)
-    static let morphSpring = Animation.spring(response: 0.24, dampingFraction: 0.56)
+    static let morphSpring = Animation.spring(response: 0.18, dampingFraction: 0.68)
     static let edgeCoefficient: CGFloat = 0.24
     static let edgeLimit: CGFloat = 42
-    static let maxStretch: CGFloat = 0.14
+    static let maxStretch: CGFloat = 0.12
     static let horizontalMargin: CGFloat = 52
     static let topMargin: CGFloat = 44
     static let verticalOffset: CGFloat = 52
@@ -103,7 +102,6 @@ struct SpeedPress: Equatable {
     static let speedRange = 150...600
     static let speedStep = 5
     static let holdDelay = Duration.milliseconds(20)
-    static let bubbleIdleDuration = Duration.milliseconds(1500)
     static let bubbleRevealAnimation = Animation.spring(response: 0.11, dampingFraction: 0.78)
 
     private(set) var phase = Phase.idle
@@ -786,37 +784,21 @@ final class SpeedPlayer {
     }
 }
 
-struct SpeedReader: View {
-    @Environment(LibraryModel.self) private var library
-    @Environment(\.scenePhase) private var scenePhase
-    let reader: ReaderCoordinator
-    let start: ReadingLine
+struct SpeedReaderMenuControls: View {
+    let kind: REEDCore.Material.Kind
+    let player: SpeedPlayer
     private let wordsPerMinuteKey: String
     private let orientationKey: String
-    @State private var player = SpeedPlayer()
-    @State private var press = SpeedPress()
-    @State private var holdTask: Task<Void, Never>?
-    @State private var bubbleShowsSpeed = false
-    @State private var bubbleIdleTask: Task<Void, Never>?
-    @State private var bubbleDecayTask: Task<Void, Never>?
-    @State private var bubbleAnchor = CGPoint.zero
-    @State private var bubbleStretch: CGFloat = 0
-    @State private var ribbonPosition = 0.0
-    @State private var lastDragSample: (location: CGPoint, time: Date)?
-    @State private var lastSavedLine: ReadingLine?
-    @State private var stageSize = CGSize.zero
     @AppStorage private var wordsPerMinute: Int
     @AppStorage private var wordsPerFrameSetting: Int
     @AppStorage private var orientationRaw: String
     @AppStorage private var pauseProfileJSON: String
-    @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
-    @AppStorage(ReaderAppearance.typeSizeKey) private var typeSize = ReaderAppearance.defaultSize
-    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
 
-    init(reader: ReaderCoordinator, start: ReadingLine) {
-        self.reader = reader
-        self.start = start
-        let kind = reader.kind
+    private static let controlStep = 25
+
+    init(kind: REEDCore.Material.Kind, player: SpeedPlayer) {
+        self.kind = kind
+        self.player = player
         let wpmKey = ReaderAppearance.SpeedSetting.wordsPerMinute.key(kind)
         let axisKey = "readerSpeedOrientation.\(kind == .book ? "book" : "article")"
         self.wordsPerMinuteKey = wpmKey
@@ -829,9 +811,6 @@ struct SpeedReader: View {
         _orientationRaw = AppStorage(wrappedValue: SpeedOrientation.horizontal.rawValue, axisKey)
         _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
     }
-
-    private static let controlStep = 25
-    private static let twoWordFontScale: CGFloat = 0.78
 
     private var orientation: SpeedOrientation {
         get {
@@ -849,7 +828,6 @@ struct SpeedReader: View {
             set: { updated in
                 orientation = updated
                 player.orientation = updated
-                snapRibbonPosition()
             }
         )
     }
@@ -860,70 +838,139 @@ struct SpeedReader: View {
             set: { updated in
                 wordsPerFrameSetting = updated
                 player.wordsPerFrame = updated
-                snapRibbonPosition()
             }
         )
     }
 
+    private var pauseProfile: SpeedPauseProfile {
+        SpeedPauseProfile(json: pauseProfileJSON)
+    }
+
     var body: some View {
-        let activeBlock = player.token?.block ?? start.piece
-        let title = sectionTitle(of: activeBlock)
-
-        NavigationStack {
-            VStack(spacing: 0) {
-                stage
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .modifier(ReaderAppearanceModifier())
-                chapterProgressBar
-                    .padding(.bottom, REEDSpacing.xs)
+        Picker("Layout", selection: orientationBinding) {
+            Label("Horizontal", systemImage: "arrow.left.and.right")
+                .tag(SpeedOrientation.horizontal)
+            Label("Vertical", systemImage: "arrow.up.and.down")
+                .tag(SpeedOrientation.vertical)
+        }
+        .pickerStyle(.palette)
+        Picker("Words", selection: wordsPerFrameBinding) {
+            Label("1 word", systemImage: "1.square").tag(1)
+            Label("2 words", systemImage: "2.square").tag(2)
+        }
+        .pickerStyle(.palette)
+        Section {
+            Text("\(wordsPerMinute) wpm")
+            ControlGroup {
+                Button("Slower", systemImage: "minus") {
+                    persistSpeed(wordsPerMinute - Self.controlStep)
+                }
+                .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
+                Button("Faster", systemImage: "plus") {
+                    persistSpeed(wordsPerMinute + Self.controlStep)
+                }
+                .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
             }
-            .reedCanvasBackground(background.canvas)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done", systemImage: "xmark") {
-                        apply(press.cancel())
-                        persistSpeed(player.wordsPerMinute)
-                        saveShown()
-                        reader.send(.speedReading(false))
-                    }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.primary)
-                }
-
-                ToolbarItem(placement: .title) {
-                    if reader.document.headings.isEmpty {
-                        ReaderHeaderTitle(text: title)
-                    } else {
-                        Menu {
-                            chapterMenuItems(activeBlock: activeBlock)
-                        } label: {
-                            ReaderHeaderTitle(text: title)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-
-                if !reader.document.headings.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            chapterMenuItems(activeBlock: activeBlock)
-                        } label: {
-                            ReaderHeaderChevron()
+            .menuActionDismissBehavior(.disabled)
+        }
+        Menu("Pauses", systemImage: "pause.circle") {
+            ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
+                Section(kind.name) {
+                    Picker("Level", selection: Binding(
+                        get: { pauseProfile[kind] },
+                        set: { set($0, for: kind) }
+                    )) {
+                        ForEach(SpeedPauseLevel.allCases, id: \.self) { level in
+                            Text(level.name).tag(level)
                         }
                     }
-                    .sharedBackgroundVisibility(.hidden)
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    speedOptionsMenu
+                    Text(kind.detail)
                 }
             }
         }
-        .tint(REEDColor.accent)
-        .environment(reader)
+    }
+
+    private func persistSpeed(_ updatedSpeed: Int) {
+        let clamped = SpeedPress.clampSpeed(updatedSpeed)
+        player.wordsPerMinute = clamped
+        if wordsPerMinute != clamped {
+            wordsPerMinute = clamped
+        }
+        UserDefaults.standard.set(clamped, forKey: wordsPerMinuteKey)
+    }
+
+    private func set(_ level: SpeedPauseLevel, for kind: SpeedPauseKind) {
+        var updatedProfile = pauseProfile
+        updatedProfile.set(level, for: kind)
+        pauseProfileJSON = updatedProfile.json
+    }
+}
+
+struct SpeedReader: View {
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.scenePhase) private var scenePhase
+    let reader: ReaderCoordinator
+    let player: SpeedPlayer
+    let start: ReadingLine
+    private let wordsPerMinuteKey: String
+    private let orientationKey: String
+    @State private var press = SpeedPress()
+    @State private var holdTask: Task<Void, Never>?
+    @State private var bubbleDecayTask: Task<Void, Never>?
+    @State private var bubbleAnchor = CGPoint.zero
+    @State private var bubbleStretch: CGFloat = 0
+    @State private var bubbleDecayID = 0
+    @State private var ribbonPosition = 0.0
+    @State private var lastDragSample: (location: CGPoint, time: Date)?
+    @State private var lastSavedLine: ReadingLine?
+    @State private var stageSize = CGSize.zero
+    @AppStorage private var wordsPerMinute: Int
+    @AppStorage private var wordsPerFrameSetting: Int
+    @AppStorage private var orientationRaw: String
+    @AppStorage private var pauseProfileJSON: String
+    @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
+    @AppStorage(ReaderAppearance.typeSizeKey) private var typeSize = ReaderAppearance.defaultSize
+    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
+
+    init(reader: ReaderCoordinator, player: SpeedPlayer, start: ReadingLine) {
+        self.reader = reader
+        self.player = player
+        self.start = start
+        let kind = reader.kind
+        let wpmKey = ReaderAppearance.SpeedSetting.wordsPerMinute.key(kind)
+        let axisKey = "readerSpeedOrientation.\(kind == .book ? "book" : "article")"
+        self.wordsPerMinuteKey = wpmKey
+        self.orientationKey = axisKey
+        _wordsPerMinute = AppStorage(wrappedValue: 250, wpmKey)
+        _wordsPerFrameSetting = AppStorage(
+            wrappedValue: 1,
+            ReaderAppearance.SpeedSetting.wordsPerFrame.key(kind)
+        )
+        _orientationRaw = AppStorage(wrappedValue: SpeedOrientation.horizontal.rawValue, axisKey)
+        _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
+    }
+
+    private static let twoWordFontScale: CGFloat = 0.78
+
+    private var orientation: SpeedOrientation {
+        get {
+            SpeedOrientation(rawValue: orientationRaw) ?? .horizontal
+        }
+        nonmutating set {
+            orientationRaw = newValue.rawValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: orientationKey)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            stage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            chapterProgressBar
+                .padding(.horizontal, REEDSpacing.gutter)
+                .padding(.bottom, REEDSpacing.xs)
+        }
+        .reedCanvasBackground(background.canvas)
         .task {
             #if DEBUG && targetEnvironment(simulator)
             let qaRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] ?? ""
@@ -968,7 +1015,7 @@ struct SpeedReader: View {
                 return
             }
             let target = Double(player.activeRowIndex)
-            if player.isPlaying {
+            if player.isPlaying || abs(target - ribbonPosition) > 5 {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -1014,90 +1061,8 @@ struct SpeedReader: View {
         }
     }
 
-    private var speedOptionsMenu: some View {
-        Menu("Speed Reading Options", systemImage: "slider.horizontal.3") {
-            Picker("Layout", selection: orientationBinding) {
-                Label("Horizontal", systemImage: "arrow.left.and.right")
-                    .tag(SpeedOrientation.horizontal)
-                Label("Vertical", systemImage: "arrow.up.and.down")
-                    .tag(SpeedOrientation.vertical)
-            }
-            .pickerStyle(.palette)
-            Picker("Words", selection: wordsPerFrameBinding) {
-                Label("1 word", systemImage: "1.square").tag(1)
-                Label("2 words", systemImage: "2.square").tag(2)
-            }
-            .pickerStyle(.palette)
-            Section {
-                Text("\(wordsPerMinute) wpm")
-                ControlGroup {
-                    Button("Slower", systemImage: "minus") {
-                        persistSpeed(wordsPerMinute - Self.controlStep)
-                    }
-                    .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
-                    Button("Faster", systemImage: "plus") {
-                        persistSpeed(wordsPerMinute + Self.controlStep)
-                    }
-                    .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
-                }
-                .menuActionDismissBehavior(.disabled)
-            }
-            Menu("Pauses", systemImage: "pause.circle") {
-                ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
-                    Section(kind.name) {
-                        Picker("Level", selection: Binding(
-                            get: { pauseProfile[kind] },
-                            set: { set($0, for: kind) }
-                        )) {
-                            ForEach(SpeedPauseLevel.allCases, id: \.self) { level in
-                                Text(level.name).tag(level)
-                            }
-                        }
-                        Text(kind.detail)
-                    }
-                }
-            }
-            ReaderAppearanceControls(showsColumn: false)
-        }
-        .labelStyle(.iconOnly)
-        .foregroundStyle(.primary)
-    }
-
-    @ViewBuilder
-    private func chapterMenuItems(activeBlock: Int) -> some View {
-        let activeHeadingPiece = reader.document.heading(before: activeBlock)?.index
-        let baseLevel = reader.document.headings.map(\.level).min() ?? 1
-
-        ForEach(reader.document.headings) { heading in
-            let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
-            let headingTitle = reader.headingTitle(at: heading.piece)
-                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
-
-            Button {
-                apply(press.cancel())
-                Task {
-                    await player.jump(toHeading: heading.piece, in: reader.document)
-                    snapRibbonPosition()
-                    saveShown()
-                }
-            } label: {
-                if heading.piece == activeHeadingPiece {
-                    Label(indent + headingTitle, systemImage: "checkmark")
-                } else {
-                    Text(indent + headingTitle)
-                }
-            }
-        }
-    }
-
     private var pauseProfile: SpeedPauseProfile {
         SpeedPauseProfile(json: pauseProfileJSON)
-    }
-
-    private func set(_ level: SpeedPauseLevel, for kind: SpeedPauseKind) {
-        var updatedProfile = pauseProfile
-        updatedProfile.set(level, for: kind)
-        pauseProfileJSON = updatedProfile.json
     }
 
     private var chapterProgressBar: some View {
@@ -1178,7 +1143,7 @@ struct SpeedReader: View {
                 .frame(width: 0, height: 0)
                 .overlay(alignment: .bottom) {
                     if showsBubble {
-                        speedBubble(forcesDigits: showsPreviewBubble)
+                        speedBubble()
                             .transition(
                                 .scale(scale: 0.42, anchor: .bottom)
                                     .combined(with: .opacity)
@@ -1193,6 +1158,9 @@ struct SpeedReader: View {
                 .allowsHitTesting(false)
         }
         .sensoryFeedback(.selection, trigger: player.scrubTick)
+        .sensoryFeedback(.impact(weight: .heavy, intensity: 1.0), trigger: press.isHolding) { _, isHolding in
+            isHolding
+        }
         .gesture(stageGesture(rowCount: rows.count))
         .accessibilityElement()
         .accessibilityLabel(activeRow.text)
@@ -1221,34 +1189,24 @@ struct SpeedReader: View {
         }
     }
 
-    private func speedBubble(forcesDigits: Bool = false) -> some View {
-        let showsDigits = bubbleShowsSpeed || forcesDigits
-        return Group {
-            if showsDigits {
-                Text("\(wordsPerMinute)")
-                    .font(.title2.weight(.bold).monospacedDigit())
-                    .contentTransition(.numericText(value: Double(wordsPerMinute)))
-                    .fixedSize()
-            } else {
-                Image(systemName: "play.fill")
-                    .font(.title3.weight(.semibold))
-                    .transition(.scale(scale: 0.7).combined(with: .opacity))
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, showsDigits ? REEDSpacing.section : REEDSpacing.md)
-        .padding(.vertical, REEDSpacing.md)
-        .frame(minWidth: 96, minHeight: 70)
-        .glassEffect(.regular, in: Capsule())
-        .fixedSize()
-        .scaleEffect(
-            x: 1 + bubbleStretch,
-            y: 1 - bubbleStretch * 0.65,
-            anchor: .bottom
-        )
-        .animation(SpeedPress.bubbleRevealAnimation, value: showsDigits)
-        .animation(REEDMotion.snappy, value: wordsPerMinute)
-        .allowsHitTesting(false)
+    private func speedBubble() -> some View {
+        Text("\(wordsPerMinute)")
+            .font(.title2.weight(.bold).monospacedDigit())
+            .contentTransition(.numericText(value: Double(wordsPerMinute)))
+            .fixedSize()
+            .foregroundStyle(.primary)
+            .padding(.horizontal, REEDSpacing.section)
+            .padding(.vertical, REEDSpacing.md)
+            .frame(minWidth: 96, minHeight: 70)
+            .glassEffect(.regular, in: Capsule())
+            .fixedSize()
+            .scaleEffect(
+                x: 1 + bubbleStretch,
+                y: 1 - bubbleStretch * 0.65,
+                anchor: .bottom
+            )
+            .animation(REEDMotion.snappy, value: wordsPerMinute)
+            .allowsHitTesting(false)
     }
 
     private func stageGesture(rowCount: Int) -> some Gesture {
@@ -1303,26 +1261,35 @@ struct SpeedReader: View {
     private func updateBubblePhysics(at location: CGPoint, velocityX: CGFloat) {
         let targetAnchor = SpeedBubblePhysics.anchorPoint(for: location, in: stageSize)
         let targetStretch = SpeedBubblePhysics.velocityStretch(velocityX: velocityX)
-        withAnimation(SpeedBubblePhysics.followSpring) {
+        var anchorTransaction = Transaction()
+        anchorTransaction.disablesAnimations = true
+        withTransaction(anchorTransaction) {
             bubbleAnchor = targetAnchor
         }
-        withAnimation(SpeedBubblePhysics.morphSpring) {
-            bubbleStretch = targetStretch
-        }
-        scheduleBubblePhysicsDecay()
-    }
-
-    private func scheduleBubblePhysicsDecay() {
-        bubbleDecayTask?.cancel()
-        bubbleDecayTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(65))
-            guard !Task.isCancelled, press.isHolding else {
-                return
-            }
+        if abs(targetStretch - bubbleStretch) > 0.015 {
             withAnimation(SpeedBubblePhysics.morphSpring) {
-                bubbleStretch = 0
+                bubbleStretch = targetStretch
             }
-            bubbleDecayTask = nil
+        }
+        bubbleDecayID &+= 1
+        if bubbleDecayTask == nil {
+            bubbleDecayTask = Task { @MainActor in
+                var observedID = bubbleDecayID
+                while !Task.isCancelled, press.isHolding {
+                    try? await Task.sleep(for: .milliseconds(75))
+                    guard !Task.isCancelled, press.isHolding else {
+                        break
+                    }
+                    if bubbleDecayID == observedID {
+                        withAnimation(SpeedBubblePhysics.morphSpring) {
+                            bubbleStretch = 0
+                        }
+                        break
+                    }
+                    observedID = bubbleDecayID
+                }
+                bubbleDecayTask = nil
+            }
         }
     }
 
@@ -1352,10 +1319,6 @@ struct SpeedReader: View {
         }
         if let updatedSpeed = update.wordsPerMinute {
             persistSpeed(updatedSpeed)
-            if press.isHolding {
-                bubbleShowsSpeed = true
-                scheduleBubbleIdleRevert()
-            }
         }
         if update.startsPlayback {
             if let location = press.bubbleLocation {
@@ -1366,15 +1329,9 @@ struct SpeedReader: View {
                     bubbleStretch = 0
                 }
             }
-            bubbleShowsSpeed = false
-            bubbleIdleTask?.cancel()
-            bubbleIdleTask = nil
             player.play(ramping: true, advanceImmediately: true)
         }
         if update.pausesPlayback {
-            bubbleShowsSpeed = false
-            bubbleIdleTask?.cancel()
-            bubbleIdleTask = nil
             player.pause()
             saveShown()
         }
@@ -1412,22 +1369,6 @@ struct SpeedReader: View {
             wordsPerMinute = clamped
         }
         UserDefaults.standard.set(clamped, forKey: wordsPerMinuteKey)
-    }
-
-    private func scheduleBubbleIdleRevert() {
-        bubbleIdleTask?.cancel()
-        bubbleIdleTask = Task { @MainActor in
-            try? await Task.sleep(for: SpeedPress.bubbleIdleDuration)
-            guard !Task.isCancelled, press.isHolding else {
-                return
-            }
-            bubbleShowsSpeed = false
-            bubbleIdleTask = nil
-        }
-    }
-
-    private func sectionTitle(of block: Int) -> String {
-        reader.sectionTitle(before: block)
     }
 
     private func saveShown() {
