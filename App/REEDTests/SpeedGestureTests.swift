@@ -262,14 +262,35 @@ final class SpeedGestureTests: XCTestCase {
         XCTAssertGreaterThan(rightPull, 300)
         XCTAssertLessThan(rightPull, 300 + SpeedBubblePhysics.edgeLimit)
 
-        XCTAssertEqual(SpeedBubblePhysics.tiltAngle(velocityX: 0), 0)
-        let rightTilt = SpeedBubblePhysics.tiltAngle(velocityX: 900)
-        XCTAssertLessThan(rightTilt, 0)
-        XCTAssertGreaterThanOrEqual(rightTilt, -SpeedBubblePhysics.maxTiltDegrees)
+        XCTAssertEqual(SpeedBubblePhysics.velocityStretch(velocityX: 0), 0)
+        let rightStretch = SpeedBubblePhysics.velocityStretch(velocityX: 900)
+        XCTAssertGreaterThan(rightStretch, 0)
+        XCTAssertLessThanOrEqual(rightStretch, SpeedBubblePhysics.maxStretch)
 
-        let leftTilt = SpeedBubblePhysics.tiltAngle(velocityX: -900)
-        XCTAssertGreaterThan(leftTilt, 0)
-        XCTAssertLessThanOrEqual(leftTilt, SpeedBubblePhysics.maxTiltDegrees)
+        let leftStretch = SpeedBubblePhysics.velocityStretch(velocityX: -900)
+        XCTAssertEqual(leftStretch, rightStretch, accuracy: 0.0001)
+    }
+
+    func testReleasingAfterSpeedAdjustmentKeepsDisplayedSpeed() {
+        var press = SpeedPress()
+        _ = press.land(at: CGPoint(x: 150, y: 250))
+        _ = press.hold(baseWordsPerMinute: 250)
+
+        let moved = press.move(
+            to: CGPoint(x: 230, y: 250),
+            currentIndex: 0,
+            tokenCount: 10,
+            velocityX: 400
+        )
+        XCTAssertNotNil(moved.wordsPerMinute)
+
+        let released = press.end(
+            at: CGPoint(x: 230, y: 250),
+            predictedLocation: CGPoint(x: 230, y: 250),
+            velocityX: 0
+        )
+        XCTAssertTrue(released.pausesPlayback)
+        XCTAssertNil(released.wordsPerMinute)
     }
 
     func testScrubPositionDampsBeyondListBounds() {

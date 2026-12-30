@@ -10,12 +10,11 @@ enum SpeedPlayback: Equatable {
 }
 
 enum SpeedBubblePhysics {
-    static let followSpring = Animation.spring(response: 0.26, dampingFraction: 0.62)
-    static let tiltSpring = Animation.spring(response: 0.30, dampingFraction: 0.50)
+    static let followSpring = Animation.spring(response: 0.22, dampingFraction: 0.68)
+    static let morphSpring = Animation.spring(response: 0.24, dampingFraction: 0.56)
     static let edgeCoefficient: CGFloat = 0.24
     static let edgeLimit: CGFloat = 42
-    static let maxTiltDegrees = 11.0
-    static let maxStretch: CGFloat = 0.08
+    static let maxStretch: CGFloat = 0.14
     static let horizontalMargin: CGFloat = 52
     static let topMargin: CGFloat = 44
     static let verticalOffset: CGFloat = 52
@@ -43,12 +42,8 @@ enum SpeedBubblePhysics {
         return value
     }
 
-    static func tiltAngle(velocityX: CGFloat, maxDegrees: Double = maxTiltDegrees) -> Double {
-        -tanh(Double(velocityX) / 620) * maxDegrees
-    }
-
     static func velocityStretch(velocityX: CGFloat, maxStretch: CGFloat = maxStretch) -> CGFloat {
-        CGFloat(min(abs(velocityX) / 2600, 1)) * maxStretch
+        CGFloat(tanh(Double(abs(velocityX)) / 900)) * maxStretch
     }
 
     static func anchorPoint(
@@ -107,9 +102,9 @@ struct SpeedPress: Equatable {
     static let maxMomentumDistance: CGFloat = 216
     static let speedRange = 150...600
     static let speedStep = 5
-    static let holdDelay = Duration.milliseconds(25)
+    static let holdDelay = Duration.milliseconds(20)
     static let bubbleIdleDuration = Duration.milliseconds(1500)
-    static let bubbleRevealAnimation = Animation.spring(response: 0.14, dampingFraction: 0.72)
+    static let bubbleRevealAnimation = Animation.spring(response: 0.11, dampingFraction: 0.78)
 
     private(set) var phase = Phase.idle
 
@@ -283,9 +278,12 @@ struct SpeedPress: Equatable {
 
         case let .holding(start, current, baseWordsPerMinute, wasAdjusting):
             phase = .idle
+            if wasAdjusting {
+                return Update(pausesPlayback: true)
+            }
             let finalPoint = location ?? current
             let deltaX = finalPoint.x - start.x
-            if wasAdjusting || abs(deltaX) > Self.dragSlop {
+            if abs(deltaX) > Self.dragSlop {
                 let finalSpeed = Self.speedUpdate(
                     from: baseWordsPerMinute,
                     deltaX: deltaX,
@@ -815,7 +813,6 @@ struct SpeedReader: View {
     @State private var bubbleIdleTask: Task<Void, Never>?
     @State private var bubbleDecayTask: Task<Void, Never>?
     @State private var bubbleAnchor = CGPoint.zero
-    @State private var bubbleTilt = 0.0
     @State private var bubbleStretch: CGFloat = 0
     @State private var ribbonPosition = 0.0
     @State private var lastDragSample: (location: CGPoint, time: Date)?
@@ -896,14 +893,15 @@ struct SpeedReader: View {
                 ToolbarItem(placement: .title) {
                     if reader.document.headings.isEmpty {
                         ReaderHeaderTitle(text: title)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Menu {
                             chapterMenuItems(activeBlock: activeBlock)
                         } label: {
                             ReaderHeaderTitle(text: title)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
@@ -1193,7 +1191,6 @@ struct SpeedReader: View {
             if showsDigits {
                 Text("\(wordsPerMinute)")
                     .font(.title2.weight(.bold).monospacedDigit())
-                    .contentTransition(.numericText(value: Double(wordsPerMinute)))
                     .fixedSize()
             } else {
                 Image(systemName: "play.fill")
@@ -1209,12 +1206,10 @@ struct SpeedReader: View {
         .fixedSize()
         .scaleEffect(
             x: 1 + bubbleStretch,
-            y: 1 - bubbleStretch * 0.6,
+            y: 1 - bubbleStretch * 0.65,
             anchor: .bottom
         )
-        .rotationEffect(.degrees(bubbleTilt), anchor: .bottom)
-        .animation(REEDMotion.snappy, value: showsDigits)
-        .animation(REEDMotion.snappy, value: wordsPerMinute)
+        .animation(SpeedPress.bubbleRevealAnimation, value: showsDigits)
         .allowsHitTesting(false)
     }
 
@@ -1269,13 +1264,11 @@ struct SpeedReader: View {
 
     private func updateBubblePhysics(at location: CGPoint, velocityX: CGFloat) {
         let targetAnchor = SpeedBubblePhysics.anchorPoint(for: location, in: stageSize)
-        let targetTilt = SpeedBubblePhysics.tiltAngle(velocityX: velocityX)
         let targetStretch = SpeedBubblePhysics.velocityStretch(velocityX: velocityX)
         withAnimation(SpeedBubblePhysics.followSpring) {
             bubbleAnchor = targetAnchor
         }
-        withAnimation(SpeedBubblePhysics.tiltSpring) {
-            bubbleTilt = targetTilt
+        withAnimation(SpeedBubblePhysics.morphSpring) {
             bubbleStretch = targetStretch
         }
         scheduleBubblePhysicsDecay()
@@ -1288,8 +1281,7 @@ struct SpeedReader: View {
             guard !Task.isCancelled, press.isHolding else {
                 return
             }
-            withAnimation(SpeedBubblePhysics.tiltSpring) {
-                bubbleTilt = 0
+            withAnimation(SpeedBubblePhysics.morphSpring) {
                 bubbleStretch = 0
             }
             bubbleDecayTask = nil
@@ -1299,8 +1291,7 @@ struct SpeedReader: View {
     private func resetBubblePhysics() {
         bubbleDecayTask?.cancel()
         bubbleDecayTask = nil
-        withAnimation(SpeedBubblePhysics.tiltSpring) {
-            bubbleTilt = 0
+        withAnimation(SpeedBubblePhysics.morphSpring) {
             bubbleStretch = 0
         }
     }
@@ -1334,7 +1325,6 @@ struct SpeedReader: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     bubbleAnchor = SpeedBubblePhysics.anchorPoint(for: location, in: stageSize)
-                    bubbleTilt = 0
                     bubbleStretch = 0
                 }
             }
