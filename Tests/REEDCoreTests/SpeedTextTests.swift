@@ -261,4 +261,11 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     #expect(SpeedPause.sentence < SpeedPause.paragraph)
 }
 
+@Test func twoWordRowsPairAdjacentWordsWithinLimitAndRespectPauses() {
+    let text = SpeedText(tokens: SpeedText.tokens(in: .text("Most non-fiction assumes reading, once."), at: 0))
+    let paired = text.rows(for: .horizontal, wordsPerFrame: 2)
+    #expect(paired.map(\.text) == ["Most non-fiction", "assumes reading,", "once."])
+    #expect(paired == text.rows(for: .vertical, wordsPerFrame: 2))
+}
+
 
