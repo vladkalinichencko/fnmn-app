@@ -420,12 +420,12 @@ final class SpeedPlayer {
     }
     var wordsPerFrame = 1 {
         didSet {
-            if mode != .playing, let text {
-                frame = text.frame(at: frame.lowerBound, words: wordsPerFrame)
+            guard wordsPerFrame != oldValue else {
+                return
             }
+            rebuildRows(preservingToken: frame.lowerBound)
         }
     }
-    @ObservationIgnored private var cachedVerticalRows: [SpeedRow] = []
     @ObservationIgnored private var clock: Task<Void, Never>?
     @ObservationIgnored private var coastTask: Task<Void, Never>?
     @ObservationIgnored private var rampStartedAt: Date?
@@ -450,13 +450,9 @@ final class SpeedPlayer {
             return
         }
         reportedAt = .now
-        let loaded = await Task.detached(priority: .userInitiated) {
-            let speedText = SpeedText(document: document)
-            let vertical = speedText.rows(for: .vertical)
-            return (speedText, vertical)
+        let loadedText = await Task.detached(priority: .userInitiated) {
+            SpeedText(document: document)
         }.value
-        let loadedText = loaded.0
-        cachedVerticalRows = loaded.1
         let initialIndex = loadedText.startIndex(for: start)
         startIndex = initialIndex
         text = loadedText
@@ -475,13 +471,9 @@ final class SpeedPlayer {
             show(targetIndex)
             return
         }
-        let reloaded = await Task.detached(priority: .userInitiated) {
-            let speedText = SpeedText(document: document)
-            let vertical = speedText.rows(for: .vertical)
-            return (speedText, vertical)
+        let reloadedText = await Task.detached(priority: .userInitiated) {
+            SpeedText(document: document)
         }.value
-        let reloadedText = reloaded.0
-        cachedVerticalRows = reloaded.1
         let targetIndex = reloadedText.startIndex(for: ReadingLine(piece: piece, fraction: 0))
         priorShownWords += furthest.map { max($0 - startIndex + 1, 0) } ?? 0
         furthest = nil
@@ -663,12 +655,7 @@ final class SpeedPlayer {
             frame = 0..<0
             return
         }
-        let builtRows: [SpeedRow] = switch orientation {
-        case .horizontal:
-            text.rows(for: .horizontal)
-        case .vertical:
-            cachedVerticalRows.isEmpty ? text.rows(for: .vertical) : cachedVerticalRows
-        }
+        let builtRows = text.rows(for: orientation, wordsPerFrame: wordsPerFrame)
         rows = builtRows
         let clampedToken = text.clampedIndex(tokenIndex)
         let rowIndex = SpeedText.rowIndex(forToken: clampedToken, in: builtRows)
@@ -819,6 +806,7 @@ struct SpeedReader: View {
     @State private var lastSavedLine: ReadingLine?
     @State private var stageSize = CGSize.zero
     @AppStorage private var wordsPerMinute: Int
+    @AppStorage private var wordsPerFrameSetting: Int
     @AppStorage private var orientationRaw: String
     @AppStorage private var pauseProfileJSON: String
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
@@ -834,11 +822,16 @@ struct SpeedReader: View {
         self.wordsPerMinuteKey = wpmKey
         self.orientationKey = axisKey
         _wordsPerMinute = AppStorage(wrappedValue: 250, wpmKey)
+        _wordsPerFrameSetting = AppStorage(
+            wrappedValue: 1,
+            ReaderAppearance.SpeedSetting.wordsPerFrame.key(kind)
+        )
         _orientationRaw = AppStorage(wrappedValue: SpeedOrientation.horizontal.rawValue, axisKey)
         _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
     }
 
     private static let controlStep = 25
+    private static let twoWordFontScale: CGFloat = 0.78
 
     private var orientation: SpeedOrientation {
         get {
@@ -861,6 +854,17 @@ struct SpeedReader: View {
         )
     }
 
+    private var wordsPerFrameBinding: Binding<Int> {
+        Binding(
+            get: { wordsPerFrameSetting >= 2 ? 2 : 1 },
+            set: { updated in
+                wordsPerFrameSetting = updated
+                player.wordsPerFrame = updated
+                snapRibbonPosition()
+            }
+        )
+    }
+
     var body: some View {
         let activeBlock = player.token?.block ?? start.piece
         let title = sectionTitle(of: activeBlock)
@@ -870,12 +874,9 @@ struct SpeedReader: View {
                 stage
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(ReaderAppearanceModifier())
-                controls
-                    .padding(.bottom, REEDSpacing.sm)
                 chapterProgressBar
                     .padding(.bottom, REEDSpacing.xs)
             }
-            .padding(.horizontal, REEDSpacing.gutter)
             .reedCanvasBackground(background.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -928,13 +929,21 @@ struct SpeedReader: View {
             let qaRoute = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] ?? ""
             if qaRoute == "reader-speed-v" {
                 orientation = .vertical
+                wordsPerFrameSetting = 1
+            } else if qaRoute == "reader-speed-v2" {
+                orientation = .vertical
+                wordsPerFrameSetting = 2
+            } else if qaRoute == "reader-speed-h2" {
+                orientation = .horizontal
+                wordsPerFrameSetting = 2
             } else if qaRoute == "reader-speed-h" || qaRoute == "reader-speed-bubble" {
                 orientation = .horizontal
+                wordsPerFrameSetting = 1
             }
             #endif
             let initialLine = reader.state.showsLine ? (reader.state.line ?? start) : start
             player.wordsPerMinute = wordsPerMinute
-            player.wordsPerFrame = 1
+            player.wordsPerFrame = wordsPerFrameSetting >= 2 ? 2 : 1
             player.orientation = orientation
             player.pauseProfile = pauseProfile
             await player.load(reader.document, from: initialLine)
@@ -942,6 +951,10 @@ struct SpeedReader: View {
         }
         .onChange(of: wordsPerMinute) {
             player.wordsPerMinute = wordsPerMinute
+        }
+        .onChange(of: wordsPerFrameSetting) {
+            player.wordsPerFrame = wordsPerFrameSetting >= 2 ? 2 : 1
+            snapRibbonPosition()
         }
         .onChange(of: orientationRaw) {
             player.orientation = orientation
@@ -1010,6 +1023,25 @@ struct SpeedReader: View {
                     .tag(SpeedOrientation.vertical)
             }
             .pickerStyle(.palette)
+            Picker("Words", selection: wordsPerFrameBinding) {
+                Label("1 word", systemImage: "1.square").tag(1)
+                Label("2 words", systemImage: "2.square").tag(2)
+            }
+            .pickerStyle(.palette)
+            Section {
+                Text("\(wordsPerMinute) wpm")
+                ControlGroup {
+                    Button("Slower", systemImage: "minus") {
+                        persistSpeed(wordsPerMinute - Self.controlStep)
+                    }
+                    .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
+                    Button("Faster", systemImage: "plus") {
+                        persistSpeed(wordsPerMinute + Self.controlStep)
+                    }
+                    .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
+                }
+                .menuActionDismissBehavior(.disabled)
+            }
             Menu("Pauses", systemImage: "pause.circle") {
                 ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
                     Section(kind.name) {
@@ -1103,12 +1135,16 @@ struct SpeedReader: View {
         let activeRow = rows.indices.contains(player.activeRowIndex)
             ? rows[player.activeRowIndex]
             : rows[0]
-        let wordScale = ReaderAppearance.sizeScale(for: typeSize)
-        let wordFont = font.font(.largeTitle, scale: wordScale)
+        let baseScale = ReaderAppearance.sizeScale(for: typeSize)
+        let effectiveScale = wordsPerFrameSetting >= 2 ? baseScale * Self.twoWordFontScale : baseScale
+        let wordFont = font.font(.largeTitle, scale: effectiveScale)
+        let singleSpaceWidth = (" " as NSString).size(
+            withAttributes: [.font: UIFont.systemFont(ofSize: 34 * effectiveScale, weight: .bold)]
+        ).width
         let itemSpacing: CGFloat = orientation == .horizontal
-            ? 20 * wordScale
-            : 18 * wordScale
-        let fitWidth = max(stageSize.width - REEDSpacing.gutter, 120)
+            ? singleSpaceWidth
+            : 18 * effectiveScale
+        let fitWidth = max(stageSize.width - 2 * REEDSpacing.gutter, 120)
         #if DEBUG && targetEnvironment(simulator)
         let showsPreviewBubble = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-speed-bubble"
         #else
@@ -1390,38 +1426,6 @@ struct SpeedReader: View {
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: REEDSpacing.md) {
-            Button {
-                persistSpeed(wordsPerMinute - Self.controlStep)
-            } label: {
-                Image(systemName: "minus")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Slower")
-            .disabled(wordsPerMinute <= SpeedPress.speedRange.lowerBound)
-            Text("\(wordsPerMinute) wpm")
-                .font(REEDTypography.meta.monospacedDigit())
-                .contentTransition(.numericText(value: Double(wordsPerMinute)))
-                .fixedSize()
-            Button {
-                persistSpeed(wordsPerMinute + Self.controlStep)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Faster")
-            .disabled(wordsPerMinute >= SpeedPress.speedRange.upperBound)
-        }
-        .frame(maxWidth: .infinity)
-        .buttonStyle(.glass)
-        .animation(REEDMotion.snappy, value: wordsPerMinute)
-    }
-
     private func sectionTitle(of block: Int) -> String {
         reader.sectionTitle(before: block)
     }
@@ -1489,13 +1493,9 @@ private struct SpeedRibbonView: View, @preconcurrency Animatable {
             ForEach(lowerBound..<upperBound, id: \.self) { index in
                 let row = rows[index]
                 let distance = abs(Double(index) - position)
-                let extraGap: CGFloat = if orientation == .vertical && row.pause == .paragraph {
-                    itemSpacing * 0.9
-                } else if orientation == .horizontal && row.pause == .paragraph {
-                    itemSpacing * 0.8
-                } else {
-                    0
-                }
+                let extraGap: CGFloat = orientation == .vertical && row.pause == .paragraph
+                    ? itemSpacing * 0.9
+                    : 0
                 RibbonWord(
                     text: row.text,
                     font: font,
@@ -1613,7 +1613,7 @@ private struct SpeedRibbonLayout: Layout {
                 )
             case .vertical:
                 subviews[index].place(
-                    at: CGPoint(x: bounds.minX, y: bounds.midY + axisOffset),
+                    at: CGPoint(x: bounds.minX + REEDSpacing.gutter, y: bounds.midY + axisOffset),
                     anchor: .leading,
                     proposal: ProposedViewSize(width: size.width, height: size.height)
                 )

@@ -305,6 +305,8 @@ private struct WindowRoot: View {
              "reader-note",
              "reader-speed-h",
              "reader-speed-v",
+             "reader-speed-h2",
+             "reader-speed-v2",
              "reader-speed-bubble":
             if target == "reader-line" {
                 UserDefaults.standard.set(true, forKey: ReaderAppearance.lineKey)

@@ -160,7 +160,7 @@ struct MaterialReader: View {
                 }) {
                     reader.send(.plate(.note(firstTextPiece)))
                 }
-            case "reader-speed-h", "reader-speed-v", "reader-speed-bubble":
+            case "reader-speed-h", "reader-speed-v", "reader-speed-h2", "reader-speed-v2", "reader-speed-bubble":
                 reader.send(.speedReading(true))
             default:
                 break
