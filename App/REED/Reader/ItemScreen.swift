@@ -6,6 +6,10 @@ private struct AdvanceToNextItemKey: EnvironmentKey {
     static let defaultValue: (@MainActor @Sendable (String) -> Void)? = nil
 }
 
+private struct PreloadNextItemKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String) -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var advanceToNextItem: (@MainActor @Sendable (String) -> Void)? {
         get {
@@ -15,6 +19,15 @@ extension EnvironmentValues {
             self[AdvanceToNextItemKey.self] = newValue
         }
     }
+
+    var preloadNextItem: (@MainActor @Sendable (String) -> Void)? {
+        get {
+            self[PreloadNextItemKey.self]
+        }
+        set {
+            self[PreloadNextItemKey.self] = newValue
+        }
+    }
 }
 
 private struct TransitionLayer: Identifiable {
@@ -22,6 +35,7 @@ private struct TransitionLayer: Identifiable {
     let itemID: String
     let target: ReadingPosition?
     let content: ArticleText
+    var smoothResumePiece: Int?
 }
 
 struct ItemScreen: View {
@@ -30,8 +44,11 @@ struct ItemScreen: View {
     @Environment(LibraryModel.self) private var library
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @State private var activeLayer: TransitionLayer
+    @State private var preloadedNext: (id: String, content: ArticleText, resumePiece: Int?)?
+    @State private var preloadTask: Task<Void, Never>?
     @State private var upcomingContent: ArticleText?
     @State private var upcomingItemID: String?
+    @State private var upcomingResumePiece: Int?
     @State private var transitionGeneration = 0
     @State private var transitionTask: Task<Void, Never>?
 
@@ -64,10 +81,16 @@ struct ItemScreen: View {
             .environment(\.advanceToNextItem) { nextID in
                 advance(to: nextID)
             }
+            .environment(\.preloadNextItem) { nextID in
+                preload(nextID)
+            }
             .onChange(of: itemID) { _, nextID in
                 transitionTask?.cancel()
+                preloadTask?.cancel()
+                preloadedNext = nil
                 upcomingContent = nil
                 upcomingItemID = nil
+                upcomingResumePiece = nil
                 activeLayer = TransitionLayer(
                     id: UUID(),
                     itemID: nextID,
@@ -85,8 +108,11 @@ struct ItemScreen: View {
             }
             .onDisappear {
                 transitionTask?.cancel()
+                preloadTask?.cancel()
+                preloadedNext = nil
                 upcomingContent = nil
                 upcomingItemID = nil
+                upcomingResumePiece = nil
             }
             .task(id: activeItemID) {
                 library.apply(.open(itemID: activeItemID))
@@ -117,18 +143,45 @@ struct ItemScreen: View {
                     target: layer.target,
                     preloaded: layer.content,
                     upcomingArticle: upcomingReader,
+                    smoothResumePiece: layer.smoothResumePiece,
                     onFinishAdvance: finishAdvance
                 )
+                .id(layer.id)
             }
         } else {
             REEDStateMessage("This item is no longer in the library", systemImage: "questionmark.folder")
         }
     }
 
+    private func preload(_ nextID: String) {
+        guard nextID != activeItemID, preloadedNext?.id != nextID else {
+            return
+        }
+        preloadTask?.cancel()
+        preloadTask = Task { @MainActor in
+            let loaded = await ArticleOpener.loadWithResume(
+                itemID: nextID,
+                target: nil,
+                showsLine: showsLine,
+                library: library,
+                startsAtTop: true
+            )
+            guard !Task.isCancelled, activeItemID != nextID else {
+                return
+            }
+            preloadedNext = (nextID, loaded.content, loaded.resumePiece)
+        }
+    }
+
     private func advance(to nextID: String) {
         transitionTask?.cancel()
+        if let cached = preloadedNext, cached.id == nextID {
+            preloadedNext = nil
+            presentUpcoming(id: nextID, content: cached.content, resumePiece: cached.resumePiece)
+            return
+        }
         transitionTask = Task { @MainActor in
-            let nextContent = await ArticleOpener.load(
+            let loaded = await ArticleOpener.loadWithResume(
                 itemID: nextID,
                 target: nil,
                 showsLine: showsLine,
@@ -138,18 +191,24 @@ struct ItemScreen: View {
             guard !Task.isCancelled else {
                 return
             }
-            transitionGeneration &+= 1
-            if case .article = nextContent {
-                upcomingItemID = nextID
-                upcomingContent = nextContent
-            } else {
-                activeLayer = TransitionLayer(
-                    id: UUID(),
-                    itemID: nextID,
-                    target: nil,
-                    content: nextContent
-                )
-            }
+            presentUpcoming(id: nextID, content: loaded.content, resumePiece: loaded.resumePiece)
+        }
+    }
+
+    private func presentUpcoming(id nextID: String, content nextContent: ArticleText, resumePiece: Int?) {
+        transitionGeneration &+= 1
+        if case .article = nextContent {
+            upcomingItemID = nextID
+            upcomingContent = nextContent
+            upcomingResumePiece = resumePiece
+        } else {
+            activeLayer = TransitionLayer(
+                id: UUID(),
+                itemID: nextID,
+                target: nil,
+                content: nextContent,
+                smoothResumePiece: nil
+            )
         }
     }
 
@@ -157,16 +216,19 @@ struct ItemScreen: View {
         guard let nextID = upcomingItemID, let nextContent = upcomingContent else {
             return
         }
+        let resumePiece = upcomingResumePiece
         var swapTransaction = Transaction()
         swapTransaction.disablesAnimations = true
         withTransaction(swapTransaction) {
             upcomingContent = nil
             upcomingItemID = nil
+            upcomingResumePiece = nil
             activeLayer = TransitionLayer(
                 id: UUID(),
                 itemID: nextID,
                 target: nil,
-                content: nextContent
+                content: nextContent,
+                smoothResumePiece: resumePiece
             )
         }
     }
@@ -279,6 +341,7 @@ private struct ArticleOpener: View {
     var preloaded: ArticleText = .loading
     var ownsChrome = true
     var upcomingArticle: ReaderCoordinator?
+    var smoothResumePiece: Int?
     var onFinishAdvance: (() -> Void)?
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
@@ -314,6 +377,7 @@ private struct ArticleOpener: View {
                     sourceURL: sourceURL,
                     ownsChrome: ownsChrome,
                     upcomingArticle: upcomingArticle,
+                    smoothResumePiece: smoothResumePiece,
                     onFinishAdvance: onFinishAdvance
                 )
             case let .video(video):
@@ -344,19 +408,19 @@ private struct ArticleOpener: View {
     }
 
     @MainActor
-    static func load(
+    static func loadWithResume(
         itemID: String,
         target: ReadingPosition?,
         showsLine: Bool,
         library: LibraryModel,
         startsAtTop: Bool = false
-    ) async -> ArticleText {
+    ) async -> (content: ArticleText, resumePiece: Int?) {
         let signpostInterval = Signposts.library.beginInterval("Open material")
         defer {
             Signposts.library.endInterval("Open material", signpostInterval)
         }
         do {
-            return try await open(
+            return try await openWithResume(
                 itemID: itemID,
                 target: target,
                 showsLine: showsLine,
@@ -364,19 +428,36 @@ private struct ArticleOpener: View {
                 startsAtTop: startsAtTop
             )
         } catch is CancellationError {
-            return .loading
+            return (.loading, nil)
         } catch {
-            return .failed(UserFacingIssue.from(error: error, retryAction: .articleLoad))
+            return (.failed(UserFacingIssue.from(error: error, retryAction: .articleLoad)), nil)
         }
     }
 
-    private static func open(
+    @MainActor
+    static func load(
         itemID: String,
         target: ReadingPosition?,
         showsLine: Bool,
         library: LibraryModel,
         startsAtTop: Bool = false
-    ) async throws -> ArticleText {
+    ) async -> ArticleText {
+        await loadWithResume(
+            itemID: itemID,
+            target: target,
+            showsLine: showsLine,
+            library: library,
+            startsAtTop: startsAtTop
+        ).content
+    }
+
+    private static func openWithResume(
+        itemID: String,
+        target: ReadingPosition?,
+        showsLine: Bool,
+        library: LibraryModel,
+        startsAtTop: Bool = false
+    ) async throws -> (content: ArticleText, resumePiece: Int?) {
         let package = try await library.article(itemID)
         let document = package.material.kind == .video ? nil : await Self.document(of: package)
         let opening = library.opening(
@@ -386,7 +467,10 @@ private struct ArticleOpener: View {
             showsLine: showsLine
         )
         guard let document else {
-            return .video(VideoCoordinator(package: package, library: library, startSeconds: opening.destination?.videoSeconds ?? 0))
+            return (
+                .video(VideoCoordinator(package: package, library: library, startSeconds: opening.destination?.videoSeconds ?? 0)),
+                nil
+            )
         }
 
         guard let baseURL = library.articleFolder(itemID) else {
@@ -394,6 +478,7 @@ private struct ArticleOpener: View {
         }
 
         let displayTitle = library.queries.item(itemID)?.title ?? package.material.title
+        let resumePiece = opening.destination?.pieceIndex ?? opening.resume?.pieceIndex
         let reader = ReaderCoordinator(
             document: document,
             materialID: itemID,
@@ -408,7 +493,7 @@ private struct ArticleOpener: View {
             plainText: { MarkedMarkdown.plainText($0, baseURL: baseURL) }
         )
 
-        return .article(reader, sourceURL: package.material.sourceURL)
+        return (.article(reader, sourceURL: package.material.sourceURL), resumePiece)
     }
 
     @concurrent

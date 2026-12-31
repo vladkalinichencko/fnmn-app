@@ -133,11 +133,13 @@ struct ReadingSession: View {
     @Environment(WindowNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.advanceToNextItem) private var advanceToNextItem
+    @Environment(\.preloadNextItem) private var preloadNextItem
     let reader: ReaderCoordinator
     var narratedPiece: Int?
     var narrationCursor: NarrationCursor?
     var narrationSegment: NarrationSegment?
     var upcomingArticle: ReaderCoordinator?
+    var smoothResumePiece: Int?
     var onFinishAdvance: (() -> Void)?
     var onAdvanceNext: ((String) -> Void)?
     @State private var containerWidth: CGFloat = 0
@@ -311,6 +313,25 @@ struct ReadingSession: View {
                 nextArticleBubble(nextItem: nextContinueItem)
             }
         }
+        .task(id: nextContinueItem?.id) {
+            if canAdvance, let nextID = nextContinueItem?.id {
+                preloadNextItem?(nextID)
+            }
+        }
+        .task(id: smoothResumePiece) {
+            guard let resumePiece = smoothResumePiece,
+                  resumePiece > 0,
+                  let targetPiece = readingPlaceTarget(place: resumePiece, visible: reader.visible) else {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled else {
+                return
+            }
+            withAnimation(REEDMotion.pagePush) {
+                reader.scroll(targetPiece, REEDMetrics.readingAnchor)
+            }
+        }
         .task(id: upcomingArticle.map { ObjectIdentifier($0) }) {
             guard upcomingArticle != nil else {
                 isAdvancingScroll = false
@@ -318,6 +339,13 @@ struct ReadingSession: View {
                 return
             }
             isAdvancingScroll = true
+            let frozenOffsetY = scrollViewRef?.contentOffset.y
+            if let scrollView = scrollViewRef, let frozenOffsetY {
+                scrollView.setContentOffset(
+                    CGPoint(x: scrollView.contentOffset.x, y: frozenOffsetY),
+                    animated: false
+                )
+            }
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-next",
                let scrollView = scrollViewRef {
@@ -327,10 +355,21 @@ struct ReadingSession: View {
             #endif
             for _ in 0 ..< 10 {
                 await Task.yield()
-                try? await Task.sleep(for: .milliseconds(30))
+                #if DEBUG && targetEnvironment(simulator)
+                let holdsOffset = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] != "reader-next"
+                #else
+                let holdsOffset = true
+                #endif
+                if holdsOffset, let scrollView = scrollViewRef, let frozenOffsetY {
+                    scrollView.setContentOffset(
+                        CGPoint(x: scrollView.contentOffset.x, y: frozenOffsetY),
+                        animated: false
+                    )
+                }
                 if upcomingTopY != nil {
                     break
                 }
+                try? await Task.sleep(for: .milliseconds(16))
             }
             guard !Task.isCancelled, let scrollView = scrollViewRef, let anchorY = upcomingTopY else {
                 isAdvancingScroll = false
@@ -455,7 +494,7 @@ struct ReadingSession: View {
                     readShare: 0,
                     markedReadThrough: false,
                     annotations: [],
-                    fold: .none,
+                    fold: fold(of: pieceIndex, in: nextReader.document, folded: nextReader.state.folded),
                     finds: [],
                     activeFind: nil,
                     narration: .none,
@@ -556,10 +595,14 @@ struct ReadingSession: View {
     }
 
     private func fold(of index: Int, in document: ReaderDocument) -> HeadingFold {
+        fold(of: index, in: document, folded: reader.state.folded)
+    }
+
+    private func fold(of index: Int, in document: ReaderDocument, folded: Set<Int>) -> HeadingFold {
         guard document.holdsBlocks(index), let section = document.sections[index] else {
             return .none
         }
-        return reader.state.folded.contains(index) ? .closed(hidden: section.size) : .open
+        return folded.contains(index) ? .closed(hidden: section.size) : .open
     }
 
     @ViewBuilder

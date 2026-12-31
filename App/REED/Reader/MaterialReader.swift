@@ -10,6 +10,7 @@ struct MaterialReader: View {
     var sourceURL: URL?
     var ownsChrome = true
     var upcomingArticle: ReaderCoordinator?
+    var smoothResumePiece: Int?
     var onFinishAdvance: (() -> Void)?
     @State private var narration: AudioNarrationPlayer?
     @State private var speedPlayer = SpeedPlayer()
@@ -50,6 +51,7 @@ struct MaterialReader: View {
                     narrationCursor: activeNarrationCursor,
                     narrationSegment: activeNarrationSegment,
                     upcomingArticle: upcomingArticle,
+                    smoothResumePiece: smoothResumePiece,
                     onFinishAdvance: onFinishAdvance
                 )
             }
