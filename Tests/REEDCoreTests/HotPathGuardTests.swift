@@ -193,6 +193,15 @@ final class HotPathGuardTests: XCTestCase {
             bubbleBody.contains("bottomOverscroll > NextPullState.showThreshold") && !bubbleBody.contains("nextArticleRevealDistance"),
             "nextArticleBubble must stay hidden until rubber-band overscroll begins and track the pull directly"
         )
+        let listSource = try String(contentsOf: AppSources.file(named: "PlateScrollList.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            listSource.contains("observe(\\.contentOffset") && listSource.contains("scrollViewBottomOverscroll("),
+            "PlateScrollList must measure bottom overscroll from the real UIScrollView instead of ScrollGeometry.containerSize"
+        )
+        XCTAssertFalse(
+            listSource.contains("geometry.containerSize"),
+            "PlateScrollList must not derive bottom overscroll from ScrollGeometry.containerSize, which excludes insets and adds a dead zone"
+        )
         XCTAssertTrue(
             sessionGuardSource.contains("computedUpcomingTopGap("),
             "ReadingSession must compute the upcoming article top gap dynamically so the next article always starts below the visible bottom edge"

@@ -1050,6 +1050,72 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertEqual(state.phase, .idle)
     }
 
+    func testScrollViewBottomOverscrollStartsImmediatelyAtRubberBandWithInsets() {
+        let topInset: CGFloat = 106
+        let bottomInset: CGFloat = 34
+        let boundsHeight: CGFloat = 844
+        let tallContentHeight: CGFloat = 2000
+        let restingBottomY = tallContentHeight + bottomInset - boundsHeight
+
+        XCTAssertEqual(
+            scrollViewBottomOverscroll(
+                contentOffsetY: restingBottomY,
+                contentHeight: tallContentHeight,
+                boundsHeight: boundsHeight,
+                topInset: topInset,
+                bottomInset: bottomInset
+            ),
+            0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            scrollViewBottomOverscroll(
+                contentOffsetY: restingBottomY + 1,
+                contentHeight: tallContentHeight,
+                boundsHeight: boundsHeight,
+                topInset: topInset,
+                bottomInset: bottomInset
+            ),
+            1,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            scrollViewBottomOverscroll(
+                contentOffsetY: restingBottomY + NextPullState.armThreshold,
+                contentHeight: tallContentHeight,
+                boundsHeight: boundsHeight,
+                topInset: topInset,
+                bottomInset: bottomInset
+            ),
+            NextPullState.armThreshold,
+            accuracy: 0.001
+        )
+
+        let shortContentHeight: CGFloat = 500
+        XCTAssertEqual(
+            scrollViewBottomOverscroll(
+                contentOffsetY: -topInset,
+                contentHeight: shortContentHeight,
+                boundsHeight: boundsHeight,
+                topInset: topInset,
+                bottomInset: bottomInset
+            ),
+            0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            scrollViewBottomOverscroll(
+                contentOffsetY: -topInset + 5,
+                contentHeight: shortContentHeight,
+                boundsHeight: boundsHeight,
+                topInset: topInset,
+                bottomInset: bottomInset
+            ),
+            5,
+            accuracy: 0.001
+        )
+    }
+
     @MainActor
     func testReaderAppearanceModifierScalesRenderedBodyHeight() {
         let defaults = UserDefaults.standard

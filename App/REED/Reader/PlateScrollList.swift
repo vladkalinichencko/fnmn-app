@@ -56,10 +56,11 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     contentOverlay()
                 }
                 .background {
-                    if disablesScrollToTop || onScrollViewReady != nil {
+                    if disablesScrollToTop || onScrollViewReady != nil || onBottomOverscrollChange != nil {
                         ScrollToTopDisabler(
                             disablesScrollToTop: disablesScrollToTop,
-                            onScrollViewReady: onScrollViewReady
+                            onScrollViewReady: onScrollViewReady,
+                            onBottomOverscrollChange: onBottomOverscrollChange
                         )
                         .frame(width: 0, height: 0)
                         .allowsHitTesting(false)
@@ -103,7 +104,6 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     onScrollEnd?()
                 }
             }
-            .modifier(BottomOverscrollModifier(onChange: onBottomOverscrollChange))
             .modifier(VisibleIDsModifier(onChange: onVisibleIDsChange))
         }
     }
@@ -244,9 +244,22 @@ extension View {
     }
 }
 
+func scrollViewBottomOverscroll(
+    contentOffsetY: CGFloat,
+    contentHeight: CGFloat,
+    boundsHeight: CGFloat,
+    topInset: CGFloat,
+    bottomInset: CGFloat
+) -> CGFloat {
+    let minOffsetY = -topInset
+    let maxOffsetY = max(contentHeight + bottomInset - boundsHeight, minOffsetY)
+    return max(contentOffsetY - maxOffsetY, 0)
+}
+
 private struct ScrollToTopDisabler: UIViewRepresentable {
     let disablesScrollToTop: Bool
     let onScrollViewReady: ((UIScrollView) -> Void)?
+    let onBottomOverscrollChange: ((CGFloat) -> Void)?
 
     func makeUIView(context: Context) -> DisablerView {
         DisablerView()
@@ -255,13 +268,21 @@ private struct ScrollToTopDisabler: UIViewRepresentable {
     func updateUIView(_ uiView: DisablerView, context: Context) {
         uiView.disablesScrollToTop = disablesScrollToTop
         uiView.onScrollViewReady = onScrollViewReady
+        uiView.onBottomOverscrollChange = onBottomOverscrollChange
         uiView.configureScrollView()
     }
 
     final class DisablerView: UIView {
         var disablesScrollToTop = false
         var onScrollViewReady: ((UIScrollView) -> Void)?
+        var onBottomOverscrollChange: ((CGFloat) -> Void)? {
+            didSet {
+                updateOverscrollObservation()
+            }
+        }
         private weak var configuredScrollView: UIScrollView?
+        private var offsetObservation: NSKeyValueObservation?
+        private var lastOverscroll: CGFloat = 0
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -287,34 +308,43 @@ private struct ScrollToTopDisabler: UIViewRepresentable {
                     }
                     if configuredScrollView !== scrollView {
                         configuredScrollView = scrollView
+                        lastOverscroll = 0
                         onScrollViewReady?(scrollView)
+                        updateOverscrollObservation()
                     }
                     return
                 }
                 ancestor = current.superview
             }
         }
-    }
-}
 
-private struct BottomOverscrollModifier: ViewModifier {
-    let onChange: ((CGFloat) -> Void)?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if let onChange {
-            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-                let maxOffset = max(
-                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height,
-                    0
-                )
-                let currentOffset = geometry.contentOffset.y + geometry.contentInsets.top
-                return max(currentOffset - maxOffset, 0)
-            } action: { _, overscroll in
-                onChange(overscroll)
+        private func updateOverscrollObservation() {
+            guard onBottomOverscrollChange != nil, let scrollView = configuredScrollView else {
+                offsetObservation?.invalidate()
+                offsetObservation = nil
+                return
             }
-        } else {
-            content
+            guard offsetObservation == nil else {
+                return
+            }
+            offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] activeScroll, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let callback = self.onBottomOverscrollChange else {
+                        return
+                    }
+                    let overscroll = scrollViewBottomOverscroll(
+                        contentOffsetY: activeScroll.contentOffset.y,
+                        contentHeight: activeScroll.contentSize.height,
+                        boundsHeight: activeScroll.bounds.height,
+                        topInset: activeScroll.adjustedContentInset.top,
+                        bottomInset: activeScroll.adjustedContentInset.bottom
+                    )
+                    if abs(overscroll - self.lastOverscroll) >= 0.25 || (overscroll == 0 && self.lastOverscroll != 0) {
+                        self.lastOverscroll = overscroll
+                        callback(overscroll)
+                    }
+                }
+            }
         }
     }
 }
