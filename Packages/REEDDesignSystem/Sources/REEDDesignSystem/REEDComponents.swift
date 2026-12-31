@@ -624,7 +624,7 @@ public struct REEDCollectionCaption: View {
     public var body: some View {
         CollectionCaptionWidthLayout {
             VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                Text(verbatim: "\(count)")
+                Text(count, format: .number)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(REEDColor.metaText)
                     .monospacedDigit()
@@ -1090,7 +1090,7 @@ public struct REEDCardVignette: View {
         let rect = CGRect(x: padPoints, y: padPoints, width: logicalSize, height: logicalSize)
         let path = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect).cgPath
         let white = isDark ? REEDColor.darkCardWhite : REEDColor.lightCardWhite
-        let alpha: CGFloat = isDark ? 0.18 : 0.24
+        let alpha = isDark ? REEDColor.darkCardVignetteAlpha : REEDColor.lightCardVignetteAlpha
         strokeContext.setStrokeColor(CGColor(gray: white, alpha: alpha))
         strokeContext.setLineWidth(lineWidth)
         strokeContext.addPath(path)

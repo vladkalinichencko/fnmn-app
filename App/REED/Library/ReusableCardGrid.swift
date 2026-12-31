@@ -108,6 +108,8 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = backgroundColor
         collectionView.alwaysBounceVertical = true
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.bottomEdgeEffect.style = .soft
         collectionView.delegate = self
         collectionView.prefetchDataSource = self
         collectionView.register(CardCollectionCell.self, forCellWithReuseIdentifier: CardCollectionCell.reuseIdentifier)
@@ -411,6 +413,7 @@ private final class CardGridHeaderView: UICollectionReusableView {
     static let reuseIdentifier = "CardGridHeaderView"
 
     private let titleLabel = UILabel()
+    private var titleTrailingConstraint: NSLayoutConstraint?
     private var accessoryHost: UIHostingController<AnyView>?
 
     override init(frame: CGRect) {
@@ -418,11 +421,15 @@ private final class CardGridHeaderView: UICollectionReusableView {
         let baseFont = UIFont.preferredFont(forTextStyle: .title1)
         let descriptor = baseFont.fontDescriptor.withSymbolicTraits(.traitBold) ?? baseFont.fontDescriptor
         titleLabel.font = UIFont(descriptor: descriptor, size: baseFont.pointSize)
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleLabel)
+        let trailing = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor)
+        titleTrailingConstraint = trailing
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            trailing,
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: REEDSpacing.sm),
             titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -436,6 +443,7 @@ private final class CardGridHeaderView: UICollectionReusableView {
     func configure(title: String, accessory: AnyView?) {
         titleLabel.text = title
         if let accessory {
+            titleTrailingConstraint?.isActive = false
             if let existing = accessoryHost {
                 existing.rootView = accessory
             } else {
@@ -450,9 +458,12 @@ private final class CardGridHeaderView: UICollectionReusableView {
                 ])
                 accessoryHost = host
             }
-        } else if let existing = accessoryHost {
-            existing.view.removeFromSuperview()
-            accessoryHost = nil
+        } else {
+            if let existing = accessoryHost {
+                existing.view.removeFromSuperview()
+                accessoryHost = nil
+            }
+            titleTrailingConstraint?.isActive = true
         }
     }
 }

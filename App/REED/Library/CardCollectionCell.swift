@@ -53,10 +53,22 @@ final class CardCollectionCell: UICollectionViewCell {
     private let titleLabel = UILabel()
     private let progressTrack = CALayer()
     private let progressFill = CALayer()
-    private let badgeContainer = UIView()
+    private let badgeContainer: UIVisualEffectView = {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        view.clipsToBounds = true
+        return view
+    }()
     private let badgeImageView = UIImageView()
+    private let emptyCollectionIconView: UIImageView = {
+        let config = UIImage.SymbolConfiguration(textStyle: .largeTitle)
+        let imageView = UIImageView(image: UIImage(systemName: "rectangle.stack", withConfiguration: config))
+        imageView.contentMode = .scaleAspectFit
+        imageView.isHidden = true
+        return imageView
+    }()
 
     private var isCollectionCard = false
+    private var isEmptyCollection = false
     private var showsFade = false
     private var showsVignette = false
     private var hasProgressLine = false
@@ -64,14 +76,17 @@ final class CardCollectionCell: UICollectionViewCell {
     private var imageToken = 0
     private var imageTask: Task<Void, Never>?
 
-    private static let fadeColors: [CGColor] = (0 ... 12).map { step in
-        let normalized = Double(step) / 12
-        let smooth = normalized * normalized * (3 - 2 * normalized)
-        return UIColor(REEDColor.plateTint).withAlphaComponent(smooth).cgColor
-    }
-
     private static let fadeLocations: [NSNumber] = (0 ... 12).map { step in
         NSNumber(value: Double(step) / 12)
+    }
+
+    private static func makeFadeColors(using traitCollection: UITraitCollection) -> [CGColor] {
+        let resolvedPlateTint = UIColor(REEDColor.plateTint).resolvedColor(with: traitCollection)
+        return (0 ... 12).map { step in
+            let normalized = Double(step) / 12
+            let smooth = normalized * normalized * (3 - 2 * normalized)
+            return resolvedPlateTint.withAlphaComponent(smooth).cgColor
+        }
     }
 
     private static let titleFont: UIFont = {
@@ -112,8 +127,11 @@ final class CardCollectionCell: UICollectionViewCell {
         excerptLabel.numberOfLines = 10
         excerptLabel.lineBreakMode = .byTruncatingTail
         excerptLabel.font = Self.excerptFont
+        excerptLabel.adjustsFontForContentSizeCategory = true
         excerptLabel.textAlignment = .left
         frontContainer.addSubview(excerptLabel)
+
+        frontContainer.addSubview(emptyCollectionIconView)
 
         coverImageView.contentMode = .scaleAspectFill
         coverImageView.clipsToBounds = true
@@ -130,11 +148,13 @@ final class CardCollectionCell: UICollectionViewCell {
         contentView.addSubview(captionGlassView)
 
         metaLabel.font = Self.metaFont
+        metaLabel.adjustsFontForContentSizeCategory = true
         metaLabel.numberOfLines = 1
         metaLabel.lineBreakMode = .byTruncatingTail
         captionGlassView.contentView.addSubview(metaLabel)
 
         titleLabel.font = Self.titleFont
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textAlignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
         captionGlassView.contentView.addSubview(titleLabel)
@@ -144,10 +164,8 @@ final class CardCollectionCell: UICollectionViewCell {
         captionGlassView.contentView.layer.addSublayer(progressTrack)
         captionGlassView.contentView.layer.addSublayer(progressFill)
 
-        badgeContainer.layer.cornerRadius = 17
-        badgeContainer.clipsToBounds = true
         badgeImageView.contentMode = .scaleAspectFit
-        badgeContainer.addSubview(badgeImageView)
+        badgeContainer.contentView.addSubview(badgeImageView)
         contentView.addSubview(badgeContainer)
 
         applyColors()
@@ -166,6 +184,7 @@ final class CardCollectionCell: UICollectionViewCell {
         coverImageView.image = nil
         coverImageView.isHidden = true
         excerptLabel.text = nil
+        emptyCollectionIconView.isHidden = true
         badgeContainer.isHidden = true
     }
 
@@ -179,7 +198,9 @@ final class CardCollectionCell: UICollectionViewCell {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+        let colorChanged = previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true
+        let scaleChanged = previousTraitCollection?.displayScale != traitCollection.displayScale
+        if colorChanged || scaleChanged {
             applyColors()
         }
     }
@@ -197,6 +218,8 @@ final class CardCollectionCell: UICollectionViewCell {
         switch card.kind {
         case let .item(item, _, dimmed, progress, showsEmptyProgress, isSelecting, isSelected):
             isCollectionCard = false
+            isEmptyCollection = false
+            emptyCollectionIconView.isHidden = true
             showsFade = true
             showsVignette = item.cover != nil
             hasProgressLine = showsEmptyProgress || (progress ?? 0) > 0
@@ -238,25 +261,32 @@ final class CardCollectionCell: UICollectionViewCell {
             isCollectionCard = true
             showsFade = false
             let frontItem = album.front.first
+            isEmptyCollection = frontItem == nil
             cover = frontItem?.cover
             showsVignette = cover != nil
             hasProgressLine = false
             progressFraction = 0
 
-            backSheetOne.isHidden = frontItem == nil
-            backSheetTwo.isHidden = frontItem == nil
+            backSheetOne.isHidden = isEmptyCollection
+            backSheetTwo.isHidden = isEmptyCollection
             fadeLayer.isHidden = true
             vignetteLayer.isHidden = !showsVignette
             progressTrack.isHidden = true
             progressFill.isHidden = true
 
-            metaLabel.text = "\(album.count)"
+            metaLabel.text = album.count.formatted(.number)
             metaLabel.isHidden = false
             titleLabel.text = album.name
             titleLabel.numberOfLines = 2
             titleLabel.textColor = .label
-            let rawTitle = frontItem?.title ?? album.name
-            excerptLabel.text = String(rawTitle.prefix(240))
+            if let frontItem {
+                emptyCollectionIconView.isHidden = true
+                let rawTitle = frontItem.title
+                excerptLabel.text = String(rawTitle.prefix(240))
+            } else {
+                emptyCollectionIconView.isHidden = false
+                excerptLabel.text = nil
+            }
             excerptLabel.alpha = 1
             coverImageView.alpha = 1
 
@@ -296,7 +326,7 @@ final class CardCollectionCell: UICollectionViewCell {
     private func applyMissingCover() {
         coverImageView.image = nil
         coverImageView.isHidden = true
-        excerptLabel.isHidden = false
+        excerptLabel.isHidden = isEmptyCollection
     }
 
     private func applyAsset(_ asset: ImageFiles.CachedAsset) {
@@ -311,6 +341,7 @@ final class CardCollectionCell: UICollectionViewCell {
             return
         }
         let config = UIImage.SymbolConfiguration(textStyle: .title3, scale: .medium)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
         badgeImageView.image = UIImage(systemName: symbol, withConfiguration: config)
         if tinted {
             badgeImageView.tintColor = UIColor(REEDColor.accent)
@@ -344,16 +375,19 @@ final class CardCollectionCell: UICollectionViewCell {
                 aspectRatio: REEDMetrics.cardAspect
             )
             let transforms = REEDCollectionStack<EmptyView>.fanTransforms
+            let activeTransform = isEmptyCollection
+                ? REEDFanCardTransform(degrees: -3, offset: .zero)
+                : transforms[0]
             let center = CGPoint(x: bounds.midX, y: bounds.midY)
             frontFrame = CGRect(
-                x: center.x - cardSize.width / 2 + transforms[0].offset.width,
-                y: center.y - cardSize.height / 2 + transforms[0].offset.height,
+                x: center.x - cardSize.width / 2 + activeTransform.offset.width,
+                y: center.y - cardSize.height / 2 + activeTransform.offset.height,
                 width: cardSize.width,
                 height: cardSize.height
             )
             frontContainer.transform = .identity
             frontContainer.frame = frontFrame
-            frontContainer.transform = CGAffineTransform(rotationAngle: transforms[0].degrees * .pi / 180)
+            frontContainer.transform = CGAffineTransform(rotationAngle: activeTransform.degrees * .pi / 180)
 
             backSheetTwo.setAffineTransform(.identity)
             backSheetTwo.bounds = CGRect(origin: .zero, size: cardSize)
@@ -380,6 +414,7 @@ final class CardCollectionCell: UICollectionViewCell {
         coverImageView.frame = innerBounds
         let excerptPadding = REEDMetrics.cardPadding
         excerptLabel.frame = innerBounds.insetBy(dx: excerptPadding, dy: excerptPadding)
+        emptyCollectionIconView.frame = innerBounds
         fadeLayer.frame = innerBounds
         vignetteLayer.frame = innerBounds
 
@@ -428,8 +463,16 @@ final class CardCollectionCell: UICollectionViewCell {
             progressFill.cornerRadius = REEDMetrics.progressThickness / 2
         }
 
-        badgeContainer.frame = CGRect(x: bounds.maxX - 40, y: bounds.minY + 6, width: 34, height: 34)
-        badgeImageView.frame = badgeContainer.bounds.insetBy(dx: 5, dy: 5)
+        let iconSize = badgeImageView.intrinsicContentSize
+        let badgeDiameter = max(ceil(max(iconSize.width, iconSize.height)) + 14, 34)
+        badgeContainer.frame = CGRect(
+            x: bounds.maxX - badgeDiameter - 6,
+            y: bounds.minY + 6,
+            width: badgeDiameter,
+            height: badgeDiameter
+        )
+        badgeContainer.layer.cornerRadius = badgeDiameter / 2
+        badgeImageView.frame = badgeContainer.contentView.bounds.insetBy(dx: 7, dy: 7)
     }
 
     private func applyColors() {
@@ -442,10 +485,10 @@ final class CardCollectionCell: UICollectionViewCell {
         frontContainer.layer.borderColor = borderCG
         metaLabel.textColor = UIColor(REEDColor.metaText)
         excerptLabel.textColor = UIColor(REEDColor.metaText)
+        emptyCollectionIconView.tintColor = UIColor(REEDColor.metaText)
         progressTrack.backgroundColor = UIColor.quaternaryLabel.cgColor
         progressFill.backgroundColor = UIColor(REEDColor.accent).cgColor
-        badgeContainer.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.86)
-        fadeLayer.colors = Self.fadeColors
+        fadeLayer.colors = Self.makeFadeColors(using: traitCollection)
         let isDark = traitCollection.userInterfaceStyle == .dark
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
         if let slice = REEDCardVignette.nineSlice(
