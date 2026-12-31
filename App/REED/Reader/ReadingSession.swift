@@ -39,9 +39,9 @@ extension AnnotationCommand {
 }
 
 struct NextPullState: Equatable {
-    static let showThreshold: CGFloat = 6
-    static let armThreshold: CGFloat = 52
-    static let unarmThreshold: CGFloat = 36
+    static let showThreshold: CGFloat = 0.5
+    static let armThreshold: CGFloat = 26
+    static let unarmThreshold: CGFloat = 16
 
     enum Phase: Equatable {
         case idle
@@ -143,6 +143,7 @@ struct ReadingSession: View {
     @State private var bottomOverscroll: CGFloat = 0
     @State private var isScrollInteracting = false
     @State private var nextPull = NextPullState()
+    @State private var isConfirmingComplete = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @Namespace private var mediaZoom
@@ -249,7 +250,7 @@ struct ReadingSession: View {
                 reader.textLinesChanged(lines)
             },
             onProxyReady: { proxy in
-                reader.scroll = { proxy.scrollTo($0, anchor: .top) }
+                reader.scroll = { proxy.scrollTo($0, anchor: $1) }
             }
         ) {
             articleHeader(document: document)
@@ -288,10 +289,12 @@ struct ReadingSession: View {
         }
         .onAppear {
             nextPull.reset()
+            isConfirmingComplete = false
             isScrollInteracting = false
         }
         .onChange(of: reader.materialID) {
             nextPull.reset()
+            isConfirmingComplete = false
             bottomOverscroll = 0
             isScrollInteracting = false
         }
@@ -411,9 +414,13 @@ struct ReadingSession: View {
             Button {
                 if reader.isNarrationActive, reader.narrationScrollMode == .detached {
                     reader.resumeNarrationAutoScroll()
+                } else if reader.state.showsLine,
+                          let activeLine = reader.state.line,
+                          reader.y(of: activeLine) != nil {
+                    reader.scrollToReadingLine(activeLine)
                 } else {
                     withAnimation(.smooth(duration: 0.3)) {
-                        reader.scroll(returnTarget.piece)
+                        reader.scroll(returnTarget.piece, REEDMetrics.readingAnchor)
                     }
                 }
             } label: {
@@ -445,12 +452,13 @@ struct ReadingSession: View {
     @ViewBuilder
     private func nextArticleBubble(nextItem: LibraryItem?) -> some View {
         let reveal = nextPull.progress
-        let isArmed = nextPull.isArmed
+        let isArmed = nextPull.isArmed || isConfirmingComplete
+        let isShown = nextPull.isVisible || isConfirmingComplete
         let dampedPull = bottomOverscroll <= NextPullState.armThreshold
             ? bottomOverscroll * 0.45
             : NextPullState.armThreshold * 0.45 + (bottomOverscroll - NextPullState.armThreshold) * 0.16
 
-        if nextPull.isVisible {
+        if isShown {
             Button {
                 if nextPull.triggerManually() {
                     completeArticle(nextItem: nextItem)
@@ -460,18 +468,19 @@ struct ReadingSession: View {
                     Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
+                        .contentTransition(.symbolEffect(.replace.downUp))
+                        .symbolEffect(.bounce.up, value: isArmed)
                     Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
                 .background {
-                    if isArmed {
-                        Capsule()
-                            .fill(REEDColor.accent)
-                    }
+                    Capsule()
+                        .fill(REEDColor.accent)
+                        .opacity(isArmed ? 1 : 0)
                 }
                 .glassEffect(
                     isArmed ? .regular.tint(REEDColor.accent) : .regular,
@@ -479,22 +488,32 @@ struct ReadingSession: View {
                 )
             }
             .buttonStyle(.plain)
-            .scaleEffect(0.82 + 0.18 * reveal + (isArmed ? 0.05 : 0))
-            .opacity(Double(reveal))
-            .offset(y: max(24 - dampedPull, -24))
+            .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
+            .opacity(Double(isConfirmingComplete ? 1 : (0.76 + 0.24 * reveal)))
+            .offset(y: max(18 - dampedPull, -18))
             .padding(.bottom, REEDSpacing.gutter)
             .animation(REEDMotion.snappy, value: isArmed)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .animation(REEDMotion.snappy, value: isConfirmingComplete)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)).combined(with: .move(edge: .bottom)))
         }
     }
 
     private func completeArticle(nextItem: LibraryItem?) {
+        isConfirmingComplete = true
         let itemID = reader.materialID
         library.apply(.setRead(true, itemID: itemID))
         Task {
             await library.saveProgress()
         }
 
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(REEDMotion.markReadConfirmHold))
+            isConfirmingComplete = false
+            performArticleAdvance(nextItem: nextItem)
+        }
+    }
+
+    private func performArticleAdvance(nextItem: LibraryItem?) {
         guard let nextItem else {
             dismiss()
             return

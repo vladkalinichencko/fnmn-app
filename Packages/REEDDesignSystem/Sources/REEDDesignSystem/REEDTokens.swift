@@ -83,25 +83,28 @@ public enum REEDColor {
         #endif
     }
 
+    public static let lightCardVignetteAlpha: CGFloat = 0.24
+    public static let darkCardVignetteAlpha: CGFloat = 0.18
+
     public static var cardVignette: Color {
         #if canImport(UIKit)
         Color(
             uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
-                    ? UIColor(white: darkCardWhite, alpha: 0.18)
-                    : UIColor(white: lightCardWhite, alpha: 0.24)
+                    ? UIColor(white: darkCardWhite, alpha: darkCardVignetteAlpha)
+                    : UIColor(white: lightCardWhite, alpha: lightCardVignetteAlpha)
             }
         )
         #elseif canImport(AppKit)
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: darkCardWhite, alpha: 0.18)
-                    : NSColor(white: lightCardWhite, alpha: 0.24)
+                    ? NSColor(white: darkCardWhite, alpha: darkCardVignetteAlpha)
+                    : NSColor(white: lightCardWhite, alpha: lightCardVignetteAlpha)
             }
         )
         #else
-        plateTint.opacity(0.24)
+        plateTint.opacity(lightCardVignetteAlpha)
         #endif
     }
 
@@ -181,6 +184,7 @@ public enum REEDRadius {
     public static let floatingBar: CGFloat = 24
     public static let plate: CGFloat = 28
     public static let tile: CGFloat = 38
+    public static let transitionPage: CGFloat = tile
 
     public static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat {
         max(outer - inset, 0)
@@ -233,6 +237,8 @@ public enum REEDMetrics {
     public static let gridMaxWidth: CGFloat = 1280
     public static let readingFraction: CGFloat = 0.6
     public static let minReadingWidth: CGFloat = 560
+    public static let readingAnchorFraction: CGFloat = 0.25
+    public static let readingAnchor = UnitPoint(x: 0.5, y: readingAnchorFraction)
     public static let progressInset: CGFloat = 8
     public static let progressThickness: CGFloat = 3
     public static let progressRowMaxWidth: CGFloat = 140
@@ -267,6 +273,12 @@ public enum REEDMotion {
     public static let snappy = Animation.snappy(duration: 0.2)
     public static let smooth = Animation.smooth(duration: 0.25)
     public static let contentsReveal = Animation.spring(duration: 0.38, bounce: 0.0)
+    public static let pageAdvanceSpring = Animation.spring(duration: 0.68, bounce: 0.14)
+    public static let pageRecede = Animation.spring(duration: 0.54, bounce: 0.0)
+    public static let pageCornerSettle = Animation.easeOut(duration: 0.28)
+    public static let markReadConfirmHold: TimeInterval = 0.18
+    public static let pageCornerSettleDelay: TimeInterval = 0.44
+    public static let pageTransitionTotal: TimeInterval = 0.78
 }
 
 public extension View {

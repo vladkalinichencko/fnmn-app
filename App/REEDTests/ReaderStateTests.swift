@@ -366,7 +366,9 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertEqual(coordinator.state.find?.matches.count, 2)
 
         var jumps: [Int] = []
-        coordinator.scroll = { jumps.append($0) }
+        coordinator.scroll = { piece, _ in
+            jumps.append(piece)
+        }
         coordinator.send(.findQuery("one"))
         coordinator.send(.findQuery("two"))
         XCTAssertEqual(coordinator.state.find?.result, .searching)
@@ -478,7 +480,7 @@ final class ReaderStateTests: XCTestCase {
         )
 
         var scrolls: [Int] = []
-        coordinator.scroll = { piece in
+        coordinator.scroll = { piece, _ in
             scrolls.append(piece)
         }
         coordinator.send(.opened)
@@ -978,13 +980,13 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertFalse(state.isVisible)
         XCTAssertFalse(state.isArmed)
 
-        XCTAssertFalse(state.update(overscroll: 26, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: 13, isInteracting: true))
         XCTAssertEqual(state.phase, .pulling(progress: 0.5))
         XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)
         XCTAssertTrue(state.isVisible)
         XCTAssertFalse(state.isArmed)
 
-        XCTAssertFalse(state.update(overscroll: 52, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
         XCTAssertEqual(state.progress, 1)
         XCTAssertTrue(state.isVisible)
@@ -993,7 +995,7 @@ final class ReaderStateTests: XCTestCase {
 
     func testNextPullStateTriggersOnceWhenLiftedEvenIfOverscrollAlreadyDropped() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 58, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: 32, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
         XCTAssertTrue(state.update(overscroll: 10, isInteracting: false))
@@ -1008,23 +1010,23 @@ final class ReaderStateTests: XCTestCase {
 
     func testNextPullStateAppliesHysteresisWhileInteracting() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 55, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: 30, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
-        XCTAssertFalse(state.update(overscroll: 40, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: 20, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
-        XCTAssertFalse(state.update(overscroll: 36, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.unarmThreshold, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
-        XCTAssertFalse(state.update(overscroll: 35, isInteracting: true))
-        XCTAssertEqual(state.phase, .pulling(progress: 35 / NextPullState.armThreshold))
+        XCTAssertFalse(state.update(overscroll: NextPullState.unarmThreshold - 1, isInteracting: true))
+        XCTAssertEqual(state.phase, .pulling(progress: (NextPullState.unarmThreshold - 1) / NextPullState.armThreshold))
         XCTAssertFalse(state.isArmed)
     }
 
     func testNextPullStateManualTriggerAndReset() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 20, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: 10, isInteracting: true))
         XCTAssertTrue(state.triggerManually())
         XCTAssertEqual(state.phase, .triggered)
         XCTAssertFalse(state.triggerManually())
@@ -1042,8 +1044,8 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertFalse(state.isArmed)
         XCTAssertFalse(state.isVisible)
 
-        XCTAssertFalse(state.update(overscroll: 30, isInteracting: true))
-        XCTAssertEqual(state.phase, .pulling(progress: 30 / NextPullState.armThreshold))
+        XCTAssertFalse(state.update(overscroll: 12, isInteracting: true))
+        XCTAssertEqual(state.phase, .pulling(progress: 12 / NextPullState.armThreshold))
         XCTAssertFalse(state.update(overscroll: 65, isInteracting: false))
         XCTAssertEqual(state.phase, .idle)
     }

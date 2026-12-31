@@ -281,7 +281,7 @@ enum NarrationScrollMode: Equatable {
 
 @MainActor @Observable
 final class ReaderCoordinator {
-    static let tapAdvanceViewportFraction: CGFloat = 0.25
+    static let tapAdvanceViewportFraction: CGFloat = REEDMetrics.readingAnchorFraction
     static let tapAdvanceDuration: TimeInterval = 0.14
     static let tapAdvanceAnimation = Animation.timingCurve(0, 0, 0.58, 1, duration: tapAdvanceDuration)
 
@@ -319,7 +319,7 @@ final class ReaderCoordinator {
     private(set) var isNarrationActive = false
     private(set) var narrationScrollMode = NarrationScrollMode.following
     private(set) var narratedPiece: Int?
-    @ObservationIgnored var scroll: (Int) -> Void = { _ in }
+    @ObservationIgnored var scroll: (Int, UnitPoint) -> Void = { _, _ in }
     @ObservationIgnored var scrollToY: ((CGFloat, CGFloat?, CGFloat?) -> Void)?
     @ObservationIgnored var cancelTapAdvanceScroll: (() -> Void)?
     @ObservationIgnored var viewportHeight: () -> CGFloat = { 0 }
@@ -761,6 +761,10 @@ final class ReaderCoordinator {
         }
     }
 
+    func scrollToReadingLine(_ line: ReadingLine) {
+        scrollLine(line, viewportFraction: REEDMetrics.readingAnchorFraction)
+    }
+
     private func scrollLine(
         _ activeLine: ReadingLine,
         viewportFraction: CGFloat,
@@ -779,7 +783,7 @@ final class ReaderCoordinator {
                 ? (visible.first { $0 > activeLine.piece } ?? activeLine.piece)
                 : activeLine.piece
             withAnimation(REEDMotion.smooth) {
-                scroll(targetPiece)
+                scroll(targetPiece, REEDMetrics.readingAnchor)
             }
         }
     }
@@ -1083,7 +1087,7 @@ final class ReaderCoordinator {
             guard nextState != previousState, let scrollTarget = nextState.scrollID else {
                 return
             }
-            scroll(scrollTarget)
+            scroll(scrollTarget, .top)
 
         case .plate, .advanceLine:
             break
@@ -1099,7 +1103,7 @@ final class ReaderCoordinator {
             if let currentPlace = nextState.place,
                !visible.contains(currentPlace),
                let fallbackTarget = current(in: visible) {
-                scroll(fallbackTarget)
+                scroll(fallbackTarget, .top)
             }
 
         case .jumpToHeading:
@@ -1135,7 +1139,7 @@ final class ReaderCoordinator {
             guard let findState = nextState.find, let currentMatchIndex = findState.current else {
                 return
             }
-            scroll(findState.matches[currentMatchIndex].piece)
+            scroll(findState.matches[currentMatchIndex].piece, .top)
 
         case .speedRead:
             guard nextState != previousState else {

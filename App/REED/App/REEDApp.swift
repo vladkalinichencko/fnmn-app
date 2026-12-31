@@ -304,6 +304,7 @@ private struct WindowRoot: View {
              "reader",
              "reader-line",
              "reader-contents",
+             "reader-next",
              "reader-note",
              "reader-speed-h",
              "reader-speed-v",

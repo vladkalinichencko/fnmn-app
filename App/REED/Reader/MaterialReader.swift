@@ -8,6 +8,7 @@ struct MaterialReader: View {
     @Environment(ServerLink.self) private var server
     let reader: ReaderCoordinator
     var sourceURL: URL?
+    var ownsChrome = true
     @State private var narration: AudioNarrationPlayer?
     @State private var speedPlayer = SpeedPlayer()
     @State private var contentsPhase = ContentsPhase.closed
@@ -50,9 +51,15 @@ struct MaterialReader: View {
             }
         }
 
-        activeContent
-        .blur(radius: contentsReveal * Self.contentsMaxBlur)
-        .opacity(1 - contentsReveal * Self.contentsBackgroundOpacityDrop)
+        Group {
+            if contentsReveal > 0 {
+                activeContent
+                    .blur(radius: contentsReveal * Self.contentsMaxBlur)
+                    .opacity(1 - contentsReveal * Self.contentsBackgroundOpacityDrop)
+            } else {
+                activeContent
+            }
+        }
         .allowsHitTesting(!showsContents)
         .overlay {
             if isContentsMounted {
@@ -81,45 +88,19 @@ struct MaterialReader: View {
         .animation(.smooth(duration: 0.22), value: reader.state.find != nil)
         .animation(.smooth(duration: 0.24), value: isNarrationActive)
         .modifier(ReaderAppearanceModifier())
-        .navigationBarTitleDisplayMode(.inline)
-        #if targetEnvironment(macCatalyst)
-        .navigationTitle(currentHeadingTitle)
-        #endif
-        .toolbar {
-            #if !targetEnvironment(macCatalyst)
-            ToolbarItem(placement: .title) {
-                SectionTitleButton(
-                    reader: reader,
-                    activeTitleOverride: reader.state.speedStart.map { speedStart in
-                        reader.sectionTitle(before: speedPlayer.token?.block ?? speedStart.piece)
-                    },
-                    showsContents: showsContents,
-                    toggleContents: { setContentsVisible(!showsContents) }
-                )
-                .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
-            }
-            #endif
-
-            if !reader.document.headings.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ContentsChevronButton(
-                        showsContents: showsContents,
-                        toggleContents: { setContentsVisible(!showsContents) }
-                    )
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-
-            ToolbarItem(placement: .topBarTrailing) {
-                ReaderMenu(
-                    reader: reader,
-                    page: sourceURL,
-                    isListening: isNarrationActive,
-                    onListen: toggleNarration,
-                    speedPlayer: speedPlayer
-                )
-            }
-        }
+        .modifier(
+            ReaderChromeModifier(
+                ownsChrome: ownsChrome,
+                reader: reader,
+                sourceURL: sourceURL,
+                headingTitle: currentHeadingTitle,
+                showsContents: showsContents,
+                isNarrationActive: isNarrationActive,
+                speedPlayer: speedPlayer,
+                toggleContents: { setContentsVisible(!showsContents) },
+                onListen: toggleNarration
+            )
+        )
         .onChange(of: isNarrationActive) { _, active in
             reader.setNarrationActive(active)
             if !active {
@@ -406,6 +387,65 @@ private struct ContentsChevronButton: View {
     }
 }
 
+private struct ReaderChromeModifier: ViewModifier {
+    let ownsChrome: Bool
+    let reader: ReaderCoordinator
+    let sourceURL: URL?
+    let headingTitle: String
+    let showsContents: Bool
+    let isNarrationActive: Bool
+    let speedPlayer: SpeedPlayer
+    let toggleContents: () -> Void
+    let onListen: () -> Void
+
+    func body(content: Content) -> some View {
+        if ownsChrome {
+            content
+                .navigationBarTitleDisplayMode(.inline)
+                #if targetEnvironment(macCatalyst)
+                .navigationTitle(headingTitle)
+                #endif
+                .toolbar {
+                    #if !targetEnvironment(macCatalyst)
+                    ToolbarItem(placement: .title) {
+                        SectionTitleButton(
+                            reader: reader,
+                            activeTitleOverride: reader.state.speedStart.map { speedStart in
+                                reader.sectionTitle(before: speedPlayer.token?.block ?? speedStart.piece)
+                            },
+                            showsContents: showsContents,
+                            toggleContents: toggleContents
+                        )
+                        .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
+                    }
+                    #endif
+
+                    if !reader.document.headings.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            ContentsChevronButton(
+                                showsContents: showsContents,
+                                toggleContents: toggleContents
+                            )
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ReaderMenu(
+                            reader: reader,
+                            page: sourceURL,
+                            isListening: isNarrationActive,
+                            onListen: onListen,
+                            speedPlayer: speedPlayer
+                        )
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ContentsOverlay: View {
     @Environment(LibraryModel.self) private var library
     let reader: ReaderCoordinator
@@ -498,6 +538,10 @@ private struct ContentsOverlay: View {
                 topPadding: REEDSpacing.sm,
                 bottomPadding: REEDSpacing.section,
                 maxContentWidth: REEDMetrics.listMaxWidth,
+                followID: activeHeadingPiece,
+                followAnchor: .center,
+                followAnimates: false,
+                onFollowComplete: activeHeadingPiece == nil ? nil : onOpenReady,
                 disablesScrollToTop: true
             ) {
                 articleTitleHeader(
@@ -565,7 +609,11 @@ private struct ContentsOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear(perform: onOpenReady)
+        .onAppear {
+            if activeHeadingPiece == nil {
+                onOpenReady()
+            }
+        }
     }
 
     private func articleTitleHeader(

@@ -125,6 +125,53 @@ final class HotPathGuardTests: XCTestCase {
             configureBody.contains(".count >"),
             "CardCollectionCell.configure must call prefix directly without an O(N) .count scan"
         )
+        XCTAssertFalse(
+            source.contains("static let fadeColors"),
+            "CardCollectionCell must resolve fade gradient colors dynamically for Light/Dark appearance changes"
+        )
+        XCTAssertTrue(
+            source.contains(".systemUltraThinMaterial"),
+            "CardCollectionCell badge backing must match REEDCornerBadge's blurred material"
+        )
+        XCTAssertFalse(
+            source.contains("secondarySystemBackground.withAlphaComponent"),
+            "CardCollectionCell badge backing must not use a hardcoded flat translucent fill"
+        )
+    }
+
+    func testReaderPreservesSoftEdgeContentsAnchorAndSharedReadingAnchor() throws {
+        let itemScreenSource = try String(contentsOf: AppSources.file(named: "ItemScreen.swift"), encoding: .utf8)
+        let itemScreenBody = try XCTUnwrap(declarationBody("struct ItemScreen:", in: itemScreenSource))
+        XCTAssertFalse(
+            itemScreenBody.contains(".clipped()"),
+            "ItemScreen must not clip ArticleOpener to the safe-area frame or it cuts off the reader background and soft edge effect under the navigation bar"
+        )
+
+        let materialSource = try String(contentsOf: AppSources.file(named: "MaterialReader.swift"), encoding: .utf8)
+        let contentsOverlay = try XCTUnwrap(declarationBody("private struct ContentsOverlay:", in: materialSource))
+        XCTAssertTrue(
+            contentsOverlay.contains("followID: activeHeadingPiece") && contentsOverlay.contains("followAnchor: .center"),
+            "ContentsOverlay must center on the active heading when opened"
+        )
+
+        let coordinatorSource = try String(contentsOf: AppSources.file(named: "ReaderCoordinator.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            coordinatorSource.contains("REEDMetrics.readingAnchorFraction"),
+            "ReaderCoordinator must read its viewport fraction from REEDMetrics.readingAnchorFraction"
+        )
+
+        let sessionSource = try String(contentsOf: AppSources.file(named: "ReadingSession.swift"), encoding: .utf8)
+        let returnButton = try XCTUnwrap(declarationBody("private func returnToReadingButton(", in: sessionSource))
+        XCTAssertTrue(
+            returnButton.contains("REEDMetrics.readingAnchor") && returnButton.contains("scrollToReadingLine("),
+            "returnToReadingButton must scroll to the shared REEDMetrics.readingAnchor instead of the top edge"
+        )
+
+        let gridSource = try String(contentsOf: AppSources.file(named: "ReusableCardGrid.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            gridSource.contains("topEdgeEffect.style = .soft") && gridSource.contains("bottomEdgeEffect.style = .soft"),
+            "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
+        )
     }
 
     func testAppDoesNotGroupDictionariesInViewCode() throws {

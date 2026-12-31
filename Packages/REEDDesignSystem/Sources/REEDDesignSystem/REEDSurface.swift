@@ -75,6 +75,59 @@ public extension View {
     func reedHoverRow(cornerRadius: CGFloat = REEDRadius.row) -> some View {
         modifier(REEDHoverRowModifier(cornerRadius: cornerRadius))
     }
+
+    func reedTransitionCard(
+        isElevated: Bool,
+        cornerRadius: CGFloat,
+        canvas: Color,
+        elevation: CGFloat
+    ) -> some View {
+        modifier(
+            REEDTransitionCardModifier(
+                isElevated: isElevated,
+                cornerRadius: cornerRadius,
+                canvas: canvas,
+                elevation: elevation
+            )
+        )
+    }
+}
+
+private struct REEDTransitionCardModifier: ViewModifier {
+    let isElevated: Bool
+    let cornerRadius: CGFloat
+    let canvas: Color
+    let elevation: CGFloat
+
+    func body(content: Content) -> some View {
+        let clampedElevation = min(max(elevation, 0), 1)
+        let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        content
+            .background {
+                canvas
+                    .ignoresSafeArea(edges: isElevated ? .bottom : .all)
+                    .opacity(clampedElevation > 0 ? 1 : 0)
+            }
+            .mask {
+                cardShape
+                    .ignoresSafeArea(edges: isElevated ? .bottom : .all)
+            }
+            .overlay {
+                cardShape
+                    .strokeBorder(
+                        Color.primary.opacity(0.10 * clampedElevation),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: Color.black.opacity(0.18 * clampedElevation),
+                radius: 26 * clampedElevation,
+                x: 0,
+                y: -6 * clampedElevation
+            )
+    }
 }
 
 private struct REEDSurfaceModifier: ViewModifier {
