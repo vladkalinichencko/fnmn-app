@@ -1,5 +1,98 @@
 import SwiftUI
 
+public struct REEDSegmentedProgressLine: View {
+    public let segments: [(weight: Double, fill: Double)]
+    public var color: Color
+    public var spacing: CGFloat
+
+    public init(
+        segments: [(weight: Double, fill: Double)],
+        color: Color = REEDColor.accent,
+        spacing: CGFloat = 3
+    ) {
+        self.segments = segments
+        self.color = color
+        self.spacing = spacing
+    }
+
+    public var body: some View {
+        let normalized = segments.map { segment in
+            (
+                weight: max(segment.weight, 0.001),
+                fill: min(max(segment.fill, 0), 1)
+            )
+        }
+        SegmentedProgressLayout(
+            segments: normalized,
+            spacing: spacing,
+            thickness: REEDMetrics.progressThickness
+        ) {
+            ForEach(normalized.indices, id: \.self) { index in
+                Capsule()
+                    .fill(.quaternary)
+                if normalized[index].fill > 0 {
+                    Capsule()
+                        .fill(color)
+                }
+            }
+        }
+        .frame(height: REEDMetrics.progressThickness)
+    }
+}
+
+private struct SegmentedProgressLayout: Layout {
+    let segments: [(weight: Double, fill: Double)]
+    let spacing: CGFloat
+    let thickness: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? thickness)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !segments.isEmpty else {
+            return
+        }
+        let totalSpacing = spacing * CGFloat(max(segments.count - 1, 0))
+        let availableWidth = max(bounds.width - totalSpacing, 0)
+        let totalWeight = segments.reduce(0) { $0 + $1.weight }
+        var cursorX = bounds.minX
+        var viewIndex = 0
+        for segment in segments {
+            guard viewIndex < subviews.count else {
+                break
+            }
+            let ratio = totalWeight > 0 ? CGFloat(segment.weight / totalWeight) : 0
+            let trackWidth = availableWidth * ratio
+            subviews[viewIndex].place(
+                at: CGPoint(x: cursorX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: trackWidth, height: bounds.height)
+            )
+            viewIndex += 1
+            if segment.fill > 0, viewIndex < subviews.count {
+                let fillWidth = max(trackWidth * CGFloat(segment.fill), min(thickness, trackWidth))
+                subviews[viewIndex].place(
+                    at: CGPoint(x: cursorX, y: bounds.minY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: fillWidth, height: bounds.height)
+                )
+                viewIndex += 1
+            }
+            cursorX += trackWidth + spacing
+        }
+    }
+}
+
 public struct REEDProgressLine: View {
     public let progress: Double?
     public var color: Color

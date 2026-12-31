@@ -76,8 +76,8 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     let off = SpeedPauseProfile(.off)
     #expect(text.duration(of: 0..<1, wordsPerMinute: 240, pauses: regular) == 0.25)
     #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: off) == 0.25)
-    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) > 0.25 * 1.5)
-    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) < 0.25 * 2)
+    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) > 0.25)
+    #expect(text.duration(of: 1..<2, wordsPerMinute: 240, pauses: regular) < 0.25 * 1.6)
     #expect(text.duration(of: 2..<3, wordsPerMinute: 240, pauses: regular) > text.duration(of: 0..<1, wordsPerMinute: 240, pauses: regular))
 }
 
@@ -102,12 +102,31 @@ private func words(_ tokens: [SpeedToken]) -> [String] {
     let colon = SpeedText(tokens: SpeedText.tokens(in: .text("one: two"), at: 0))
     let comma = SpeedText(tokens: SpeedText.tokens(in: .text("one, two"), at: 0))
     let stop = SpeedText(tokens: SpeedText.tokens(in: .text("one. Two"), at: 0))
+    let paragraph = SpeedText(tokens: SpeedText.tokens(in: .text("one\n\ntwo"), at: 0))
     let regular = SpeedPauseProfile(.regular)
     let colonBeats = colon.duration(of: 0..<1, wordsPerMinute: 60, pauses: regular)
     let commaBeats = comma.duration(of: 0..<1, wordsPerMinute: 60, pauses: regular)
     let stopBeats = stop.duration(of: 0..<1, wordsPerMinute: 60, pauses: regular)
+    let paragraphBeats = paragraph.duration(of: 0..<1, wordsPerMinute: 60, pauses: regular)
     #expect(commaBeats < colonBeats)
     #expect(colonBeats < stopBeats)
+    #expect(stopBeats < paragraphBeats)
+    #expect(paragraphBeats - 1 >= 2 * (stopBeats - 1))
+}
+
+@Test func chapterSegmentsTrackParagraphsAndCapLongChapters() {
+    let document = ReaderDocument(
+        markdown: "# Doc\n\n## One\n\nOne two.\n\nThree four five six.\n\nSeven eight.\n\n## Two\n\nNine.",
+        title: "Doc"
+    )
+    let segments = SpeedText.chapterSegments(at: 3, share: 0.5, in: document)
+    #expect(segments.count == 3)
+    #expect(segments.map(\.fill) == [1, 0.5, 0])
+    #expect(segments[1].weight > segments[0].weight)
+    let capped = SpeedText.chapterSegments(at: 2, share: 0.25, in: document, maxSegments: 2)
+    #expect(capped.count == 2)
+    #expect(capped[0].fill > 0)
+    #expect(capped[1].fill == 0)
 }
 
 @Test func aProfileIsWrittenAndReadBackWhole() {

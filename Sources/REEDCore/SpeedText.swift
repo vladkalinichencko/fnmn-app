@@ -47,10 +47,10 @@ public enum SpeedPause: Int, Comparable, Sendable {
     var beats: Double {
         switch self {
         case .none: 0
-        case .comma: 0.35
-        case .clause: 0.50
-        case .sentence: 0.85
-        case .paragraph: 1.20
+        case .comma: 0.15
+        case .clause: 0.25
+        case .sentence: 0.40
+        case .paragraph: 1.00
         }
     }
 }
@@ -78,7 +78,7 @@ public struct SpeedToken: Equatable, Sendable {
 
     public func extraBeats(_ profile: SpeedPauseProfile) -> Double {
         let alphanumericCount = text.filter { $0.isLetter || $0.isNumber }.count
-        let longWordDelay = min(Double(max(alphanumericCount - 7, 0)) * 0.04, 0.35) * profile.share(.longWords)
+        let longWordDelay = min(Double(max(alphanumericCount - 7, 0)) * 0.03, 0.25) * profile.share(.longWords)
         let numberDelay = (text.contains(where: \.isNumber) ? 0.15 : 0) * profile.share(.numbers)
         let punctuationDelay = pause.kind.map { pause.beats * profile.share($0) } ?? 0
         return longWordDelay + numberDelay + punctuationDelay
@@ -219,6 +219,71 @@ public struct SpeedText: Sendable {
         let eased = 1 - pow(1 - progress, 2)
         let startSpeed = max(base - rampDeltaWPM, min(base, minimumEffectiveWPM))
         return startSpeed + (base - startSpeed) * eased
+    }
+
+    public struct ChapterSegment: Equatable, Sendable {
+        public let weight: Double
+        public let fill: Double
+
+        public init(weight: Double, fill: Double) {
+            self.weight = weight
+            self.fill = fill
+        }
+    }
+
+    public static func chapterSegments(
+        at block: Int,
+        share: Double,
+        in document: ReaderDocument,
+        maxSegments: Int = 24
+    ) -> [ChapterSegment] {
+        let clampedShare = min(max(share, 0), 1)
+        let sectionStart = document.headings.last { $0.piece <= block }.map { $0.piece + 1 } ?? 0
+        let sectionEnd = document.headings.first { $0.piece > block }?.piece ?? document.blocks.count
+        let chapterPlates = document.plates.filter { plateIndex in
+            plateIndex >= sectionStart
+                && plateIndex < sectionEnd
+                && isReadablePlate(document.blocks[plateIndex])
+        }
+        guard !chapterPlates.isEmpty else {
+            return []
+        }
+        let activePosition = chapterPlates.firstIndex(of: block)
+        let rawSegments: [ChapterSegment] = chapterPlates.enumerated().map { index, plateIndex in
+            let weight = max(Double(tokens(in: document.blocks[plateIndex], at: plateIndex).count), 1)
+            let fill: Double = if let activePosition {
+                if index < activePosition {
+                    1
+                } else if index == activePosition {
+                    clampedShare
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+            return ChapterSegment(weight: weight, fill: fill)
+        }
+        let limit = max(maxSegments, 1)
+        guard rawSegments.count > limit else {
+            return rawSegments
+        }
+        var grouped: [ChapterSegment] = []
+        grouped.reserveCapacity(limit)
+        for bucket in 0..<limit {
+            let start = (bucket * rawSegments.count) / limit
+            let end = ((bucket + 1) * rawSegments.count) / limit
+            let slice = rawSegments[start..<max(end, start + 1)]
+            let totalWeight = slice.reduce(0) { $0 + $1.weight }
+            let completedWeight = slice.reduce(0) { $0 + $1.weight * $1.fill }
+            grouped.append(
+                ChapterSegment(
+                    weight: totalWeight,
+                    fill: totalWeight > 0 ? min(max(completedWeight / totalWeight, 0), 1) : 0
+                )
+            )
+        }
+        return grouped
     }
 
     public static func chapterProgress(
