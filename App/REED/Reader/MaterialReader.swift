@@ -9,6 +9,7 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     var ownsChrome = true
+    var showsCanvas = true
     @State private var narration: AudioNarrationPlayer?
     @State private var speedPlayer = SpeedPlayer()
     @State private var contentsPhase = ContentsPhase.closed
@@ -87,14 +88,13 @@ struct MaterialReader: View {
         }
         .animation(.smooth(duration: 0.22), value: reader.state.find != nil)
         .animation(.smooth(duration: 0.24), value: isNarrationActive)
-        .modifier(ReaderAppearanceModifier())
+        .modifier(ReaderAppearanceModifier(showsCanvas: showsCanvas))
         .modifier(
             ReaderChromeModifier(
                 ownsChrome: ownsChrome,
                 reader: reader,
                 sourceURL: sourceURL,
                 headingTitle: currentHeadingTitle,
-                showsContents: showsContents,
                 isNarrationActive: isNarrationActive,
                 speedPlayer: speedPlayer,
                 toggleContents: { setContentsVisible(!showsContents) },
@@ -150,6 +150,9 @@ struct MaterialReader: View {
                 contentsTransitionID &+= 1
                 contentsReveal = 0
                 contentsPhase = .open
+                withAnimation(REEDMotion.contentsToggle) {
+                    reader.isContentsOpen = true
+                }
             case .closing:
                 animateContents(to: true)
             case .open:
@@ -174,6 +177,9 @@ struct MaterialReader: View {
         contentsTransitionID &+= 1
         let transitionID = contentsTransitionID
         contentsPhase = .closing
+        withAnimation(REEDMotion.contentsToggle) {
+            reader.isContentsOpen = false
+        }
         if reader.state.speedStart != nil {
             Task {
                 await speedPlayer.jump(toHeading: headingPiece, in: reader.document)
@@ -197,6 +203,9 @@ struct MaterialReader: View {
         contentsTransitionID &+= 1
         let transitionID = contentsTransitionID
         contentsPhase = targetVisible ? .open : .closing
+        withAnimation(REEDMotion.contentsToggle) {
+            reader.isContentsOpen = targetVisible
+        }
         let animation = targetVisible ? Self.contentsAnimation : Self.contentsCloseAnimation
         let targetProgress: CGFloat = targetVisible ? 1 : 0
 
@@ -274,51 +283,57 @@ private enum ContentsPhase: Equatable {
 
 struct ReaderHeaderTitle: View {
     let text: String
-    @State private var displayedText: String
-    @State private var opacity: Double = 1
-    @State private var swapID = 0
-
-    init(text: String) {
-        self.text = text
-        _displayedText = State(initialValue: text)
-    }
 
     var body: some View {
-        Text(displayedText)
-            .font(.headline)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .foregroundStyle(.primary)
-            .opacity(opacity)
+        ReaderHeaderTitleView(text: text)
             .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
+            .frame(height: 28)
             .contentShape(.rect)
-            .onChange(of: text) { _, nextText in
-                guard nextText != displayedText else {
-                    if opacity < 1 {
-                        withAnimation(.easeIn(duration: 0.12)) {
-                            opacity = 1
-                        }
-                    }
-                    return
-                }
-                swapID &+= 1
-                let activeSwapID = swapID
-                withAnimation(.easeOut(duration: 0.08), completionCriteria: .removed) {
-                    opacity = 0
-                } completion: {
-                    guard activeSwapID == swapID else {
-                        return
-                    }
-                    var swapTransaction = Transaction()
-                    swapTransaction.disablesAnimations = true
-                    withTransaction(swapTransaction) {
-                        displayedText = nextText
-                    }
-                    withAnimation(.easeIn(duration: 0.12)) {
-                        opacity = 1
-                    }
-                }
-            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct ReaderHeaderTitleView: UIViewRepresentable {
+    let text: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.font = UIFont.preferredFont(forTextStyle: .headline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.text = text
+        context.coordinator.displayedText = text
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        guard context.coordinator.displayedText != text else {
+            return
+        }
+        let previousText = context.coordinator.displayedText
+        context.coordinator.displayedText = text
+        if previousText != nil {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.28
+            transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            label.layer.add(transition, forKey: "headerTitleFade")
+        }
+        label.text = text
+    }
+
+    final class Coordinator {
+        var displayedText: String?
     }
 }
 
@@ -326,19 +341,61 @@ struct ReaderHeaderChevron: View {
     var isOpen = false
 
     var body: some View {
-        Image(systemName: "chevron.down")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(REEDColor.metaText)
-            .rotationEffect(.degrees(isOpen ? 180 : 0))
-            .frame(width: 24, height: 24, alignment: .trailing)
+        ReaderHeaderChevronView(isOpen: isOpen)
+            .frame(width: 24, height: 24)
             .accessibilityLabel(isOpen ? "Close Contents" : "Open Contents")
+    }
+}
+
+private struct ReaderHeaderChevronView: UIViewRepresentable {
+    let isOpen: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIImageView {
+        let imageView = UIImageView()
+        let configuration = UIImage.SymbolConfiguration(textStyle: .caption2, scale: .default)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        imageView.image = UIImage(systemName: "chevron.down", withConfiguration: configuration)
+        imageView.contentMode = .center
+        imageView.tintColor = UIColor { traits in
+            let alpha: CGFloat = 0.72
+            return traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(alpha)
+                : UIColor.black.withAlphaComponent(alpha)
+        }
+        imageView.transform = isOpen ? CGAffineTransform(rotationAngle: .pi) : .identity
+        context.coordinator.displayedOpen = isOpen
+        return imageView
+    }
+
+    func updateUIView(_ imageView: UIImageView, context: Context) {
+        guard context.coordinator.displayedOpen != isOpen else {
+            return
+        }
+        let targetTransform = isOpen ? CGAffineTransform(rotationAngle: .pi) : .identity
+        context.coordinator.displayedOpen = isOpen
+        UIView.animate(
+            withDuration: 0.34,
+            delay: 0,
+            usingSpringWithDamping: 0.84,
+            initialSpringVelocity: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) {
+            imageView.transform = targetTransform
+        }
+    }
+
+    final class Coordinator {
+        var displayedOpen: Bool?
     }
 }
 
 private struct SectionTitleButton: View {
     let reader: ReaderCoordinator
     var activeTitleOverride: String?
-    let showsContents: Bool
     let toggleContents: () -> Void
 
     private var passedHeading: (index: Int, title: String)? {
@@ -367,23 +424,21 @@ private struct SectionTitleButton: View {
             }
         } else {
             Button(action: toggleContents) {
-                ReaderHeaderTitle(text: showsContents ? "Contents" : headingLabel)
+                ReaderHeaderTitle(text: reader.isContentsOpen ? "Contents" : headingLabel)
             }
             .buttonStyle(.plain)
-            .animation(REEDMotion.snappy, value: showsContents)
         }
     }
 }
 
 private struct ContentsChevronButton: View {
-    let showsContents: Bool
+    let reader: ReaderCoordinator
     let toggleContents: () -> Void
 
     var body: some View {
         Button(action: toggleContents) {
-            ReaderHeaderChevron(isOpen: showsContents)
+            ReaderHeaderChevron(isOpen: reader.isContentsOpen)
         }
-        .animation(REEDMotion.snappy, value: showsContents)
     }
 }
 
@@ -392,20 +447,19 @@ private struct ReaderChromeModifier: ViewModifier {
     let reader: ReaderCoordinator
     let sourceURL: URL?
     let headingTitle: String
-    let showsContents: Bool
     let isNarrationActive: Bool
     let speedPlayer: SpeedPlayer
     let toggleContents: () -> Void
     let onListen: () -> Void
 
     func body(content: Content) -> some View {
-        if ownsChrome {
-            content
-                .navigationBarTitleDisplayMode(.inline)
-                #if targetEnvironment(macCatalyst)
-                .navigationTitle(headingTitle)
-                #endif
-                .toolbar {
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            #if targetEnvironment(macCatalyst)
+            .navigationTitle(ownsChrome ? headingTitle : "")
+            #endif
+            .toolbar {
+                if ownsChrome {
                     #if !targetEnvironment(macCatalyst)
                     ToolbarItem(placement: .title) {
                         SectionTitleButton(
@@ -413,7 +467,6 @@ private struct ReaderChromeModifier: ViewModifier {
                             activeTitleOverride: reader.state.speedStart.map { speedStart in
                                 reader.sectionTitle(before: speedPlayer.token?.block ?? speedStart.piece)
                             },
-                            showsContents: showsContents,
                             toggleContents: toggleContents
                         )
                         .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
@@ -423,7 +476,7 @@ private struct ReaderChromeModifier: ViewModifier {
                     if !reader.document.headings.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) {
                             ContentsChevronButton(
-                                showsContents: showsContents,
+                                reader: reader,
                                 toggleContents: toggleContents
                             )
                         }
@@ -440,9 +493,7 @@ private struct ReaderChromeModifier: ViewModifier {
                         )
                     }
                 }
-        } else {
-            content
-        }
+            }
     }
 }
 
@@ -491,12 +542,54 @@ private struct ContentsOverlay: View {
     private func isSectionRead(
         shares: [Double],
         headingPiece: Int,
-        activeHeadingPiece: Int?
+        activeHeadingPiece: Int?,
+        furthestReadPiece: Int?
     ) -> Bool {
         if !shares.isEmpty {
             return shares.contains { $0 >= 1 }
         }
+        if let furthestReadPiece, headingPiece < furthestReadPiece {
+            return true
+        }
         return activeHeadingPiece.map { headingPiece < $0 } ?? false
+    }
+
+    private func sectionShares(
+        for headings: [ArticleHeading],
+        activeReadingLine: ReadingLine?,
+        currentPieceIndex: Int?
+    ) -> [(pieces: [Int], shares: [Double])] {
+        headings.enumerated().map { headingIndex, heading in
+            let nextHeadingPiece = headingIndex + 1 < headings.count
+                ? headings[headingIndex + 1].piece
+                : reader.document.blocks.count
+            let pieces = pieceIndices(from: heading.piece + 1, upTo: nextHeadingPiece)
+            let shares = pieces.map { pieceIndex in
+                readShare(
+                    of: pieceIndex,
+                    activeReadingLine: activeReadingLine,
+                    currentPieceIndex: currentPieceIndex
+                )
+            }
+            return (pieces: pieces, shares: shares)
+        }
+    }
+
+    private func highestReadPiece(
+        introPieces: [Int],
+        introShares: [Double],
+        sections: [(pieces: [Int], shares: [Double])]
+    ) -> Int? {
+        var furthest: Int?
+        for (pieceIndex, share) in zip(introPieces, introShares) where share >= 1 {
+            furthest = max(furthest ?? pieceIndex, pieceIndex)
+        }
+        for section in sections {
+            for (pieceIndex, share) in zip(section.pieces, section.shares) where share >= 1 {
+                furthest = max(furthest ?? pieceIndex, pieceIndex)
+            }
+        }
+        return furthest
     }
 
     var body: some View {
@@ -523,6 +616,16 @@ private struct ContentsOverlay: View {
                 currentPieceIndex: currentPieceIndex
             )
         }
+        let sectionSharesByIndex = sectionShares(
+            for: headings,
+            activeReadingLine: activeReadingLine,
+            currentPieceIndex: currentPieceIndex
+        )
+        let furthestReadPiece = highestReadPiece(
+            introPieces: introPieces,
+            introShares: introShares,
+            sections: sectionSharesByIndex
+        )
 
         ZStack {
             Color.clear
@@ -547,6 +650,7 @@ private struct ContentsOverlay: View {
                 articleTitleHeader(
                     introShares: introShares,
                     activeHeadingPiece: activeHeadingPiece,
+                    furthestReadPiece: furthestReadPiece,
                     waveCount: waveCount
                 )
             } row: { heading in
@@ -557,20 +661,12 @@ private struct ContentsOverlay: View {
                 let indent = CGFloat(depth) * Self.headingIndentStep
                 let headingTitle = reader.headingTitle(at: heading.piece)
                     ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
-                let nextHeadingPiece = headingIndex + 1 < headings.count
-                    ? headings[headingIndex + 1].piece
-                    : reader.document.blocks.count
-                let sectionShares = pieceIndices(from: heading.piece + 1, upTo: nextHeadingPiece).map { pieceIndex in
-                    readShare(
-                        of: pieceIndex,
-                        activeReadingLine: activeReadingLine,
-                        currentPieceIndex: currentPieceIndex
-                    )
-                }
+                let sectionShares = sectionSharesByIndex[headingIndex].shares
                 let isRead = isSectionRead(
                     shares: sectionShares,
                     headingPiece: heading.piece,
-                    activeHeadingPiece: activeHeadingPiece
+                    activeHeadingPiece: activeHeadingPiece,
+                    furthestReadPiece: furthestReadPiece
                 )
 
                 VStack(alignment: .leading, spacing: REEDSpacing.xs) {
@@ -619,12 +715,14 @@ private struct ContentsOverlay: View {
     private func articleTitleHeader(
         introShares: [Double],
         activeHeadingPiece: Int?,
+        furthestReadPiece: Int?,
         waveCount: Int
     ) -> some View {
         let isRead = isSectionRead(
             shares: introShares,
-            headingPiece: 0,
-            activeHeadingPiece: activeHeadingPiece
+            headingPiece: -1,
+            activeHeadingPiece: activeHeadingPiece,
+            furthestReadPiece: furthestReadPiece
         )
 
         return VStack(alignment: .leading, spacing: REEDSpacing.xs) {
@@ -715,8 +813,9 @@ private struct ContentsRevealRow: ViewModifier, @preconcurrency Animatable {
     let waveIndex: Int
     let waveCount: Int
 
-    private static let rowRevealSpan: CGFloat = 0.55
-    private static let maxRevealBlur: CGFloat = 4
+    private static let rowRevealSpan: CGFloat = 0.30
+    private static let maxRevealBlur: CGFloat = 8
+    private static let revealDropOffset: CGFloat = 12
 
     var animatableData: CGFloat {
         get {
@@ -729,9 +828,11 @@ private struct ContentsRevealRow: ViewModifier, @preconcurrency Animatable {
 
     func body(content: Content) -> some View {
         let rowProgress = localProgress
+        let remaining = 1 - rowProgress
         content
             .opacity(rowProgress < 1 ? Double(rowProgress) : 1)
-            .blur(radius: rowProgress < 1 ? (1 - rowProgress) * Self.maxRevealBlur : 0)
+            .offset(y: rowProgress < 1 ? -remaining * Self.revealDropOffset : 0)
+            .blur(radius: rowProgress < 1 ? remaining * Self.maxRevealBlur : 0)
     }
 
     private var localProgress: CGFloat {

@@ -172,6 +172,18 @@ final class HotPathGuardTests: XCTestCase {
             gridSource.contains("topEdgeEffect.style = .soft") && gridSource.contains("bottomEdgeEffect.style = .soft"),
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
         )
+
+        XCTAssertTrue(
+            sessionSource.contains("canMarkReadAndAdvance"),
+            "ReadingSession must gate next-article pull on ItemStatus.canMarkReadAndAdvance so read articles never show Mark Read & Next"
+        )
+
+        let appSource = try String(contentsOf: AppSources.file(named: "REEDApp.swift"), encoding: .utf8)
+        let windowRoot = try XCTUnwrap(declarationBody("private struct WindowRoot:", in: appSource))
+        XCTAssertTrue(
+            windowRoot.contains("REEDToastOverlay("),
+            "WindowRoot must host REEDToastOverlay above all screens and tabs"
+        )
     }
 
     func testAppDoesNotGroupDictionariesInViewCode() throws {

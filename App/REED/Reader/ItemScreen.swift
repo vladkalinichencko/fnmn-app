@@ -23,11 +23,6 @@ private struct TransitionLayer: Identifiable {
     let target: ReadingPosition?
     let content: ArticleText
     var offsetY: CGFloat = 0
-    var scale: CGFloat = 1
-    var opacity: Double = 1
-    var cornerRadius: CGFloat = 0
-    var elevation: CGFloat = 0
-    var isElevated = false
     var ownsChrome = true
 }
 
@@ -36,9 +31,9 @@ struct ItemScreen: View {
     let target: ReadingPosition?
     @Environment(LibraryModel.self) private var library
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
-    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
+    @AppStorage(ReaderAppearance.backgroundKey) private var readerBackground = ReaderBackground.plain
     @State private var layers: [TransitionLayer]
-    @State private var containerHeight: CGFloat = 800
+    @State private var fullContainerHeight: CGFloat = 880
     @State private var transitionGeneration = 0
     @State private var transitionTask: Task<Void, Never>?
 
@@ -63,26 +58,22 @@ struct ItemScreen: View {
 
     var body: some View {
         ZStack {
+            if layers.count > 1 {
+                readerBackground.canvas
+                    .ignoresSafeArea()
+            }
             ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
-                layerView(for: layer)
-                    .reedTransitionCard(
-                        isElevated: layer.isElevated,
-                        cornerRadius: layer.cornerRadius,
-                        canvas: background.canvas,
-                        elevation: layer.elevation
-                    )
-                    .scaleEffect(layer.scale)
+                layerView(for: layer, showsCanvas: layers.count == 1)
                     .offset(y: layer.offsetY)
-                    .opacity(layer.opacity)
                     .allowsHitTesting(index == layers.count - 1)
                     .zIndex(Double(index))
             }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
+            proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
         } action: { height in
             if height > 0 {
-                containerHeight = height
+                fullContainerHeight = height
             }
         }
         .environment(\.advanceToNextItem) { nextID in
@@ -133,7 +124,7 @@ struct ItemScreen: View {
     }
 
     @ViewBuilder
-    private func layerView(for layer: TransitionLayer) -> some View {
+    private func layerView(for layer: TransitionLayer, showsCanvas: Bool) -> some View {
         if let libraryItem = library.queries.item(layer.itemID) {
             if libraryItem.kind == .link || libraryItem.kind == .hub {
                 LinkScreen(itemID: layer.itemID)
@@ -142,7 +133,8 @@ struct ItemScreen: View {
                     itemID: layer.itemID,
                     target: layer.target,
                     preloaded: layer.content,
-                    ownsChrome: layer.ownsChrome
+                    ownsChrome: layer.ownsChrome,
+                    showsCanvas: showsCanvas
                 )
             }
         } else {
@@ -163,7 +155,7 @@ struct ItemScreen: View {
                 return
             }
             let expectedGeneration = transitionGeneration + 1
-            let travelDistance = max(containerHeight, 640)
+            let travelDistance = max(fullContainerHeight, 640) + REEDMetrics.pagePushGap
             let incomingID = UUID()
             let outgoingID = layers[outgoingIndex].id
 
@@ -172,8 +164,6 @@ struct ItemScreen: View {
             withTransaction(setup) {
                 transitionGeneration = expectedGeneration
                 layers[outgoingIndex].ownsChrome = false
-                layers[outgoingIndex].isElevated = true
-                layers[outgoingIndex].elevation = 0.6
                 layers.append(
                     TransitionLayer(
                         id: incomingID,
@@ -181,11 +171,6 @@ struct ItemScreen: View {
                         target: nil,
                         content: nextContent,
                         offsetY: travelDistance,
-                        scale: 0.94,
-                        opacity: 1,
-                        cornerRadius: REEDRadius.plate,
-                        elevation: 1,
-                        isElevated: true,
                         ownsChrome: true
                     )
                 )
@@ -196,34 +181,16 @@ struct ItemScreen: View {
                 return
             }
 
-            withAnimation(REEDMotion.pageRecede) {
+            withAnimation(REEDMotion.pagePush) {
                 if let index = layers.firstIndex(where: { $0.id == outgoingID }) {
-                    layers[index].offsetY = -28
-                    layers[index].scale = 0.90
-                    layers[index].opacity = 0.28
-                    layers[index].cornerRadius = REEDRadius.plate
+                    layers[index].offsetY = -travelDistance
                 }
-            }
-            withAnimation(REEDMotion.pageAdvanceSpring) {
                 if let index = layers.firstIndex(where: { $0.id == incomingID }) {
                     layers[index].offsetY = 0
-                    layers[index].scale = 1
                 }
             }
 
-            try? await Task.sleep(for: .seconds(REEDMotion.pageCornerSettleDelay))
-            guard !Task.isCancelled, transitionGeneration == expectedGeneration else {
-                return
-            }
-
-            withAnimation(REEDMotion.pageCornerSettle) {
-                if let index = layers.firstIndex(where: { $0.id == incomingID }) {
-                    layers[index].cornerRadius = 0
-                    layers[index].elevation = 0
-                }
-            }
-
-            try? await Task.sleep(for: .seconds(max(REEDMotion.pageTransitionTotal - REEDMotion.pageCornerSettleDelay, 0.2)))
+            try? await Task.sleep(for: .seconds(REEDMotion.pagePushDuration + 0.04))
             guard !Task.isCancelled, transitionGeneration == expectedGeneration else {
                 return
             }
@@ -234,11 +201,6 @@ struct ItemScreen: View {
                 layers.removeAll { $0.id != incomingID }
                 if let index = layers.firstIndex(where: { $0.id == incomingID }) {
                     layers[index].offsetY = 0
-                    layers[index].scale = 1
-                    layers[index].opacity = 1
-                    layers[index].cornerRadius = 0
-                    layers[index].elevation = 0
-                    layers[index].isElevated = false
                     layers[index].ownsChrome = true
                 }
             }
@@ -352,6 +314,7 @@ private struct ArticleOpener: View {
     let target: ReadingPosition?
     var preloaded: ArticleText = .loading
     var ownsChrome = true
+    var showsCanvas = true
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
     @State private var retryToken = 0
@@ -381,7 +344,12 @@ private struct ArticleOpener: View {
                     .reedSystemButton(prominent: true)
                 }
             case let .article(reader, sourceURL):
-                MaterialReader(reader: reader, sourceURL: sourceURL, ownsChrome: ownsChrome)
+                MaterialReader(
+                    reader: reader,
+                    sourceURL: sourceURL,
+                    ownsChrome: ownsChrome,
+                    showsCanvas: showsCanvas
+                )
             case let .video(video):
                 VideoReaderView(video: video)
             }

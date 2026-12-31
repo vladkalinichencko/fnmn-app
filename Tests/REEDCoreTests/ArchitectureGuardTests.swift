@@ -1259,6 +1259,10 @@ final class ArchitectureGuardTests: XCTestCase {
             "isSectionRead must dim a heading once at least one dot in its section is fully read"
         )
         XCTAssertTrue(
+            helperBody.contains("furthestReadPiece"),
+            "isSectionRead must dim an empty heading or title when content after it has already been read"
+        )
+        XCTAssertTrue(
             helperBody.contains("activeHeadingPiece.map { headingPiece < $0 } ?? false"),
             "isSectionRead must fall back to activeHeadingPiece only when shares is empty"
         )
@@ -1444,8 +1448,12 @@ final class ArchitectureGuardTests: XCTestCase {
             "MaterialReader must keep short navigation titles left-aligned with an expanding ideal width"
         )
         XCTAssertTrue(
-            materialReader.contains("completionCriteria: .removed"),
-            "ReaderHeaderTitle must wait for fade-out removal before swapping text"
+            materialReader.contains("CATransition()") && materialReader.contains("transition.type = .fade"),
+            "ReaderHeaderTitleView must crossfade title changes with a native UIKit fade transition"
+        )
+        XCTAssertTrue(
+            materialReader.contains("UIView.animate(") && materialReader.contains("CGAffineTransform(rotationAngle: .pi)"),
+            "ReaderHeaderChevronView must animate its rotation with UIKit so ToolbarItem updates stay smooth"
         )
         XCTAssertTrue(
             materialReader.contains(".sharedBackgroundVisibility(.hidden)"),
@@ -1478,6 +1486,31 @@ final class ArchitectureGuardTests: XCTestCase {
         XCTAssertFalse(
             blockView.contains("ParagraphRenderKey"),
             "ArticleParagraph must rely on Textual cache keys instead of tearing down StructuredText with .id"
+        )
+    }
+
+    func testStateMessageActionsAndSystemButtonsResetFont() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = try XCTUnwrap(
+            sequence(first: testFileURL.deletingLastPathComponent(), next: { $0.deletingLastPathComponent() })
+                .first(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent("App").path) })
+        )
+        let componentsURL = repoRoot
+            .appendingPathComponent("Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+        let controlsURL = repoRoot
+            .appendingPathComponent("Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDControls.swift")
+        let components = try String(contentsOf: componentsURL, encoding: .utf8)
+        let controls = try String(contentsOf: controlsURL, encoding: .utf8)
+        let stateMessage = try XCTUnwrap(body(of: "public struct REEDStateMessage<", in: components))
+        let systemButton = try XCTUnwrap(body(of: "func reedSystemButton(", in: controls))
+
+        XCTAssertTrue(
+            stateMessage.contains(".font(.system(.body, design: .default))"),
+            "REEDStateMessage must explicitly reset action buttons to the system font so reading fonts never leak"
+        )
+        XCTAssertTrue(
+            systemButton.contains("font(.system(.body, design: .default))"),
+            "reedSystemButton must explicitly reset its label to the system font"
         )
     }
 }
