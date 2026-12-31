@@ -6,6 +6,11 @@ struct ArrangedItems: View {
     let items: [LibraryItem]
     var album: String?
     @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
+    @Environment(LibraryDialogs.self) private var dialogs
+    @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.openURL) private var openURL
+    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
     @State private var arrangedSections: [ItemSection] = []
@@ -36,15 +41,26 @@ struct ArrangedItems: View {
     var body: some View {
         let currentKey = arrangeKey
 
-        VStack(alignment: .leading, spacing: REEDSpacing.section) {
-            ForEach(arrangedSections) { section in
-                VStack(alignment: .leading, spacing: REEDSpacing.gap) {
-                    if let sectionTitle = section.title {
-                        Text(sectionTitle)
-                            .font(REEDTypography.sectionTitle)
+        Group {
+            if layout == .grid {
+                ArrangedCardGrid(arrangedSections: arrangedSections, album: album)
+                    .ignoresSafeArea()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: REEDSpacing.section) {
+                        ForEach(arrangedSections) { section in
+                            VStack(alignment: .leading, spacing: REEDSpacing.gap) {
+                                if let sectionTitle = section.title {
+                                    Text(sectionTitle)
+                                        .font(REEDTypography.sectionTitle)
+                                }
+                                ItemCollection(items: section.items, album: album)
+                            }
+                        }
                     }
-                    ItemCollection(items: section.items, album: album)
+                    .reedPageColumn(layout.pageWidth)
                 }
+                .reedCanvasBackground()
             }
         }
         .onChange(of: currentKey, initial: true) { _, updatedKey in
@@ -67,6 +83,62 @@ struct ArrangedItems: View {
                 )
             }
         }
+    }
+}
+
+private struct ArrangedCardGrid: View {
+    let arrangedSections: [ItemSection]
+    let album: String?
+    @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
+    @Environment(LibraryDialogs.self) private var dialogs
+    @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.openURL) private var openURL
+    @Environment(\.itemSelection) private var selection
+
+    var body: some View {
+        let isSelecting = selection?.isSelecting ?? false
+        ReusableCardGrid(
+            sections: arrangedSections.enumerated().map { index, section in
+                GridSectionModel(
+                    id: section.title ?? "section-\(index)",
+                    title: section.title,
+                    cards: section.items.map { item in
+                        GridCard(
+                            id: item.id,
+                            kind: .item(
+                                item,
+                                album: album,
+                                dimmed: false,
+                                progress: imports.job(of: item.id)?.fraction ?? library.progress.readings[item.id]?.progress,
+                                showsEmptyProgress: false,
+                                isSelecting: isSelecting,
+                                isSelected: selection?.contains(item.id) ?? false
+                            )
+                        )
+                    }
+                )
+            },
+            library: library,
+            onSelect: { card in
+                if case let .item(item, _, _, _, _, _, _) = card.kind {
+                    if let selection, selection.isSelecting {
+                        selection.toggle(item.id)
+                        return
+                    }
+                    ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
+                }
+            },
+            onContextMenu: { card in
+                CardContextMenus.menu(
+                    for: card,
+                    library: library,
+                    imports: imports,
+                    dialogs: dialogs,
+                    selection: selection
+                )
+            }
+        )
     }
 }
 

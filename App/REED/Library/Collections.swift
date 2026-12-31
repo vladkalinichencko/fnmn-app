@@ -337,11 +337,9 @@ struct GroupScreen: View {
         )
         let homepages = Set(groupItems.compactMap(\.source?.homepage))
 
-        ScrollView {
+        Group {
             ArrangedItems(items: matchingItems, scope: "group:\(grouping.rawValue):\(key)")
-                .reedPageColumn(layout.pageWidth)
         }
-        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)
@@ -377,12 +375,8 @@ struct AlbumScreen: View {
 
         Group {
             if library.queries.albumSummaries.contains(where: { $0.name == name }) {
-                ScrollView {
-                    ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
-                        .reedPageColumn(layout.pageWidth)
-                }
-                .reedCanvasBackground()
-                .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
+                ArrangedItems(items: matchingItems, album: name, scope: "album:\(name)")
+                    .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
             } else {
                 REEDStateMessage("This collection is gone", systemImage: "rectangle.stack.badge.minus")
             }
@@ -420,29 +414,44 @@ struct AlbumPicker: View {
         let allAlbums = library.queries.albumSummaries
 
         NavigationStack {
-            ScrollView {
-                Group {
-                    if layout == .grid {
-                        REEDCardColumns(items: allAlbums, idealWidth: REEDMetrics.cardIdealWidth) { albumSummary in
-                            AlbumTile(
-                                album: albumSummary,
-                                membership: membership(of: albumSummary)
-                            ) {
+            Group {
+                if layout == .grid {
+                    ReusableCardGrid(
+                        sections: [
+                            GridSectionModel(
+                                id: "picker",
+                                title: nil,
+                                cards: allAlbums.map { albumSummary in
+                                    GridCard(
+                                        id: albumSummary.id,
+                                        kind: .collection(albumSummary, membership: membership(of: albumSummary))
+                                    )
+                                }
+                            )
+                        ],
+                        library: library,
+                        onSelect: { card in
+                            if case let .collection(albumSummary, _) = card.kind {
                                 toggle(albumSummary)
                             }
-                        }
-                    } else {
+                        },
+                        verticalPadding: REEDSpacing.gap,
+                        usesCanvasBackground: false
+                    )
+                    .ignoresSafeArea()
+                } else {
+                    ScrollView {
                         AlbumList(
                             albums: allAlbums,
                             membership: membership(of:),
                             pick: toggle
                         )
+                        .reedPageColumn(layout.pageWidth)
+                        .padding(.vertical, REEDSpacing.gap)
                     }
+                    .reedCanvasBackground()
                 }
-                .reedPageColumn(layout.pageWidth)
-                .padding(.vertical, REEDSpacing.gap)
             }
-            .reedCanvasBackground()
             .navigationTitle("Collections")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -504,11 +513,9 @@ struct SourceScreen: View {
         let sourceItems = library.queries.items(fromSource: id)
         let matchingItems = library.queries.search(debouncedQuery, in: sourceItems)
 
-        ScrollView {
+        Group {
             ArrangedItems(items: matchingItems, scope: "source:\(id)")
-                .reedPageColumn(layout.pageWidth)
         }
-        .reedCanvasBackground()
         .noResults(for: debouncedQuery, when: matchingItems.isEmpty)
         .screenSearch($query)
         .debouncedSearch(query, into: $debouncedQuery)

@@ -160,6 +160,12 @@ final class ArchitectureGuardTests: XCTestCase {
                 XCTAssertTrue(source.contains("\\.itemSelection"), "\(file.lastPathComponent) draws material cards without reading the selection")
                 continue
             }
+            if source.contains("CardContextMenus.menu(") {
+                XCTAssertFalse(
+                    source.contains("selection: nil"),
+                    "\(file.lastPathComponent) must pass the environment ItemSelection into CardContextMenus.menu("
+                )
+            }
             XCTAssertTrue(source.contains(".itemSelection("), "\(file.lastPathComponent) lays out material cards without multi-selection")
         }
     }

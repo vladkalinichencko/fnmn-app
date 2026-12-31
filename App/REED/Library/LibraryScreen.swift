@@ -4,8 +4,11 @@ import SwiftUI
 
 struct LibraryScreen: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @Environment(LibraryDialogs.self) private var dialogs
+    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+    @Environment(\.openURL) private var openURL
     @AppStorage("collectionGrouping") private var grouping = LibraryGrouping.albums
     @AppStorage("collectionSort") private var sort = GroupSort.standard
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
@@ -14,10 +17,20 @@ struct LibraryScreen: View {
     var body: some View {
         @Bindable var navigation = navigation
         RouteStack(path: $navigation.library) {
-            ScrollView {
-                sections
+            Group {
+                if layout == .grid {
+                    LibraryCardGrid(
+                        grouping: $grouping,
+                        sort: $sort,
+                        handleSelect: handleGridSelect
+                    )
+                } else {
+                    ScrollView {
+                        sections
+                    }
+                    .reedCanvasBackground()
+                }
             }
-            .reedCanvasBackground()
             .searchResults(query: $query) { searchQuery in
                 SearchResults(
                     query: searchQuery,
@@ -71,6 +84,141 @@ struct LibraryScreen: View {
             }
         }
         #endif
+    }
+
+    private struct LibraryCardGrid: View {
+        @Binding var grouping: LibraryGrouping
+        @Binding var sort: GroupSort
+        let handleSelect: (GridCard, ItemSelection?) -> Void
+        @Environment(LibraryModel.self) private var library
+        @Environment(ImportJobs.self) private var imports
+        @Environment(LibraryDialogs.self) private var dialogs
+        @Environment(AppLifecycleCoordinator.self) private var lifecycle
+        @Environment(\.itemSelection) private var selection
+
+        var body: some View {
+            let continueItems = library.queries.continueItems(library.progress)
+            let unsortedItems = library.queries.unsortedItems
+            let standaloneSources = library.queries.standaloneSources
+            let collectionGroups = library.queries.groups(
+                by: grouping,
+                sortedBy: sort,
+                progress: library.progress
+            )
+            let activeJobs = InProgressFilter.visibleJobs(from: imports.jobs)
+            let isSelecting = selection?.isSelecting ?? false
+
+            var gridSections: [GridSectionModel] = []
+            if !continueItems.isEmpty {
+                gridSections.append(
+                    GridSectionModel(
+                        id: "continue",
+                        title: "Continue",
+                        cards: continueItems.map { item in
+                            GridCard(
+                                id: "continue:\(item.id)",
+                                kind: .item(
+                                    item,
+                                    album: nil,
+                                    dimmed: false,
+                                    progress: imports.job(of: item.id)?.fraction ?? library.progress.readings[item.id]?.progress,
+                                    showsEmptyProgress: true,
+                                    isSelecting: isSelecting,
+                                    isSelected: selection?.contains(item.id) ?? false
+                                )
+                            )
+                        }
+                    )
+                )
+            }
+            if !unsortedItems.isEmpty {
+                gridSections.append(
+                    GridSectionModel(
+                        id: "unsorted",
+                        title: "Unsorted",
+                        cards: unsortedItems.map { item in
+                            GridCard(
+                                id: "unsorted:\(item.id)",
+                                kind: .item(
+                                    item,
+                                    album: nil,
+                                    dimmed: false,
+                                    progress: imports.job(of: item.id)?.fraction ?? library.progress.readings[item.id]?.progress,
+                                    showsEmptyProgress: false,
+                                    isSelecting: isSelecting,
+                                    isSelected: selection?.contains(item.id) ?? false
+                                )
+                            )
+                        }
+                    )
+                )
+            }
+            gridSections.append(
+                GridSectionModel(
+                    id: "collections",
+                    title: "Collections",
+                    cards: collectionGroups.map { album in
+                        GridCard(
+                            id: "col:\(album.id)",
+                            kind: .collection(album, membership: nil)
+                        )
+                    }
+                )
+            )
+
+            return ReusableCardGrid(
+                sections: gridSections,
+                library: library,
+                onSelect: { card in
+                    handleSelect(card, selection)
+                },
+                onContextMenu: { card in
+                    CardContextMenus.menu(
+                        for: card,
+                        library: library,
+                        imports: imports,
+                        dialogs: dialogs,
+                        selection: selection
+                    )
+                },
+                onRefresh: {
+                    await lifecycle.sync()
+                },
+                headerAccessory: { sectionID in
+                    guard sectionID == "collections" else {
+                        return nil
+                    }
+                    return AnyView(
+                        ViewOptionsMenu(
+                            grouping: $grouping,
+                            groupingTitle: \.title,
+                            sort: $sort,
+                            sortTitle: \.title
+                        )
+                    )
+                },
+                topContent: activeJobs.isEmpty ? nil : AnyView(InProgressSection()),
+                bottomContent: standaloneSources.isEmpty ? nil : AnyView(
+                    LibrarySection("Other Saved Sources") {
+                        SourceGrid(sources: standaloneSources)
+                    }
+                )
+            )
+            .ignoresSafeArea()
+        }
+    }
+
+    private func handleGridSelect(_ card: GridCard, selection: ItemSelection?) {
+        switch card.kind {
+        case let .item(item, _, _, _, _, _, _):
+            if let selection, selection.isSelecting {
+                selection.toggle(item.id)
+                return
+            }
+            ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
+        case let .collection(album, _):
+            navigation.open(album.route)
+        }
     }
 
     private var sections: some View {

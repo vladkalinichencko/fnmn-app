@@ -36,6 +36,97 @@ final class HotPathGuardTests: XCTestCase {
         )
     }
 
+    func testFastPlainTextUsesPrecompiledRegexes() throws {
+        let searchIndexURL = try repoRoot()
+            .appending(path: "Sources/REEDCore/SearchIndex.swift")
+        let source = try String(contentsOf: searchIndexURL, encoding: .utf8)
+        let body = try XCTUnwrap(declarationBody("public static func fastPlainText(", in: source))
+        XCTAssertFalse(
+            body.contains(".replacing(/") || body.contains("NSRegularExpression("),
+            "fastPlainText must reuse precompiled static regexes instead of rebuilding patterns per call"
+        )
+    }
+
+    func testLibraryImporterDoesNotHashFolderNamesInsideWriteClosure() throws {
+        let importerURL = try repoRoot()
+            .appending(path: "App/REED/Import/LibraryImporter.swift")
+        let source = try String(contentsOf: importerURL, encoding: .utf8)
+        let pruneBody = try XCTUnwrap(declarationBody("private func pruneMissingItems(", in: source))
+        let writeBody = try XCTUnwrap(declarationBody("try await write(true)", in: pruneBody))
+        XCTAssertFalse(
+            writeBody.contains("folderName("),
+            "pruneMissingItems must compute folder hashes off the main actor before entering write(true)"
+        )
+    }
+
+    func testCoverImagesDoNotUseLiveBlurFilter() throws {
+        let itemTileURL = try repoRoot()
+            .appending(path: "App/REED/Library/ItemTile.swift")
+        let source = try String(contentsOf: itemTileURL, encoding: .utf8)
+        XCTAssertFalse(
+            source.contains(".blur("),
+            "CoverImage must use REEDCardVignette gradients instead of a live blur filter"
+        )
+    }
+
+    func testCollectionCaptionReadsDesignSystemWidthAndInsetTokens() throws {
+        let componentsURL = try repoRoot()
+            .appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+        let source = try String(contentsOf: componentsURL, encoding: .utf8)
+        let captionLayout = try XCTUnwrap(declarationBody("private struct CollectionCaptionWidthLayout:", in: source))
+        XCTAssertTrue(
+            captionLayout.contains("REEDMetrics.captionWidth(in:"),
+            "REEDCollectionCaption must derive its width from REEDMetrics.captionWidth(in:)"
+        )
+        let pillModifier = try XCTUnwrap(declarationBody("func reedCaptionPill(", in: source))
+        XCTAssertTrue(
+            pillModifier.contains("REEDMetrics.captionInset"),
+            "reedCaptionPill must derive its inset from REEDMetrics.captionInset"
+        )
+    }
+
+    func testImageFilesMaterializesBitmapsAndVignetteUsesNineSlice() throws {
+        let imageFilesURL = try repoRoot()
+            .appending(path: "App/REED/Store/ImageFiles.swift")
+        let source = try String(contentsOf: imageFilesURL, encoding: .utf8)
+        let defaultDecodeBody = try XCTUnwrap(declarationBody("private func defaultDecode(", in: source))
+        XCTAssertTrue(
+            defaultDecodeBody.contains("Self.materializeBitmap("),
+            "defaultDecode must materialize thumbnails into a flat bitmap so CoreAnimation never decodes JPEGs on the main thread"
+        )
+        let diskImageBody = try XCTUnwrap(declarationBody("private func diskImage(", in: source))
+        XCTAssertTrue(
+            diskImageBody.contains("Self.materializeBitmap("),
+            "diskImage must materialize cached thumbnails into a flat bitmap so CoreAnimation never calls CopyIOSurface on the main thread"
+        )
+        let cellURL = try repoRoot()
+            .appending(path: "App/REED/Library/CardCollectionCell.swift")
+        let cellSource = try String(contentsOf: cellURL, encoding: .utf8)
+        XCTAssertTrue(
+            cellSource.contains("REEDCardVignette.nineSlice("),
+            "CardCollectionCell must reuse REEDCardVignette.nineSlice instead of overlapping straight gradients"
+        )
+    }
+
+    func testCardCollectionCellClampsTextWithoutFullCountScan() throws {
+        let cellURL = try repoRoot()
+            .appending(path: "App/REED/Library/CardCollectionCell.swift")
+        let source = try String(contentsOf: cellURL, encoding: .utf8)
+        XCTAssertFalse(
+            source.contains("excerptLabel.numberOfLines = 0"),
+            "CardCollectionCell must bound excerptLabel.numberOfLines to prevent CoreText cluster-scan stalls"
+        )
+        let configureBody = try XCTUnwrap(declarationBody("func configure(", in: source))
+        XCTAssertTrue(
+            configureBody.contains("prefix("),
+            "CardCollectionCell.configure must clamp displayed text with prefix"
+        )
+        XCTAssertFalse(
+            configureBody.contains(".count >"),
+            "CardCollectionCell.configure must call prefix directly without an O(N) .count scan"
+        )
+    }
+
     func testAppDoesNotGroupDictionariesInViewCode() throws {
         var hits: [String] = []
         for file in try AppSources.files() {
