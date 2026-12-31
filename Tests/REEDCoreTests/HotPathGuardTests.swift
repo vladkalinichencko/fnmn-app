@@ -183,6 +183,11 @@ final class HotPathGuardTests: XCTestCase {
             sessionGuardSource.contains("upcomingArticleSection(for:"),
             "ReadingSession must append the next article inside the same ScrollView instead of using snapshot proxies"
         )
+        let completeBody = try XCTUnwrap(declarationBody("private func completeArticle(", in: sessionGuardSource))
+        XCTAssertTrue(
+            completeBody.contains("heldReleaseOffsetY = releaseOffsetY"),
+            "completeArticle must lock the release scroll offset immediately before waiting on markReadConfirmHold or disk load"
+        )
 
         XCTAssertTrue(
             sessionSource.contains("canMarkReadAndAdvance"),

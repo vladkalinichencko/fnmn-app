@@ -150,6 +150,8 @@ struct ReadingSession: View {
     @State private var isConfirmingComplete = false
     @State private var upcomingTopY: CGFloat?
     @State private var isAdvancingScroll = false
+    @State private var heldReleaseOffsetY: CGFloat?
+    @State private var holdOffsetTask: Task<Void, Never>?
     @State private var scrollViewRef: UIScrollView?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
@@ -334,12 +336,14 @@ struct ReadingSession: View {
         }
         .task(id: upcomingArticle.map { ObjectIdentifier($0) }) {
             guard upcomingArticle != nil else {
-                isAdvancingScroll = false
+                if holdOffsetTask == nil {
+                    isAdvancingScroll = false
+                }
                 upcomingTopY = nil
                 return
             }
             isAdvancingScroll = true
-            let frozenOffsetY = scrollViewRef?.contentOffset.y
+            let frozenOffsetY = heldReleaseOffsetY ?? scrollViewRef?.contentOffset.y
             if let scrollView = scrollViewRef, let frozenOffsetY {
                 scrollView.setContentOffset(
                     CGPoint(x: scrollView.contentOffset.x, y: frozenOffsetY),
@@ -371,6 +375,9 @@ struct ReadingSession: View {
                 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
+            holdOffsetTask?.cancel()
+            holdOffsetTask = nil
+            heldReleaseOffsetY = nil
             guard !Task.isCancelled, let scrollView = scrollViewRef, let anchorY = upcomingTopY else {
                 isAdvancingScroll = false
                 onFinishAdvance?()
@@ -397,14 +404,23 @@ struct ReadingSession: View {
             nextPull.reset()
             isConfirmingComplete = false
             isScrollInteracting = false
+            heldReleaseOffsetY = nil
+            isAdvancingScroll = false
         }
         .onChange(of: reader.materialID) {
+            holdOffsetTask?.cancel()
+            holdOffsetTask = nil
+            heldReleaseOffsetY = nil
+            isAdvancingScroll = false
             nextPull.reset()
             isConfirmingComplete = false
             bottomOverscroll = 0
             isScrollInteracting = false
         }
         .onDisappear {
+            holdOffsetTask?.cancel()
+            holdOffsetTask = nil
+            heldReleaseOffsetY = nil
             tapAdvanceDriver.cancel()
             reader.cancelTapAdvanceScroll = nil
         }
@@ -656,6 +672,25 @@ struct ReadingSession: View {
 
     private func completeArticle(nextItem: LibraryItem?) {
         isConfirmingComplete = true
+        if nextItem != nil, let scrollView = scrollViewRef {
+            let releaseOffsetY = scrollView.contentOffset.y
+            heldReleaseOffsetY = releaseOffsetY
+            isAdvancingScroll = true
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: releaseOffsetY),
+                animated: false
+            )
+            holdOffsetTask?.cancel()
+            holdOffsetTask = Task { @MainActor in
+                while !Task.isCancelled, upcomingArticle == nil, let held = heldReleaseOffsetY, let activeScroll = scrollViewRef {
+                    activeScroll.setContentOffset(
+                        CGPoint(x: activeScroll.contentOffset.x, y: held),
+                        animated: false
+                    )
+                    try? await Task.sleep(for: .milliseconds(8))
+                }
+            }
+        }
         let itemID = reader.materialID
         library.apply(.setRead(true, itemID: itemID))
         Task {
