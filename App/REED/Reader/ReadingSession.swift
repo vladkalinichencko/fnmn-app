@@ -137,6 +137,8 @@ struct ReadingSession: View {
     var narratedPiece: Int?
     var narrationCursor: NarrationCursor?
     var narrationSegment: NarrationSegment?
+    var upcomingArticle: ReaderCoordinator?
+    var onFinishAdvance: (() -> Void)?
     var onAdvanceNext: ((String) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
@@ -144,6 +146,9 @@ struct ReadingSession: View {
     @State private var isScrollInteracting = false
     @State private var nextPull = NextPullState()
     @State private var isConfirmingComplete = false
+    @State private var upcomingTopY: CGFloat?
+    @State private var isAdvancingScroll = false
+    @State private var scrollViewRef: UIScrollView?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @AppStorage(ReaderAppearance.widthKey) private var width = ReaderWidth.comfortable
@@ -190,6 +195,7 @@ struct ReadingSession: View {
             tracksTextLines: reader.tracksLineLayout,
             disablesScrollToTop: true,
             onScrollViewReady: { resolvedScrollView in
+                scrollViewRef = resolvedScrollView
                 reader.viewportHeight = { [weak resolvedScrollView] in
                     guard let resolvedScrollView else {
                         return 0
@@ -226,6 +232,9 @@ struct ReadingSession: View {
                 }
             },
             onScrollInteract: {
+                guard !isAdvancingScroll else {
+                    return
+                }
                 tapAdvanceDriver.cancel()
                 reader.noteUserScroll()
             },
@@ -279,7 +288,9 @@ struct ReadingSession: View {
                 activeFind: activeFind
             )
         } footer: {
-            EmptyView()
+            if let nextReader = upcomingArticle {
+                upcomingArticleSection(for: nextReader)
+            }
         } contentOverlay: {
             if activeReadingLine != nil {
                 ReadingLineView(reader: reader)
@@ -294,9 +305,53 @@ struct ReadingSession: View {
         }
 
         articleList
+        .allowsHitTesting(!isAdvancingScroll)
         .overlay(alignment: .bottom) {
-            if canAdvance {
+            if canAdvance, upcomingArticle == nil {
                 nextArticleBubble(nextItem: nextContinueItem)
+            }
+        }
+        .task(id: upcomingArticle.map { ObjectIdentifier($0) }) {
+            guard upcomingArticle != nil else {
+                isAdvancingScroll = false
+                upcomingTopY = nil
+                return
+            }
+            isAdvancingScroll = true
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-next",
+               let scrollView = scrollViewRef {
+                let bottomY = max(scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom, -scrollView.adjustedContentInset.top)
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: bottomY), animated: false)
+            }
+            #endif
+            for _ in 0 ..< 10 {
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(30))
+                if upcomingTopY != nil {
+                    break
+                }
+            }
+            guard !Task.isCancelled, let scrollView = scrollViewRef, let anchorY = upcomingTopY else {
+                isAdvancingScroll = false
+                onFinishAdvance?()
+                return
+            }
+            let targetOffsetY = max(
+                anchorY - scrollView.adjustedContentInset.top,
+                scrollView.contentOffset.y
+            )
+            tapAdvanceDriver.animate(
+                scrollView: scrollView,
+                reader: reader,
+                targetOffsetY: targetOffsetY,
+                fromLineY: nil,
+                toLineY: nil,
+                duration: REEDMotion.pagePushDuration,
+                easeInOut: true
+            ) {
+                isAdvancingScroll = false
+                onFinishAdvance?()
             }
         }
         .onAppear {
@@ -374,6 +429,52 @@ struct ReadingSession: View {
 
         MaterialHeader(title: reader.title, source: reader.source)
             .padding(.bottom, 2 * REEDSpacing.gap)
+    }
+
+    @ViewBuilder
+    private func upcomingArticleSection(for nextReader: ReaderCoordinator) -> some View {
+        let previewIndices = Array(nextReader.visible.prefix(10))
+        let minSectionHeight = max(scrollViewRef?.bounds.height ?? 900, 900)
+
+        VStack(alignment: .leading, spacing: 0) {
+            if let leadIndex = nextReader.document.lead,
+               case let .image(_, imagePath) = nextReader.document.blocks[leadIndex] {
+                LeadImage(url: nextReader.baseURL.appending(path: imagePath))
+                    .padding(.bottom, REEDSpacing.gap)
+            }
+
+            MaterialHeader(title: nextReader.title, source: nextReader.source)
+                .padding(.bottom, 2 * REEDSpacing.gap)
+
+            ForEach(previewIndices, id: \.self) { pieceIndex in
+                BlockView(
+                    block: nextReader.document.blocks[pieceIndex],
+                    index: pieceIndex,
+                    baseURL: nextReader.baseURL,
+                    isNoting: false,
+                    readShare: 0,
+                    markedReadThrough: false,
+                    annotations: [],
+                    fold: .none,
+                    finds: [],
+                    activeFind: nil,
+                    narration: .none,
+                    allowsNarrationTap: false
+                )
+                .equatable()
+                .padding(.bottom, REEDSpacing.gap)
+            }
+        }
+        .environment(nextReader)
+        .frame(maxWidth: .infinity, minHeight: minSectionHeight, alignment: .topLeading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .named(Self.column)).minY
+        } action: { minY in
+            if minY > 0 {
+                upcomingTopY = minY
+            }
+        }
+        .padding(.top, REEDMetrics.pagePushGap)
     }
 
     private func articleRow(
@@ -591,6 +692,8 @@ private final class TapAdvanceScrollDriver {
     private var targetOffsetY: CGFloat = 0
     private var startLineY: CGFloat?
     private var targetLineY: CGFloat?
+    private var usesEaseInOut = false
+    private var onComplete: (() -> Void)?
 
     func animate(
         scrollView: UIScrollView,
@@ -598,7 +701,9 @@ private final class TapAdvanceScrollDriver {
         targetOffsetY: CGFloat,
         fromLineY: CGFloat?,
         toLineY: CGFloat?,
-        duration: TimeInterval
+        duration: TimeInterval,
+        easeInOut: Bool = false,
+        onComplete: (() -> Void)? = nil
     ) {
         cancel()
         self.scrollView = scrollView
@@ -609,6 +714,8 @@ private final class TapAdvanceScrollDriver {
         self.targetOffsetY = targetOffsetY
         self.startLineY = fromLineY
         self.targetLineY = toLineY
+        self.usesEaseInOut = easeInOut
+        self.onComplete = onComplete
 
         if let fromLineY {
             reader.setDirectLineY?(fromLineY, true)
@@ -626,6 +733,7 @@ private final class TapAdvanceScrollDriver {
         reader?.setDirectLineY?(nil, false)
         scrollView = nil
         reader = nil
+        onComplete = nil
     }
 
     @objc private func step() {
@@ -635,7 +743,15 @@ private final class TapAdvanceScrollDriver {
         }
         let elapsed = CACurrentMediaTime() - startTime
         let progress = min(max(elapsed / duration, 0), 1)
-        let eased = CGFloat(1 - pow(1 - progress, 3))
+        let easedValue: Double
+        if usesEaseInOut {
+            easedValue = progress < 0.5
+                ? 4 * progress * progress * progress
+                : 1 - pow(-2 * progress + 2, 3) / 2
+        } else {
+            easedValue = 1 - pow(1 - progress, 3)
+        }
+        let eased = CGFloat(easedValue)
         let nextOffsetY = startOffsetY + (targetOffsetY - startOffsetY) * eased
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -653,10 +769,13 @@ private final class TapAdvanceScrollDriver {
         }
         CATransaction.commit()
         if progress >= 1 {
+            let completion = onComplete
             displayLink?.invalidate()
             displayLink = nil
             self.scrollView = nil
             self.reader = nil
+            self.onComplete = nil
+            completion?()
         }
     }
 }

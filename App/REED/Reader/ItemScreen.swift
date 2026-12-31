@@ -22,8 +22,6 @@ private struct TransitionLayer: Identifiable {
     let itemID: String
     let target: ReadingPosition?
     let content: ArticleText
-    var offsetY: CGFloat = 0
-    var ownsChrome = true
 }
 
 struct ItemScreen: View {
@@ -31,100 +29,85 @@ struct ItemScreen: View {
     let target: ReadingPosition?
     @Environment(LibraryModel.self) private var library
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
-    @AppStorage(ReaderAppearance.backgroundKey) private var readerBackground = ReaderBackground.plain
-    @State private var layers: [TransitionLayer]
-    @State private var fullContainerHeight: CGFloat = 880
+    @State private var activeLayer: TransitionLayer
+    @State private var upcomingContent: ArticleText?
+    @State private var upcomingItemID: String?
     @State private var transitionGeneration = 0
     @State private var transitionTask: Task<Void, Never>?
 
     init(itemID: String, target: ReadingPosition?) {
         self.itemID = itemID
         self.target = target
-        _layers = State(
-            initialValue: [
-                TransitionLayer(
-                    id: UUID(),
-                    itemID: itemID,
-                    target: target,
-                    content: .loading
-                )
-            ]
+        _activeLayer = State(
+            initialValue: TransitionLayer(
+                id: UUID(),
+                itemID: itemID,
+                target: target,
+                content: .loading
+            )
         )
     }
 
     private var activeItemID: String {
-        layers.last?.itemID ?? itemID
+        activeLayer.itemID
+    }
+
+    private var upcomingReader: ReaderCoordinator? {
+        if case let .article(reader, _) = upcomingContent {
+            return reader
+        }
+        return nil
     }
 
     var body: some View {
-        ZStack {
-            if layers.count > 1 {
-                readerBackground.canvas
-                    .ignoresSafeArea()
+        layerView(for: activeLayer)
+            .environment(\.advanceToNextItem) { nextID in
+                advance(to: nextID)
             }
-            ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
-                layerView(for: layer, showsCanvas: layers.count == 1)
-                    .offset(y: layer.offsetY)
-                    .allowsHitTesting(index == layers.count - 1)
-                    .zIndex(Double(index))
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-        } action: { height in
-            if height > 0 {
-                fullContainerHeight = height
-            }
-        }
-        .environment(\.advanceToNextItem) { nextID in
-            advance(to: nextID)
-        }
-        .onChange(of: itemID) { _, nextID in
-            transitionTask?.cancel()
-            layers = [
-                TransitionLayer(
+            .onChange(of: itemID) { _, nextID in
+                transitionTask?.cancel()
+                upcomingContent = nil
+                upcomingItemID = nil
+                activeLayer = TransitionLayer(
                     id: UUID(),
                     itemID: nextID,
                     target: target,
                     content: .loading
                 )
-            ]
-        }
-        .onChange(of: target) { _, nextTarget in
-            guard !layers.isEmpty else {
-                return
             }
-            let lastIndex = layers.count - 1
-            layers[lastIndex] = TransitionLayer(
-                id: layers[lastIndex].id,
-                itemID: layers[lastIndex].itemID,
-                target: nextTarget,
-                content: layers[lastIndex].content
-            )
-        }
-        .onDisappear {
-            transitionTask?.cancel()
-        }
-        .task(id: activeItemID) {
-            library.apply(.open(itemID: activeItemID))
-        }
-        #if DEBUG && targetEnvironment(simulator)
-        .task {
-            guard ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-next" else {
-                return
+            .onChange(of: target) { _, nextTarget in
+                activeLayer = TransitionLayer(
+                    id: activeLayer.id,
+                    itemID: activeLayer.itemID,
+                    target: nextTarget,
+                    content: activeLayer.content
+                )
             }
-            try? await Task.sleep(for: .milliseconds(1600))
-            let current = activeItemID
-            if let nextItem = library.queries.continueItems(library.progress).first(where: { $0.id != current })
-                ?? library.queries.allItems.first(where: { $0.id != current && $0.kind == .article }) {
-                advance(to: nextItem.id)
+            .onDisappear {
+                transitionTask?.cancel()
+                upcomingContent = nil
+                upcomingItemID = nil
             }
-        }
-        #endif
+            .task(id: activeItemID) {
+                library.apply(.open(itemID: activeItemID))
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            .task {
+                guard ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-next" else {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(1600))
+                let current = activeItemID
+                if let nextItem = library.queries.continueItems(library.progress).first(where: { $0.id != current })
+                    ?? library.queries.allItems.first(where: { $0.id != current && $0.kind == .article }) {
+                    advance(to: nextItem.id)
+                }
+            }
+            #endif
     }
 
     @ViewBuilder
-    private func layerView(for layer: TransitionLayer, showsCanvas: Bool) -> some View {
+    private func layerView(for layer: TransitionLayer) -> some View {
         if let libraryItem = library.queries.item(layer.itemID) {
             if libraryItem.kind == .link || libraryItem.kind == .hub {
                 LinkScreen(itemID: layer.itemID)
@@ -133,8 +116,8 @@ struct ItemScreen: View {
                     itemID: layer.itemID,
                     target: layer.target,
                     preloaded: layer.content,
-                    ownsChrome: layer.ownsChrome,
-                    showsCanvas: showsCanvas
+                    upcomingArticle: upcomingReader,
+                    onFinishAdvance: finishAdvance
                 )
             }
         } else {
@@ -149,61 +132,42 @@ struct ItemScreen: View {
                 itemID: nextID,
                 target: nil,
                 showsLine: showsLine,
-                library: library
+                library: library,
+                startsAtTop: true
             )
-            guard !Task.isCancelled, let outgoingIndex = layers.indices.last else {
+            guard !Task.isCancelled else {
                 return
             }
-            let expectedGeneration = transitionGeneration + 1
-            let travelDistance = max(fullContainerHeight, 640) + REEDMetrics.pagePushGap
-            let incomingID = UUID()
-            let outgoingID = layers[outgoingIndex].id
-
-            var setup = Transaction()
-            setup.disablesAnimations = true
-            withTransaction(setup) {
-                transitionGeneration = expectedGeneration
-                layers[outgoingIndex].ownsChrome = false
-                layers.append(
-                    TransitionLayer(
-                        id: incomingID,
-                        itemID: nextID,
-                        target: nil,
-                        content: nextContent,
-                        offsetY: travelDistance,
-                        ownsChrome: true
-                    )
+            transitionGeneration &+= 1
+            if case .article = nextContent {
+                upcomingItemID = nextID
+                upcomingContent = nextContent
+            } else {
+                activeLayer = TransitionLayer(
+                    id: UUID(),
+                    itemID: nextID,
+                    target: nil,
+                    content: nextContent
                 )
             }
+        }
+    }
 
-            try? await Task.sleep(for: .milliseconds(45))
-            guard !Task.isCancelled, transitionGeneration == expectedGeneration else {
-                return
-            }
-
-            withAnimation(REEDMotion.pagePush) {
-                if let index = layers.firstIndex(where: { $0.id == outgoingID }) {
-                    layers[index].offsetY = -travelDistance
-                }
-                if let index = layers.firstIndex(where: { $0.id == incomingID }) {
-                    layers[index].offsetY = 0
-                }
-            }
-
-            try? await Task.sleep(for: .seconds(REEDMotion.pagePushDuration + 0.04))
-            guard !Task.isCancelled, transitionGeneration == expectedGeneration else {
-                return
-            }
-
-            var cleanup = Transaction()
-            cleanup.disablesAnimations = true
-            withTransaction(cleanup) {
-                layers.removeAll { $0.id != incomingID }
-                if let index = layers.firstIndex(where: { $0.id == incomingID }) {
-                    layers[index].offsetY = 0
-                    layers[index].ownsChrome = true
-                }
-            }
+    private func finishAdvance() {
+        guard let nextID = upcomingItemID, let nextContent = upcomingContent else {
+            return
+        }
+        var swapTransaction = Transaction()
+        swapTransaction.disablesAnimations = true
+        withTransaction(swapTransaction) {
+            upcomingContent = nil
+            upcomingItemID = nil
+            activeLayer = TransitionLayer(
+                id: UUID(),
+                itemID: nextID,
+                target: nil,
+                content: nextContent
+            )
         }
     }
 }
@@ -314,7 +278,8 @@ private struct ArticleOpener: View {
     let target: ReadingPosition?
     var preloaded: ArticleText = .loading
     var ownsChrome = true
-    var showsCanvas = true
+    var upcomingArticle: ReaderCoordinator?
+    var onFinishAdvance: (() -> Void)?
     @Environment(LibraryModel.self) private var library
     @State private var loadedContent = ArticleText.loading
     @State private var retryToken = 0
@@ -348,7 +313,8 @@ private struct ArticleOpener: View {
                     reader: reader,
                     sourceURL: sourceURL,
                     ownsChrome: ownsChrome,
-                    showsCanvas: showsCanvas
+                    upcomingArticle: upcomingArticle,
+                    onFinishAdvance: onFinishAdvance
                 )
             case let .video(video):
                 VideoReaderView(video: video)
@@ -382,7 +348,8 @@ private struct ArticleOpener: View {
         itemID: String,
         target: ReadingPosition?,
         showsLine: Bool,
-        library: LibraryModel
+        library: LibraryModel,
+        startsAtTop: Bool = false
     ) async -> ArticleText {
         let signpostInterval = Signposts.library.beginInterval("Open material")
         defer {
@@ -393,7 +360,8 @@ private struct ArticleOpener: View {
                 itemID: itemID,
                 target: target,
                 showsLine: showsLine,
-                library: library
+                library: library,
+                startsAtTop: startsAtTop
             )
         } catch is CancellationError {
             return .loading
@@ -406,7 +374,8 @@ private struct ArticleOpener: View {
         itemID: String,
         target: ReadingPosition?,
         showsLine: Bool,
-        library: LibraryModel
+        library: LibraryModel,
+        startsAtTop: Bool = false
     ) async throws -> ArticleText {
         let package = try await library.article(itemID)
         let document = package.material.kind == .video ? nil : await Self.document(of: package)
@@ -432,8 +401,8 @@ private struct ArticleOpener: View {
             source: library.queries.item(itemID)?.source,
             baseURL: baseURL,
             kind: package.material.kind,
-            place: opening.resume?.pieceIndex,
-            opening: opening.destination?.pieceIndex,
+            place: startsAtTop ? nil : opening.resume?.pieceIndex,
+            opening: startsAtTop ? nil : opening.destination?.pieceIndex,
             showsLine: showsLine,
             library: library,
             plainText: { MarkedMarkdown.plainText($0, baseURL: baseURL) }

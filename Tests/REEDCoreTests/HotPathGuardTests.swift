@@ -174,14 +174,14 @@ final class HotPathGuardTests: XCTestCase {
         )
 
         let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderSettings.swift"), encoding: .utf8)
-        let canvasModifier = try XCTUnwrap(declarationBody("private struct OptionalCanvasModifier:", in: settingsSource))
-        XCTAssertFalse(
-            canvasModifier.contains("if showsCanvas"),
-            "OptionalCanvasModifier must toggle canvas opacity instead of branching content identity during transitions"
-        )
         XCTAssertTrue(
-            canvasModifier.contains(".opacity(showsCanvas ? 1 : 0)"),
-            "OptionalCanvasModifier must keep content mounted across showsCanvas changes"
+            settingsSource.contains(".reedCanvasBackground(background.canvas)"),
+            "ReaderAppearanceModifier must attach its canvas directly without an identity-splitting branch"
+        )
+        let sessionGuardSource = try String(contentsOf: AppSources.file(named: "ReadingSession.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            sessionGuardSource.contains("upcomingArticleSection(for:"),
+            "ReadingSession must append the next article inside the same ScrollView instead of using snapshot proxies"
         )
 
         XCTAssertTrue(

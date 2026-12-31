@@ -487,7 +487,6 @@ struct ReaderMenu: View {
 }
 
 struct ReaderAppearanceModifier: ViewModifier {
-    var showsCanvas = true
     @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
@@ -498,24 +497,10 @@ struct ReaderAppearanceModifier: ViewModifier {
             .textual.fontScale(scale)
             .font(font.font(.body))
             .textual.paragraphStyle(ReaderParagraph(lineSpacing: ReaderAppearance.optimalLineSpacing))
-            .modifier(OptionalCanvasModifier(showsCanvas: showsCanvas, color: background.canvas))
+            .reedCanvasBackground(background.canvas)
             .environment(\.readerTextScale, scale)
             .environment(\.plateTint, background.plate)
             .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))
-    }
-}
-
-private struct OptionalCanvasModifier: ViewModifier {
-    let showsCanvas: Bool
-    let color: Color
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                color
-                    .opacity(showsCanvas ? 1 : 0)
-                    .ignoresSafeArea()
-            }
     }
 }
 

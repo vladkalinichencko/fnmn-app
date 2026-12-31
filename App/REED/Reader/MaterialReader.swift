@@ -9,7 +9,8 @@ struct MaterialReader: View {
     let reader: ReaderCoordinator
     var sourceURL: URL?
     var ownsChrome = true
-    var showsCanvas = true
+    var upcomingArticle: ReaderCoordinator?
+    var onFinishAdvance: (() -> Void)?
     @State private var narration: AudioNarrationPlayer?
     @State private var speedPlayer = SpeedPlayer()
     @State private var contentsPhase = ContentsPhase.closed
@@ -47,7 +48,9 @@ struct MaterialReader: View {
                     reader: reader,
                     narratedPiece: activeNarrationPiece,
                     narrationCursor: activeNarrationCursor,
-                    narrationSegment: activeNarrationSegment
+                    narrationSegment: activeNarrationSegment,
+                    upcomingArticle: upcomingArticle,
+                    onFinishAdvance: onFinishAdvance
                 )
             }
         }
@@ -88,7 +91,7 @@ struct MaterialReader: View {
         }
         .animation(.smooth(duration: 0.22), value: reader.state.find != nil)
         .animation(.smooth(duration: 0.24), value: isNarrationActive)
-        .modifier(ReaderAppearanceModifier(showsCanvas: showsCanvas))
+        .modifier(ReaderAppearanceModifier())
         .modifier(
             ReaderChromeModifier(
                 ownsChrome: ownsChrome,
