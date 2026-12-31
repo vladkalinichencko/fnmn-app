@@ -84,11 +84,6 @@ struct MaterialReader: View {
         .navigationBarTitleDisplayMode(.inline)
         #if targetEnvironment(macCatalyst)
         .navigationTitle(currentHeadingTitle)
-        .toolbarTitleMenu {
-            if !reader.document.headings.isEmpty {
-                contentsMenuItems
-            }
-        }
         #endif
         .toolbar {
             #if !targetEnvironment(macCatalyst)
@@ -103,6 +98,7 @@ struct MaterialReader: View {
                 )
                 .frame(minWidth: 0, idealWidth: 1000, maxWidth: .infinity, alignment: .leading)
             }
+            #endif
 
             if !reader.document.headings.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -113,7 +109,6 @@ struct MaterialReader: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
-            #endif
 
             ToolbarItem(placement: .topBarTrailing) {
                 ReaderMenu(
@@ -287,28 +282,6 @@ struct MaterialReader: View {
                 ?? MarkedMarkdown.plainText(passedHeading.title, baseURL: nil)
         }
         return reader.title
-    }
-
-    @ViewBuilder
-    private var contentsMenuItems: some View {
-        let activeHeadingPiece = reader.activeHeading
-        let baseLevel = reader.document.headings.map(\.level).min() ?? 1
-
-        ForEach(reader.document.headings) { heading in
-            let indent = String(repeating: "   ", count: max(heading.level - baseLevel, 0))
-            let headingTitle = reader.headingTitle(at: heading.piece)
-                ?? MarkedMarkdown.plainText(heading.title, baseURL: nil)
-
-            Button {
-                dismissAndJump(to: heading.piece)
-            } label: {
-                if heading.piece == activeHeadingPiece {
-                    Label(indent + headingTitle, systemImage: "checkmark")
-                } else {
-                    Text(indent + headingTitle)
-                }
-            }
-        }
     }
 }
 

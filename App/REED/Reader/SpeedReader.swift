@@ -785,32 +785,12 @@ final class SpeedPlayer {
 }
 
 struct SpeedReaderMenuControls: View {
-    let kind: REEDCore.Material.Kind
     let player: SpeedPlayer
-    private let wordsPerMinuteKey: String
-    private let orientationKey: String
-    @AppStorage private var wordsPerMinute: Int
-    @AppStorage private var wordsPerFrameSetting: Int
-    @AppStorage private var orientationRaw: String
-    @AppStorage private var pauseProfileJSON: String
+    @AppStorage(ReaderAppearance.speedKey) private var wordsPerMinute = 250
+    @AppStorage(ReaderAppearance.speedWordsKey) private var wordsPerFrameSetting = 1
+    @AppStorage(ReaderAppearance.speedOrientationKey) private var orientationRaw = SpeedOrientation.horizontal.rawValue
 
     private static let controlStep = 25
-
-    init(kind: REEDCore.Material.Kind, player: SpeedPlayer) {
-        self.kind = kind
-        self.player = player
-        let wpmKey = ReaderAppearance.SpeedSetting.wordsPerMinute.key(kind)
-        let axisKey = "readerSpeedOrientation.\(kind == .book ? "book" : "article")"
-        self.wordsPerMinuteKey = wpmKey
-        self.orientationKey = axisKey
-        _wordsPerMinute = AppStorage(wrappedValue: 250, wpmKey)
-        _wordsPerFrameSetting = AppStorage(
-            wrappedValue: 1,
-            ReaderAppearance.SpeedSetting.wordsPerFrame.key(kind)
-        )
-        _orientationRaw = AppStorage(wrappedValue: SpeedOrientation.horizontal.rawValue, axisKey)
-        _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
-    }
 
     private var orientation: SpeedOrientation {
         get {
@@ -818,7 +798,7 @@ struct SpeedReaderMenuControls: View {
         }
         nonmutating set {
             orientationRaw = newValue.rawValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: orientationKey)
+            UserDefaults.standard.set(newValue.rawValue, forKey: ReaderAppearance.speedOrientationKey)
         }
     }
 
@@ -840,10 +820,6 @@ struct SpeedReaderMenuControls: View {
                 player.wordsPerFrame = updated
             }
         )
-    }
-
-    private var pauseProfile: SpeedPauseProfile {
-        SpeedPauseProfile(json: pauseProfileJSON)
     }
 
     var body: some View {
@@ -873,21 +849,6 @@ struct SpeedReaderMenuControls: View {
             }
             .menuActionDismissBehavior(.disabled)
         }
-        Menu("Pauses", systemImage: "pause.circle") {
-            ForEach(SpeedPauseKind.allCases, id: \.self) { kind in
-                Section(kind.name) {
-                    Picker("Level", selection: Binding(
-                        get: { pauseProfile[kind] },
-                        set: { set($0, for: kind) }
-                    )) {
-                        ForEach(SpeedPauseLevel.allCases, id: \.self) { level in
-                            Text(level.name).tag(level)
-                        }
-                    }
-                    Text(kind.detail)
-                }
-            }
-        }
     }
 
     private func persistSpeed(_ updatedSpeed: Int) {
@@ -896,13 +857,7 @@ struct SpeedReaderMenuControls: View {
         if wordsPerMinute != clamped {
             wordsPerMinute = clamped
         }
-        UserDefaults.standard.set(clamped, forKey: wordsPerMinuteKey)
-    }
-
-    private func set(_ level: SpeedPauseLevel, for kind: SpeedPauseKind) {
-        var updatedProfile = pauseProfile
-        updatedProfile.set(level, for: kind)
-        pauseProfileJSON = updatedProfile.json
+        UserDefaults.standard.set(clamped, forKey: ReaderAppearance.speedKey)
     }
 }
 
@@ -912,8 +867,6 @@ struct SpeedReader: View {
     let reader: ReaderCoordinator
     let player: SpeedPlayer
     let start: ReadingLine
-    private let wordsPerMinuteKey: String
-    private let orientationKey: String
     @State private var press = SpeedPress()
     @State private var holdTask: Task<Void, Never>?
     @State private var bubbleDecayTask: Task<Void, Never>?
@@ -924,10 +877,9 @@ struct SpeedReader: View {
     @State private var lastDragSample: (location: CGPoint, time: Date)?
     @State private var lastSavedLine: ReadingLine?
     @State private var stageSize = CGSize.zero
-    @AppStorage private var wordsPerMinute: Int
-    @AppStorage private var wordsPerFrameSetting: Int
-    @AppStorage private var orientationRaw: String
-    @AppStorage private var pauseProfileJSON: String
+    @AppStorage(ReaderAppearance.speedKey) private var wordsPerMinute = 250
+    @AppStorage(ReaderAppearance.speedWordsKey) private var wordsPerFrameSetting = 1
+    @AppStorage(ReaderAppearance.speedOrientationKey) private var orientationRaw = SpeedOrientation.horizontal.rawValue
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
     @AppStorage(ReaderAppearance.typeSizeKey) private var typeSize = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
@@ -936,21 +888,10 @@ struct SpeedReader: View {
         self.reader = reader
         self.player = player
         self.start = start
-        let kind = reader.kind
-        let wpmKey = ReaderAppearance.SpeedSetting.wordsPerMinute.key(kind)
-        let axisKey = "readerSpeedOrientation.\(kind == .book ? "book" : "article")"
-        self.wordsPerMinuteKey = wpmKey
-        self.orientationKey = axisKey
-        _wordsPerMinute = AppStorage(wrappedValue: 250, wpmKey)
-        _wordsPerFrameSetting = AppStorage(
-            wrappedValue: 1,
-            ReaderAppearance.SpeedSetting.wordsPerFrame.key(kind)
-        )
-        _orientationRaw = AppStorage(wrappedValue: SpeedOrientation.horizontal.rawValue, axisKey)
-        _pauseProfileJSON = AppStorage(wrappedValue: "", ReaderAppearance.SpeedSetting.pauses.key(kind))
     }
 
     private static let twoWordFontScale: CGFloat = 0.78
+    private static let builtInPauses = SpeedPauseProfile(.regular)
 
     private var orientation: SpeedOrientation {
         get {
@@ -958,7 +899,7 @@ struct SpeedReader: View {
         }
         nonmutating set {
             orientationRaw = newValue.rawValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: orientationKey)
+            UserDefaults.standard.set(newValue.rawValue, forKey: ReaderAppearance.speedOrientationKey)
         }
     }
 
@@ -992,7 +933,7 @@ struct SpeedReader: View {
             player.wordsPerMinute = wordsPerMinute
             player.wordsPerFrame = wordsPerFrameSetting >= 2 ? 2 : 1
             player.orientation = orientation
-            player.pauseProfile = pauseProfile
+            player.pauseProfile = Self.builtInPauses
             await player.load(reader.document, from: initialLine)
             snapRibbonPosition()
         }
@@ -1006,9 +947,6 @@ struct SpeedReader: View {
         .onChange(of: orientationRaw) {
             player.orientation = orientation
             snapRibbonPosition()
-        }
-        .onChange(of: pauseProfileJSON) {
-            player.pauseProfile = pauseProfile
         }
         .onChange(of: player.activeRowIndex) {
             guard !press.isScrubbing else {
@@ -1061,21 +999,24 @@ struct SpeedReader: View {
         }
     }
 
-    private var pauseProfile: SpeedPauseProfile {
-        SpeedPauseProfile(json: pauseProfileJSON)
-    }
-
+    @ViewBuilder
     private var chapterProgressBar: some View {
-        let progress = currentChapterProgress
-        return REEDProgressLine(progress: progress)
-            .animation(REEDMotion.smooth, value: progress)
+        let segments = currentChapterSegments
+        if !segments.isEmpty {
+            REEDSegmentedProgressLine(
+                segments: segments.map { (weight: $0.weight, fill: $0.fill) }
+            )
+            .animation(REEDMotion.smooth, value: segments)
+        } else {
+            REEDProgressLine(progress: 0)
+        }
     }
 
-    private var currentChapterProgress: Double {
+    private var currentChapterSegments: [SpeedText.ChapterSegment] {
         guard let activeToken = player.token else {
-            return 0
+            return []
         }
-        return SpeedText.chapterProgress(
+        return SpeedText.chapterSegments(
             at: activeToken.block,
             share: activeToken.share,
             in: reader.document
@@ -1108,7 +1049,7 @@ struct SpeedReader: View {
         ).width
         let itemSpacing: CGFloat = orientation == .horizontal
             ? singleSpaceWidth
-            : 18 * effectiveScale
+            : 10 * effectiveScale
         let fitWidth = max(stageSize.width - 2 * REEDSpacing.gutter, 120)
         #if DEBUG && targetEnvironment(simulator)
         let showsPreviewBubble = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-speed-bubble"
@@ -1368,7 +1309,7 @@ struct SpeedReader: View {
         if wordsPerMinute != clamped {
             wordsPerMinute = clamped
         }
-        UserDefaults.standard.set(clamped, forKey: wordsPerMinuteKey)
+        UserDefaults.standard.set(clamped, forKey: ReaderAppearance.speedKey)
     }
 
     private func saveShown() {
@@ -1383,7 +1324,7 @@ struct SpeedReader: View {
         let summary = player.summary(
             itemID: reader.materialID,
             wordsPerMinute: wordsPerMinute,
-            pauses: pauseProfile.json
+            pauses: Self.builtInPauses.json
         )
         guard summary.words > 0 else {
             return

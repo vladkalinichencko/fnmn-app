@@ -609,6 +609,7 @@ private struct MarginNote: View {
     @State private var overflow = Overflow()
     @State private var room: CGFloat = 0
     @FocusState private var focused: Bool
+    @Environment(\.readerTextScale) private var textScale
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
 
     var body: some View {
@@ -618,7 +619,7 @@ private struct MarginNote: View {
                     TextField("Note", text: draftBinding, axis: .vertical)
                         .focused($focused)
                         .onAppear { focused = saved.isEmpty }
-                        .modifier(NoteLayout(font: readerFont.font(.callout)))
+                        .modifier(NoteLayout(font: readerFont.font(.callout, scale: textScale)))
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
@@ -631,7 +632,7 @@ private struct MarginNote: View {
             } else {
                 Text(note.draft.isEmpty ? "Note" : note.draft)
                     .foregroundStyle(note.draft.isEmpty ? .tertiary : .primary)
-                    .modifier(NoteLayout(font: readerFont.font(.callout)))
+                    .modifier(NoteLayout(font: readerFont.font(.callout, scale: textScale)))
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         overflow = Overflow(below: height > room + 1)

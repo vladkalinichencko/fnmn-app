@@ -126,7 +126,6 @@ struct REEDApp: App {
         _server = State(initialValue: server)
         _imports = State(initialValue: imports)
         _lifecycle = State(initialValue: lifecycle)
-        ReaderAppearance.makeSpeedProfiles()
     }
 
     var body: some Scene {

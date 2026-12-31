@@ -264,108 +264,18 @@ enum ReaderFont: String, CaseIterable, Identifiable {
     }
 }
 
-enum ReaderLineSpacing: String, CaseIterable, Identifiable {
-    case tight, regular, loose
-
-    var id: String {
-        rawValue
-    }
-
-    var name: String {
-        switch self {
-        case .tight:
-            return "Tight"
-        case .regular:
-            return "Regular"
-        case .loose:
-            return "Loose"
-        }
-    }
-
-    var share: CGFloat {
-        switch self {
-        case .tight:
-            return 0.12
-        case .regular:
-            return 0.23
-        case .loose:
-            return 0.5
-        }
-    }
-}
-
-enum ReaderColumn: String, CaseIterable, Identifiable {
-    case narrow, regular, wide
-
-    var id: String {
-        rawValue
-    }
-
-    var name: String {
-        switch self {
-        case .narrow:
-            return "Narrow"
-        case .regular:
-            return "Regular"
-        case .wide:
-            return "Wide"
-        }
-    }
-
-    func width(in screen: CGFloat) -> CGFloat {
-        switch self {
-        case .narrow:
-            return REEDMetrics.readingWidth(in: screen) * 0.86
-        case .regular:
-            return REEDMetrics.readingWidth(in: screen)
-        case .wide:
-            return min(screen, max(screen * 0.8, REEDMetrics.minReadingWidth))
-        }
-    }
-}
-
 enum ReaderAppearance {
     static let typeSizeKey = "readerTypeSize"
     static let backgroundKey = "readerBackground"
     static let fontKey = "readerFont"
-    static let lineSpacingKey = "readerLineSpacing"
-    static let columnKey = "readerColumn"
     static let lineKey = "readerLine"
     static let lineSideKey = "readerLineSide"
     static let tapAdvanceLineKey = "readerTapAdvanceLine"
     static let wordStartsKey = "readerWordStarts"
     static let speedKey = "readerSpeedWordsPerMinute"
     static let speedWordsKey = "readerSpeedWordsPerFrame"
-    static let speedPausesKey = "readerSpeedPauses"
-
-    enum SpeedSetting: String, CaseIterable {
-        case wordsPerMinute = "readerSpeedWordsPerMinute"
-        case wordsPerFrame = "readerSpeedWordsPerFrame"
-        case pauses = "readerSpeedPauses"
-
-        func key(_ kind: REEDCore.Material.Kind) -> String {
-            "\(rawValue).\(kind == .book ? "book" : "article")"
-        }
-    }
-
-    static func makeSpeedProfiles(in defaults: UserDefaults = .standard) {
-        guard !defaults.bool(forKey: "readerSpeedProfiles") else {
-            return
-        }
-        defaults.set(true, forKey: "readerSpeedProfiles")
-        for kind in [REEDCore.Material.Kind.article, .book] {
-            for setting in SpeedSetting.allCases {
-                guard let value = defaults.object(forKey: setting.rawValue) else {
-                    continue
-                }
-                if setting == .pauses {
-                    defaults.set(SpeedPauseProfile(legacy: value as? String).json, forKey: setting.key(kind))
-                } else {
-                    defaults.set(value, forKey: setting.key(kind))
-                }
-            }
-        }
-    }
+    static let speedOrientationKey = "readerSpeedOrientation"
+    static let optimalLineSpacing: CGFloat = 0.23
 
     static let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
     static let sizeScales: [CGFloat] = [0.82, 0.90, 0.95, 1.0, 1.12, 1.24, 1.38]
@@ -392,12 +302,9 @@ extension EnvironmentValues {
 }
 
 struct ReaderAppearanceControls: View {
-    var showsColumn = true
     @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
-    @AppStorage(ReaderAppearance.lineSpacingKey) private var spacing = ReaderLineSpacing.regular
-    @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
 
     var body: some View {
         ControlGroup {
@@ -432,26 +339,6 @@ struct ReaderAppearanceControls: View {
             Text(font.name)
         }
         .pickerStyle(.menu)
-        Picker(selection: $spacing) {
-            ForEach(ReaderLineSpacing.allCases) { option in
-                Text(option.name).tag(option)
-            }
-        } label: {
-            Label("Line Spacing", systemImage: "arrow.up.and.down.text.horizontal")
-            Text(spacing.name)
-        }
-        .pickerStyle(.menu)
-        if showsColumn {
-            Picker(selection: $column) {
-                ForEach(ReaderColumn.allCases) { option in
-                    Text(option.name).tag(option)
-                }
-            } label: {
-                Label("Column Width", systemImage: "arrow.left.and.right.text.vertical")
-                Text(column.name)
-            }
-            .pickerStyle(.menu)
-        }
     }
 }
 
@@ -486,11 +373,11 @@ struct ReaderMenu: View {
             .pickerStyle(.palette)
 
             if isFast, let speedPlayer {
-                SpeedReaderMenuControls(kind: reader.kind, player: speedPlayer)
+                SpeedReaderMenuControls(player: speedPlayer)
             }
 
             Section {
-                ReaderAppearanceControls(showsColumn: isColumn)
+                ReaderAppearanceControls()
             }
 
             Section {
@@ -566,14 +453,13 @@ struct ReaderAppearanceModifier: ViewModifier {
     @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
-    @AppStorage(ReaderAppearance.lineSpacingKey) private var spacing = ReaderLineSpacing.regular
 
     func body(content: Content) -> some View {
         let scale = ReaderAppearance.sizeScale(for: size)
         content
-            .font(font.font(.body))
             .textual.fontScale(scale)
-            .textual.paragraphStyle(ReaderParagraph(lineSpacing: spacing.share))
+            .font(font.font(.body))
+            .textual.paragraphStyle(ReaderParagraph(lineSpacing: ReaderAppearance.optimalLineSpacing))
             .reedCanvasBackground(background.canvas)
             .environment(\.readerTextScale, scale)
             .environment(\.plateTint, background.plate)

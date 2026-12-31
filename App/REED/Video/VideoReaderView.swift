@@ -157,7 +157,7 @@ struct VideoReaderView: View {
 
     @ViewBuilder
     private var videoMenu: some View {
-        ReaderAppearanceControls(showsColumn: false)
+        ReaderAppearanceControls()
 
         if library.originalFile(materialID) != nil {
             Button("Remove Download", systemImage: "trash") {
@@ -498,6 +498,7 @@ private struct CueRow: View {
     let cue: VideoCue
     let current: Bool
     let readerFont: ReaderFont
+    @Environment(\.readerTextScale) private var textScale
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -506,7 +507,11 @@ private struct CueRow: View {
                 .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 .frame(minWidth: 36, alignment: .trailing)
             Text(cue.text)
-                .font(current ? readerFont.font(.body).bold() : readerFont.font(.body))
+                .font(
+                    current
+                        ? readerFont.font(.body, scale: textScale).bold()
+                        : readerFont.font(.body, scale: textScale)
+                )
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
