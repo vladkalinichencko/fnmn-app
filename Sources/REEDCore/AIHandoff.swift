@@ -73,8 +73,11 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
-    public func destinationURL(for prompt: String, maxQueryBytes: Int = 1800) -> URL? {
-        guard supportsQueryParameter, prompt.utf8.count < maxQueryBytes else {
+    public func destinationURL(for prompt: String, maxQueryBytes: Int? = nil) -> URL? {
+        guard supportsQueryParameter else {
+            return URL(string: baseURLString)
+        }
+        if let maxQueryBytes, prompt.utf8.count >= maxQueryBytes {
             return URL(string: baseURLString)
         }
         let allowedQueryCharacters = CharacterSet.urlQueryAllowed.subtracting(

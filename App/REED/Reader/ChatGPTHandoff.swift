@@ -14,7 +14,12 @@ enum ChatGPTHandoff {
 
     @MainActor
     @discardableResult
-    static func remember(title: String, passage: String, context: String) -> String {
+    static func remember(
+        title: String,
+        passage: String,
+        context: String,
+        showsToast: Bool = true
+    ) -> String {
         let prompt = AIHandoff.prompt(
             template: currentProvider.template(),
             title: title,
@@ -23,14 +28,36 @@ enum ChatGPTHandoff {
         )
         UIPasteboard.general.string = prompt
         UserDefaults.standard.set(["title": title, "passage": passage, "context": context], forKey: passageKey)
+        if showsToast {
+            AppToast.shared.show("Prompt copied", systemImage: "doc.on.clipboard")
+        }
         return prompt
     }
 
     @MainActor
     static func copyAndOpen(title: String, passage: String, context: String) {
-        let prompt = remember(title: title, passage: passage, context: context)
-        if let destination = currentProvider.destinationURL(for: prompt) {
+        let provider = currentProvider
+        let prompt = remember(
+            title: title,
+            passage: passage,
+            context: context,
+            showsToast: false
+        )
+        guard let destination = provider.destinationURL(for: prompt) else {
+            return
+        }
+        if provider.supportsQueryParameter {
             UIApplication.shared.open(destination)
+        } else {
+            AppToast.shared.show(
+                "Prompt copied. Paste in \(provider.displayName)",
+                systemImage: "doc.on.clipboard",
+                duration: .seconds(3.0)
+            )
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                await UIApplication.shared.open(destination)
+            }
         }
     }
 }

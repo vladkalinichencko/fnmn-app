@@ -60,12 +60,21 @@ final class AIHandoffTests: XCTestCase {
         }
     }
 
-    func testLongPromptFallsBackToProviderBaseURLWithoutTruncatedQuery() throws {
+    func testLongPromptPassesFullQueryByDefaultAndRespectsExplicitLimit() throws {
         let longPrompt = String(repeating: "a", count: 2200)
 
         for provider in AIProvider.allCases {
             let destination = try XCTUnwrap(provider.destinationURL(for: longPrompt))
-            XCTAssertEqual(destination.absoluteString, provider.baseURLString)
+            if provider.supportsQueryParameter {
+                let components = try XCTUnwrap(URLComponents(url: destination, resolvingAgainstBaseURL: false))
+                let queryValue = components.queryItems?.first { $0.name == "q" }?.value
+                XCTAssertEqual(queryValue, longPrompt)
+            } else {
+                XCTAssertEqual(destination.absoluteString, provider.baseURLString)
+            }
+
+            let capped = try XCTUnwrap(provider.destinationURL(for: longPrompt, maxQueryBytes: 1800))
+            XCTAssertEqual(capped.absoluteString, provider.baseURLString)
         }
     }
 
