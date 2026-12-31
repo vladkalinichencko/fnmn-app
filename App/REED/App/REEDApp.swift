@@ -200,6 +200,9 @@ private struct WindowRoot: View {
             navigation.resolvePending(phase: phase) {
                 continuedRoute()
             }
+            #if SCROLL_BENCH
+            ScrollBenchRunner.startIfRequested(library: library, navigation: navigation, dialogs: dialogs)
+            #endif
             #if DEBUG && targetEnvironment(simulator)
             applyLaunchQARouteIfNeeded()
             #endif
