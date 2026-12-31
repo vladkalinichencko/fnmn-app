@@ -3,6 +3,9 @@ import SwiftUI
 
 enum DisplayTitle {
     static func breakable(_ text: String) -> String {
+        guard text.contains(".") || text.contains("/") else {
+            return text
+        }
         let indices = breakIndices(in: text)
         guard !indices.isEmpty else {
             return text

@@ -558,10 +558,17 @@ public struct PerArticleStateStore: Sendable {
         cloudRoot.appending(path: "collections.json")
     }
 
+    private static let hexAlphabet: [UInt8] = Array("0123456789abcdef".utf8)
+
     public static func folderName(for itemID: String) -> String {
-        SHA256.hash(data: Data(itemID.utf8)).map { byte in
-            String(format: "%02x", byte)
-        }.joined()
+        let digest = SHA256.hash(data: Data(itemID.utf8))
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(hexAlphabet[Int(byte >> 4)])
+            bytes.append(hexAlphabet[Int(byte & 0x0f)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static let packageFileName = "package.json"

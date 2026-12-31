@@ -124,7 +124,11 @@ final class LibraryImporter {
             checkpointEvery: checkpointEvery,
             write: write
         )
-        try await pruneMissingItems(presentFolderNames: scan.presentFolderNames, write: write)
+        try await pruneMissingItems(
+            presentFolderNames: scan.presentFolderNames,
+            currentSnapshot: currentSnapshot,
+            write: write
+        )
         guard failureMessages.isEmpty else {
             throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
         }
@@ -176,18 +180,31 @@ final class LibraryImporter {
         }
     }
 
-    private func pruneMissingItems(presentFolderNames: Set<String>, write: @escaping Write) async throws {
+    private func pruneMissingItems(
+        presentFolderNames: Set<String>,
+        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
+        write: @escaping Write
+    ) async throws {
         guard !presentFolderNames.isEmpty else {
+            return
+        }
+        let deliveryItemIDs = currentSnapshot().articles.compactMap { entry in
+            entry.delivery != nil ? entry.material.id : nil
+        }
+        let missingItemIDs = await Task.detached(priority: .utility) {
+            Set(
+                deliveryItemIDs.filter { itemID in
+                    !presentFolderNames.contains(PerArticleStateStore.folderName(for: itemID))
+                }
+            )
+        }.value
+        guard !missingItemIDs.isEmpty else {
             return
         }
         try await write(true) { snapshot in
             var updated = snapshot
             updated.articles.removeAll { entry in
-                guard entry.delivery != nil else {
-                    return false
-                }
-                let folderName = PerArticleStateStore.folderName(for: entry.material.id)
-                return !presentFolderNames.contains(folderName)
+                entry.delivery != nil && missingItemIDs.contains(entry.material.id)
             }
             return updated
         }

@@ -455,23 +455,43 @@ public struct SearchIndex: Sendable {
         "\(schemaVersion):\(raw)"
     }
 
+    private struct ReplacementRule: @unchecked Sendable {
+        let regex: NSRegularExpression
+        let template: String
+
+        init(_ pattern: String, _ template: String) {
+            self.regex = try! NSRegularExpression(pattern: pattern)
+            self.template = template
+        }
+    }
+
+    private static let fastPlainTextRules: [ReplacementRule] = [
+        ReplacementRule(#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
+        ReplacementRule(#"\[([^\]]*)\]\([^)]*\)"#, "$1"),
+        ReplacementRule(#"\\(?:text|mathrm|mathbf|mathit|mathcal|operatorname)\{([^}]*)\}"#, "$1"),
+        ReplacementRule(#"\\(?:l?dots|cdots|vdots|ddots)\b"#, "…"),
+        ReplacementRule(#"\\(?:left|right|big|Big|bigg|Bigg)\b"#, ""),
+        ReplacementRule(#"\\[,;:! ]"#, " "),
+        ReplacementRule(#"\\[a-zA-Z]+\*?"#, " "),
+        ReplacementRule(#"\$\$([^$]*)\$\$"#, "$1"),
+        ReplacementRule(#"\$([^$]*)\$"#, "$1"),
+        ReplacementRule(#"\\\[|\\\]|\\\(|\\\)"#, " "),
+        ReplacementRule(#"[*_~`#{}^]"#, ""),
+        ReplacementRule(#"\s+"#, " "),
+        ReplacementRule(#"[ ]+([,;:.!?\)\]])"#, "$1"),
+        ReplacementRule(#"([\(\[])[ ]+"#, "$1")
+    ]
+
     public static func fastPlainText(_ markdown: String) -> String {
-        markdown
-            .replacing(/!\[([^\]]*)\]\([^)]*\)/) { $0.1 }
-            .replacing(/\[([^\]]*)\]\([^)]*\)/) { $0.1 }
-            .replacing(/\\(?:text|mathrm|mathbf|mathit|mathcal|operatorname)\{([^}]*)\}/) { $0.1 }
-            .replacing(/\\(?:l?dots|cdots|vdots|ddots)\b/, with: "…")
-            .replacing(/\\(?:left|right|big|Big|bigg|Bigg)\b/, with: "")
-            .replacing(/\\[,;:! ]/, with: " ")
-            .replacing(/\\[a-zA-Z]+\*?/, with: " ")
-            .replacing(/\$\$([^$]*)\$\$/) { $0.1 }
-            .replacing(/\$([^$]*)\$/) { $0.1 }
-            .replacing(/\\\[|\\\]|\\\(|\\\)/, with: " ")
-            .replacing(/[*_~`#{}^]/, with: "")
-            .replacing(/\s+/, with: " ")
-            .replacing(/[ ]+([,;:.!?\)\]])/) { $0.1 }
-            .replacing(/([\(\[])[ ]+/) { $0.1 }
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let buffer = NSMutableString(string: markdown)
+        for rule in fastPlainTextRules {
+            rule.regex.replaceMatches(
+                in: buffer,
+                range: NSRange(location: 0, length: buffer.length),
+                withTemplate: rule.template
+            )
+        }
+        return (buffer as String).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func bodyHits(

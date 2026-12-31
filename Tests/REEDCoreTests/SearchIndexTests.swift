@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import REEDCore
@@ -339,5 +340,16 @@ struct SearchIndexTests {
         let textHit = hits[0]
         let span = textHit.span
         #expect(span.map { (textHit.text as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) } == "entropy")
+    }
+
+    @Test func folderNameMatchesLowercaseSHA256HexAcrossInputs() {
+        let samples = ["", "article:https://example.com/a", "café:über-∑", String(repeating: "x", count: 512)]
+        for sample in samples {
+            let expected = SHA256.hash(data: Data(sample.utf8))
+                .map { String(format: "%02x", $0) }
+                .joined()
+            #expect(PerArticleStateStore.folderName(for: sample) == expected)
+            #expect(PerArticleStateStore.folderName(for: sample).count == 64)
+        }
     }
 }
