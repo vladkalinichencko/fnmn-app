@@ -23,7 +23,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var onScrollInteract: (() -> Void)?
     var onScrollEnd: (() -> Void)?
     var onScrollInteractingChange: ((Bool) -> Void)?
-    var onBottomOverscrollChange: ((CGFloat) -> Void)?
+    var onBottomScrollChange: ((BottomScrollMetrics) -> Void)?
     var onVisibleIDsChange: (([ID]) -> Void)?
     var onContentWidthChange: ((CGFloat) -> Void)?
     var onTextLinesChange: (([ClosedRange<CGFloat>]) -> Void)?
@@ -103,7 +103,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                     onScrollEnd?()
                 }
             }
-            .modifier(BottomOverscrollModifier(onChange: onBottomOverscrollChange))
+            .modifier(BottomScrollMetricsModifier(onChange: onBottomScrollChange))
             .modifier(VisibleIDsModifier(onChange: onVisibleIDsChange))
         }
     }
@@ -136,7 +136,7 @@ extension PlateScrollList where Item: Identifiable, ID == Item.ID, Header == Emp
             tracksScrollTargets: false,
             onScrollInteract: onScrollInteract,
             onScrollEnd: nil,
-            onBottomOverscrollChange: nil,
+            onBottomScrollChange: nil,
             onVisibleIDsChange: nil,
             onContentWidthChange: nil,
             onTextLinesChange: nil,
@@ -297,21 +297,30 @@ private struct ScrollToTopDisabler: UIViewRepresentable {
     }
 }
 
-private struct BottomOverscrollModifier: ViewModifier {
-    let onChange: ((CGFloat) -> Void)?
+struct BottomScrollMetrics: Equatable {
+    let distanceToBottom: CGFloat
+    let overscroll: CGFloat
+}
+
+private struct BottomScrollMetricsModifier: ViewModifier {
+    let onChange: ((BottomScrollMetrics) -> Void)?
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let onChange {
-            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+            content.onScrollGeometryChange(for: BottomScrollMetrics.self) { geometry in
                 let maxOffset = max(
                     geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height,
                     0
                 )
                 let currentOffset = geometry.contentOffset.y + geometry.contentInsets.top
-                return max(currentOffset - maxOffset, 0)
-            } action: { _, overscroll in
-                onChange(overscroll)
+                let signedRemaining = maxOffset - currentOffset
+                return BottomScrollMetrics(
+                    distanceToBottom: max(signedRemaining, 0),
+                    overscroll: max(-signedRemaining, 0)
+                )
+            } action: { _, metrics in
+                onChange(metrics)
             }
         } else {
             content

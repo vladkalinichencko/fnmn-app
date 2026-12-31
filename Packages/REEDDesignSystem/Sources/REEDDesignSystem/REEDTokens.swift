@@ -252,6 +252,7 @@ public enum REEDMetrics {
     public static let widgetGap: CGFloat = 8
     public static let widgetHeaderHeight: CGFloat = 16
     public static let pagePushGap: CGFloat = 56
+    public static let nextArticleRevealDistance: CGFloat = 260
     public static let tabBarClearance: CGFloat = 64
 
     public static var progressClearance: CGFloat {

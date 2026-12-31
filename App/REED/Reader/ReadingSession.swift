@@ -144,14 +144,17 @@ struct ReadingSession: View {
     var onAdvanceNext: ((String) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
+    @State private var bottomDistance: CGFloat = .greatestFiniteMagnitude
     @State private var bottomOverscroll: CGFloat = 0
     @State private var isScrollInteracting = false
     @State private var nextPull = NextPullState()
     @State private var isConfirmingComplete = false
+    @State private var completingNextItem: LibraryItem?
+    @State private var naturalFooterY: CGFloat?
+    @State private var lockedUpcomingTopGap: CGFloat?
     @State private var upcomingTopY: CGFloat?
     @State private var isAdvancingScroll = false
     @State private var heldReleaseOffsetY: CGFloat?
-    @State private var holdOffsetTask: Task<Void, Never>?
     @State private var scrollViewRef: UIScrollView?
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
@@ -159,6 +162,7 @@ struct ReadingSession: View {
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
     @State private var tapAdvanceDriver = TapAdvanceScrollDriver()
+    @State private var offsetLocker = ReleaseOffsetLocker()
 
     var body: some View {
         let document = reader.document
@@ -200,6 +204,13 @@ struct ReadingSession: View {
             disablesScrollToTop: true,
             onScrollViewReady: { resolvedScrollView in
                 scrollViewRef = resolvedScrollView
+                offsetLocker.attach(to: resolvedScrollView) { releaseOffsetY in
+                    heldReleaseOffsetY = releaseOffsetY
+                    isAdvancingScroll = true
+                    if nextPull.update(overscroll: max(bottomOverscroll, NextPullState.armThreshold), isInteracting: false) {
+                        completeArticle(nextItem: offsetLocker.nextItem, capturedOffsetY: releaseOffsetY)
+                    }
+                }
                 reader.viewportHeight = { [weak resolvedScrollView] in
                     guard let resolvedScrollView else {
                         return 0
@@ -244,21 +255,32 @@ struct ReadingSession: View {
             },
             onScrollInteractingChange: { interacting in
                 isScrollInteracting = interacting
+                offsetLocker.canAdvance = canAdvance
+                offsetLocker.hasUpcoming = upcomingArticle != nil
+                offsetLocker.nextItem = nextContinueItem
                 guard canAdvance else {
+                    offsetLocker.isPullArmed = false
                     return
                 }
                 if nextPull.update(overscroll: bottomOverscroll, isInteracting: interacting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
+                offsetLocker.isPullArmed = nextPull.isArmed
             },
-            onBottomOverscrollChange: { overscroll in
-                bottomOverscroll = overscroll
+            onBottomScrollChange: { metrics in
+                bottomDistance = metrics.distanceToBottom
+                bottomOverscroll = metrics.overscroll
+                offsetLocker.canAdvance = canAdvance
+                offsetLocker.hasUpcoming = upcomingArticle != nil
+                offsetLocker.nextItem = nextContinueItem
                 guard canAdvance else {
+                    offsetLocker.isPullArmed = false
                     return
                 }
-                if nextPull.update(overscroll: overscroll, isInteracting: isScrollInteracting) {
+                if nextPull.update(overscroll: metrics.overscroll, isInteracting: isScrollInteracting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
+                offsetLocker.isPullArmed = nextPull.isArmed
             },
             onVisibleIDsChange: { visiblePieceIndices in
                 reader.shownChanged(visiblePieceIndices)
@@ -292,8 +314,18 @@ struct ReadingSession: View {
                 activeFind: activeFind
             )
         } footer: {
+            Color.clear
+                .frame(height: 0)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .named(Self.column)).minY
+                } action: { minY in
+                    if upcomingArticle == nil {
+                        naturalFooterY = minY
+                    }
+                }
             if let nextReader = upcomingArticle {
-                upcomingArticleSection(for: nextReader)
+                let topGap = lockedUpcomingTopGap ?? computedUpcomingTopGap()
+                upcomingArticleSection(for: nextReader, topGap: topGap)
             }
         } contentOverlay: {
             if activeReadingLine != nil {
@@ -311,9 +343,10 @@ struct ReadingSession: View {
         articleList
         .allowsHitTesting(!isAdvancingScroll)
         .overlay(alignment: .bottom) {
-            if canAdvance, upcomingArticle == nil {
-                nextArticleBubble(nextItem: nextContinueItem)
-            }
+            nextArticleBubble(
+                canAdvance: canAdvance,
+                nextItem: isConfirmingComplete || upcomingArticle != nil ? completingNextItem : nextContinueItem
+            )
         }
         .task(id: nextContinueItem?.id) {
             if canAdvance, let nextID = nextContinueItem?.id {
@@ -336,50 +369,44 @@ struct ReadingSession: View {
         }
         .task(id: upcomingArticle.map { ObjectIdentifier($0) }) {
             guard upcomingArticle != nil else {
-                if holdOffsetTask == nil {
+                if !offsetLocker.isLocked {
                     isAdvancingScroll = false
                 }
+                lockedUpcomingTopGap = nil
                 upcomingTopY = nil
                 return
             }
             isAdvancingScroll = true
-            let frozenOffsetY = heldReleaseOffsetY ?? scrollViewRef?.contentOffset.y
+            let frozenOffsetY = offsetLocker.lockedOffsetY ?? heldReleaseOffsetY ?? scrollViewRef?.contentOffset.y
+            if lockedUpcomingTopGap == nil {
+                lockedUpcomingTopGap = computedUpcomingTopGap(frozenOffsetY: frozenOffsetY)
+            }
             if let scrollView = scrollViewRef, let frozenOffsetY {
-                scrollView.setContentOffset(
-                    CGPoint(x: scrollView.contentOffset.x, y: frozenOffsetY),
-                    animated: false
-                )
+                offsetLocker.lock(scrollView: scrollView, at: frozenOffsetY)
             }
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] == "reader-next",
                let scrollView = scrollViewRef {
+                offsetLocker.unlock()
                 let bottomY = max(scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom, -scrollView.adjustedContentInset.top)
                 scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: bottomY), animated: false)
+                lockedUpcomingTopGap = computedUpcomingTopGap(frozenOffsetY: bottomY)
+                offsetLocker.lock(scrollView: scrollView, at: bottomY)
             }
             #endif
-            for _ in 0 ..< 10 {
+            for _ in 0 ..< 14 {
                 await Task.yield()
-                #if DEBUG && targetEnvironment(simulator)
-                let holdsOffset = ProcessInfo.processInfo.environment["REED_UI_QA_ROUTE"] != "reader-next"
-                #else
-                let holdsOffset = true
-                #endif
-                if holdsOffset, let scrollView = scrollViewRef, let frozenOffsetY {
-                    scrollView.setContentOffset(
-                        CGPoint(x: scrollView.contentOffset.x, y: frozenOffsetY),
-                        animated: false
-                    )
-                }
                 if upcomingTopY != nil {
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            holdOffsetTask?.cancel()
-            holdOffsetTask = nil
-            heldReleaseOffsetY = nil
             guard !Task.isCancelled, let scrollView = scrollViewRef, let anchorY = upcomingTopY else {
+                offsetLocker.unlock()
+                heldReleaseOffsetY = nil
                 isAdvancingScroll = false
+                isConfirmingComplete = false
+                completingNextItem = nil
                 onFinishAdvance?()
                 return
             }
@@ -387,6 +414,8 @@ struct ReadingSession: View {
                 anchorY - scrollView.adjustedContentInset.top,
                 scrollView.contentOffset.y
             )
+            offsetLocker.unlock()
+            heldReleaseOffsetY = nil
             tapAdvanceDriver.animate(
                 scrollView: scrollView,
                 reader: reader,
@@ -397,30 +426,51 @@ struct ReadingSession: View {
                 easeInOut: true
             ) {
                 isAdvancingScroll = false
+                isConfirmingComplete = false
+                completingNextItem = nil
                 onFinishAdvance?()
             }
         }
         .onAppear {
+            offsetLocker.unlock()
+            offsetLocker.isPullArmed = false
+            offsetLocker.canAdvance = canAdvance
+            offsetLocker.hasUpcoming = upcomingArticle != nil
+            offsetLocker.nextItem = nextContinueItem
             nextPull.reset()
             isConfirmingComplete = false
+            completingNextItem = nil
             isScrollInteracting = false
             heldReleaseOffsetY = nil
+            lockedUpcomingTopGap = nil
             isAdvancingScroll = false
         }
+        .onChange(of: canAdvance, initial: true) { _, value in
+            offsetLocker.canAdvance = value
+        }
+        .onChange(of: upcomingArticle != nil, initial: true) { _, value in
+            offsetLocker.hasUpcoming = value
+        }
+        .onChange(of: nextContinueItem?.id, initial: true) { _, _ in
+            offsetLocker.nextItem = nextContinueItem
+        }
         .onChange(of: reader.materialID) {
-            holdOffsetTask?.cancel()
-            holdOffsetTask = nil
+            offsetLocker.unlock()
+            offsetLocker.isPullArmed = false
             heldReleaseOffsetY = nil
+            lockedUpcomingTopGap = nil
             isAdvancingScroll = false
             nextPull.reset()
             isConfirmingComplete = false
+            completingNextItem = nil
+            bottomDistance = .greatestFiniteMagnitude
             bottomOverscroll = 0
             isScrollInteracting = false
         }
         .onDisappear {
-            holdOffsetTask?.cancel()
-            holdOffsetTask = nil
+            offsetLocker.detach()
             heldReleaseOffsetY = nil
+            lockedUpcomingTopGap = nil
             tapAdvanceDriver.cancel()
             reader.cancelTapAdvanceScroll = nil
         }
@@ -486,8 +536,19 @@ struct ReadingSession: View {
             .padding(.bottom, 2 * REEDSpacing.gap)
     }
 
+    private func computedUpcomingTopGap(frozenOffsetY: CGFloat? = nil) -> CGFloat {
+        guard let scrollView = scrollViewRef else {
+            return REEDMetrics.pagePushGap
+        }
+        let currentOffsetY = frozenOffsetY ?? offsetLocker.lockedOffsetY ?? heldReleaseOffsetY ?? scrollView.contentOffset.y
+        let viewportBottomInColumn = currentOffsetY + scrollView.bounds.height
+        let baseY = naturalFooterY ?? max(scrollView.contentSize.height - 80, 0)
+        let offscreenGap = viewportBottomInColumn - baseY + REEDSpacing.gap
+        return max(REEDMetrics.pagePushGap, offscreenGap)
+    }
+
     @ViewBuilder
-    private func upcomingArticleSection(for nextReader: ReaderCoordinator) -> some View {
+    private func upcomingArticleSection(for nextReader: ReaderCoordinator, topGap: CGFloat) -> some View {
         let previewIndices = Array(nextReader.visible.prefix(10))
         let minSectionHeight = max(scrollViewRef?.bounds.height ?? 900, 900)
 
@@ -529,7 +590,7 @@ struct ReadingSession: View {
                 upcomingTopY = minY
             }
         }
-        .padding(.top, REEDMetrics.pagePushGap)
+        .padding(.top, topGap)
     }
 
     private func articleRow(
@@ -622,84 +683,80 @@ struct ReadingSession: View {
     }
 
     @ViewBuilder
-    private func nextArticleBubble(nextItem: LibraryItem?) -> some View {
+    private func nextArticleBubble(canAdvance: Bool, nextItem: LibraryItem?) -> some View {
         let reveal = nextPull.progress
+        let isNearBottom = bottomDistance <= REEDMetrics.nextArticleRevealDistance
         let isArmed = nextPull.isArmed || isConfirmingComplete
-        let isShown = nextPull.isVisible || isConfirmingComplete
+        let isAdvancing = upcomingArticle != nil
+        let isShown = (isConfirmingComplete || (canAdvance && (isNearBottom || nextPull.isVisible))) && !isAdvancing
         let dampedPull = bottomOverscroll <= NextPullState.armThreshold
             ? bottomOverscroll * 0.45
             : NextPullState.armThreshold * 0.45 + (bottomOverscroll - NextPullState.armThreshold) * 0.16
 
-        if isShown {
-            Button {
-                if nextPull.triggerManually() {
-                    completeArticle(nextItem: nextItem)
+        Group {
+            if isShown {
+                Button {
+                    if nextPull.triggerManually() {
+                        completeArticle(nextItem: nextItem)
+                    }
+                } label: {
+                    HStack(spacing: REEDSpacing.sm) {
+                        Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
+                            .contentTransition(.symbolEffect(.replace.downUp))
+                            .symbolEffect(.bounce.up, value: isArmed)
+                        Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background {
+                        Capsule()
+                            .fill(REEDColor.accent)
+                            .opacity(isArmed ? 1 : 0)
+                    }
+                    .glassEffect(
+                        isArmed ? .regular.tint(REEDColor.accent) : .regular,
+                        in: .capsule
+                    )
                 }
-            } label: {
-                HStack(spacing: REEDSpacing.sm) {
-                    Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
-                        .contentTransition(.symbolEffect(.replace.downUp))
-                        .symbolEffect(.bounce.up, value: isArmed)
-                    Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 11)
-                .background {
-                    Capsule()
-                        .fill(REEDColor.accent)
-                        .opacity(isArmed ? 1 : 0)
-                }
-                .glassEffect(
-                    isArmed ? .regular.tint(REEDColor.accent) : .regular,
-                    in: .capsule
-                )
+                .buttonStyle(.plain)
+                .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
+                .offset(y: max(-dampedPull, -18))
+                .padding(.bottom, REEDSpacing.gutter)
+                .animation(REEDMotion.snappy, value: isArmed)
+                .animation(REEDMotion.snappy, value: isConfirmingComplete)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)).combined(with: .move(edge: .bottom)))
             }
-            .buttonStyle(.plain)
-            .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
-            .opacity(Double(isConfirmingComplete ? 1 : (0.76 + 0.24 * reveal)))
-            .offset(y: max(18 - dampedPull, -18))
-            .padding(.bottom, REEDSpacing.gutter)
-            .animation(REEDMotion.snappy, value: isArmed)
-            .animation(REEDMotion.snappy, value: isConfirmingComplete)
-            .transition(.opacity.combined(with: .scale(scale: 0.9)).combined(with: .move(edge: .bottom)))
         }
+        .animation(REEDMotion.smooth, value: isShown)
     }
 
-    private func completeArticle(nextItem: LibraryItem?) {
+    private func completeArticle(nextItem: LibraryItem?, capturedOffsetY: CGFloat? = nil) {
         isConfirmingComplete = true
+        completingNextItem = nextItem
+        offsetLocker.isPullArmed = false
         if nextItem != nil, let scrollView = scrollViewRef {
-            let releaseOffsetY = scrollView.contentOffset.y
+            let releaseOffsetY = capturedOffsetY ?? offsetLocker.lockedOffsetY ?? scrollView.contentOffset.y
             heldReleaseOffsetY = releaseOffsetY
             isAdvancingScroll = true
-            scrollView.setContentOffset(
-                CGPoint(x: scrollView.contentOffset.x, y: releaseOffsetY),
-                animated: false
-            )
-            holdOffsetTask?.cancel()
-            holdOffsetTask = Task { @MainActor in
-                while !Task.isCancelled, upcomingArticle == nil, let held = heldReleaseOffsetY, let activeScroll = scrollViewRef {
-                    activeScroll.setContentOffset(
-                        CGPoint(x: activeScroll.contentOffset.x, y: held),
-                        animated: false
-                    )
-                    try? await Task.sleep(for: .milliseconds(8))
-                }
-            }
+            offsetLocker.lock(scrollView: scrollView, at: releaseOffsetY)
         }
         let itemID = reader.materialID
-        library.apply(.setRead(true, itemID: itemID))
-        Task {
-            await library.saveProgress()
-        }
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(REEDMotion.markReadConfirmHold))
-            isConfirmingComplete = false
+            library.apply(.setRead(true, itemID: itemID))
+            Task {
+                await library.saveProgress()
+            }
+            if nextItem == nil {
+                isConfirmingComplete = false
+                completingNextItem = nil
+            }
             performArticleAdvance(nextItem: nextItem)
         }
     }
@@ -756,6 +813,100 @@ private struct Reveal: ViewModifier {
                     isRevealed = true
                 }
             }
+    }
+}
+
+@MainActor
+private final class ReleaseOffsetLocker: NSObject {
+    var canAdvance = false
+    var hasUpcoming = false
+    var isPullArmed = false
+    var nextItem: LibraryItem?
+    private weak var scrollView: UIScrollView?
+    private weak var panRecognizer: UIPanGestureRecognizer?
+    private var displayLink: CADisplayLink?
+    private var onReleasedArmed: ((CGFloat) -> Void)?
+    private(set) var lockedOffsetY: CGFloat?
+
+    var isLocked: Bool {
+        lockedOffsetY != nil
+    }
+
+    func attach(
+        to scrollView: UIScrollView,
+        onReleasedArmed: @escaping (CGFloat) -> Void
+    ) {
+        self.onReleasedArmed = onReleasedArmed
+        guard self.scrollView !== scrollView else {
+            return
+        }
+        detachRecognizer()
+        self.scrollView = scrollView
+        let recognizer = scrollView.panGestureRecognizer
+        recognizer.addTarget(self, action: #selector(handlePan(_:)))
+        panRecognizer = recognizer
+    }
+
+    func lock(scrollView: UIScrollView, at offsetY: CGFloat) {
+        self.scrollView = scrollView
+        lockedOffsetY = offsetY
+        scrollView.setContentOffset(
+            CGPoint(x: scrollView.contentOffset.x, y: offsetY),
+            animated: false
+        )
+        if displayLink == nil {
+            let link = CADisplayLink(target: self, selector: #selector(holdOffset))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+    }
+
+    func unlock() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lockedOffsetY = nil
+    }
+
+    func detach() {
+        unlock()
+        detachRecognizer()
+        onReleasedArmed = nil
+        scrollView = nil
+    }
+
+    private func detachRecognizer() {
+        panRecognizer?.removeTarget(self, action: #selector(handlePan(_:)))
+        panRecognizer = nil
+    }
+
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .ended || recognizer.state == .cancelled,
+              let scrollView,
+              canAdvance,
+              !hasUpcoming,
+              isPullArmed else {
+            return
+        }
+        let releaseY = scrollView.contentOffset.y
+        lock(scrollView: scrollView, at: releaseY)
+        onReleasedArmed?(releaseY)
+    }
+
+    @objc private func holdOffset() {
+        guard let scrollView, let lockedOffsetY else {
+            unlock()
+            return
+        }
+        if abs(scrollView.contentOffset.y - lockedOffsetY) > 0.25 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: lockedOffsetY),
+                animated: false
+            )
+            CATransaction.commit()
+        }
     }
 }
 

@@ -185,8 +185,20 @@ final class HotPathGuardTests: XCTestCase {
         )
         let completeBody = try XCTUnwrap(declarationBody("private func completeArticle(", in: sessionGuardSource))
         XCTAssertTrue(
-            completeBody.contains("heldReleaseOffsetY = releaseOffsetY"),
-            "completeArticle must lock the release scroll offset immediately before waiting on markReadConfirmHold or disk load"
+            completeBody.contains("offsetLocker.lock(") && completeBody.contains("heldReleaseOffsetY = releaseOffsetY"),
+            "completeArticle must lock the release scroll offset immediately via ReleaseOffsetLocker before waiting on markReadConfirmHold or disk load"
+        )
+        XCTAssertTrue(
+            sessionGuardSource.contains("REEDMetrics.nextArticleRevealDistance"),
+            "ReadingSession must reveal Mark Read & Next using REEDMetrics.nextArticleRevealDistance before rubber-band overscroll"
+        )
+        XCTAssertTrue(
+            sessionGuardSource.contains("computedUpcomingTopGap("),
+            "ReadingSession must compute the upcoming article top gap dynamically so the next article always starts below the visible bottom edge"
+        )
+        XCTAssertTrue(
+            sessionGuardSource.contains("panGestureRecognizer") && sessionGuardSource.contains("handlePan("),
+            "ReadingSession must capture the pull-up release offset synchronously from UIScrollView.panGestureRecognizer before UIKit bounce-back"
         )
 
         XCTAssertTrue(
