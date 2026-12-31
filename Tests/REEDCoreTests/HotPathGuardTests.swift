@@ -173,6 +173,17 @@ final class HotPathGuardTests: XCTestCase {
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
         )
 
+        let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderSettings.swift"), encoding: .utf8)
+        let canvasModifier = try XCTUnwrap(declarationBody("private struct OptionalCanvasModifier:", in: settingsSource))
+        XCTAssertFalse(
+            canvasModifier.contains("if showsCanvas"),
+            "OptionalCanvasModifier must toggle canvas opacity instead of branching content identity during transitions"
+        )
+        XCTAssertTrue(
+            canvasModifier.contains(".opacity(showsCanvas ? 1 : 0)"),
+            "OptionalCanvasModifier must keep content mounted across showsCanvas changes"
+        )
+
         XCTAssertTrue(
             sessionSource.contains("canMarkReadAndAdvance"),
             "ReadingSession must gate next-article pull on ItemStatus.canMarkReadAndAdvance so read articles never show Mark Read & Next"

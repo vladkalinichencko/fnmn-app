@@ -509,13 +509,13 @@ private struct OptionalCanvasModifier: ViewModifier {
     let showsCanvas: Bool
     let color: Color
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if showsCanvas {
-            content.reedCanvasBackground(color)
-        } else {
-            content
-        }
+        content
+            .background {
+                color
+                    .opacity(showsCanvas ? 1 : 0)
+                    .ignoresSafeArea()
+            }
     }
 }
 
