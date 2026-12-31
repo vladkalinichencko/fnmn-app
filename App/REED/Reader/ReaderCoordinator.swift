@@ -153,6 +153,8 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
         }
         if let nextUnreadPiece {
             nextState.line = ReadingLine(piece: nextUnreadPiece, fraction: 0)
+        } else if let piece {
+            nextState.line = ReadingLine(piece: piece, fraction: 1)
         }
 
     case let .showLine(showsLine):
@@ -319,6 +321,7 @@ final class ReaderCoordinator {
     private(set) var isNarrationActive = false
     private(set) var narrationScrollMode = NarrationScrollMode.following
     private(set) var narratedPiece: Int?
+    var isContentsOpen = false
     @ObservationIgnored var scroll: (Int, UnitPoint) -> Void = { _, _ in }
     @ObservationIgnored var scrollToY: ((CGFloat, CGFloat?, CGFloat?) -> Void)?
     @ObservationIgnored var cancelTapAdvanceScroll: (() -> Void)?
@@ -1038,14 +1041,22 @@ final class ReaderCoordinator {
             Task { await library.apply(change) }
 
         case let .readThrough(piece):
+            let visibleBlocks = document.visibleBlocks(folded: nextState.folded)
+            let reachedEnd = piece.map { markedPiece in
+                !visibleBlocks.contains { $0 > markedPiece }
+            } ?? false
             if nextState.showsLine {
-                guard nextState.line != previousState.line else {
-                    return
+                if nextState.line != previousState.line {
+                    library.apply(.line(nextState.line, itemID: materialID))
                 }
-                library.apply(.line(nextState.line, itemID: materialID))
             } else {
                 withAnimation(REEDMotion.smooth) {
                     library.apply(.readThrough(piece: piece, itemID: materialID))
+                }
+            }
+            if reachedEnd {
+                withAnimation(REEDMotion.smooth) {
+                    library.apply(.setRead(true, itemID: materialID))
                 }
             }
             savePlace(nextState.place)

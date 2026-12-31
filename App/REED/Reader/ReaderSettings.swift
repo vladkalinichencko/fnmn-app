@@ -264,10 +264,37 @@ enum ReaderFont: String, CaseIterable, Identifiable {
     }
 }
 
+enum ReaderWidth: String, CaseIterable, Identifiable {
+    case comfortable, full
+
+    var id: String {
+        rawValue
+    }
+
+    var name: String {
+        switch self {
+        case .comfortable:
+            return "Comfortable"
+        case .full:
+            return "Full Width"
+        }
+    }
+
+    func maxContentWidth(in containerWidth: CGFloat) -> CGFloat? {
+        switch self {
+        case .comfortable:
+            return REEDMetrics.readingWidth(in: containerWidth)
+        case .full:
+            return nil
+        }
+    }
+}
+
 enum ReaderAppearance {
     static let typeSizeKey = "readerTypeSize"
     static let backgroundKey = "readerBackground"
     static let fontKey = "readerFont"
+    static let widthKey = "readerWidth"
     static let lineKey = "readerLine"
     static let lineSideKey = "readerLineSide"
     static let tapAdvanceLineKey = "readerTapAdvanceLine"
@@ -305,6 +332,7 @@ struct ReaderAppearanceControls: View {
     @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
+    @AppStorage(ReaderAppearance.widthKey) private var width = ReaderWidth.comfortable
 
     var body: some View {
         ControlGroup {
@@ -337,6 +365,15 @@ struct ReaderAppearanceControls: View {
         } label: {
             Label("Font", systemImage: "textformat")
             Text(font.name)
+        }
+        .pickerStyle(.menu)
+        Picker(selection: $width) {
+            ForEach(ReaderWidth.allCases) { option in
+                Text(option.name).tag(option)
+            }
+        } label: {
+            Label("Width", systemImage: "arrow.left.and.right")
+            Text(width.name)
         }
         .pickerStyle(.menu)
     }
@@ -450,6 +487,7 @@ struct ReaderMenu: View {
 }
 
 struct ReaderAppearanceModifier: ViewModifier {
+    var showsCanvas = true
     @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
     @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
     @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
@@ -460,10 +498,24 @@ struct ReaderAppearanceModifier: ViewModifier {
             .textual.fontScale(scale)
             .font(font.font(.body))
             .textual.paragraphStyle(ReaderParagraph(lineSpacing: ReaderAppearance.optimalLineSpacing))
-            .reedCanvasBackground(background.canvas)
+            .modifier(OptionalCanvasModifier(showsCanvas: showsCanvas, color: background.canvas))
             .environment(\.readerTextScale, scale)
             .environment(\.plateTint, background.plate)
             .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))
+    }
+}
+
+private struct OptionalCanvasModifier: ViewModifier {
+    let showsCanvas: Bool
+    let color: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if showsCanvas {
+            content.reedCanvasBackground(color)
+        } else {
+            content
+        }
     }
 }
 

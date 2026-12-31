@@ -146,6 +146,7 @@ struct ReadingSession: View {
     @State private var isConfirmingComplete = false
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
+    @AppStorage(ReaderAppearance.widthKey) private var width = ReaderWidth.comfortable
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
     @State private var tapAdvanceDriver = TapAdvanceScrollDriver()
@@ -169,9 +170,12 @@ struct ReadingSession: View {
         let findsByPiece = reader.findsByPiece
         let activeFind = reader.state.find?.current.map { findMatches[$0] }
         let returnTarget = reader.returnTarget()
-        let nextContinueItem = library.queries
-            .continueItems(library.progress)
-            .first { $0.id != reader.materialID && $0.kind != .link && $0.kind != .hub }
+        let canAdvance = progress.status(of: reader.materialID).canMarkReadAndAdvance
+        let nextContinueItem = canAdvance
+            ? library.queries
+                .continueItems(library.progress)
+                .first { $0.id != reader.materialID && $0.kind != .link && $0.kind != .hub }
+            : nil
 
         let articleList = PlateScrollList(
             items: visibleIndices,
@@ -180,7 +184,7 @@ struct ReadingSession: View {
             horizontalPadding: REEDSpacing.gutter,
             topPadding: 0,
             bottomPadding: 80,
-            maxContentWidth: containerWidth > 0 ? REEDMetrics.readingWidth(in: containerWidth) : nil,
+            maxContentWidth: containerWidth > 0 ? width.maxContentWidth(in: containerWidth) : nil,
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
             tracksTextLines: reader.tracksLineLayout,
@@ -227,12 +231,18 @@ struct ReadingSession: View {
             },
             onScrollInteractingChange: { interacting in
                 isScrollInteracting = interacting
+                guard canAdvance else {
+                    return
+                }
                 if nextPull.update(overscroll: bottomOverscroll, isInteracting: interacting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
             },
             onBottomOverscrollChange: { overscroll in
                 bottomOverscroll = overscroll
+                guard canAdvance else {
+                    return
+                }
                 if nextPull.update(overscroll: overscroll, isInteracting: isScrollInteracting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
@@ -285,7 +295,9 @@ struct ReadingSession: View {
 
         articleList
         .overlay(alignment: .bottom) {
-            nextArticleBubble(nextItem: nextContinueItem)
+            if canAdvance {
+                nextArticleBubble(nextItem: nextContinueItem)
+            }
         }
         .onAppear {
             nextPull.reset()

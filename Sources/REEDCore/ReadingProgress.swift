@@ -12,6 +12,10 @@ public enum ItemStatus: Equatable, Sendable {
     public var isStarted: Bool {
         self == .started
     }
+
+    public var canMarkReadAndAdvance: Bool {
+        !isRead
+    }
 }
 
 public struct ReadingProgress: Codable, Equatable, Sendable {

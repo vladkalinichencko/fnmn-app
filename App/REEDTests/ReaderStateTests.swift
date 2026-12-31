@@ -1170,4 +1170,20 @@ final class ReaderStateTests: XCTestCase {
         }
         return count
     }
+
+    func testReaderWidthModes() {
+        XCTAssertEqual(ReaderWidth.comfortable.maxContentWidth(in: 834), 560)
+        XCTAssertEqual(ReaderWidth.comfortable.maxContentWidth(in: 1200), 720)
+        XCTAssertNil(ReaderWidth.full.maxContentWidth(in: 834))
+        XCTAssertNil(ReaderWidth.full.maxContentWidth(in: 1200))
+    }
+
+    func testReadThroughLastParagraphAdvancesLineToEnd() {
+        let lastPiece = document.blocks.count - 1
+        var state = ReaderState(place: 0)
+        state.showsLine = true
+        state.line = ReadingLine(piece: 0, fraction: 0)
+        state = readerReduce(state, .readThrough(lastPiece), document: document)
+        XCTAssertEqual(state.line, ReadingLine(piece: lastPiece, fraction: 1))
+    }
 }
