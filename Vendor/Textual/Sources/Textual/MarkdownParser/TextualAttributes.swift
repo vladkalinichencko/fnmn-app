@@ -18,11 +18,16 @@ extension AttributeScopes {
       public static let name = "Textual.EmojiURL"
     }
 
-    /// A property for accessing an attachment attribute.
+    public enum HighlightColorAttribute: AttributedStringKey {
+      public typealias Value = Color
+      public static let name = "Textual.HighlightColor"
+    }
+
     public let attachment: AttachmentAttribute
 
-    /// A property for accessing an emoji URL attribute.
     public let emojiURL: EmojiURLAttribute
+
+    public let highlightColor: HighlightColorAttribute
 
     public let foundation: AttributeScopes.FoundationAttributes
   }

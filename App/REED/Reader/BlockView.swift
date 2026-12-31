@@ -232,17 +232,6 @@ extension EnvironmentValues {
     @Entry var plateTextWidth: CGFloat?
 }
 
-private struct ParagraphRenderKey: Hashable {
-    let marks: [QuoteMark]
-    let width: CGFloat?
-    let boldsWordStarts: Bool
-    let finds: [TextSpan]
-    let activeFind: TextSpan?
-    let narrationPiece: Int?
-    let narrationWordIndex: Int?
-    let narrationFraction: Double?
-}
-
 private struct ArticleParagraph: View {
     @Environment(ReaderCoordinator.self) private var reader
     let blockMarkdown: String
@@ -296,18 +285,6 @@ private struct ArticleParagraph: View {
                     activeFind: activeFind,
                     narrationCursor: activeCursor,
                     narrationSegment: activeSegment
-                )
-            )
-            .id(
-                ParagraphRenderKey(
-                    marks: marks,
-                    width: textWidth,
-                    boldsWordStarts: boldsWordStarts,
-                    finds: finds,
-                    activeFind: activeFind,
-                    narrationPiece: activeCursor?.piece,
-                    narrationWordIndex: activeCursor?.wordIndex,
-                    narrationFraction: activeCursor?.segmentFraction
                 )
             )
             .plateText()

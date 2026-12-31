@@ -136,11 +136,14 @@ public struct StructuredText: View {
 /// The last markup parsed and its result; a new parse only when the markup changes.
 @MainActor private final class ParsedMarkup {
   private var markup: String?
+  private var parserKey: AnyHashable?
   private var attributedString = AttributedString()
 
   func attributedString(for markup: String, parser: any MarkupParser) -> AttributedString {
-    if markup != self.markup {
+    let nextKey = parser.cacheKey
+    if markup != self.markup || nextKey == nil || nextKey != self.parserKey {
       self.markup = markup
+      self.parserKey = nextKey
       attributedString = (try? parser.attributedString(for: markup)) ?? .init()
     }
     return attributedString

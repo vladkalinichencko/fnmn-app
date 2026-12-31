@@ -1084,4 +1084,88 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertLessThan(heights[0], heights[1])
         XCTAssertLessThan(heights[1], heights[2])
     }
+
+    @MainActor
+    func testTextualHighlightRendersDistinctBackgroundPixelsInLightAndDarkMode() {
+        let sampleMarkdown = "Long-form reading works best when highlights are visible."
+        let plainParser = MarkedMarkdown(baseURL: nil, marks: [])
+        let markedParser = MarkedMarkdown(
+            baseURL: nil,
+            marks: [QuoteMark(quote: "reading works best", mark: .highlight)]
+        )
+
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let plainImage = renderSample(sampleMarkdown, parser: plainParser, colorScheme: scheme)
+            let markedImage = renderSample(sampleMarkdown, parser: markedParser, colorScheme: scheme)
+            let changedPixels = differingPixelCount(between: plainImage, and: markedImage)
+            XCTAssertGreaterThan(
+                changedPixels,
+                400,
+                "Expected highlight marker pixels to differ clearly in \(scheme)"
+            )
+        }
+    }
+
+    @MainActor
+    private func renderSample(
+        _ markdown: String,
+        parser: MarkedMarkdown,
+        colorScheme: ColorScheme
+    ) -> CGImage {
+        let view = StructuredText(markdown, parser: parser)
+            .modifier(ReaderAppearanceModifier())
+            .environment(\.colorScheme, colorScheme)
+            .padding(12)
+            .background(colorScheme == .dark ? Color.black : Color.white)
+            .frame(width: 320, alignment: .leading)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        return renderer.cgImage!
+    }
+
+    private func differingPixelCount(between first: CGImage, and second: CGImage) -> Int {
+        guard first.width == second.width, first.height == second.height else {
+            return max(first.width * first.height, second.width * second.height)
+        }
+        let width = first.width
+        let height = first.height
+        let bytesPerRow = width * 4
+        var firstBytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+        var secondBytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let firstContext = CGContext(
+            data: &firstBytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ),
+        let secondContext = CGContext(
+            data: &secondBytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return 0
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        firstContext.draw(first, in: rect)
+        secondContext.draw(second, in: rect)
+        var count = 0
+        for index in stride(from: 0, to: firstBytes.count, by: 4) {
+            let deltaR = abs(Int(firstBytes[index]) - Int(secondBytes[index]))
+            let deltaG = abs(Int(firstBytes[index + 1]) - Int(secondBytes[index + 1]))
+            let deltaB = abs(Int(firstBytes[index + 2]) - Int(secondBytes[index + 2]))
+            if deltaR + deltaG + deltaB > 18 {
+                count += 1
+            }
+        }
+        return count
+    }
 }

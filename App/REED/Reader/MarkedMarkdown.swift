@@ -13,6 +13,24 @@ struct MarkedMarkdown: MarkupParser {
     var narrationCursor: NarrationCursor?
     var narrationSegment: NarrationSegment?
 
+    var cacheKey: AnyHashable? {
+        MarkedMarkdownCacheKey(
+            baseURL: baseURL,
+            marks: marks,
+            width: width,
+            boldsWordStarts: boldsWordStarts,
+            finds: finds,
+            activeFind: activeFind,
+            narrationPiece: narrationCursor?.piece,
+            narrationWordIndex: narrationCursor?.wordIndex,
+            narrationFraction: narrationCursor?.segmentFraction,
+            narrationSegmentPiece: narrationSegment?.piece,
+            narrationSegmentStart: narrationSegment?.start,
+            narrationSegmentEnd: narrationSegment?.end,
+            narrationSegmentText: narrationSegment?.text
+        )
+    }
+
     func attributedString(for input: String) throws -> AttributedString {
         var attributedText = try Self.parse(input, baseURL: baseURL)
         Self.placePictures(&attributedText, within: width)
@@ -57,7 +75,7 @@ struct MarkedMarkdown: MarkupParser {
         }
         if let activeSpan = highlight.activeSpan,
            let activeRange = range(of: activeSpan, in: attributedText) {
-            attributedText[activeRange].backgroundColor = .highlight
+            attributedText[activeRange].textual.highlightColor = .highlight
             attributedText[activeRange].foregroundColor = .primary
         }
     }
@@ -81,7 +99,7 @@ struct MarkedMarkdown: MarkupParser {
         guard let attributedRange = range(of: span, in: attributedText) else {
             return
         }
-        attributedText[attributedRange].backgroundColor = color
+        attributedText[attributedRange].textual.highlightColor = color
     }
 
     private static func range(of span: TextSpan, in attributedText: AttributedString) -> Range<AttributedString.Index>? {
@@ -305,7 +323,7 @@ struct MarkedMarkdown: MarkupParser {
               let matchedRange = attributedText[searchStart...].range(of: mark.quote) {
             switch mark.mark {
             case .highlight:
-                attributedText[matchedRange].backgroundColor = .highlight
+                attributedText[matchedRange].textual.highlightColor = .highlight
             case .strikethrough:
                 attributedText[matchedRange].strikethroughStyle = .single
             }
@@ -325,7 +343,7 @@ struct MarkedMarkdown: MarkupParser {
                 continue
             }
 
-            attributedText[highlightedRange].backgroundColor = .highlight
+            attributedText[highlightedRange].textual.highlightColor = .highlight
             let resumeOffset = attributedText.characters.distance(
                 from: attributedText.startIndex,
                 to: closeMarker.lowerBound
@@ -339,6 +357,22 @@ struct MarkedMarkdown: MarkupParser {
     private static func isCode(_ run: AttributedSubstring) -> Bool {
         run.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true }
     }
+}
+
+private struct MarkedMarkdownCacheKey: Hashable {
+    let baseURL: URL?
+    let marks: [QuoteMark]
+    let width: CGFloat?
+    let boldsWordStarts: Bool
+    let finds: [TextSpan]
+    let activeFind: TextSpan?
+    let narrationPiece: Int?
+    let narrationWordIndex: Int?
+    let narrationFraction: Double?
+    let narrationSegmentPiece: Int?
+    let narrationSegmentStart: Double?
+    let narrationSegmentEnd: Double?
+    let narrationSegmentText: String?
 }
 
 private struct ParagraphPicture: Attachment {

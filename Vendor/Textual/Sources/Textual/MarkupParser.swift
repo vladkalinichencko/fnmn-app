@@ -34,4 +34,12 @@ public protocol MarkupParser {
   /// - Parameter input: The markup source string.
   /// - Returns: An attributed string representing the parsed markup.
   func attributedString(for input: String) throws -> AttributedString
+
+  var cacheKey: AnyHashable? { get }
+}
+
+extension MarkupParser {
+  public var cacheKey: AnyHashable? {
+    nil
+  }
 }

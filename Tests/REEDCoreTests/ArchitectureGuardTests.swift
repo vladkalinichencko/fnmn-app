@@ -1459,5 +1459,19 @@ final class ArchitectureGuardTests: XCTestCase {
             readingSession.contains("CATransaction.setDisableActions(true)") && readingSession.contains("setDirectLineY"),
             "TapAdvanceScrollDriver must update contentOffset and reading line inside one CATransaction"
         )
+        let markedMarkdown = try contents(of: "MarkedMarkdown.swift")
+        let blockView = try contents(of: "BlockView.swift")
+        XCTAssertFalse(
+            markedMarkdown.contains(".backgroundColor"),
+            "MarkedMarkdown must emit textual.highlightColor instead of SwiftUI AttributedString.backgroundColor"
+        )
+        XCTAssertTrue(
+            markedMarkdown.contains("var cacheKey: AnyHashable?"),
+            "MarkedMarkdown must supply cacheKey so Textual re-parses when highlights or finds change"
+        )
+        XCTAssertFalse(
+            blockView.contains("ParagraphRenderKey"),
+            "ArticleParagraph must rely on Textual cache keys instead of tearing down StructuredText with .id"
+        )
     }
 }

@@ -31,7 +31,7 @@ struct WithAttachments<Content: View>: View {
   }
 
   var body: some View {
-    content(model.resolvedAttributedString ?? attributedString)
+    content(model.resolved(for: attributedString))
       .task(id: attributedString) {
         await model.resolveAttachments(
           in: attributedString,
@@ -45,7 +45,15 @@ struct WithAttachments<Content: View>: View {
 
 // Outside the generic view, so the model does not depend on its `Content` and its isolation.
 @MainActor @Observable final class AttachmentsModel {
+    private var resolvedSource: AttributedString?
     var resolvedAttributedString: AttributedString?
+
+    func resolved(for source: AttributedString) -> AttributedString {
+      if resolvedSource == source, let resolvedAttributedString {
+        return resolvedAttributedString
+      }
+      return source
+    }
 
     func resolveAttachments(
       in attributedString: AttributedString,
@@ -54,6 +62,8 @@ struct WithAttachments<Content: View>: View {
       environment: ColorEnvironmentValues
     ) async {
       guard attributedString.containsValues(for: [\.imageURL, \.textual.emojiURL]) else {
+        resolvedSource = nil
+        resolvedAttributedString = nil
         return
       }
 
@@ -103,12 +113,13 @@ struct WithAttachments<Content: View>: View {
       attributedString: AttributedString,
       attachments: [(Range<AttributedString.Index>, AnyAttachment)]
     ) {
-      var attributedString = attributedString
+      var updatedAttributedString = attributedString
 
       for (range, attachment) in attachments {
-        attributedString[range].textual.attachment = attachment
+        updatedAttributedString[range].textual.attachment = attachment
       }
 
-      self.resolvedAttributedString = attributedString
+      self.resolvedSource = attributedString
+      self.resolvedAttributedString = updatedAttributedString
     }
 }

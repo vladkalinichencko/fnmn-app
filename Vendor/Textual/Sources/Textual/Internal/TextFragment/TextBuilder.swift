@@ -88,7 +88,10 @@ extension Text {
         text = Text(AttributedString(attributedString[run.range]))
       }
 
-      // Add link attribute for TextLinkInteraction
+      if let highlightColor = run.textual.highlightColor {
+        text = text.customAttribute(HighlightRunAttribute(color: highlightColor))
+      }
+
       if let link = run.link {
         text = text.customAttribute(LinkAttribute(link))
       }
