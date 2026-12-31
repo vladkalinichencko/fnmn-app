@@ -61,6 +61,10 @@ final class WindowNavigation {
     var pending = PendingRoute.none
     var pendingItems: [Route] = []
 
+    var isAtRoot: Bool {
+        (tab == .library ? library : shelf).isEmpty
+    }
+
     func open(_ route: Route) {
         switch tab {
         case .library:

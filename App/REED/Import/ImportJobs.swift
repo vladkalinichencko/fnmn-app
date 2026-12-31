@@ -458,6 +458,7 @@ final class ImportJobs {
             return true
         }
         send(.duplicated(job.id, itemID: itemID))
+        AppToast.shared.show("Already in your library", systemImage: "checkmark.circle")
         return false
     }
 

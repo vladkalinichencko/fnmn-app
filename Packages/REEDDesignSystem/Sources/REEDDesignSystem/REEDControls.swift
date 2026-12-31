@@ -246,11 +246,13 @@ public extension View {
     @ViewBuilder
     func reedSystemButton(prominent: Bool = false) -> some View {
         if prominent {
-            buttonStyle(.glassProminent)
+            font(.system(.body, design: .default))
+                .buttonStyle(.glassProminent)
                 .tint(REEDColor.accent)
                 .foregroundStyle(REEDColor.onAccent)
         } else {
-            buttonStyle(.glass)
+            font(.system(.body, design: .default))
+                .buttonStyle(.glass)
         }
     }
 }

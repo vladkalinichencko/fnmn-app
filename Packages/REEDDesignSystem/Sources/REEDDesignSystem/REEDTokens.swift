@@ -182,9 +182,9 @@ public enum REEDRadius {
     public static let control: CGFloat = 10
     public static let row: CGFloat = 10
     public static let floatingBar: CGFloat = 24
+    public static let toast: CGFloat = REEDMetrics.touchTarget / 2
     public static let plate: CGFloat = 28
     public static let tile: CGFloat = 38
-    public static let transitionPage: CGFloat = tile
 
     public static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat {
         max(outer - inset, 0)
@@ -251,6 +251,8 @@ public enum REEDMetrics {
     public static let widgetSpacing: CGFloat = 4
     public static let widgetGap: CGFloat = 8
     public static let widgetHeaderHeight: CGFloat = 16
+    public static let pagePushGap: CGFloat = 56
+    public static let tabBarClearance: CGFloat = 64
 
     public static var progressClearance: CGFloat {
         progressInset + progressThickness + 5
@@ -272,13 +274,11 @@ public enum REEDMetrics {
 public enum REEDMotion {
     public static let snappy = Animation.snappy(duration: 0.2)
     public static let smooth = Animation.smooth(duration: 0.25)
-    public static let contentsReveal = Animation.spring(duration: 0.38, bounce: 0.0)
-    public static let pageAdvanceSpring = Animation.spring(duration: 0.68, bounce: 0.14)
-    public static let pageRecede = Animation.spring(duration: 0.54, bounce: 0.0)
-    public static let pageCornerSettle = Animation.easeOut(duration: 0.28)
-    public static let markReadConfirmHold: TimeInterval = 0.18
-    public static let pageCornerSettleDelay: TimeInterval = 0.44
-    public static let pageTransitionTotal: TimeInterval = 0.78
+    public static let contentsToggle = Animation.spring(duration: 0.34, bounce: 0.08)
+    public static let contentsReveal = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 1.0)
+    public static let pagePush = Animation.easeInOut(duration: 1.0)
+    public static let pagePushDuration: TimeInterval = 1.0
+    public static let markReadConfirmHold: TimeInterval = 0.14
 }
 
 public extension View {

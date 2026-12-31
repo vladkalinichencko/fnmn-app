@@ -146,6 +146,7 @@ private struct WindowRoot: View {
     @Environment(ServerLink.self) private var server
     @Environment(AppLifecycleCoordinator.self) private var lifecycle
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var navigation = WindowNavigation()
     @State private var dialogs = LibraryDialogs()
 
@@ -176,6 +177,15 @@ private struct WindowRoot: View {
         .progressViewStyle(REEDGraySpinner())
         .environment(navigation)
         .environment(dialogs)
+        .overlay(alignment: .bottom) {
+            let clearsTabBar = library.phase == .ready && horizontalSizeClass == .compact && navigation.isAtRoot
+            REEDToastOverlay(
+                toast: AppToast.shared.current,
+                bottomOffset: clearsTabBar ? REEDMetrics.tabBarClearance : 0
+            ) {
+                AppToast.shared.dismiss()
+            }
+        }
         .quickLookPreview(
             Binding(
                 get: { library.previewedOriginal },
@@ -328,6 +338,23 @@ private struct WindowRoot: View {
             }
         case "settings":
             dialogs.send(.openSettings)
+        case "toast-library":
+            navigation.tab = .library
+            navigation.library = []
+            AppToast.shared.show("Already in your library", systemImage: "checkmark.circle", duration: .seconds(8))
+        case "toast-library-long":
+            navigation.tab = .library
+            navigation.library = []
+            AppToast.shared.show(
+                "Prompt copied. Opening DeepSeek automatically so you can paste it into your chat.",
+                systemImage: "doc.on.clipboard",
+                duration: .seconds(8)
+            )
+        case "toast-reader":
+            navigation.enqueueContinue(phase: library.phase) {
+                continuedRoute()
+            }
+            AppToast.shared.show("Prompt copied. Paste in Gemini", systemImage: "doc.on.clipboard", duration: .seconds(8))
         default:
             break
         }

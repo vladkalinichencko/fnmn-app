@@ -1438,6 +1438,7 @@ public struct REEDStateMessage<Description: View, Actions: View>: View {
                 VStack(alignment: .leading, spacing: REEDSpacing.sm) {
                     actions
                 }
+                .font(.system(.body, design: .default))
                 .padding(.top, placement == .screen ? REEDSpacing.xs : 0)
             }
         }
