@@ -575,7 +575,7 @@ struct CoverImage<Fallback: View>: View {
     var side: CGFloat?
     var size: CGSize?
     var showsVignette = true
-    let fallback: Fallback
+    private let fallback: () -> Fallback
     @Environment(LibraryModel.self) private var library
 
     init(
@@ -584,14 +584,14 @@ struct CoverImage<Fallback: View>: View {
         side: CGFloat? = nil,
         size: CGSize? = nil,
         showsVignette: Bool = true,
-        @ViewBuilder fallback: () -> Fallback
+        @ViewBuilder fallback: @escaping () -> Fallback
     ) {
         self.cover = cover
         self.cornerRadius = cornerRadius
         self.side = side
         self.size = size
         self.showsVignette = showsVignette
-        self.fallback = fallback()
+        self.fallback = fallback
     }
 
     var body: some View {
@@ -613,22 +613,26 @@ struct CoverImage<Fallback: View>: View {
         }
     }
 
+    private var targetPointSize: CGSize {
+        if let size {
+            return size
+        }
+        if let side {
+            return CGSize(width: side, height: side)
+        }
+        return REEDCollectionStack<EmptyView>.cardSize(forWidth: REEDMetrics.cardIdealWidth)
+    }
+
     private var picture: some View {
         let clipShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let vignetteShape = RoundedRectangle(
-            cornerRadius: cornerRadius > 0 ? cornerRadius : REEDRadius.tile,
-            style: .continuous
-        )
-        return FileImage(url: coverURL, contentMode: .fill) { _ in
-            fallback
+        let vignetteRadius = cornerRadius > 0 ? cornerRadius : REEDRadius.tile
+        return FileImage(url: coverURL, contentMode: .fill, targetPointSize: targetPointSize) { _ in
+            fallback()
         }
         .background(Fallback.self == EmptyView.self ? REEDColor.imagePlaceholder : Color.clear)
         .overlay {
             if showsVignette, side == nil, size == nil {
-                vignetteShape
-                    .stroke(REEDColor.cardVignette, lineWidth: 20)
-                    .blur(radius: 12)
-                    .allowsHitTesting(false)
+                REEDCardVignette(cornerRadius: vignetteRadius)
             }
         }
         .clipShape(clipShape)

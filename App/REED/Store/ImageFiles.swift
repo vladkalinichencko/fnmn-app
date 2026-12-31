@@ -1,14 +1,23 @@
 import CryptoKit
 import ImageIO
+import REEDDesignSystem
 import SwiftUI
 import UIKit
 
 enum ImageFiles {
+    final class CachedAsset: @unchecked Sendable {
+        let image: UIImage
+
+        init(image: UIImage) {
+            self.image = image
+        }
+    }
+
     final class Pipeline: @unchecked Sendable {
         typealias DecodeHandler = @Sendable (URL, CGSize) async -> (image: UIImage, shouldCacheToDisk: Bool)?
 
-        private let cache: NSCache<NSString, UIImage>
-        private let latestByURL: NSCache<NSString, UIImage>
+        private let cache: NSCache<NSString, CachedAsset>
+        private let latestByURL: NSCache<NSString, CachedAsset>
         private let cachedKeysLock = NSLock()
         private var cachedKeysByURL: [String: Set<String>] = [:]
         private let diskFolder: URL
@@ -21,13 +30,18 @@ enum ImageFiles {
             maxConcurrentLoads: Int = 4,
             decodeHandler: DecodeHandler? = nil
         ) {
-            self.cache = NSCache<NSString, UIImage>()
-            self.latestByURL = NSCache<NSString, UIImage>()
+            self.cache = NSCache<NSString, CachedAsset>()
+            self.latestByURL = NSCache<NSString, CachedAsset>()
             self.diskFolder = diskFolder
             self.coordinator = LoadCoordinator(maxConcurrent: maxConcurrentLoads)
             self.decodeHandler = decodeHandler
-            cache.totalCostLimit = 64 * 1024 * 1024
-            latestByURL.totalCostLimit = 64 * 1024 * 1024
+            #if targetEnvironment(macCatalyst)
+            let memoryBudget = 512 * 1024 * 1024
+            #else
+            let memoryBudget = 160 * 1024 * 1024
+            #endif
+            cache.totalCostLimit = memoryBudget
+            latestByURL.totalCostLimit = memoryBudget
             memoryWarning = NotificationCenter.default.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
@@ -43,14 +57,21 @@ enum ImageFiles {
             }
         }
 
-        func cachedPicture(at url: URL, covering pixels: CGSize?) -> UIImage? {
+        func cachedAsset(at url: URL, covering pixels: CGSize?, exactOnly: Bool = false) -> CachedAsset? {
             if let pixels {
                 let keyString = key(for: url, covering: pixels)
-                if let exactImage = cache.object(forKey: keyString as NSString) {
-                    return exactImage
+                if let exactAsset = cache.object(forKey: keyString as NSString) {
+                    return exactAsset
                 }
             }
+            if exactOnly {
+                return nil
+            }
             return latestByURL.object(forKey: url.absoluteString as NSString)
+        }
+
+        func cachedPicture(at url: URL, covering pixels: CGSize?, exactOnly: Bool = false) -> UIImage? {
+            cachedAsset(at: url, covering: pixels, exactOnly: exactOnly)?.image
         }
 
         func invalidate(url: URL) {
@@ -75,39 +96,41 @@ enum ImageFiles {
             cachedKeysLock.unlock()
         }
 
-        private func storeInMemory(_ image: UIImage, for url: URL, key keyString: String) {
+        private func storeInMemory(_ image: UIImage, for url: URL, key keyString: String) -> CachedAsset {
+            let asset = CachedAsset(image: image)
             let imageCost = pixelCost(image)
-            cache.setObject(image, forKey: keyString as NSString, cost: imageCost)
-            latestByURL.setObject(image, forKey: url.absoluteString as NSString, cost: imageCost)
+            cache.setObject(asset, forKey: keyString as NSString, cost: imageCost)
+            latestByURL.setObject(asset, forKey: url.absoluteString as NSString, cost: imageCost)
             cachedKeysLock.lock()
             cachedKeysByURL[url.absoluteString, default: []].insert(keyString)
             cachedKeysLock.unlock()
+            return asset
         }
 
-        func picture(
+        func asset(
             at url: URL,
             covering pixels: CGSize? = nil,
             session: URLSession = .shared
-        ) async -> UIImage? {
+        ) async -> CachedAsset? {
             guard !Task.isCancelled else {
                 return nil
             }
             let keyString = key(for: url, covering: pixels)
-            if let cachedImage = cache.object(forKey: keyString as NSString) {
-                return cachedImage
+            if let cachedAsset = cache.object(forKey: keyString as NSString) {
+                return cachedAsset
             }
 
-            return await coordinator.load(key: keyString) {
+            let loadedImage = await coordinator.load(key: keyString) {
                 guard !Task.isCancelled else {
                     return nil
                 }
                 let cacheKey = keyString as NSString
                 if let cachedAgain = self.cache.object(forKey: cacheKey) {
-                    return cachedAgain
+                    return cachedAgain.image
                 }
                 let isThumbnailSize = pixels.map { max($0.width, $0.height) <= 1024 } ?? false
                 if isThumbnailSize, let diskCachedImage = self.diskImage(key: cacheKey) {
-                    self.storeInMemory(diskCachedImage, for: url, key: keyString)
+                    _ = self.storeInMemory(diskCachedImage, for: url, key: keyString)
                     return diskCachedImage
                 }
 
@@ -121,13 +144,28 @@ enum ImageFiles {
                     return nil
                 }
                 if pixels != nil {
-                    self.storeInMemory(decoded.image, for: url, key: keyString)
+                    _ = self.storeInMemory(decoded.image, for: url, key: keyString)
                 }
                 if isThumbnailSize && decoded.shouldCacheToDisk && !Task.isCancelled {
                     self.writeDisk(decoded.image, key: cacheKey)
                 }
                 return decoded.image
             }
+            if let cachedAfter = cache.object(forKey: keyString as NSString) {
+                return cachedAfter
+            }
+            guard let loadedImage else {
+                return nil
+            }
+            return CachedAsset(image: loadedImage)
+        }
+
+        func picture(
+            at url: URL,
+            covering pixels: CGSize? = nil,
+            session: URLSession = .shared
+        ) async -> UIImage? {
+            await asset(at: url, covering: pixels, session: session)?.image
         }
 
         func hasDiskCache(for url: URL, covering pixels: CGSize) -> Bool {
@@ -175,9 +213,10 @@ enum ImageFiles {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
             ]
             guard !Task.isCancelled,
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
+                  let rawImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
                 return nil
             }
+            let cgImage = Self.materializeBitmap(rawImage) ?? rawImage
 
             return (UIImage(cgImage: cgImage), !url.isFileURL || scale < 0.99)
         }
@@ -212,13 +251,17 @@ enum ImageFiles {
             return cgImage.bytesPerRow * cgImage.height
         }
 
+        private static let hexAlphabet: [UInt8] = Array("0123456789abcdef".utf8)
+
         private func diskURL(_ key: NSString) -> URL {
-            let keyDigest = SHA256.hash(data: Data((key as String).utf8))
-                .map { byte in
-                    String(format: "%02x", byte)
-                }
-                .joined()
-            return diskFolder.appending(path: "\(keyDigest).img")
+            let digest = SHA256.hash(data: Data((key as String).utf8))
+            var bytes = [UInt8]()
+            bytes.reserveCapacity(64)
+            for byte in digest {
+                bytes.append(Self.hexAlphabet[Int(byte >> 4)])
+                bytes.append(Self.hexAlphabet[Int(byte & 0x0f)])
+            }
+            return diskFolder.appending(path: "\(String(decoding: bytes, as: UTF8.self)).img")
         }
 
         private func diskImage(key: NSString) -> UIImage? {
@@ -229,10 +272,42 @@ enum ImageFiles {
             let decodeOptions: [CFString: Any] = [
                 kCGImageSourceShouldCacheImmediately: true
             ]
-            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
+            guard let rawImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
                 return nil
             }
+            let cgImage = Self.materializeBitmap(rawImage) ?? rawImage
             return UIImage(cgImage: cgImage)
+        }
+
+        private static func materializeBitmap(_ image: CGImage) -> CGImage? {
+            let width = image.width
+            let height = image.height
+            guard width > 0, height > 0 else {
+                return nil
+            }
+            let hasAlpha: Bool
+            switch image.alphaInfo {
+            case .premultipliedLast, .premultipliedFirst, .last, .first:
+                hasAlpha = true
+            default:
+                hasAlpha = false
+            }
+            let alphaInfo: CGImageAlphaInfo = hasAlpha ? .premultipliedFirst : .noneSkipFirst
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) else {
+                return nil
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return context.makeImage()
         }
 
         private func writeDisk(_ image: UIImage, key: NSString) {
@@ -375,8 +450,24 @@ enum ImageFiles {
             : CGSize(width: pixelWidth, height: pixelHeight)
     }
 
-    nonisolated static func cachedPicture(at url: URL, covering pixels: CGSize?) -> UIImage? {
-        shared.cachedPicture(at: url, covering: pixels)
+    nonisolated static func alignedPixels(_ points: CGFloat, displayScale: CGFloat) -> CGFloat {
+        ((points * displayScale) / 128).rounded(.up) * 128
+    }
+
+    nonisolated static func cardThumbnailPixels(displayScale: CGFloat) -> CGSize {
+        let cardPoints = REEDCollectionStack<EmptyView>.cardSize(forWidth: REEDMetrics.cardIdealWidth)
+        return CGSize(
+            width: alignedPixels(cardPoints.width, displayScale: displayScale),
+            height: alignedPixels(cardPoints.height, displayScale: displayScale)
+        )
+    }
+
+    nonisolated static func cachedAsset(at url: URL, covering pixels: CGSize?, exactOnly: Bool = false) -> CachedAsset? {
+        shared.cachedAsset(at: url, covering: pixels, exactOnly: exactOnly)
+    }
+
+    nonisolated static func cachedPicture(at url: URL, covering pixels: CGSize?, exactOnly: Bool = false) -> UIImage? {
+        shared.cachedPicture(at: url, covering: pixels, exactOnly: exactOnly)
     }
 
     nonisolated static func invalidate(url: URL) {
@@ -384,14 +475,56 @@ enum ImageFiles {
     }
 
     @concurrent
+    static func asset(at url: URL, covering pixels: CGSize? = nil) async -> CachedAsset? {
+        await shared.asset(at: url, covering: pixels)
+    }
+
+    @concurrent
     static func picture(at url: URL, covering pixels: CGSize? = nil) async -> UIImage? {
         await shared.picture(at: url, covering: pixels)
+    }
+
+    @concurrent
+    static func preloadCovers(urls: [URL], displayScale: CGFloat, concurrency: Int = 3) async {
+        let targetPixels = cardThumbnailPixels(displayScale: displayScale)
+        let pendingURLs = urls.filter { url in
+            url.isFileURL && cachedAsset(at: url, covering: targetPixels, exactOnly: true) == nil
+        }
+        guard !pendingURLs.isEmpty else {
+            return
+        }
+        let maxWorkers = max(min(concurrency, pendingURLs.count), 1)
+        await withTaskGroup(of: Void.self) { group in
+            var nextIndex = 0
+            for _ in 0 ..< maxWorkers {
+                let url = pendingURLs[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .utility) {
+                    _ = await asset(at: url, covering: targetPixels)
+                }
+            }
+            while await group.next() != nil {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                guard nextIndex < pendingURLs.count else {
+                    continue
+                }
+                let url = pendingURLs[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .utility) {
+                    _ = await asset(at: url, covering: targetPixels)
+                }
+            }
+        }
     }
 }
 
 struct FileImage<Fallback: View>: View {
     let url: URL
     let contentMode: ContentMode
+    let targetPointSize: CGSize?
     private let fallback: (_ isLoading: Bool) -> Fallback
     @Environment(\.displayScale) private var displayScale
     @State private var viewSize = CGSize.zero
@@ -400,15 +533,17 @@ struct FileImage<Fallback: View>: View {
     init(
         url: URL,
         contentMode: ContentMode,
+        targetPointSize: CGSize? = nil,
         @ViewBuilder fallback: @escaping (_ isLoading: Bool) -> Fallback = { _ in Color.clear }
     ) {
         self.url = url
         self.contentMode = contentMode
+        self.targetPointSize = targetPointSize
         self.fallback = fallback
     }
 
     var body: some View {
-        Group {
+        let base = Group {
             if contentMode == .fill {
                 Color.clear.overlay {
                     picture
@@ -417,14 +552,23 @@ struct FileImage<Fallback: View>: View {
                 picture.frame(maxWidth: .infinity)
             }
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { measuredSize in
-            viewSize = measuredSize
+        return Group {
+            if targetPointSize != nil {
+                base
+            } else {
+                base.onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { measuredSize in
+                    viewSize = measuredSize
+                }
+            }
         }
         .task(id: thumbnailRequest) {
             let request = thumbnailRequest
             guard request.pixels.width > 0, contentMode == .fit || request.pixels.height > 0 else {
+                return
+            }
+            if ImageFiles.cachedPicture(at: request.url, covering: request.pixels, exactOnly: true) != nil {
                 return
             }
             let loadedImage = await ImageFiles.picture(at: request.url, covering: request.pixels)
@@ -435,9 +579,14 @@ struct FileImage<Fallback: View>: View {
         }
     }
 
+    private var effectivePointSize: CGSize {
+        targetPointSize ?? viewSize
+    }
+
     @ViewBuilder
     private var picture: some View {
-        let hasMeasuredSize = viewSize.width > 0 && (contentMode == .fit || viewSize.height > 0)
+        let measured = effectivePointSize
+        let hasMeasuredSize = measured.width > 0 && (contentMode == .fit || measured.height > 0)
         let requestedPixels = hasMeasuredSize ? thumbnailRequest.pixels : nil
         let displayedImage: UIImage? = if let result, result.url == url {
             result.image
@@ -459,11 +608,12 @@ struct FileImage<Fallback: View>: View {
             ((points * displayScale) / 128).rounded(.up) * 128
         }
 
+        let measured = effectivePointSize
         return Request(
             url: url,
             pixels: CGSize(
-                width: alignedPixels(viewSize.width),
-                height: contentMode == .fit ? 0 : alignedPixels(viewSize.height)
+                width: alignedPixels(measured.width),
+                height: contentMode == .fit ? 0 : alignedPixels(measured.height)
             )
         )
     }

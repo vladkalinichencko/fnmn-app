@@ -299,6 +299,52 @@ final class ImageFilesTests: XCTestCase {
         XCTAssertTrue(pipeline.hasDiskCache(for: secondURL, covering: targetSize))
     }
 
+    func testDecodedAndDiskLoadedJPEGsMaterializeIntoNativeBGRA() async throws {
+        let diskRoot = makeTempFolder()
+        let photoURL = try writeJPEG(width: 400, height: 300)
+        let targetSize = CGSize(width: 256, height: 256)
+
+        let firstPipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
+        let firstAssetValue = await firstPipeline.asset(at: photoURL, covering: targetSize)
+        let firstAsset = try XCTUnwrap(firstAssetValue)
+        let firstCG = try XCTUnwrap(firstAsset.image.cgImage)
+        XCTAssertEqual(firstCG.bitsPerPixel, 32)
+        XCTAssertEqual(firstCG.alphaInfo, .noneSkipFirst)
+        XCTAssertEqual(firstCG.bitmapInfo.intersection(.byteOrderMask), .byteOrder32Little)
+        XCTAssertTrue(firstPipeline.hasDiskCache(for: photoURL, covering: targetSize))
+
+        let coldPipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
+        let diskAssetValue = await coldPipeline.asset(at: photoURL, covering: targetSize)
+        let diskAsset = try XCTUnwrap(diskAssetValue)
+        let diskCG = try XCTUnwrap(diskAsset.image.cgImage)
+        XCTAssertEqual(diskCG.bitsPerPixel, 32)
+        XCTAssertEqual(diskCG.alphaInfo, .noneSkipFirst)
+        XCTAssertEqual(diskCG.bitmapInfo.intersection(.byteOrderMask), .byteOrder32Little)
+    }
+
+    private func writeJPEG(width: Int, height: Int) throws -> URL {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ))
+        context.setFillColor(CGColor(red: 0.3, green: 0.6, blue: 0.85, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try XCTUnwrap(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appending(path: "photo-\(UUID().uuidString).jpg")
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return url
+    }
+
     private func makeTempFolder() -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "img-test-\(UUID().uuidString)")
         addTeardownBlock {

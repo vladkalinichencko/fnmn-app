@@ -109,6 +109,7 @@ final class LibraryModel {
     @ObservationIgnored private var pendingProgressRevision = 0
     @ObservationIgnored private var dirtyProgressChanges: [String: [(ProgressChange, Date)]] = [:]
     @ObservationIgnored private var reindex: Task<Void, Never>?
+    @ObservationIgnored private var coverPreloadTask: Task<Void, Never>?
     @ObservationIgnored private var previewGeneration = 0
     private let folderSync = SyncPass()
     @ObservationIgnored private var folderObservation: StorageObservation?
@@ -170,6 +171,7 @@ final class LibraryModel {
             cloudFolder = await importer.relinkedFolder()
             loadState = .ready
             scheduleSearchWarm()
+            scheduleCoverPreload()
             if cloudFolder != nil {
                 finishCloudRelinkInBackground()
                 startFolderObservation()
@@ -797,6 +799,35 @@ final class LibraryModel {
         try? await file.appendReadingMode(event, device: journal.device)
     }
 
+    func scheduleCoverPreload(displayScale: CGFloat = LibraryModel.defaultDisplayScale) {
+        let coverURLs = queries.allItems.compactMap { item -> URL? in
+            guard let itemCover = item.cover else {
+                return nil
+            }
+            switch itemCover {
+            case let .articleFile(materialID, _), let .stored(materialID):
+                return coverFile(materialID)
+            case .remote:
+                return nil
+            }
+        }
+        guard !coverURLs.isEmpty else {
+            return
+        }
+        coverPreloadTask?.cancel()
+        coverPreloadTask = Task(priority: .utility) {
+            await ImageFiles.preloadCovers(urls: coverURLs, displayScale: displayScale)
+        }
+    }
+
+    private static var defaultDisplayScale: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        2.0
+        #else
+        3.0
+        #endif
+    }
+
 
     private func affectedItemID(of change: ProgressChange) -> String? {
         switch change {
@@ -898,6 +929,27 @@ final class LibraryModel {
             || updatedSnapshot.annotations != currentSnapshot.annotations
         if searchContentChanged {
             scheduleSearchWarm()
+            let previousRevisions = currentSnapshot.articleRevisions
+            let changedCoverURLs = updatedSnapshot.articles.compactMap { entry -> URL? in
+                guard entry.cover != nil else {
+                    return nil
+                }
+                let itemID = entry.material.id
+                let previousRevision = previousRevisions[itemID]
+                let updatedRevision = updatedSnapshot.articleRevisions[itemID]
+                if previousRevision != updatedRevision {
+                    let url = coverFile(itemID)
+                    ImageFiles.invalidate(url: url)
+                    return url
+                }
+                return nil
+            }
+            if !changedCoverURLs.isEmpty {
+                let scale = Self.defaultDisplayScale
+                Task(priority: .utility) {
+                    await ImageFiles.preloadCovers(urls: changedCoverURLs, displayScale: scale)
+                }
+            }
         }
         if searchMetadataChanged {
             searchRevision += 1
