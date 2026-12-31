@@ -260,46 +260,89 @@ struct LiveCropWebView: UIViewRepresentable {
                 if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);
                 return;
               }
-              const target = document.querySelector(selector);
-              if (!target) {
-                if (document.readyState !== "complete" && !window.__reedCropWaited) {
-                  window.__reedCropWaited = true;
-                  window.addEventListener("load", crop);
-                  return;
+              function attach(target) {
+                const keep = new Set();
+                let node = target;
+                while (node) {
+                  keep.add(node);
+                  node = node.parentElement;
                 }
-                window.webkit.messageHandlers.crop.postMessage({kind: "missing", generation: generation});
+                for (const el of document.body.querySelectorAll("*")) {
+                  if (keep.has(el) || target.contains(el)) continue;
+                  el.style.setProperty("display", "none", "important");
+                }
+                node = target.parentElement;
+                while (node) {
+                  node.style.setProperty("margin", "0", "important");
+                  node.style.setProperty("padding", "0", "important");
+                  node.style.setProperty("border", "0", "important");
+                  node.style.setProperty("min-height", "0", "important");
+                  node = node.parentElement;
+                }
+                document.body.style.setProperty("box-sizing", "border-box", "important");
+                document.body.style.setProperty("padding", pad + "px", "important");
+                function fit() {
+                  const box = target.getBoundingClientRect();
+                  const available = Math.max((document.documentElement.clientWidth || box.width) - pad * 2, 1);
+                  const scale = box.width > available && box.width > 0 ? available / box.width : 1;
+                  target.style.transformOrigin = "top left";
+                  target.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+                  report(target.getBoundingClientRect().height + pad * 2);
+                }
+                fit();
+                if (window.ResizeObserver) new ResizeObserver(fit).observe(target);
+              }
+              const initialTarget = document.querySelector(selector);
+              if (initialTarget) {
+                attach(initialTarget);
                 return;
               }
-              const keep = new Set();
-              let node = target;
-              while (node) {
-                keep.add(node);
-                node = node.parentElement;
+              let finished = false;
+              let observer = null;
+              let timer = null;
+              function cleanup() {
+                finished = true;
+                if (observer) {
+                  observer.disconnect();
+                  observer = null;
+                }
+                if (timer !== null) {
+                  clearTimeout(timer);
+                  timer = null;
+                }
               }
-              for (const el of document.body.querySelectorAll("*")) {
-                if (keep.has(el) || target.contains(el)) continue;
-                el.style.setProperty("display", "none", "important");
+              function tryFind() {
+                if (finished) return true;
+                const found = document.querySelector(selector);
+                if (found) {
+                  cleanup();
+                  attach(found);
+                  return true;
+                }
+                return false;
               }
-              node = target.parentElement;
-              while (node) {
-                node.style.setProperty("margin", "0", "important");
-                node.style.setProperty("padding", "0", "important");
-                node.style.setProperty("border", "0", "important");
-                node.style.setProperty("min-height", "0", "important");
-                node = node.parentElement;
+              function startWait() {
+                if (tryFind()) return;
+                if (window.MutationObserver) {
+                  observer = new MutationObserver(tryFind);
+                  observer.observe(document.documentElement, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ["id", "class"]
+                  });
+                }
+                timer = setTimeout(() => {
+                  if (tryFind()) return;
+                  cleanup();
+                  window.webkit.messageHandlers.crop.postMessage({kind: "missing", generation: generation});
+                }, 2500);
               }
-              document.body.style.setProperty("box-sizing", "border-box", "important");
-              document.body.style.setProperty("padding", pad + "px", "important");
-              function fit() {
-                const box = target.getBoundingClientRect();
-                const available = Math.max((document.documentElement.clientWidth || box.width) - pad * 2, 1);
-                const scale = box.width > available && box.width > 0 ? available / box.width : 1;
-                target.style.transformOrigin = "top left";
-                target.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
-                report(target.getBoundingClientRect().height + pad * 2);
+              if (document.readyState !== "complete") {
+                window.addEventListener("load", startWait, {once: true});
+              } else {
+                startWait();
               }
-              fit();
-              if (window.ResizeObserver) new ResizeObserver(fit).observe(target);
             })();
             """
         }

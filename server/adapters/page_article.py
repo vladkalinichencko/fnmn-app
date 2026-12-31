@@ -27,6 +27,27 @@ _TRACKER_IFRAME = re.compile(
     r"|challenges\.cloudflare\.com|^about:blank$|^javascript:",
     re.IGNORECASE,
 )
+_EMPTY_STUB = re.compile(
+    r"legend|readout|tooltip|popover|portal|ghost|keyval|utm_|bench-?tip|(?:^|[-_\s])cost(?:$|[-_\s0-9])"
+    r"|spinner|loader|skeleton|backdrop|overlay|toast|modal|dialog|banner|cookie|consent"
+    r"|beacon|pixel|adslot|inline-ad|spacer|placeholder|sentry|intercom|recaptcha|captcha"
+    r"|share|social|newsletter|subscribe|signup|sign-up",
+    re.IGNORECASE,
+)
+_MOUNT_HINT = re.compile(
+    r"(?:^|[-_\s])(?:plot|chart|viz|graph|diagram|canvas|demo|widget|embed|interactive"
+    r"|map|sim|simulator|sandbox|playground|explorer|stage|viewer|player|figure|fig|scene|controls?|box\d*)(?:$|[-_\s0-9])",
+    re.IGNORECASE,
+)
+_CHART_CONTAINER = re.compile(
+    r"(?:^|[-_\s])(?:chart|charts|plot|viz|visualization|graph|demo|interactive|comparison"
+    r"|playground|sandbox|explorer|simulator|diagram|widget)(?:$|[-_\s0-9])",
+    re.IGNORECASE,
+)
+_PROSE_WRAPPER = re.compile(
+    r"(?:^|\s)(?:article|post|entry|main|page|content|body|blog|story|essay|paper)(?:$|\s)",
+    re.IGNORECASE,
+)
 _HIDDEN_STYLE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE)
 _PERMALINK_CLASS = re.compile(r"headerlink|anchor|permalink|sr-only|visually-hidden", re.IGNORECASE)
 _TEX = './/*[local-name()="annotation"][@encoding="application/x-tex"]'
@@ -46,7 +67,12 @@ def main_content(document):
     beside it; what lies before or after them is page furniture. A page Trafilatura cannot read returns None."""
     _drop_sign_ups(document)
     formulas = _formula_parts(document)
-    drawn = {node for figure in document.iter("figure") if live_figure(figure) for node in figure.iter()}
+    drawn = {
+        node
+        for container in document.iter()
+        if isinstance(container.tag, str) and (live_figure(container) or interactive_container(container))
+        for node in container.iter()
+    }
     owners: dict = {}
     for node in document.iter():
         if not isinstance(node.tag, str) or node in formulas or node in drawn or node.tag in _SILENT:
@@ -273,13 +299,14 @@ def _trim_edges(root, kept, formulas) -> None:
 
 
 def _closes_article(node) -> bool:
-    """Content without text: media, a figure, or a mount a script draws into."""
+    """Content without text: media, a figure, an interactive container, or a mount a script draws into."""
     if not isinstance(node.tag, str):
         return False
-    if node.tag in _MEDIA or node.tag == "figure":
+    if node.tag in _MEDIA or node.tag == "figure" or interactive_container(node):
         return True
-    mount = bool(node.get("id")) and node.tag in {"div", "svg"} and not "".join(node.itertext()).strip()
-    return mount and not NEGATIVE.search(f"{node.get('id')} {node.get('class') or ''}")
+    if node.tag in {"div", "svg"} and node.get("id") and not "".join(node.itertext()).strip():
+        return _is_widget_mount(node)
+    return False
 
 
 def article_root(document):
@@ -411,6 +438,75 @@ def picture(node) -> bool:
     return any(_is_real_image(img) for img in node.iter("img")) and not _has_active_widget(node)
 
 
+def _has_interactive_controls(node) -> bool:
+    if node.xpath('.//*[@role="tablist" or @role="group"] | .//input[@type="radio" or @type="range" or @type="url"] | .//select | .//form'):
+        return True
+    return len(node.xpath(".//button")) >= 2
+
+
+def _has_plot_mount(node) -> bool:
+    for candidate in node.iter():
+        if not isinstance(candidate.tag, str) or candidate is node or is_hidden(candidate):
+            continue
+        if candidate.tag == "canvas":
+            return True
+        if candidate.tag in {"div", "svg"} and not "".join(candidate.itertext()).strip():
+            name = f"{candidate.get('id') or ''} {candidate.get('class') or ''}"
+            if _MOUNT_HINT.search(name) and not _EMPTY_STUB.search(name) and not NEGATIVE.search(name):
+                return True
+    return False
+
+
+def _prose_word_count(node) -> int:
+    words = 0
+    excluded = {"details", "script", "style", "template", "button", "select", "option", "textarea", "svg"}
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if not isinstance(current.tag, str) or current.tag in excluded or is_hidden(current):
+            continue
+        if current.text:
+            words += len(current.text.split())
+        for child in current:
+            if child.tail:
+                words += len(child.tail.split())
+            stack.append(child)
+    return words
+
+
+def interactive_container(node) -> bool:
+    """A self-contained interactive chart, demo, or comparison block even when it carries a heading,
+    caption, or collapsible methodology details beside its plot or controls."""
+    if not isinstance(node.tag, str) or node.tag not in {"div", "section"} or is_hidden(node):
+        return False
+    name = f"{node.get('id') or ''} {node.get('class') or ''}"
+    if not _CHART_CONTAINER.search(name) or NEGATIVE.search(name):
+        return False
+    if _EMPTY_STUB.search(name) and not _has_plot_mount(node):
+        return False
+    if _PROSE_WRAPPER.search(name) and not _has_plot_mount(node):
+        return False
+    if picture(node) and not _has_interactive_controls(node) and not _has_plot_mount(node):
+        return False
+    if not (_has_plot_mount(node) or _has_interactive_controls(node)):
+        return False
+    return _prose_word_count(node) <= 180
+
+
+def _is_widget_mount(node) -> bool:
+    name = f"{node.get('id') or ''} {node.get('class') or ''}"
+    if NEGATIVE.search(name) or _EMPTY_STUB.search(name):
+        return False
+    if _MOUNT_HINT.search(name):
+        return True
+    for ancestor in node.iterancestors():
+        if not isinstance(ancestor.tag, str) or ancestor.tag in {"body", "html", "main", "article"}:
+            break
+        if ancestor.tag == "figure" or _has_interactive_controls(ancestor):
+            return True
+    return False
+
+
 def widget(node) -> bool:
     if is_hidden(node):
         return False
@@ -435,13 +531,11 @@ def widget(node) -> bool:
         if candidate.tag == "svg" and candidate.get("id") and not " ".join(candidate.text_content().split()):
             if _is_icon_size(candidate):
                 continue
-            name = f"{candidate.get('id') or ''} {candidate.get('class') or ''}"
-            if NEGATIVE.search(name):
+            if not _is_widget_mount(candidate):
                 continue
             return True
         if candidate.tag == "div" and len(candidate) == 0 and candidate.get("id") and not (candidate.text or "").strip():
-            name = f"{candidate.get('id') or ''} {candidate.get('class') or ''}"
-            if NEGATIVE.search(name):
+            if not _is_widget_mount(candidate):
                 continue
             return True
     return False

@@ -253,5 +253,115 @@ class AssetNameTests(unittest.TestCase):
             self.assertIn(name, markdown)
 
 
+class RealFixtureRegressionTests(unittest.TestCase):
+    def _fixture(self, name: str) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8", errors="ignore")
+
+    def _crops(self, markdown: str) -> list[str]:
+        import re
+
+        return [
+            block.splitlines()[1]
+            for block in re.findall(r"```reed-interactive\n(.*?)\n```", markdown, re.S)
+            if len(block.splitlines()) > 1
+        ]
+
+    def test_webxtract_keeps_all_four_interactive_sections(self):
+        from markdown import normalize
+
+        markdown, _ = article_markdown(self._fixture("webxtract.html"), "https://webxtract.taekim.dev/")
+        normalized = normalize(markdown)
+        crops = self._crops(normalized)
+        self.assertEqual(len(crops), 4, crops)
+        self.assertIn("#demo", crops)
+        self.assertIn("#chart-size", crops)
+
+    def test_theta_captures_chart_containers_without_legend_or_readout_stubs(self):
+        from markdown import normalize
+
+        markdown, _ = article_markdown(self._fixture("theta.html"), "https://weightspacelabs.ai/theta/")
+        normalized = normalize(markdown)
+        crops = self._crops(normalized)
+        for expected in (
+            "#funnel-chart",
+            "#hub-chart",
+            "#mix-chart",
+            "#task-chart",
+            "#hubsize-chart",
+            "#size-chart",
+            "#score-chart",
+            "#train-chart",
+            "#pop-chart",
+            "#refine-chart",
+            "#steps-chart",
+            "#teaser-fig",
+            "#lopt-chart",
+            "#noise-chart",
+            "#scale-chart",
+        ):
+            self.assertIn(expected, crops)
+        for crop in crops:
+            self.assertNotRegex(crop, r"legend|readout|cost")
+
+    def test_blood_keeps_interactive_sections_alive(self):
+        from markdown import normalize
+
+        markdown, _ = article_markdown(self._fixture("blood.html"), "https://blood-lang.org/")
+        normalized = normalize(markdown)
+        crops = self._crops(normalized)
+        self.assertGreaterEqual(len(crops), 12, crops)
+        self.assertIn("#cv-finale", crops)
+
+    def test_empty_stub_divs_never_become_live_crops(self):
+        source = (
+            '<html><body><article><h1>T</h1>'
+            '<p>Opening paragraph long enough to be treated as article prose.</p>'
+            '<div id="utm_campaign"></div>'
+            '<div id="gpt-keyvals"></div>'
+            '<div id="__primerPortalRoot__"></div>'
+            '<div id="tzGhost"></div>'
+            '<div id="train-legend"></div>'
+            '<div id="train-readout"></div>'
+            '<div id="train-cost"></div>'
+            '<p>Closing paragraph long enough to be treated as article prose.</p>'
+            '</article></body></html>'
+        )
+        markdown, _ = article_markdown(source, PAGE)
+        self.assertNotIn("reed-interactive", markdown)
+
+    def test_adjacent_links_glued_inline_sentences_and_html_indentation_clean_up(self):
+        from markdown import normalize
+
+        source = (
+            '<html><body><article><h1>T</h1>'
+            '<p>Opening paragraph long enough to be treated as article prose.</p>'
+            '<ul><li><a href="https://example.com/a">Linear regression</a><a href="https://example.com/b">Regularization</a> in modern machine learning models.</li></ul>'
+            '<p><span>Hello.</span><span>World.</span></p>'
+            '<p>                    <strong>Indented line</strong>.</p>'
+            '</article></body></html>'
+        )
+        markdown, _ = article_markdown(source, PAGE)
+        normalized = normalize(markdown)
+        self.assertIn("[Linear regression](https://example.com/a) [Regularization](https://example.com/b)", normalized)
+        self.assertIn("Hello. World.", normalized)
+        self.assertIn("\n\n**Indented line**.", normalized)
+        self.assertNotIn("    **Indented line**", normalized)
+
+        self.assertEqual(
+            normalize("[One](https://example.com/1)[Two](https://example.com/2)"),
+            "[One](https://example.com/1) [Two](https://example.com/2)",
+        )
+        self.assertEqual(
+            normalize("[![Alt](assets/a.jpg)](https://example.com/img)"),
+            "[![Alt](assets/a.jpg)](https://example.com/img)",
+        )
+        self.assertEqual(
+            normalize("**Title**```reed-interactive\nhttps://example.com/\n#fig\n```"),
+            "**Title**\n\n```reed-interactive\nhttps://example.com/\n#fig\n```",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

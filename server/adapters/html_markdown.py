@@ -16,6 +16,7 @@ from adapters.page_article import (
     block,
     contains_prose,
     holds_templates,
+    interactive_container,
     is_heading_anchor,
     is_hidden,
     is_tracker_iframe,
@@ -94,6 +95,8 @@ def _render(node, page_url: str, downloads: dict[str, str]) -> str:
         return "" if is_tracker_iframe(address) else _crop(address, None)
     if live_figure(node):
         return _crop(page_url, selector(node))
+    if interactive_container(node):
+        return _crop(page_url, selector(node))
     if widget(node) and not contains_prose(node):
         if NEGATIVE.search(f"{node.get('id') or ''} {node.get('class') or ''}"):
             return ""
@@ -128,9 +131,13 @@ def _flow(node, page_url: str, downloads: dict[str, str]) -> str:
     run: list[str | _Emphasis] = [node.text or ""]
 
     def close_paragraph():
-        paragraph = _joined(run).strip()
-        if paragraph:
-            blocks.append(paragraph)
+        joined = _joined(run).strip()
+        if joined:
+            lines = [
+                line.lstrip() if (len(line) - len(line.lstrip(" ")) >= 4 or line.startswith("\t")) else line
+                for line in joined.splitlines()
+            ]
+            blocks.append("\n".join(lines).strip())
         run.clear()
 
     for child in node:
@@ -279,6 +286,19 @@ def _joined(parts: list[str | _Emphasis]) -> str:
     written = ""
     for index, part in enumerate(merged):
         if isinstance(part, str):
+            if written and part and (
+                (
+                    part[0] == "["
+                    and not written.endswith(("[", "!", " ", "\n", "\t"))
+                    and written.endswith(")")
+                    and re.search(r"\]\([^)\n]+\)$", written)
+                )
+                or (
+                    part[0].isupper()
+                    and re.search(r"[a-zа-яё]{2,}[.!?]$", written)
+                )
+            ):
+                written += " "
             written += part
             continue
         inner = part.text.strip()

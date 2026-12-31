@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Webxtract | A 99.8 KB machine learning library for extracting articles from HTML</title>
+  <meta name="description" content="Extract article text and Markdown from HTML in 99.8 KB gzipped. Extracts title, authors, publication date, and article body from HTML using a streaming tokenizer and quantized tree models." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css?v=34cbc201ce" />
+  <style>
+    .body-comparison .scores .unscored { color: var(--muted); }
+    .body-comparison .scores .unscored::after { background: none; }
+    .body-comparison .scores > thead th:last-child { width: 11%; }
+    .body-comparison .scores > thead th:first-child { width: 23%; }
+    .body-comparison .scores th, .body-comparison .scores td { padding-inline: 0.35rem; }
+    .body-comparison .scores th:first-child { padding-left: 0; }
+    @media (min-width: 681px) and (max-width: 1000px) {
+      .body-comparison .scores :is(th, td) { padding-inline: 0.2rem; overflow-wrap: anywhere; }
+    }
+    @media (max-width: 680px) {
+      .body-comparison .scores tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .body-comparison .scores tbody tr td { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+    <symbol id="icon-npm" viewBox="0 0 16 16">
+      <path fill-rule="evenodd" d="M0 0h16v16H0zM3 3v10h5V5.5h2.5V13H13V3z" />
+    </symbol>
+    <symbol id="icon-github" viewBox="0 0 16 16">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </symbol>
+  </svg>
+
+  <div class="page">
+    <!-- Top bar -->
+    <header class="topbar">
+      <a class="brand" href="#">
+        <svg class="brand-mark" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2" />
+          <rect x="6" y="6" width="12" height="3.2" fill="var(--accent)" />
+          <rect x="6" y="11.4" width="7" height="2" fill="currentColor" opacity="0.55" />
+          <rect x="6" y="15.4" width="12" height="2.4" fill="currentColor" />
+        </svg>
+        <span>webxtract</span>
+      </a>
+      <nav class="topnav" aria-label="Links">
+        <a href="#benchmarks">benchmarks</a>
+        <a href="#how-it-works">how it works</a>
+        <a class="project-link" href="https://www.npmjs.com/package/webxtract" target="_blank" rel="noreferrer">
+          <svg aria-hidden="true" width="14" height="14" fill="currentColor"><use href="#icon-npm" /></svg>
+          npm ↗
+        </a>
+        <a class="project-link" href="https://github.com/taehnkim/webxtract" target="_blank" rel="noreferrer">
+          <svg aria-hidden="true" width="14" height="14" fill="currentColor"><use href="#icon-github" /></svg>
+          github ↗
+        </a>
+      </nav>
+    </header>
+
+    <!-- Hero -->
+    <section class="hero">
+      <h1>A 99.8 KB machine learning library for extracting articles from HTML</h1>
+      <p>A small model that extracts structured fields from raw HTML on CPU using a <a href="https://webxtract.taekim.dev/#how-it-works">streaming tokenizer and quantized tree models</a>. Free and open source.</p>
+      <button id="copy-install" type="button" aria-label="Copy npm install webxtract">
+        <span class="muted">$</span><span id="install-command">npm install webxtract</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="2.5" width="13" height="15" rx="1"/><path d="M4 7H3v14h12v-1"/></svg>
+        <span id="install-feedback" role="status"></span>
+      </button>
+    </section>
+
+    <!-- Live demo -->
+    <section id="demo" aria-label="Webxtract demo">
+      <div class="wx">
+        <div class="wx-start">
+          <form aria-label="Extract an article" novalidate>
+            <div class="wx-field">
+              <a class="wx-link" aria-label="Open article URL in a new tab" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 17H7a5 5 0 0 1 0-10h2m6 0h2a5 5 0 0 1 0 10h-2M8 12h8"/>
+                </svg>
+              </a>
+              <input id="fetch-url-input" type="url" aria-label="Article URL" placeholder="Paste an article URL"
+                autocapitalize="off" autocomplete="off" spellcheck="false" />
+              <button type="button" class="wx-clear" aria-label="Clear URL">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+          </form>
+          <div class="wx-alert" role="alert" hidden></div>
+          <div class="wx-examples" role="group" aria-label="Example articles">
+            <span class="wx-group-label" id="examples-articles">Articles</span>
+            <div role="group" aria-labelledby="examples-articles">
+              <button type="button" data-open="html" data-default data-html-highlight="title" title="Wikipedia · Self-replicating spacecraft"
+                data-url="https://en.wikipedia.org/wiki/Self-replicating_spacecraft">Wikipedia</button>
+              <button type="button" data-open="json" data-highlight="publishedAt" title="Completely Delicious · Chocolate cookies"
+                data-url="https://www.completelydelicious.com/soft-chewy-chocolate-cookies/">Baking recipe</button>
+              <button type="button" data-open="markdown" title="arXiv · Interfaze: The Future of AI is built on Task-Specific Small Models"
+                data-url="https://arxiv.org/html/2602.04101v2">Research paper</button>
+            </div>
+            <span class="wx-group-label" id="examples-features">Features</span>
+            <div role="group" aria-labelledby="examples-features">
+              <button type="button" data-open="html" data-focus="table" title="Anthropic · Claude Opus 5.5 benchmarks"
+                data-url="https://www.anthropic.com/claude-opus-5-5">Table</button>
+              <button type="button" data-open="markdown" data-focus="blockquote" title="Substack · Climate interviews"
+                data-url="https://sustainabilitynews.substack.com/p/whats-next-in-climate-tech-here-are">Blockquotes</button>
+              <button type="button" data-open="markdown" data-focus="pre" title="Cloudflare · Rust cache structures"
+                data-url="https://blog.cloudflare.com/dns-cache-memory-optimization-1111/">Code blocks</button>
+              <button type="button" data-open="json" data-focus="img" title="Stephen Bay · Landscape photography"
+                data-url="https://stephenbayphotography.com/blog/my-creative-process-for-landscape-photography/">Images</button>
+              <button type="button" data-open="json" data-focus="equations" title="Wikipedia · Quadratic formula"
+                data-url="https://en.wikipedia.org/wiki/Quadratic_formula">Equations</button>
+              <button type="button" data-open="json" data-focus="embeds" title="WordPress · State of the Word 2022"
+                data-url="https://wordpress.org/news/2022/11/state-of-the-word-2022/">Embeds</button>
+              <button type="button" data-open="markdown" title="Paul Graham · Nested layout tables"
+                data-url="https://paulgraham.com/schlep.html">Legacy HTML</button>
+              <button type="button" data-open="json" data-focus="footnotes" title="Gwern · Design of This Website"
+                data-url="https://gwern.net/design">Footnotes</button>
+            </div>
+          </div>
+        </div>
+        <div class="wx-bar">
+          <div class="wx-views" role="group" aria-label="Output view">
+            <button type="button" data-view="preview" aria-pressed="false">Preview</button>
+            <button type="button" data-view="markdown" aria-pressed="false">Markdown</button>
+            <button type="button" data-view="html" aria-pressed="true">HTML</button>
+            <button type="button" data-view="json" aria-pressed="false">JSON</button>
+            <a class="wx-original" target="_blank" rel="noopener noreferrer" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 17H7a5 5 0 0 1 0-10h2m6 0h2a5 5 0 0 1 0 10h-2M8 12h8"/>
+              </svg>
+              Original
+            </a>
+          </div>
+          <span class="wx-status" role="status">
+            <svg viewBox="0 0 24 24" aria-hidden="true" hidden><path d="m5 12 4 4L19 6"/></svg>
+            <span class="wx-time" title="Local extraction time, excluding download">Loading example…</span>
+          </span>
+        </div>
+        <div class="wx-result" data-view="html" aria-busy="true" hidden>
+          <div class="wx-source" hidden>
+            <div class="wx-caption">
+              <span id="source-label"></span>
+              <div id="json-jumps" role="group" aria-label="Jump to JSON field" hidden>
+                <button type="button" data-key="title">Title</button>
+                <button type="button" data-key="authors">Author</button>
+                <button type="button" data-key="publishedAt">Date</button>
+                <button type="button" data-key="bodyText">Body</button>
+                <button type="button" data-key="charts" hidden>Charts</button>
+                <button type="button" data-key="equations" hidden>Equations</button>
+                <button type="button" data-key="embeds" hidden>Embeds</button>
+                <button type="button" data-key="footnotes" hidden>Footnotes</button>
+              </div>
+              <label class="wx-frontmatter" hidden>
+                <input id="frontmatter" type="checkbox" role="switch" checked />
+                Frontmatter
+              </label>
+              <button type="button" id="copy-output">Copy</button>
+            </div>
+            <pre tabindex="0" aria-labelledby="source-label"><code id="demo-source"></code></pre>
+          </div>
+          <div class="wx-preview">
+            <div class="wx-caption" hidden aria-hidden="true"></div>
+            <article tabindex="0" aria-label="Rendered article">
+              <header>
+                <h2></h2>
+                <p class="wx-byline"></p>
+              </header>
+              <div class="wx-body"></div>
+            </article>
+          </div>
+        </div>
+        <span class="wx-corners" aria-hidden="true"></span>
+      </div>
+    </section>
+
+    <p class="dataset-note">Have a difficult HTML dataset? <a href="https://x.com/taehkimmm" target="_blank" rel="noreferrer">Reach out to @taehkimmm</a> to improve webxtract!</p>
+
+    <!-- Quick usage code box -->
+    <div class="code-box">
+      <div class="code-box-head">
+        <div class="lang-tabs" role="tablist" aria-label="Language">
+          <button class="lang-tab active" data-lang="js" role="tab" aria-selected="true">JavaScript</button>
+          <button class="lang-tab" data-lang="py" role="tab" aria-selected="false">Python (unreleased)</button>
+        </div>
+        <button class="btn-ghost" id="copy-code">copy</button>
+      </div>
+      <pre class="api-code" id="api-code-js"><code><span class="sk">import</span> { extract } <span class="sk">from</span> <span class="ss">'webxtract'</span>
+
+<span class="sc">// Simple · defaults to ['text']</span>
+<span class="sk">const</span> article = <span class="sk">await</span> <span class="sf">extract</span>(html, { url })
+console.log(article.title, article.authors, article.publishedAt)
+console.log(article.isArticle, article.bodyText, article.bodyConfidence)
+
+<span class="sc">// Markdown with YAML frontmatter (unreleased)</span>
+<span class="sk">const</span> post = <span class="sk">await</span> <span class="sf">extract</span>(html, {
+  url, formats: [<span class="ss">'markdown'</span>], frontmatter: <span class="sk">true</span>
+})
+console.log(post.markdown, post.images, post.wordCount)
+
+<span class="sc">// All three formats</span>
+<span class="sk">const</span> page = <span class="sk">await</span> <span class="sf">extract</span>(html, {
+  url, formats: [<span class="ss">'text'</span>, <span class="ss">'markdown'</span>, <span class="ss">'html'</span>]
+})
+console.log(page.bodyText, page.markdown, page.html)
+console.log(page.images, page.embeds, page.codeBlocks, page.footnotes)
+console.log(page.equations, page.charts, page.description, page.language)</code></pre>
+      <pre class="api-code" id="api-code-py" hidden><code><span class="sk">from</span> webxtract <span class="sk">import</span> extract
+
+article = <span class="sf">extract</span>(html, url=<span class="ss">"https://example.org/blog/batched-writes"</span>)
+<span class="sf">print</span>(article.title, article.authors, article.published_at)
+<span class="sc"># "Why we batched our writes" ["Tae Kim"] "2026-05-04"</span></code></pre>
+    </div>
+
+    <section class="benchmarks" id="benchmarks" aria-label="Benchmarks">
+      <section class="gpu-chart comparison body-comparison" aria-labelledby="benchmark-title">
+        <div class="compare-head">
+          <h2 id="benchmark-title">Body extraction benchmarks</h2>
+          <div class="format-switch" role="group" aria-label="Body output format for both comparisons">
+            <label><input type="radio" name="bench-format" value="simple">Simple</label>
+            <label><input type="radio" name="bench-format" value="markdown" checked>Markdown</label>
+          </div>
+        </div>
+        <div class="compare-tools">
+          <div class="metric-switch" role="group" aria-label="Benchmark metric">
+            <label class="metric-help"><input type="radio" name="bench-metric" value="f1" aria-label="Mean F1" aria-describedby="f1-help" checked>Mean F1<span class="score-tip" role="tooltip" id="f1-help">How closely the text matches the article on average, counting both missing text and extra clutter.</span></label>
+            <label><input type="radio" name="bench-metric" value="p50">Latency p50</label>
+            <label><input type="radio" name="bench-metric" value="p95">Latency p95</label>
+          </div>
+        </div>
+        <p class="metric-description" id="metric-description" aria-live="polite"></p>
+        <table class="scores" aria-describedby="metric-description">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+        <details class="bench-method">
+          <summary>Method and limitations</summary>
+          <p>Jev 1.13.0 scores use plain text in both views. The API run covered 453 English and 191 of 674 Chinese WebMainBench pages before hitting a token limit. N/A indicates an unmeasured dataset or latency metric.</p>
+          <p>Simple compares plain text. Markdown compares the text rendered from Markdown, with frontmatter off. These scores measure the article body only. They do not measure formatting fidelity or metadata accuracy.</p>
+          <p>F1 measures the overlap between extracted and reference text, balancing missing content against extra content. We count normalized words in English and overlapping pairs of characters in Chinese. Each page has equal weight within its dataset. Empty outputs score zero.</p>
+          <p>Alongside WCXB and engineering blogs, we used English and Chinese subsets of <a href="https://huggingface.co/datasets/opendatalab/WebMainBench">WebMainBench</a>, the <a href="https://github.com/wwwxmu/Dataset-for-web-main-content-extraction">Chinese financial news corpus</a>, and 133 Newspaper test pages. All datasets have informed development.</p>
+          <p>Each extractor ran on the same shuffled pages and 32 warmup pages. We grouped individual page timings by source after the runs. Timing includes HTML parsing and output conversion, excluding downloads, disk reads and scoring. We timed each page once per format on Apple M1 with Node 22.24.0 or Python. We ran Webxtract and Firecrawl HTML separately from the other extractors on the same inputs. System load varied, so small timing differences are inconclusive.</p>
+          <p>We ran these benchmarks on Dec 24, 2026 with <a href="https://github.com/taehnkim/webxtract/commit/81da1e3b485ba9f3cd19d94e2947ed4a95949ab9">Webxtract 81da1e3</a>, Readability 0.6.0 with Turndown 7.2.5 for Markdown, Defuddle 0.19.13 and Trafilatura 2.2.0 with comments off. Readability and Defuddle used LinkeDOM 0.18.15. Defuddle’s Simple timing includes converting its HTML to text. We ran <a href="https://www.npmjs.com/package/@firecrawl/html-extractor/v/0.1.2">Firecrawl HTML (Rust) 0.1.2</a> locally in Node with metadata enabled. It always generates Markdown. Simple also requests plain text.</p>
+        </details>
+      </section>
+
+      <section class="gpu-chart comparison field-comparison" aria-labelledby="field-title">
+        <div class="compare-head">
+          <div class="score-title">
+            <h2 id="field-title">Article field accuracy</h2>
+            <button type="button" class="score-help" aria-label="How field accuracy is measured" aria-describedby="field-help">?</button>
+            <span class="score-tip" role="tooltip" id="field-help">How often the extractor got the field right, counting only pages with a known answer.</span>
+          </div>
+          <div class="format-switch" role="group" aria-label="Output format for both comparisons">
+            <label><input type="radio" name="field-format" value="simple">Simple</label>
+            <label><input type="radio" name="field-format" value="markdown" checked>Markdown</label>
+          </div>
+        </div>
+        <div class="compare-tools">
+          <div class="metric-switch" role="group" aria-label="Field accuracy dataset"></div>
+          <div class="language-picker" hidden>
+            <label for="field-language">Language</label>
+            <select id="field-language"></select>
+          </div>
+        </div>
+        <p class="metric-description" id="field-description" aria-live="polite"></p>
+        <table class="scores field-scores" aria-describedby="field-description">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+        <p class="compare-note" id="field-note"></p>
+        <details class="bench-method">
+          <summary>How we score article fields</summary>
+          <p>Title and body each need an F1 of at least 0.90. We compare words, using overlapping character pairs for Chinese, Japanese, Thai, Khmer, Lao and Burmese on NewsXLM. Authors must match the normalized reference names in any order. WCXB and engineering blogs count explicit empty author lists. NewsXLM only scores pages with named authors. Dates must match the calendar day. We exclude ambiguous or incomplete reference dates. A missing prediction fails a labeled field.</p>
+          <p>All four is the share of fully labeled pages that pass every field together. It measures how often you get a complete article record. Simple scores plain body text. Markdown scores the text rendered from Markdown. The format switch updates both comparisons.</p>
+          <p>We tested <a href="https://github.com/taehnkim/webxtract/commit/81da1e3b485ba9f3cd19d94e2947ed4a95949ab9">Webxtract 81da1e3</a>, Readability 0.6.0, Defuddle 0.19.13, Trafilatura 2.2.0 and <a href="https://www.npmjs.com/package/@firecrawl/html-extractor/v/0.1.2">Firecrawl HTML (Rust) 0.1.2</a>. On WCXB and engineering blogs, we ran Trafilatura separately with metadata enabled and paired its fields with the same pages from the body benchmark. Body latency excludes this extra step.</p>
+          <p>We sampled 2,080 pages from 384 sites across all 56 <a href="https://huggingface.co/datasets/ispras-crawlers/newsxlm/tree/e7b3dc65f564959869008b9968ad726ffb266638">NewsXLM</a> language groups. The overall score gives each labeled page equal weight. Some groups cover just one site, so their scores may reflect a single layout. N/A means there are no usable labels for that field.</p>
+          <p>We use subsets of Murrough Foley’s <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark/tree/c039d5ee9f5a3a984a0e167e63aacd04e76e78a9">Web Content Extraction Benchmark (WCXB)</a> and our engineering blog collection.</p>
+          <p>These pages have informed development. We group them by source, combining 346 development pages and 75 former holdout pages for WCXB. The engineering blog dataset on GitHub covers 150 development pages from 31 sites. It includes URLs, field labels, body word counts and HTML checksums. You’ll need your own page snapshots to rerun extraction.</p>
+        </details>
+      </section>
+
+      <figure class="gpu-chart" id="chart-size">
+        <div class="chart-head">
+          <div class="chart-title-wrap">
+            <h2>Bundle size</h2>
+            <div class="chart-pills" id="size-pills" role="tablist" aria-label="Size metric"></div>
+          </div>
+          <span class="chart-hint">lower is better</span>
+        </div>
+        <div class="chart-grid" id="size-grid"></div>
+        <figcaption class="chart-note">
+          Gzip level 9. Browser bundles include minified JavaScript and exclude the browser DOM. Webxtract v0.0.7 uses 99,771 bytes in the browser and 99,087 bytes in Node. Firecrawl HTML 0.1.2 includes the native macOS arm64 binary and minified Node.js loader. Its size varies by platform. Trafilatura runs in Python and is excluded.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- How it works -->
+    <section class="how-section" id="how-it-works">
+      <div class="how-head">
+        <h2>How it works</h2>
+      </div>
+      <p class="how-intro">
+        Webxtract scores candidates locally with quantized decision trees.
+      </p>
+      <ol class="how-steps">
+        <li>Webxtract splits raw HTML into small blocks of text, like headings, paragraphs, and links.</li>
+        <li>It measures each block’s position, length, HTML tags, and relationship to surrounding blocks.</li>
+        <li>A set of tiny, trained decision trees uses these clues to predict which blocks belong to the title, authors, publication date, and article body.</li>
+        <li>The selected blocks are stitched together into a structured article and returned to your code.</li>
+      </ol>
+      <p class="how-intro">
+        Because the models learn patterns in how websites organize content, they can generalize to layouts they’ve never seen before, with additional cleanup for links, lists, tables and embedded media.
+      </p>
+      <pre class="arch-diagram" aria-label="Architecture diagram">  <span class="arch-io">INPUT</span>   raw HTML string  <span class="arch-note">(&lt;html&gt;...&lt;/html&gt;)</span>
+<span class="arch-line">                           |</span>
+<span class="arch-line">                           v</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">  |</span>  <span class="arch-num">1.</span> Scan HTML once into text blocks             <span class="arch-line">|</span>   <span class="arch-note">no browser DOM</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">                           |</span>
+<span class="arch-line">                           v</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">  |</span>  <span class="arch-num">2.</span> Measure layout and cues for each block      <span class="arch-line">|</span>   <span class="arch-note">depth, links, metadata</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">                           |</span>
+<span class="arch-line">                           v</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">  |</span>  <span class="arch-num">3.</span> Score candidates with decision trees        <span class="arch-line">|</span>   <span class="arch-note">quantized weights</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">                           |</span>
+<span class="arch-line">                           v</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">  |</span>  <span class="arch-num">4.</span> Pick title, authors, date, and body         <span class="arch-line">|</span>   <span class="arch-note">drop nav &amp; boilerplate</span>
+<span class="arch-line">  +-------------------------------------------------+</span>
+<span class="arch-line">                           |</span>
+<span class="arch-line">                           v</span>
+  <span class="arch-io">OUTPUT</span>  { isArticle, title, authors, publishedAt, bodyText }</pre>
+    </section>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <p>
+        Built by <a href="https://x.com/taehkimmm" target="_blank" rel="noreferrer">Tae Kim</a> · MIT License ·
+        <span class="footer-links">
+          <a class="project-link" href="https://github.com/taehnkim/webxtract" target="_blank" rel="noreferrer">
+            <svg aria-hidden="true" width="14" height="14" fill="currentColor"><use href="#icon-github" /></svg>
+            github
+          </a> ·
+          <a class="project-link" href="https://www.npmjs.com/package/webxtract" target="_blank" rel="noreferrer">
+            <svg aria-hidden="true" width="14" height="14" fill="currentColor"><use href="#icon-npm" /></svg>
+            npm
+          </a>
+        </span>
+      </p>
+    </footer>
+  </div>
+
+  <script type="module" src="./benchmarks.js?v=jev-column-1"></script>
+  <script type="module" src="./app.js?v=c67a5cd933"></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"f5cef751379d4bcf9b9932fdcb4c946b","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>

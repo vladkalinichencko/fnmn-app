@@ -36,6 +36,8 @@ FRAGMENT_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]*#[^)\s]+)\)")
 LEGACY_FENCE = re.compile(r"^```fnmn-(interactive|video)[ \t]*$", re.MULTILINE)
 GLUED_OPEN_LINK = re.compile(r"([A-Za-zА-Яа-яёЁ])(\[(?![\d^]+\])[^\]\n]+\]\(https?://[^)\n]+\))")
 GLUED_CLOSE_LINK = re.compile(r"(\[[^\]\n]+\]\(https?://[^)\n]+\))([A-Za-zА-Яа-яёЁ])")
+ADJACENT_LINKS = re.compile(r"(\]\([^)\n]+\))(\[(?![\[\d^]+\])[^\]\n]+\]\([^)\n]+\))")
+GLUED_REED_FENCE = re.compile(r"([^\n])(```reed-(?:interactive|video)\b)")
 INLINE_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 INLINE_SUP = re.compile(r"<sup\b[^>]*>([^<]+)</sup>", re.IGNORECASE)
 INLINE_SUB = re.compile(r"<sub\b[^>]*>([^<]+)</sub>", re.IGNORECASE)
@@ -50,7 +52,7 @@ _SUBSCRIPTS = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉�
 
 
 def normalize(markdown: str) -> str:
-    upgraded = upgrade_fences(without_page_chrome(markdown))
+    upgraded = GLUED_REED_FENCE.sub(r"\1\n\n\2", upgrade_fences(without_page_chrome(markdown)))
     return join_display_math(
         tex_delimiters(
             _outside_code(
@@ -209,6 +211,7 @@ def spaced_links(markdown: str) -> str:
 
 
 def _space_links_chunk(text: str) -> str:
+    text = ADJACENT_LINKS.sub(r"\1 \2", text)
     text = GLUED_OPEN_LINK.sub(r"\1 \2", text)
     return GLUED_CLOSE_LINK.sub(r"\1 \2", text)
 

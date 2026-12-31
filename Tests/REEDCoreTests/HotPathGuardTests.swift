@@ -216,6 +216,12 @@ final class HotPathGuardTests: XCTestCase {
             "ReadingSession must gate next-article pull on ItemStatus.canMarkReadAndAdvance so read articles never show Mark Read & Next"
         )
 
+        let cropSource = try String(contentsOf: AppSources.file(named: "LiveCropView.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            cropSource.contains("MutationObserver") && cropSource.contains("setTimeout"),
+            "LiveCropView must wait with a bounded MutationObserver for late JS-rendered widgets before reporting missing"
+        )
+
         let appSource = try String(contentsOf: AppSources.file(named: "REEDApp.swift"), encoding: .utf8)
         let windowRoot = try XCTUnwrap(declarationBody("private struct WindowRoot:", in: appSource))
         XCTAssertTrue(
