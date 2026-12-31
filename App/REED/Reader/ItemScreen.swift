@@ -2,25 +2,70 @@ import REEDCore
 import REEDDesignSystem
 import SwiftUI
 
+private struct AdvanceToNextItemKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var advanceToNextItem: (@MainActor @Sendable (String) -> Void)? {
+        get {
+            self[AdvanceToNextItemKey.self]
+        }
+        set {
+            self[AdvanceToNextItemKey.self] = newValue
+        }
+    }
+}
+
 struct ItemScreen: View {
     let itemID: String
     let target: ReadingPosition?
     @Environment(LibraryModel.self) private var library
+    @State private var currentItemID: String
+    @State private var currentTarget: ReadingPosition?
+
+    init(itemID: String, target: ReadingPosition?) {
+        self.itemID = itemID
+        self.target = target
+        _currentItemID = State(initialValue: itemID)
+        _currentTarget = State(initialValue: target)
+    }
 
     var body: some View {
-        Group {
-            if let libraryItem = library.queries.item(itemID) {
+        ZStack {
+            if let libraryItem = library.queries.item(currentItemID) {
                 if libraryItem.kind == .link || libraryItem.kind == .hub {
-                    LinkScreen(itemID: itemID)
+                    LinkScreen(itemID: currentItemID)
                 } else {
-                    ArticleOpener(itemID: itemID, target: target)
+                    ArticleOpener(itemID: currentItemID, target: currentTarget)
+                        .id(currentItemID)
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            )
+                        )
                 }
             } else {
                 REEDStateMessage("This item is no longer in the library", systemImage: "questionmark.folder")
             }
         }
-        .task {
-            library.apply(.open(itemID: itemID))
+        .clipped()
+        .environment(\.advanceToNextItem) { nextID in
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                currentTarget = nil
+                currentItemID = nextID
+            }
+        }
+        .onChange(of: itemID) { _, nextID in
+            currentItemID = nextID
+            currentTarget = target
+        }
+        .onChange(of: target) { _, nextTarget in
+            currentTarget = nextTarget
+        }
+        .task(id: currentItemID) {
+            library.apply(.open(itemID: currentItemID))
         }
     }
 }
@@ -222,6 +267,7 @@ struct MaterialHeader: View {
     let title: String
     let source: SourceRef?
     @Environment(WindowNavigation.self) private var navigation
+    @Environment(\.readerTextScale) private var textScale
     @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
 
     var body: some View {
@@ -236,7 +282,7 @@ struct MaterialHeader: View {
             }
 
             Text(title)
-                .font(readerFont.font(.largeTitle).bold())
+                .font(readerFont.font(.largeTitle, scale: textScale).bold())
                 .contextMenu {
                     Button("Copy", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = title

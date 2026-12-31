@@ -38,27 +38,116 @@ extension AnnotationCommand {
     }
 }
 
+struct NextPullState: Equatable {
+    static let showThreshold: CGFloat = 6
+    static let armThreshold: CGFloat = 52
+    static let unarmThreshold: CGFloat = 36
+
+    enum Phase: Equatable {
+        case idle
+        case pulling(progress: CGFloat)
+        case armed
+        case triggered
+    }
+
+    private(set) var phase: Phase = .idle
+
+    var progress: CGFloat {
+        switch phase {
+        case .idle:
+            0
+        case let .pulling(value):
+            value
+        case .armed, .triggered:
+            1
+        }
+    }
+
+    var isArmed: Bool {
+        phase == .armed
+    }
+
+    var isVisible: Bool {
+        switch phase {
+        case .idle, .triggered:
+            false
+        case .pulling, .armed:
+            true
+        }
+    }
+
+    @discardableResult
+    mutating func update(overscroll: CGFloat, isInteracting: Bool) -> Bool {
+        let clampedOverscroll = max(overscroll, 0)
+
+        switch phase {
+        case .triggered:
+            return false
+
+        case .armed:
+            if !isInteracting {
+                phase = .triggered
+                return true
+            }
+            if clampedOverscroll < Self.unarmThreshold {
+                if clampedOverscroll > Self.showThreshold {
+                    phase = .pulling(progress: min(clampedOverscroll / Self.armThreshold, 1))
+                } else {
+                    phase = .idle
+                }
+            }
+            return false
+
+        case .idle, .pulling:
+            guard isInteracting else {
+                phase = .idle
+                return false
+            }
+            if clampedOverscroll >= Self.armThreshold {
+                phase = .armed
+            } else if clampedOverscroll > Self.showThreshold {
+                phase = .pulling(progress: min(clampedOverscroll / Self.armThreshold, 1))
+            } else {
+                phase = .idle
+            }
+            return false
+        }
+    }
+
+    @discardableResult
+    mutating func triggerManually() -> Bool {
+        guard phase != .triggered else {
+            return false
+        }
+        phase = .triggered
+        return true
+    }
+
+    mutating func reset() {
+        phase = .idle
+    }
+}
+
 struct ReadingSession: View {
     @Environment(LibraryModel.self) private var library
     @Environment(WindowNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.advanceToNextItem) private var advanceToNextItem
     let reader: ReaderCoordinator
     var narratedPiece: Int?
     var narrationCursor: NarrationCursor?
     var narrationSegment: NarrationSegment?
+    var onAdvanceNext: ((String) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
     @State private var bottomOverscroll: CGFloat = 0
-    @State private var isNextArmed = false
-    @State private var didTriggerNext = false
+    @State private var isScrollInteracting = false
+    @State private var nextPull = NextPullState()
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
-    @AppStorage(ReaderAppearance.columnKey) private var column = ReaderColumn.regular
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @Namespace private var mediaZoom
     @State private var mediaPresenter = MediaPresenter()
     @State private var tapAdvanceDriver = TapAdvanceScrollDriver()
-
-    private static let nextPullThreshold: CGFloat = 72
 
     var body: some View {
         let document = reader.document
@@ -90,7 +179,7 @@ struct ReadingSession: View {
             horizontalPadding: REEDSpacing.gutter,
             topPadding: 0,
             bottomPadding: 80,
-            maxContentWidth: containerWidth > 0 ? column.width(in: containerWidth) : nil,
+            maxContentWidth: containerWidth > 0 ? REEDMetrics.readingWidth(in: containerWidth) : nil,
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
             tracksTextLines: reader.tracksLineLayout,
@@ -135,17 +224,16 @@ struct ReadingSession: View {
                 tapAdvanceDriver.cancel()
                 reader.noteUserScroll()
             },
-            onScrollEnd: {
-                if isNextArmed, !didTriggerNext {
-                    didTriggerNext = true
+            onScrollInteractingChange: { interacting in
+                isScrollInteracting = interacting
+                if nextPull.update(overscroll: bottomOverscroll, isInteracting: interacting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
             },
             onBottomOverscrollChange: { overscroll in
                 bottomOverscroll = overscroll
-                let armed = overscroll >= Self.nextPullThreshold
-                if armed != isNextArmed {
-                    isNextArmed = armed
+                if nextPull.update(overscroll: overscroll, isInteracting: isScrollInteracting) {
+                    completeArticle(nextItem: nextContinueItem)
                 }
             },
             onVisibleIDsChange: { visiblePieceIndices in
@@ -198,11 +286,20 @@ struct ReadingSession: View {
         .overlay(alignment: .bottom) {
             nextArticleBubble(nextItem: nextContinueItem)
         }
+        .onAppear {
+            nextPull.reset()
+            isScrollInteracting = false
+        }
+        .onChange(of: reader.materialID) {
+            nextPull.reset()
+            bottomOverscroll = 0
+            isScrollInteracting = false
+        }
         .onDisappear {
             tapAdvanceDriver.cancel()
             reader.cancelTapAdvanceScroll = nil
         }
-        .sensoryFeedback(.impact(weight: .medium), trigger: isNextArmed) { _, armed in
+        .sensoryFeedback(.impact(weight: .medium), trigger: nextPull.isArmed) { _, armed in
             armed
         }
         .overlay(alignment: .bottomTrailing) {
@@ -347,43 +444,47 @@ struct ReadingSession: View {
 
     @ViewBuilder
     private func nextArticleBubble(nextItem: LibraryItem?) -> some View {
-        let reveal = min(max(bottomOverscroll / Self.nextPullThreshold, 0), 1)
-        let dampedPull = bottomOverscroll <= Self.nextPullThreshold
+        let reveal = nextPull.progress
+        let isArmed = nextPull.isArmed
+        let dampedPull = bottomOverscroll <= NextPullState.armThreshold
             ? bottomOverscroll * 0.45
-            : Self.nextPullThreshold * 0.45 + (bottomOverscroll - Self.nextPullThreshold) * 0.16
+            : NextPullState.armThreshold * 0.45 + (bottomOverscroll - NextPullState.armThreshold) * 0.16
 
-        if bottomOverscroll > 6 {
+        if nextPull.isVisible {
             Button {
-                completeArticle(nextItem: nextItem)
+                if nextPull.triggerManually() {
+                    completeArticle(nextItem: nextItem)
+                }
             } label: {
                 HStack(spacing: REEDSpacing.sm) {
-                    Image(systemName: isNextArmed ? "checkmark.circle.fill" : "arrow.up.circle")
+                    Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isNextArmed ? REEDColor.onAccent : .primary)
+                        .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
                     Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isNextArmed ? REEDColor.onAccent : .primary)
+                        .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background {
-                    if isNextArmed {
+                    if isArmed {
                         Capsule()
                             .fill(REEDColor.accent)
                     }
                 }
                 .glassEffect(
-                    isNextArmed ? .regular.tint(REEDColor.accent) : .regular,
+                    isArmed ? .regular.tint(REEDColor.accent) : .regular,
                     in: .capsule
                 )
             }
             .buttonStyle(.plain)
-            .scaleEffect(0.82 + 0.18 * reveal + (isNextArmed ? 0.05 : 0))
+            .scaleEffect(0.82 + 0.18 * reveal + (isArmed ? 0.05 : 0))
             .opacity(Double(reveal))
             .offset(y: max(24 - dampedPull, -24))
             .padding(.bottom, REEDSpacing.gutter)
-            .animation(REEDMotion.snappy, value: isNextArmed)
+            .animation(REEDMotion.snappy, value: isArmed)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
@@ -396,6 +497,11 @@ struct ReadingSession: View {
 
         guard let nextItem else {
             dismiss()
+            return
+        }
+
+        if let advance = onAdvanceNext ?? advanceToNextItem {
+            advance(nextItem.id)
             return
         }
 

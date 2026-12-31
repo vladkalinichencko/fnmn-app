@@ -22,6 +22,7 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
     var onScrollViewReady: ((UIScrollView) -> Void)?
     var onScrollInteract: (() -> Void)?
     var onScrollEnd: (() -> Void)?
+    var onScrollInteractingChange: ((Bool) -> Void)?
     var onBottomOverscrollChange: ((CGFloat) -> Void)?
     var onVisibleIDsChange: (([ID]) -> Void)?
     var onContentWidthChange: ((CGFloat) -> Void)?
@@ -94,7 +95,11 @@ struct PlateScrollList<Item, ID: Hashable, Header: View, Row: View, Footer: View
                 if nextPhase == .interacting {
                     onScrollInteract?()
                 }
+                if previousPhase != .interacting, nextPhase == .interacting {
+                    onScrollInteractingChange?(true)
+                }
                 if previousPhase == .interacting, nextPhase != .interacting {
+                    onScrollInteractingChange?(false)
                     onScrollEnd?()
                 }
             }

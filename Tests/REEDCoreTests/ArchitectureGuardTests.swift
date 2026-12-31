@@ -297,6 +297,18 @@ final class ArchitectureGuardTests: XCTestCase {
             readerMenu.contains("SpeedReaderMenuControls("),
             "ReaderMenu must embed SpeedReaderMenuControls inline in Fast mode"
         )
+        XCTAssertFalse(
+            readerSettings.contains("Line Spacing") || readerSettings.contains("Column Width") || readerSettings.contains("SpeedSetting"),
+            "ReaderSettings must not expose removed Line Spacing, Column Width, or per-kind speed profiles"
+        )
+        XCTAssertFalse(
+            speedReader.contains("Menu(\"Pauses\""),
+            "SpeedReader must not expose the removed Pauses submenu"
+        )
+        XCTAssertTrue(
+            speedReader.contains("REEDSegmentedProgressLine("),
+            "SpeedReader must render per-paragraph progress with REEDSegmentedProgressLine"
+        )
     }
 
     func testSettingsToolbarButtonsAvoidAccentFill() throws {
@@ -758,9 +770,12 @@ final class ArchitectureGuardTests: XCTestCase {
             lineSource.contains("lineAutoScrollKey"),
             "ReadingLineView must not reference the removed lineAutoScrollKey"
         )
-        XCTAssertTrue(
-            readerSettingsSource.contains(".textual.fontScale(scale)"),
-            "ReaderAppearanceModifier must scale Textual explicitly so resizing works on Mac Catalyst"
+        let fontScaleRange = try XCTUnwrap(readerSettingsSource.range(of: ".textual.fontScale(scale)"))
+        let bodyFontRange = try XCTUnwrap(readerSettingsSource.range(of: ".font(font.font(.body))"))
+        XCTAssertLessThan(
+            fontScaleRange.lowerBound,
+            bodyFontRange.lowerBound,
+            "ReaderAppearanceModifier must apply .textual.fontScale(scale) inside .font(font.font(.body)) so scaling is never overwritten"
         )
 
         if let animationStart = coordinatorSource.range(of: "private func animation(for action: ReaderAction)") {
@@ -1049,7 +1064,7 @@ final class ArchitectureGuardTests: XCTestCase {
                     }
                     if scanRoot.lastPathComponent == "REED" {
                         if line.contains("ProgressLine(") || line.contains("ProgressLine.") {
-                            if !line.contains("REEDProgressLine") {
+                            if !line.contains("REEDProgressLine") && !line.contains("REEDSegmentedProgressLine") {
                                 aliasViolations.append("\(fileURL.lastPathComponent):\(index + 1)")
                             }
                         }

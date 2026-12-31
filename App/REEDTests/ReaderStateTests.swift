@@ -1,5 +1,7 @@
 import REEDCore
 import REEDDesignSystem
+import SwiftUI
+import Textual
 import XCTest
 @testable import REED
 
@@ -968,5 +970,118 @@ final class ReaderStateTests: XCTestCase {
         )
 
         XCTAssertEqual(reopened.state.line, savedLine)
+    }
+
+    func testNextPullStatePullsProportionallyAndArmsAtThreshold() {
+        var state = NextPullState()
+        XCTAssertEqual(state.phase, .idle)
+        XCTAssertFalse(state.isVisible)
+        XCTAssertFalse(state.isArmed)
+
+        XCTAssertFalse(state.update(overscroll: 26, isInteracting: true))
+        XCTAssertEqual(state.phase, .pulling(progress: 0.5))
+        XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)
+        XCTAssertTrue(state.isVisible)
+        XCTAssertFalse(state.isArmed)
+
+        XCTAssertFalse(state.update(overscroll: 52, isInteracting: true))
+        XCTAssertEqual(state.phase, .armed)
+        XCTAssertEqual(state.progress, 1)
+        XCTAssertTrue(state.isVisible)
+        XCTAssertTrue(state.isArmed)
+    }
+
+    func testNextPullStateTriggersOnceWhenLiftedEvenIfOverscrollAlreadyDropped() {
+        var state = NextPullState()
+        XCTAssertFalse(state.update(overscroll: 58, isInteracting: true))
+        XCTAssertEqual(state.phase, .armed)
+
+        XCTAssertTrue(state.update(overscroll: 10, isInteracting: false))
+        XCTAssertEqual(state.phase, .triggered)
+        XCTAssertFalse(state.isVisible)
+        XCTAssertFalse(state.isArmed)
+
+        XCTAssertFalse(state.update(overscroll: 0, isInteracting: false))
+        XCTAssertFalse(state.update(overscroll: 80, isInteracting: true))
+        XCTAssertEqual(state.phase, .triggered)
+    }
+
+    func testNextPullStateAppliesHysteresisWhileInteracting() {
+        var state = NextPullState()
+        XCTAssertFalse(state.update(overscroll: 55, isInteracting: true))
+        XCTAssertEqual(state.phase, .armed)
+
+        XCTAssertFalse(state.update(overscroll: 40, isInteracting: true))
+        XCTAssertEqual(state.phase, .armed)
+
+        XCTAssertFalse(state.update(overscroll: 36, isInteracting: true))
+        XCTAssertEqual(state.phase, .armed)
+
+        XCTAssertFalse(state.update(overscroll: 35, isInteracting: true))
+        XCTAssertEqual(state.phase, .pulling(progress: 35 / NextPullState.armThreshold))
+        XCTAssertFalse(state.isArmed)
+    }
+
+    func testNextPullStateManualTriggerAndReset() {
+        var state = NextPullState()
+        XCTAssertFalse(state.update(overscroll: 20, isInteracting: true))
+        XCTAssertTrue(state.triggerManually())
+        XCTAssertEqual(state.phase, .triggered)
+        XCTAssertFalse(state.triggerManually())
+
+        state.reset()
+        XCTAssertEqual(state.phase, .idle)
+        XCTAssertTrue(state.triggerManually())
+        XCTAssertEqual(state.phase, .triggered)
+    }
+
+    func testNextPullStateIgnoresDecelerationBouncePastThreshold() {
+        var state = NextPullState()
+        XCTAssertFalse(state.update(overscroll: 80, isInteracting: false))
+        XCTAssertEqual(state.phase, .idle)
+        XCTAssertFalse(state.isArmed)
+        XCTAssertFalse(state.isVisible)
+
+        XCTAssertFalse(state.update(overscroll: 30, isInteracting: true))
+        XCTAssertEqual(state.phase, .pulling(progress: 30 / NextPullState.armThreshold))
+        XCTAssertFalse(state.update(overscroll: 65, isInteracting: false))
+        XCTAssertEqual(state.phase, .idle)
+    }
+
+    @MainActor
+    func testReaderAppearanceModifierScalesRenderedBodyHeight() {
+        let defaults = UserDefaults.standard
+        let savedSize = defaults.object(forKey: ReaderAppearance.typeSizeKey)
+        let savedFont = defaults.object(forKey: ReaderAppearance.fontKey)
+        defer {
+            if let savedSize {
+                defaults.set(savedSize, forKey: ReaderAppearance.typeSizeKey)
+            } else {
+                defaults.removeObject(forKey: ReaderAppearance.typeSizeKey)
+            }
+            if let savedFont {
+                defaults.set(savedFont, forKey: ReaderAppearance.fontKey)
+            } else {
+                defaults.removeObject(forKey: ReaderAppearance.fontKey)
+            }
+        }
+
+        defaults.set(ReaderFont.system.rawValue, forKey: ReaderAppearance.fontKey)
+        var heights: [CGFloat] = []
+        for sizeIndex in [0, 3, 6] {
+            defaults.set(sizeIndex, forKey: ReaderAppearance.typeSizeKey)
+            let sample = StructuredText(markdown: "Long-form reading works best when text scales clearly.")
+                .modifier(ReaderAppearanceModifier())
+                .frame(width: 320, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            let renderer = ImageRenderer(content: sample)
+            renderer.scale = 1
+            let renderedHeight = renderer.cgImage.map { CGFloat($0.height) } ?? 0
+            heights.append(renderedHeight)
+        }
+
+        XCTAssertGreaterThan(heights[0], 0)
+        XCTAssertLessThan(heights[0], heights[1])
+        XCTAssertLessThan(heights[1], heights[2])
     }
 }
