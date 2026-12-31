@@ -66,6 +66,9 @@ Start with delivery, then search and layout. Each checkbox names a result to ver
 - [ ] Profile backward scrolling, partial read masks, red-line dragging, glass composition and per-paragraph gestures in a long illustrated book. Preserve Liquid Glass and the two-second save delay.
 - [ ] Check the jump to contents, folded sections, margin notes and position after a font or width change. Returning to a passage should preserve the original anchor.
 - [ ] Evaluate two or three OFL families with native Cyrillic, Latin, numerals, bold and italic. Check large sizes and mixed inline math without substituted glyphs.
+- [ ] Audit `ReaderFont` options (`San Francisco`, `New York`, `Libron`, `Literata`, `Atkinson Hyperlegible`) for full Cyrillic glyph coverage and replace or remove incomplete fonts.
+- [ ] Fix Mac Catalyst reader font resizing (`Smaller` / `Larger`) so body text, headings, and plates visibly scale identically to iPhone, backed by a numeric rendered-height UI/unit check.
+- [ ] Fix invisible highlights in the Mac Catalyst reader (and evaluate replacing `AttributedString.backgroundColor` inside `StructuredText` / `Textual` with an explicit layout-backed highlight layer or native text surface so highlights render identically across iPhone and Mac Catalyst).
 - [ ] Verify adaptive pauses on difficult sentences and position when switching between single-passage and column modes on device.
 - [ ] Follow narration with highlighted text over an interactive figure or video. Keep the figure responsive and synchronize text after seek, pause and switching passages.
 - [ ] Measure memory across repeated interactive figures, video pages and image-heavy chapters. Verify bounded caches and release of offscreen web views.
