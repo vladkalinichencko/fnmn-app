@@ -40,8 +40,9 @@ extension AnnotationCommand {
 
 struct NextPullState: Equatable {
     static let showThreshold: CGFloat = 0.1
-    static let armThreshold: CGFloat = 26
-    static let unarmThreshold: CGFloat = 16
+    static let revealDistance: CGFloat = 24
+    static let armThreshold: CGFloat = 72
+    static let unarmThreshold: CGFloat = 56
 
     enum Phase: Equatable {
         case idle
@@ -684,10 +685,11 @@ struct ReadingSession: View {
         let isAdvancing = upcomingArticle != nil
         let isShown = (isConfirmingComplete || (canAdvance && bottomOverscroll > NextPullState.showThreshold)) && !isAdvancing
         let activePull = isConfirmingComplete ? max(bottomOverscroll, NextPullState.armThreshold) : bottomOverscroll
-        let reveal = isConfirmingComplete ? 1 : min(max(activePull / NextPullState.armThreshold, 0), 1)
+        let reveal = isConfirmingComplete ? 1 : min(max(activePull / NextPullState.revealDistance, 0), 1)
+        let armProgress = isConfirmingComplete ? 1 : min(max(activePull / NextPullState.armThreshold, 0), 1)
         let isArmed = nextPull.isArmed || isConfirmingComplete
-        let extraPull = max(activePull - NextPullState.armThreshold, 0)
-        let riseOffset = shouldRiseOffset(isShown: isShown, isAdvancing: isAdvancing, reveal: reveal, extraPull: extraPull)
+        let travelPull = max(activePull - NextPullState.revealDistance, 0)
+        let riseOffset = shouldRiseOffset(isShown: isShown, isAdvancing: isAdvancing, reveal: reveal, extraPull: travelPull)
         let pillOpacity = isShown ? Double(min(reveal * 2.2, 1)) : 0
 
         Button {
@@ -720,7 +722,7 @@ struct ReadingSession: View {
             .animation(REEDMotion.snappy, value: isArmed)
         }
         .buttonStyle(.plain)
-        .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
+        .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * armProgress + (isArmed ? 0.04 : 0)))
         .opacity(pillOpacity)
         .offset(y: riseOffset)
         .padding(.bottom, REEDSpacing.gutter)

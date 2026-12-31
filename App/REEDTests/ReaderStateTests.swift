@@ -980,7 +980,7 @@ final class ReaderStateTests: XCTestCase {
         XCTAssertFalse(state.isVisible)
         XCTAssertFalse(state.isArmed)
 
-        XCTAssertFalse(state.update(overscroll: 13, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold * 0.5, isInteracting: true))
         XCTAssertEqual(state.phase, .pulling(progress: 0.5))
         XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)
         XCTAssertTrue(state.isVisible)
@@ -995,7 +995,7 @@ final class ReaderStateTests: XCTestCase {
 
     func testNextPullStateTriggersOnceWhenLiftedEvenIfOverscrollAlreadyDropped() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 32, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold + 6, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
         XCTAssertTrue(state.update(overscroll: 10, isInteracting: false))
@@ -1010,10 +1010,10 @@ final class ReaderStateTests: XCTestCase {
 
     func testNextPullStateAppliesHysteresisWhileInteracting() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 30, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold + 4, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
-        XCTAssertFalse(state.update(overscroll: 20, isInteracting: true))
+        XCTAssertFalse(state.update(overscroll: NextPullState.unarmThreshold + 4, isInteracting: true))
         XCTAssertEqual(state.phase, .armed)
 
         XCTAssertFalse(state.update(overscroll: NextPullState.unarmThreshold, isInteracting: true))
@@ -1039,14 +1039,14 @@ final class ReaderStateTests: XCTestCase {
 
     func testNextPullStateIgnoresDecelerationBouncePastThreshold() {
         var state = NextPullState()
-        XCTAssertFalse(state.update(overscroll: 80, isInteracting: false))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold + 10, isInteracting: false))
         XCTAssertEqual(state.phase, .idle)
         XCTAssertFalse(state.isArmed)
         XCTAssertFalse(state.isVisible)
 
         XCTAssertFalse(state.update(overscroll: 12, isInteracting: true))
         XCTAssertEqual(state.phase, .pulling(progress: 12 / NextPullState.armThreshold))
-        XCTAssertFalse(state.update(overscroll: 65, isInteracting: false))
+        XCTAssertFalse(state.update(overscroll: NextPullState.armThreshold + 5, isInteracting: false))
         XCTAssertEqual(state.phase, .idle)
     }
 
