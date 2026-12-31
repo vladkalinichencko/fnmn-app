@@ -188,9 +188,10 @@ final class HotPathGuardTests: XCTestCase {
             completeBody.contains("offsetLocker.lock(") && completeBody.contains("heldReleaseOffsetY = releaseOffsetY"),
             "completeArticle must lock the release scroll offset immediately via ReleaseOffsetLocker before waiting on markReadConfirmHold or disk load"
         )
+        let bubbleBody = try XCTUnwrap(declarationBody("private func nextArticleBubble(", in: sessionGuardSource))
         XCTAssertTrue(
-            sessionGuardSource.contains("REEDMetrics.nextArticleRevealDistance"),
-            "ReadingSession must reveal Mark Read & Next using REEDMetrics.nextArticleRevealDistance before rubber-band overscroll"
+            bubbleBody.contains("bottomOverscroll > NextPullState.showThreshold") && !bubbleBody.contains("nextArticleRevealDistance"),
+            "nextArticleBubble must stay hidden until rubber-band overscroll begins and track the pull directly"
         )
         XCTAssertTrue(
             sessionGuardSource.contains("computedUpcomingTopGap("),

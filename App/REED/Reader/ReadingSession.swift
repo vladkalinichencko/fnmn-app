@@ -39,7 +39,7 @@ extension AnnotationCommand {
 }
 
 struct NextPullState: Equatable {
-    static let showThreshold: CGFloat = 0.5
+    static let showThreshold: CGFloat = 0.1
     static let armThreshold: CGFloat = 26
     static let unarmThreshold: CGFloat = 16
 
@@ -144,7 +144,6 @@ struct ReadingSession: View {
     var onAdvanceNext: ((String) -> Void)?
     @State private var containerWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
-    @State private var bottomDistance: CGFloat = .greatestFiniteMagnitude
     @State private var bottomOverscroll: CGFloat = 0
     @State private var isScrollInteracting = false
     @State private var nextPull = NextPullState()
@@ -267,9 +266,8 @@ struct ReadingSession: View {
                 }
                 offsetLocker.isPullArmed = nextPull.isArmed
             },
-            onBottomScrollChange: { metrics in
-                bottomDistance = metrics.distanceToBottom
-                bottomOverscroll = metrics.overscroll
+            onBottomOverscrollChange: { overscroll in
+                bottomOverscroll = overscroll
                 offsetLocker.canAdvance = canAdvance
                 offsetLocker.hasUpcoming = upcomingArticle != nil
                 offsetLocker.nextItem = nextContinueItem
@@ -277,7 +275,7 @@ struct ReadingSession: View {
                     offsetLocker.isPullArmed = false
                     return
                 }
-                if nextPull.update(overscroll: metrics.overscroll, isInteracting: isScrollInteracting) {
+                if nextPull.update(overscroll: overscroll, isInteracting: isScrollInteracting) {
                     completeArticle(nextItem: nextContinueItem)
                 }
                 offsetLocker.isPullArmed = nextPull.isArmed
@@ -463,7 +461,6 @@ struct ReadingSession: View {
             nextPull.reset()
             isConfirmingComplete = false
             completingNextItem = nil
-            bottomDistance = .greatestFiniteMagnitude
             bottomOverscroll = 0
             isScrollInteracting = false
         }
@@ -684,55 +681,62 @@ struct ReadingSession: View {
 
     @ViewBuilder
     private func nextArticleBubble(canAdvance: Bool, nextItem: LibraryItem?) -> some View {
-        let reveal = nextPull.progress
-        let isNearBottom = bottomDistance <= REEDMetrics.nextArticleRevealDistance
-        let isArmed = nextPull.isArmed || isConfirmingComplete
         let isAdvancing = upcomingArticle != nil
-        let isShown = (isConfirmingComplete || (canAdvance && (isNearBottom || nextPull.isVisible))) && !isAdvancing
-        let dampedPull = bottomOverscroll <= NextPullState.armThreshold
-            ? bottomOverscroll * 0.45
-            : NextPullState.armThreshold * 0.45 + (bottomOverscroll - NextPullState.armThreshold) * 0.16
+        let isShown = (isConfirmingComplete || (canAdvance && bottomOverscroll > NextPullState.showThreshold)) && !isAdvancing
+        let activePull = isConfirmingComplete ? max(bottomOverscroll, NextPullState.armThreshold) : bottomOverscroll
+        let reveal = isConfirmingComplete ? 1 : min(max(activePull / NextPullState.armThreshold, 0), 1)
+        let isArmed = nextPull.isArmed || isConfirmingComplete
+        let extraPull = max(activePull - NextPullState.armThreshold, 0)
+        let riseOffset = shouldRiseOffset(isShown: isShown, isAdvancing: isAdvancing, reveal: reveal, extraPull: extraPull)
+        let pillOpacity = isShown ? Double(min(reveal * 2.2, 1)) : 0
 
-        Group {
-            if isShown {
-                Button {
-                    if nextPull.triggerManually() {
-                        completeArticle(nextItem: nextItem)
-                    }
-                } label: {
-                    HStack(spacing: REEDSpacing.sm) {
-                        Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
-                            .contentTransition(.symbolEffect(.replace.downUp))
-                            .symbolEffect(.bounce.up, value: isArmed)
-                        Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
-                    .background {
-                        Capsule()
-                            .fill(REEDColor.accent)
-                            .opacity(isArmed ? 1 : 0)
-                    }
-                    .glassEffect(
-                        isArmed ? .regular.tint(REEDColor.accent) : .regular,
-                        in: .capsule
-                    )
-                }
-                .buttonStyle(.plain)
-                .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
-                .offset(y: max(-dampedPull, -18))
-                .padding(.bottom, REEDSpacing.gutter)
-                .animation(REEDMotion.snappy, value: isArmed)
-                .animation(REEDMotion.snappy, value: isConfirmingComplete)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)).combined(with: .move(edge: .bottom)))
+        Button {
+            if nextPull.triggerManually() {
+                completeArticle(nextItem: nextItem)
             }
+        } label: {
+            HStack(spacing: REEDSpacing.sm) {
+                Image(systemName: isArmed ? "checkmark.circle.fill" : "arrow.up.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
+                    .contentTransition(.symbolEffect(.replace.downUp))
+                    .symbolEffect(.bounce.up, value: isArmed)
+                Text(nextItem == nil ? "Mark Read" : "Mark Read & Next")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isArmed ? REEDColor.onAccent : .primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .background {
+                Capsule()
+                    .fill(REEDColor.accent)
+                    .opacity(isArmed ? 1 : 0)
+            }
+            .glassEffect(
+                isArmed ? .regular.tint(REEDColor.accent) : .regular,
+                in: .capsule
+            )
+            .animation(REEDMotion.snappy, value: isArmed)
         }
-        .animation(REEDMotion.smooth, value: isShown)
+        .buttonStyle(.plain)
+        .scaleEffect(isConfirmingComplete ? 1.06 : (0.94 + 0.06 * reveal + (isArmed ? 0.04 : 0)))
+        .opacity(pillOpacity)
+        .offset(y: riseOffset)
+        .padding(.bottom, REEDSpacing.gutter)
+        .allowsHitTesting(isShown)
+        .animation(REEDMotion.snappy, value: isConfirmingComplete)
+        .animation(REEDMotion.smooth, value: isAdvancing)
+    }
+
+    private func shouldRiseOffset(isShown: Bool, isAdvancing: Bool, reveal: CGFloat, extraPull: CGFloat) -> CGFloat {
+        if isAdvancing {
+            return 28
+        }
+        if !isShown {
+            return 76
+        }
+        return (1 - reveal) * 68 - extraPull * 0.25
     }
 
     private func completeArticle(nextItem: LibraryItem?, capturedOffsetY: CGFloat? = nil) {
