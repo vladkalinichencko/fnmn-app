@@ -1,3 +1,6 @@
+import CoreGraphics
+import CoreImage
+import Foundation
 import SwiftUI
 
 public struct REEDSegmentedProgressLine: View {
@@ -619,9 +622,9 @@ public struct REEDCollectionCaption: View {
     }
 
     public var body: some View {
-        CollectionCaptionLayout(aspectRatio: aspectRatio) {
+        CollectionCaptionWidthLayout {
             VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-                Text(count, format: .number)
+                Text(verbatim: "\(count)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(REEDColor.metaText)
                     .monospacedDigit()
@@ -637,9 +640,7 @@ public struct REEDCollectionCaption: View {
     }
 }
 
-private struct CollectionCaptionLayout: Layout {
-    let aspectRatio: CGFloat
-
+private struct CollectionCaptionWidthLayout: Layout {
     func sizeThatFits(
         proposal: ProposedViewSize,
         subviews: Subviews,
@@ -658,19 +659,11 @@ private struct CollectionCaptionLayout: Layout {
             return
         }
         let pillWidth = REEDMetrics.captionWidth(in: bounds.width)
-        let cardHeight = REEDCollectionStack<EmptyView>.cardSize(
-            forWidth: pillWidth,
-            aspectRatio: aspectRatio
-        ).height
-        let pillSize = pill.sizeThatFits(ProposedViewSize(width: pillWidth, height: min(cardHeight, bounds.height)))
-        let origin = CGPoint(
-            x: bounds.midX - pillWidth / 2,
-            y: bounds.maxY - pillSize.height
-        )
+        let measured = pill.sizeThatFits(ProposedViewSize(width: pillWidth, height: bounds.height))
         pill.place(
-            at: origin,
+            at: CGPoint(x: bounds.midX - pillWidth / 2, y: bounds.maxY - measured.height),
             anchor: .topLeading,
-            proposal: ProposedViewSize(width: pillWidth, height: pillSize.height)
+            proposal: ProposedViewSize(width: pillWidth, height: measured.height)
         )
     }
 }
@@ -878,42 +871,102 @@ public struct REEDCollectionStack<Front: View>: View {
         fitting availableWidth: CGFloat,
         aspectRatio: CGFloat = REEDMetrics.cardAspect
     ) -> CGFloat {
-        guard availableWidth > 0 else {
-            return 0
-        }
-        var lowerBound: CGFloat = 0
-        var upperBound = availableWidth
-        for _ in 0 ..< 32 {
-            let midpoint = (lowerBound + upperBound) / 2
-            let candidateSize = cardSize(forWidth: midpoint, aspectRatio: aspectRatio)
-            let boxWidth = boundingSize(for: candidateSize, showsBackingSheets: true).width
-            if boxWidth <= availableWidth {
-                lowerBound = midpoint
-            } else {
-                upperBound = midpoint
-            }
-        }
-        return lowerBound
+        REEDFanGeometry.maxCardWidth(fitting: availableWidth, aspectRatio: aspectRatio)
     }
 
     fileprivate nonisolated static func fanMetrics(
         for cardSize: CGSize,
         transforms: [REEDFanCardTransform]
     ) -> (size: CGSize, centerOffset: CGSize) {
+        REEDFanGeometry.metrics(for: cardSize, transforms: transforms)
+    }
+}
+
+private enum REEDFanGeometry {
+    struct PrecomputedTransform: Sendable {
+        let offset: CGSize
+        let absCos: CGFloat
+        let absSin: CGFloat
+    }
+
+    nonisolated static let fanTransforms = REEDCollectionStack<EmptyView>.fanTransforms
+    nonisolated static let singleTransform = REEDCollectionStack<EmptyView>.singleCardTransform
+
+    nonisolated static let precomputedFan: [PrecomputedTransform] = fanTransforms.map { transform in
+        let radians = transform.degrees * .pi / 180
+        return PrecomputedTransform(
+            offset: transform.offset,
+            absCos: abs(cos(radians)),
+            absSin: abs(sin(radians))
+        )
+    }
+
+    nonisolated static let precomputedSingle: [PrecomputedTransform] = {
+        let radians = singleTransform.degrees * .pi / 180
+        return [
+            PrecomputedTransform(
+                offset: singleTransform.offset,
+                absCos: abs(cos(radians)),
+                absSin: abs(sin(radians))
+            )
+        ]
+    }()
+
+    nonisolated static func maxCardWidth(
+        fitting availableWidth: CGFloat,
+        aspectRatio: CGFloat
+    ) -> CGFloat {
+        guard availableWidth > 0 else {
+            return 0
+        }
+        let safeAspect = max(aspectRatio, 0.01)
+        var maxWidth = CGFloat.infinity
+        for rightCard in precomputedFan {
+            let rightSlope = (rightCard.absCos + rightCard.absSin / safeAspect) / 2
+            for leftCard in precomputedFan {
+                let leftSlope = (leftCard.absCos + leftCard.absSin / safeAspect) / 2
+                let spanSlope = rightSlope + leftSlope
+                guard spanSlope > 0 else {
+                    continue
+                }
+                let baseSpan = rightCard.offset.width - leftCard.offset.width
+                let candidateWidth = (availableWidth - baseSpan) / spanSlope
+                maxWidth = min(maxWidth, candidateWidth)
+            }
+        }
+        return max(maxWidth, 0)
+    }
+
+    nonisolated static func metrics(
+        for cardSize: CGSize,
+        transforms: [REEDFanCardTransform]
+    ) -> (size: CGSize, centerOffset: CGSize) {
         guard !transforms.isEmpty else {
             return (.zero, .zero)
+        }
+        let precomputed: [PrecomputedTransform]
+        if transforms == fanTransforms {
+            precomputed = precomputedFan
+        } else if transforms.count == 1 && transforms[0] == singleTransform {
+            precomputed = precomputedSingle
+        } else {
+            precomputed = transforms.map { transform in
+                let radians = transform.degrees * .pi / 180
+                return PrecomputedTransform(
+                    offset: transform.offset,
+                    absCos: abs(cos(radians)),
+                    absSin: abs(sin(radians))
+                )
+            }
         }
         var minX = CGFloat.infinity
         var maxX = -CGFloat.infinity
         var minY = CGFloat.infinity
         var maxY = -CGFloat.infinity
 
-        for transform in transforms {
-            let radians = transform.degrees * .pi / 180
-            let cosine = abs(cos(radians))
-            let sine = abs(sin(radians))
-            let halfWidth = (cardSize.width * cosine + cardSize.height * sine) / 2
-            let halfHeight = (cardSize.width * sine + cardSize.height * cosine) / 2
+        for transform in precomputed {
+            let halfWidth = (cardSize.width * transform.absCos + cardSize.height * transform.absSin) / 2
+            let halfHeight = (cardSize.width * transform.absSin + cardSize.height * transform.absCos) / 2
             minX = min(minX, transform.offset.width - halfWidth)
             maxX = max(maxX, transform.offset.width + halfWidth)
             minY = min(minY, transform.offset.height - halfHeight)
@@ -923,6 +976,174 @@ public struct REEDCollectionStack<Front: View>: View {
         let boxSize = CGSize(width: max(maxX - minX, 0), height: max(maxY - minY, 0))
         let centerOffset = CGSize(width: -(minX + maxX) / 2, height: -(minY + maxY) / 2)
         return (boxSize, centerOffset)
+    }
+}
+
+public struct REEDCardVignette: View {
+    public var cornerRadius: CGFloat
+    public var lineWidth: CGFloat
+    public var blurRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    public init(
+        cornerRadius: CGFloat = REEDRadius.tile,
+        lineWidth: CGFloat = 20,
+        blurRadius: CGFloat = 12
+    ) {
+        self.cornerRadius = cornerRadius
+        self.lineWidth = lineWidth
+        self.blurRadius = blurRadius
+    }
+
+    public var body: some View {
+        let scale = max(displayScale, 1)
+        let isDark = colorScheme == .dark
+        let slice = Self.nineSlice(
+            isDark: isDark,
+            cornerRadius: cornerRadius,
+            lineWidth: lineWidth,
+            blurRadius: blurRadius,
+            scale: scale
+        )
+        Group {
+            if let slice {
+                Image(decorative: slice.image, scale: scale)
+                    .resizable(
+                        capInsets: EdgeInsets(
+                            top: slice.capInset,
+                            leading: slice.capInset,
+                            bottom: slice.capInset,
+                            trailing: slice.capInset
+                        ),
+                        resizingMode: .stretch
+                    )
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    public struct NineSlice: @unchecked Sendable {
+        public let image: CGImage
+        public let capInset: CGFloat
+        public let contentsCenter: CGRect
+    }
+
+    private struct CacheKey: Hashable {
+        let isDark: Bool
+        let cornerRadius: Int
+        let lineWidth: Int
+        let blurRadius: Int
+        let scale: Int
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cache: [CacheKey: NineSlice] = [:]
+    private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    public static func nineSlice(
+        isDark: Bool,
+        cornerRadius: CGFloat = REEDRadius.tile,
+        lineWidth: CGFloat = 20,
+        blurRadius: CGFloat = 12,
+        scale: CGFloat = 2
+    ) -> NineSlice? {
+        let roundedScale = max(Int(scale.rounded()), 1)
+        let key = CacheKey(
+            isDark: isDark,
+            cornerRadius: Int(cornerRadius.rounded()),
+            lineWidth: Int(lineWidth.rounded()),
+            blurRadius: Int(blurRadius.rounded()),
+            scale: roundedScale
+        )
+        cacheLock.lock()
+        if let existing = cache[key] {
+            cacheLock.unlock()
+            return existing
+        }
+        cacheLock.unlock()
+
+        let scaleFloat = CGFloat(roundedScale)
+        let capInset = ceil(max(cornerRadius, lineWidth / 2 + blurRadius * 2.5))
+        let stretchSpan: CGFloat = 8
+        let logicalSize = capInset * 2 + stretchSpan
+        let pixelSize = Int(logicalSize * scaleFloat)
+        let padPoints = ceil(blurRadius * 2 + lineWidth)
+        let canvasLogicalSize = logicalSize + padPoints * 2
+        let canvasPixels = Int(canvasLogicalSize * scaleFloat)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+        guard let strokeContext = CGContext(
+            data: nil,
+            width: canvasPixels,
+            height: canvasPixels,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        strokeContext.scaleBy(x: scaleFloat, y: scaleFloat)
+        let rect = CGRect(x: padPoints, y: padPoints, width: logicalSize, height: logicalSize)
+        let path = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect).cgPath
+        let white = isDark ? REEDColor.darkCardWhite : REEDColor.lightCardWhite
+        let alpha: CGFloat = isDark ? 0.18 : 0.24
+        strokeContext.setStrokeColor(CGColor(gray: white, alpha: alpha))
+        strokeContext.setLineWidth(lineWidth)
+        strokeContext.addPath(path)
+        strokeContext.strokePath()
+
+        guard let unblurred = strokeContext.makeImage(),
+              let filter = CIFilter(name: "CIGaussianBlur") else {
+            return nil
+        }
+        let ciInput = CIImage(cgImage: unblurred)
+        filter.setValue(ciInput, forKey: kCIInputImageKey)
+        filter.setValue(blurRadius * scaleFloat, forKey: kCIInputRadiusKey)
+        let cropRect = CGRect(
+            x: padPoints * scaleFloat,
+            y: padPoints * scaleFloat,
+            width: CGFloat(pixelSize),
+            height: CGFloat(pixelSize)
+        )
+        guard let blurredCI = filter.outputImage?.cropped(to: cropRect),
+              let blurredCG = ciContext.createCGImage(blurredCI, from: cropRect),
+              let finalContext = CGContext(
+                data: nil,
+                width: pixelSize,
+                height: pixelSize,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+              ) else {
+            return nil
+        }
+
+        finalContext.scaleBy(x: scaleFloat, y: scaleFloat)
+        let clipRect = CGRect(x: 0, y: 0, width: logicalSize, height: logicalSize)
+        let clipPath = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: clipRect).cgPath
+        finalContext.addPath(clipPath)
+        finalContext.clip()
+        finalContext.draw(blurredCG, in: clipRect)
+
+        guard let finalImage = finalContext.makeImage() else {
+            return nil
+        }
+        let normalizedCap = capInset / logicalSize
+        let normalizedSpan = stretchSpan / logicalSize
+        let slice = NineSlice(
+            image: finalImage,
+            capInset: capInset,
+            contentsCenter: CGRect(x: normalizedCap, y: normalizedCap, width: normalizedSpan, height: normalizedSpan)
+        )
+        cacheLock.lock()
+        cache[key] = slice
+        cacheLock.unlock()
+        return slice
     }
 }
 

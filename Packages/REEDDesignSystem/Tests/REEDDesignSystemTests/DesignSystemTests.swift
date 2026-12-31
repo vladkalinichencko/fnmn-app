@@ -43,6 +43,23 @@ struct DesignSystemTests {
         let recoveredWidth = REEDCollectionStack<EmptyView>.maxCardWidth(fitting: fanBox.width)
         #expect(abs(recoveredWidth - cardSize.width) < 0.1)
 
+        for aspectRatio in [0.5, 0.74, 1.0, 1.5] {
+            for availableWidth in [120.0, 180.0, 260.0, 420.0] {
+                let fittedWidth = REEDCollectionStack<EmptyView>.maxCardWidth(
+                    fitting: availableWidth,
+                    aspectRatio: aspectRatio
+                )
+                let fittedSize = REEDCollectionStack<EmptyView>.cardSize(
+                    forWidth: fittedWidth,
+                    aspectRatio: aspectRatio
+                )
+                let fittedBox = REEDCollectionStack<EmptyView>.boundingSize(for: fittedSize)
+                #expect(abs(fittedBox.width - availableWidth) < 0.01)
+            }
+        }
+        #expect(REEDCollectionStack<EmptyView>.maxCardWidth(fitting: 0) == 0)
+        #expect(REEDCollectionStack<EmptyView>.maxCardWidth(fitting: -10) == 0)
+
         let ids = REEDCatalog.stories().map(\.id)
         #expect(ids.count == 6)
         #expect(Set(ids).count == ids.count)

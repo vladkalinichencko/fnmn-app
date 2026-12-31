@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 public enum REEDSurfaceRole: Equatable, Sendable {

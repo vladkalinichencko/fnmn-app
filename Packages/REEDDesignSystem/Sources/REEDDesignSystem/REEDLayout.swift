@@ -120,13 +120,15 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
                 1
             }
         } else {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: idealWidth), spacing: spacing, alignment: .top)],
-                alignment: .leading,
-                spacing: rowSpacing ?? spacing
-            ) {
-                ForEach(items) { item in
-                    cardItem(item)
+            GlassEffectContainer(spacing: 0) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: idealWidth), spacing: spacing, alignment: .top)],
+                    alignment: .leading,
+                    spacing: rowSpacing ?? spacing
+                ) {
+                    ForEach(items) { item in
+                        cardItem(item)
+                    }
                 }
             }
         }
