@@ -146,8 +146,8 @@ final class HotPathGuardTests: XCTestCase {
             "ItemScreen must not clip ArticleOpener to the safe-area frame or it cuts off the reader background and soft edge effect under the navigation bar"
         )
 
-        let materialSource = try String(contentsOf: AppSources.file(named: "MaterialReader.swift"), encoding: .utf8)
-        let contentsOverlay = try XCTUnwrap(declarationBody("private struct ContentsOverlay:", in: materialSource))
+        let overlaySource = try String(contentsOf: AppSources.file(named: "ReaderContentsOverlay.swift"), encoding: .utf8)
+        let contentsOverlay = try XCTUnwrap(declarationBody("struct ContentsOverlay:", in: overlaySource))
         XCTAssertTrue(
             contentsOverlay.contains("followID: activeHeadingPiece") && contentsOverlay.contains("followAnchor: .center"),
             "ContentsOverlay must center on the active heading when opened"
@@ -300,8 +300,8 @@ final class HotPathGuardTests: XCTestCase {
             sessionSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
             "TextLinesListModifier must keep onTextLinesChange always attached instead of branching on optional closure"
         )
-        let contentsSource = try String(contentsOf: AppSources.file(named: "MaterialReader.swift"), encoding: .utf8)
-        let contentsOverlay = try XCTUnwrap(declarationBody("private struct ContentsOverlay:", in: contentsSource))
+        let contentsSource = try String(contentsOf: AppSources.file(named: "ReaderContentsOverlay.swift"), encoding: .utf8)
+        let contentsOverlay = try XCTUnwrap(declarationBody("struct ContentsOverlay:", in: contentsSource))
         XCTAssertTrue(
             contentsOverlay.contains("PlateScrollList("),
             "ContentsOverlay must reuse PlateScrollList instead of duplicating ScrollViewReader and LazyVStack"
@@ -347,6 +347,7 @@ final class HotPathGuardTests: XCTestCase {
         let scrollItemFiles = [
             try AppSources.file(named: "BlockView.swift"),
             try AppSources.file(named: "ItemTile.swift"),
+            try AppSources.file(named: "ImportJobTile.swift"),
             try AppSources.file(named: "ItemList.swift"),
             try AppSources.file(named: "Collections.swift"),
             root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDTile.swift"),
@@ -472,7 +473,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testFormatAgainRefreshesExistingCardDirectly() throws {
-        let source = try String(contentsOf: AppSources.file(named: "ItemTile.swift"), encoding: .utf8)
+        let source = try String(contentsOf: AppSources.file(named: "ItemActions.swift"), encoding: .utf8)
         let method = try XCTUnwrap(declarationBody("private func formatAgain(_ entry: MenuEntry)", in: source))
         XCTAssertTrue(method.contains(".refresh(itemID: entry.id, url: webURL)"))
         XCTAssertFalse(method.contains(".link(webURL)"))

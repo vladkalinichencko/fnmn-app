@@ -417,16 +417,19 @@ final class ArchitectureGuardTests: XCTestCase {
 
     func testErrorSurfacesStayQuietAndAvoidInlineDeveloperChrome() throws {
         let itemTile = try contents(of: "ItemTile.swift")
+        let importJobTile = try contents(of: "ImportJobTile.swift")
         let itemList = try contents(of: "ItemList.swift")
         let libraryScreen = try contents(of: "LibraryScreen.swift")
         let audioBar = try contents(of: "AudioNarrationView.swift")
 
         XCTAssertFalse(itemTile.contains("JobInlineActions"), "ItemTile.swift must keep secondary job actions in contextMenu")
+        XCTAssertFalse(importJobTile.contains("JobInlineActions"), "ImportJobTile.swift must keep secondary job actions in contextMenu")
         XCTAssertFalse(itemList.contains("JobInlineActions"), "ItemList.swift must keep secondary job actions in contextMenu")
         XCTAssertFalse(itemTile.contains("WarningBanner"), "ItemTile.swift must not define full-width WarningBanner chrome")
+        XCTAssertFalse(importJobTile.contains("WarningBanner"), "ImportJobTile.swift must not define full-width WarningBanner chrome")
         XCTAssertFalse(libraryScreen.contains("WarningBanner"), "LibraryScreen.swift must not render WarningBanner above the grid")
         XCTAssertFalse(
-            itemTile.contains("exclamationmark.triangle.fill"),
+            importJobTile.contains("exclamationmark.triangle.fill"),
             "JobStatus must not duplicate the tile corner warning icon"
         )
         XCTAssertFalse(
@@ -632,7 +635,7 @@ final class ArchitectureGuardTests: XCTestCase {
             widgetSource.contains("if item.progress > 0"),
             "ContinueWidget must show a progress bar for every Continue item including 0%"
         )
-        let readerSource = try String(contentsOf: root.appending(path: "App/REED/Reader/MaterialReader.swift"), encoding: .utf8)
+        let readerSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderContentsOverlay.swift"), encoding: .utf8)
         XCTAssertFalse(
             readerSource.contains("Text(\"Contents\")"),
             "ContentsOverlay must not duplicate a Contents header beneath the navigation title"
@@ -880,12 +883,13 @@ final class ArchitectureGuardTests: XCTestCase {
 
     func testContentsOverlayStaysTranslucentWithTrailingCountsAndTitleMorph() throws {
         let source = try contents(of: "MaterialReader.swift")
+        let overlaySource = try contents(of: "ReaderContentsOverlay.swift")
         let sectionTitleStart = try XCTUnwrap(source.range(of: "private struct SectionTitleButton:"))
-        let overlayStart = try XCTUnwrap(source.range(of: "private struct ContentsOverlay:"))
-        let revealStart = try XCTUnwrap(source.range(of: "private struct ContentsRevealRow:"))
+        let overlayStart = try XCTUnwrap(overlaySource.range(of: "struct ContentsOverlay:"))
+        let revealStart = try XCTUnwrap(overlaySource.range(of: "private struct ContentsRevealRow:"))
 
-        let sectionTitleSlice = String(source[sectionTitleStart.lowerBound ..< overlayStart.lowerBound])
-        let overlaySlice = String(source[overlayStart.lowerBound ..< revealStart.lowerBound])
+        let sectionTitleSlice = String(source[sectionTitleStart.lowerBound...])
+        let overlaySlice = String(overlaySource[overlayStart.lowerBound ..< revealStart.lowerBound])
 
         XCTAssertFalse(
             overlaySlice.contains("ultraThinMaterial"),
@@ -913,8 +917,8 @@ final class ArchitectureGuardTests: XCTestCase {
             overlaySlice.contains("ContentsChapterBars("),
             "ContentsOverlay must render horizontal scrollable chapter read-progress bars instead of inline counts"
         )
-        let barsStart = try XCTUnwrap(source.range(of: "private struct ContentsChapterBars:"))
-        let barsSlice = String(source[barsStart.lowerBound ..< revealStart.lowerBound])
+        let barsStart = try XCTUnwrap(overlaySource.range(of: "private struct ContentsChapterBars:"))
+        let barsSlice = String(overlaySource[barsStart.lowerBound ..< revealStart.lowerBound])
         XCTAssertTrue(
             barsSlice.contains("Circle()"),
             "ContentsChapterBars must render circular chapter progress dots"
@@ -952,14 +956,14 @@ final class ArchitectureGuardTests: XCTestCase {
             sessionSource.contains(".setArchived"),
             "ReadingSession must not write a separate archive flag"
         )
-        let itemTileSource = try contents(of: "ItemTile.swift")
+        let itemActionsSource = try contents(of: "ItemActions.swift")
         XCTAssertTrue(
-            itemTileSource.contains("menuPlan.markRead ? \"Mark Read\" : \"Mark Unread\""),
-            "ItemTile must expose one Mark Read / Mark Unread action"
+            itemActionsSource.contains("menuPlan.markRead ? \"Mark Read\" : \"Mark Unread\""),
+            "ItemActions must expose one Mark Read / Mark Unread action"
         )
         XCTAssertFalse(
-            itemTileSource.contains("\"Unarchive\"") || itemTileSource.contains("\"Archive\"") || itemTileSource.contains(".setArchived"),
-            "ItemTile must not expose a duplicate Archive / Unarchive action"
+            itemActionsSource.contains("\"Unarchive\"") || itemActionsSource.contains("\"Archive\"") || itemActionsSource.contains(".setArchived"),
+            "ItemActions must not expose a duplicate Archive / Unarchive action"
         )
         let shelfSource = try contents(of: "ShelfScreen.swift")
         XCTAssertTrue(shelfSource.contains("struct ReadScreen: View"))
@@ -1247,8 +1251,8 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testContentsOverlayDerivesReadStateFromSectionShares() throws {
-        let source = try contents(of: "MaterialReader.swift")
-        let overlayStart = try XCTUnwrap(source.range(of: "private struct ContentsOverlay:"))
+        let source = try contents(of: "ReaderContentsOverlay.swift")
+        let overlayStart = try XCTUnwrap(source.range(of: "struct ContentsOverlay:"))
         let revealStart = try XCTUnwrap(source.range(of: "private struct ContentsRevealRow:"))
         let overlaySlice = String(source[overlayStart.lowerBound ..< revealStart.lowerBound])
 

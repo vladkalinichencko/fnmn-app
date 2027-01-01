@@ -134,6 +134,7 @@
     "BlockView.swift",
     "PlateView.swift",
     "ItemTile.swift",
+    "ImportJobTile.swift",
     "ItemList.swift",
     "Collections.swift",
     "CardCollectionCell.swift",
