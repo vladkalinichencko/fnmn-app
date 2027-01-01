@@ -84,12 +84,12 @@
       "AudioNarrationPlayer.swift", "WidgetSnapshotBuilder.swift", "WidgetSnapshot.swift",
       "LiveServerControlAdapter.swift", "ServerProcess.swift", "ShareViewController.swift",
       "LibraryImporter.swift", "DeliverySync.swift", "JournalSync.swift", "LibraryModel.swift",
-      "ServerClient.swift", "LibraryFolderScreen.swift", "FullTextDatabase.swift"
+      "ServerClient.swift", "LibraryFolderScreen.swift", "FullTextDatabase.swift", "TarArchive.swift"
     ],
     "file_coordination": ["LibraryFile.swift", "PerArticleState.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
-    "keychain": ["ServerConnection.swift", "SettingsScreen.swift", "LiveServerControlAdapter.swift"],
-    "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift"],
+    "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
+    "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift", "DeviceIdentity.swift", "ServerConnection.swift"],
     "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
     "audio_video": ["AudioNarrationPlayer.swift", "VideoReaderView.swift", "BlockView.swift"],
     "background_task": ["ImportActivity.swift"],
@@ -99,7 +99,7 @@
     "posix_fs": ["PosixStatScanner.swift", "StorageEntryScanner.swift", "LibraryStoragePort.swift"],
     "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleState.swift", "CloudFolder.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
-    "keychain": ["ServerConnection.swift", "LiveServerControlAdapter.swift"],
+    "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
     "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
     "background_task": ["ImportActivity.swift"],
     "image_io": ["ImageFiles.swift", "ImageThumbnailer.swift"]

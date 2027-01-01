@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "FolderSync", targets: ["FolderSync"]),
         .library(name: "MediaPipeline", targets: ["MediaPipeline"]),
         .library(name: "SearchEngine", targets: ["SearchEngine"]),
+        .library(name: "RemoteJobs", targets: ["RemoteJobs"]),
         .library(name: "REEDCore", targets: ["REEDCore"]),
     ],
     targets: [
@@ -26,8 +27,12 @@ let package = Package(
             dependencies: ["CorePrimitives"]
         ),
         .target(
+            name: "RemoteJobs",
+            dependencies: ["CorePrimitives"]
+        ),
+        .target(
             name: "REEDCore",
-            dependencies: ["CorePrimitives", "FolderSync", "MediaPipeline", "SearchEngine"]
+            dependencies: ["CorePrimitives", "FolderSync", "MediaPipeline", "SearchEngine", "RemoteJobs"]
         ),
         .testTarget(
             name: "CorePrimitivesTests",
@@ -38,8 +43,12 @@ let package = Package(
             dependencies: ["SearchEngine"]
         ),
         .testTarget(
+            name: "RemoteJobsTests",
+            dependencies: ["RemoteJobs"]
+        ),
+        .testTarget(
             name: "REEDCoreTests",
-            dependencies: ["REEDCore", "CorePrimitives", "FolderSync", "MediaPipeline", "SearchEngine"],
+            dependencies: ["REEDCore", "CorePrimitives", "FolderSync", "MediaPipeline", "SearchEngine", "RemoteJobs"],
             resources: [.copy("Fixtures")]
         ),
     ]

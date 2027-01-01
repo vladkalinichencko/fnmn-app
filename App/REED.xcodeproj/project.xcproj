@@ -123,6 +123,10 @@
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "..",
+          "product-name": "RemoteJobs",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "..",
           "product-name": "REEDCore",
           "build-phase": { "build-phase": "frameworks" },
         }, {
@@ -268,6 +272,10 @@
         }, {
           "package": "..",
           "product-name": "SearchEngine",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "..",
+          "product-name": "RemoteJobs",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "..",

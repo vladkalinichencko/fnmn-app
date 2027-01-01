@@ -122,49 +122,14 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         retryAction: RetryKind?,
         severity: Severity
     ) -> UserFacingIssue {
-        let detail = "URLError(\(error.code.rawValue)): \(error.localizedDescription)"
-        switch error.code {
-        case .notConnectedToInternet, .networkConnectionLost:
-            return UserFacingIssue(
-                code: "network_offline",
-                summary: "No internet connection.",
-                detail: detail,
-                retryAction: retryAction,
-                severity: severity
-            )
-        case .timedOut:
-            return UserFacingIssue(
-                code: "timeout",
-                summary: "The request timed out.",
-                detail: detail,
-                retryAction: retryAction,
-                severity: severity
-            )
-        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost:
-            return UserFacingIssue(
-                code: "server_unreachable",
-                summary: "Could not reach Companion.",
-                detail: detail,
-                retryAction: retryAction,
-                severity: severity
-            )
-        case .userAuthenticationRequired:
-            return UserFacingIssue(
-                code: "unauthorized",
-                summary: "Companion rejected your access token.",
-                detail: detail,
-                retryAction: retryAction,
-                severity: severity
-            )
-        default:
-            return UserFacingIssue(
-                code: "network_error",
-                summary: "A network error interrupted the request.",
-                detail: detail,
-                retryAction: retryAction,
-                severity: severity
-            )
-        }
+        let info = RemoteErrorInfo.classify(urlError: error, serviceName: "Companion")
+        return UserFacingIssue(
+            code: info.code,
+            summary: info.summary,
+            detail: info.detail,
+            retryAction: retryAction,
+            severity: severity
+        )
     }
 
     private static func fromLibraryError(

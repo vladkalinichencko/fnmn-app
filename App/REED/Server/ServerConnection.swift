@@ -1,6 +1,6 @@
-import REEDCore
 import Foundation
-import Security
+import REEDCore
+import RemoteJobs
 
 struct ServerConnection {
     let endpoint: URL
@@ -85,70 +85,36 @@ struct KeychainServerConnectionStore: ServerConnectionStorage {
     }
 }
 
-enum KeychainCredentialError: Error, Equatable {
-    case status(OSStatus)
-}
+typealias KeychainCredentialError = KeychainSecretError
 
 enum KeychainCredential {
     case serverToken
     case apiKey(AIProvider)
 
-    private var query: [String: Any] {
-        let service: String
-        let account: String
+    private var store: KeychainSecretStore {
         switch self {
         case .serverToken:
-            service = Bundle.main.bundleIdentifier ?? "local.reed.reader"
-            account = "macServiceToken"
+            KeychainSecretStore(
+                service: Bundle.main.bundleIdentifier ?? "local.reed.reader",
+                account: "macServiceToken"
+            )
         case let .apiKey(provider):
-            service = "local.reed.ai-keys"
-            account = provider.rawValue
+            KeychainSecretStore(
+                service: "local.reed.ai-keys",
+                account: provider.rawValue
+            )
         }
-        return [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
     }
 
     func read() -> String? {
-        var keychainQuery = query
-        keychainQuery[kSecReturnData as String] = true
-        keychainQuery[kSecMatchLimit as String] = kSecMatchLimitOne
-        var keychainResult: CFTypeRef?
-        guard SecItemCopyMatching(keychainQuery as CFDictionary, &keychainResult) == errSecSuccess,
-              let tokenData = keychainResult as? Data else {
-            return nil
-        }
-        return String(data: tokenData, encoding: .utf8)
+        store.read()
     }
 
     func save(_ value: String) throws {
-        var item = query
-        let data = Data(value.utf8)
-        var status = SecItemUpdate(
-            item as CFDictionary,
-            [kSecValueData as String: data] as CFDictionary
-        )
-        if status == errSecItemNotFound {
-            item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(item as CFDictionary, nil)
-        }
-        try check(status)
+        try store.save(value)
     }
 
     func delete() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        if status != errSecItemNotFound {
-            try check(status)
-        }
-    }
-
-    private func check(_ status: OSStatus) throws {
-        guard status != errSecSuccess else {
-            return
-        }
-        throw KeychainCredentialError.status(status)
+        try store.delete()
     }
 }

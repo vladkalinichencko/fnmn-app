@@ -36,13 +36,7 @@ public enum CaptureRoute {
     }
 
     public static func acceptsService(_ url: URL) -> Bool {
-        if url.scheme == "https" {
-            return true
-        }
-        guard url.scheme == "http", let host = url.host?.lowercased() else {
-            return false
-        }
-        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        RemoteEndpoint.acceptsService(url)
     }
 }
 
