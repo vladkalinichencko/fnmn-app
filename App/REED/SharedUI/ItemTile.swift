@@ -570,7 +570,7 @@ struct CoverImage<Fallback: View>: View {
     var side: CGFloat?
     var size: CGSize?
     var showsVignette = true
-    private let fallback: () -> Fallback
+    private let fallback: Fallback
     @Environment(LibraryModel.self) private var library
 
     init(
@@ -579,14 +579,14 @@ struct CoverImage<Fallback: View>: View {
         side: CGFloat? = nil,
         size: CGSize? = nil,
         showsVignette: Bool = true,
-        @ViewBuilder fallback: @escaping () -> Fallback
+        @ViewBuilder fallback: () -> Fallback
     ) {
         self.cover = cover
         self.cornerRadius = cornerRadius
         self.side = side
         self.size = size
         self.showsVignette = showsVignette
-        self.fallback = fallback
+        self.fallback = fallback()
     }
 
     var body: some View {
@@ -622,7 +622,7 @@ struct CoverImage<Fallback: View>: View {
         let clipShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let vignetteRadius = cornerRadius > 0 ? cornerRadius : REEDRadius.tile
         return FileImage(url: coverURL, contentMode: .fill, targetPointSize: targetPointSize) { _ in
-            fallback()
+            fallback
         }
         .background(Fallback.self == EmptyView.self ? REEDColor.imagePlaceholder : Color.clear)
         .overlay {

@@ -163,7 +163,7 @@ final class HotPathGuardTests: XCTestCase {
             "returnToReadingButton must scroll to the shared REEDMetrics.readingAnchor instead of the top edge"
         )
 
-        let gridSource = try String(contentsOf: AppSources.file(named: "CardGrid.swift"), encoding: .utf8)
+        let gridSource = try String(contentsOf: AppSources.file(named: "CardGridController.swift"), encoding: .utf8)
         XCTAssertTrue(
             gridSource.contains("topEdgeEffect.style = .soft") && gridSource.contains("bottomEdgeEffect.style = .soft"),
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
@@ -189,7 +189,7 @@ final class HotPathGuardTests: XCTestCase {
             bubbleBody.contains("bottomOverscroll > NextPullState.showThreshold") && !bubbleBody.contains("nextArticleRevealDistance"),
             "nextArticleBubble must stay hidden until rubber-band overscroll begins and track the pull directly"
         )
-        let listSource = try String(contentsOf: AppSources.file(named: "PlateScrollList.swift"), encoding: .utf8)
+        let listSource = try String(contentsOf: AppSources.file(named: "ScrollToTopDisabler.swift"), encoding: .utf8)
         XCTAssertTrue(
             listSource.contains("observe(\\.contentOffset") && listSource.contains("scrollViewBottomOverscroll("),
             "PlateScrollList must measure bottom overscroll from the real UIScrollView instead of ScrollGeometry.containerSize"
@@ -202,8 +202,9 @@ final class HotPathGuardTests: XCTestCase {
             sessionGuardSource.contains("computedUpcomingTopGap("),
             "ReadingSession must compute the upcoming article top gap dynamically so the next article always starts below the visible bottom edge"
         )
+        let driversSource = try String(contentsOf: AppSources.file(named: "ReadingScrollDrivers.swift"), encoding: .utf8)
         XCTAssertTrue(
-            sessionGuardSource.contains("panGestureRecognizer") && sessionGuardSource.contains("handlePan("),
+            driversSource.contains("panGestureRecognizer") && driversSource.contains("handlePan("),
             "ReadingSession must capture the pull-up release offset synchronously from UIScrollView.panGestureRecognizer before UIKit bounce-back"
         )
 
@@ -212,7 +213,7 @@ final class HotPathGuardTests: XCTestCase {
             "ReadingSession must gate next-article pull on ItemStatus.canMarkReadAndAdvance so read articles never show Mark Read & Next"
         )
 
-        let cropSource = try String(contentsOf: AppSources.file(named: "LiveCropView.swift"), encoding: .utf8)
+        let cropSource = try String(contentsOf: AppSources.file(named: "LiveCropWebView.swift"), encoding: .utf8)
         XCTAssertTrue(
             cropSource.contains("MutationObserver") && cropSource.contains("setTimeout"),
             "LiveCropView must wait with a bounded MutationObserver for late JS-rendered widgets before reporting missing"
@@ -449,7 +450,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testRefreshDoesNotWaitOnImportsAndLibraryChangesApplyOptimistically() throws {
-        let appSource = try String(contentsOf: AppSources.file(named: "REEDApp.swift"), encoding: .utf8)
+        let appSource = try String(contentsOf: AppSources.file(named: "AppLifecycleCoordinator.swift"), encoding: .utf8)
         let syncBody = try XCTUnwrap(declarationBody("func sync() async", in: appSource))
         XCTAssertTrue(syncBody.contains("await library.syncWithOtherDevices()"))
         XCTAssertFalse(syncBody.contains("\n        await checkImports()"), "AppLifecycleCoordinator.sync must not block pull-to-refresh on import server checks")

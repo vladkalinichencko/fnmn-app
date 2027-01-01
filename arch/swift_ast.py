@@ -184,10 +184,10 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
                 brace_pos = header_slice.find("{")
                 if brace_pos != -1:
                     header_slice = header_slice[:brace_pos]
-                inh_match = INHERITS_HEADER_RE.search(header_slice)
+                header_no_generics = re.sub(r"<[^>]*>", "", header_slice)
+                inh_match = INHERITS_HEADER_RE.search(header_no_generics)
                 if inh_match:
                     raw_inh = inh_match.group(1)
-                    raw_inh = re.sub(r"<[^>]*>", "", raw_inh)
                     for item in raw_inh.split(","):
                         cleaned = item.strip().lstrip("@preconcurrency ").strip()
                         if cleaned:

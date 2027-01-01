@@ -91,9 +91,9 @@
     "file_coordination": ["LibraryFile.swift", "PerArticleStateStore.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
-    "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift", "DeviceIdentity.swift", "ServerConnection.swift"],
-    "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
-    "audio_video": ["AudioNarrationPlayer.swift", "VideoReaderView.swift", "BlockView.swift"],
+    "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "AppLifecycleCoordinator.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift", "SettingsStore.swift", "DeviceIdentity.swift", "ServerConnection.swift"],
+    "webview": ["LiveCropWebView.swift", "VideoPlayers.swift"],
+    "audio_video": ["AudioNarrationPlayer.swift", "VideoPlayers.swift", "InlineVideoPlayer.swift", "BlockView.swift"],
     "background_task": ["ImportActivity.swift"],
     "image_io": ["ImageFiles.swift", "LibraryFile.swift", "WidgetSnapshotBuilder.swift"]
   },
@@ -102,7 +102,7 @@
     "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleStateStore.swift", "CloudFolder.swift"],
     "network": ["ServerClient.swift", "ImagePipeline.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
-    "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
+    "webview": ["LiveCropWebView.swift", "VideoPlayers.swift"],
     "background_task": ["ImportActivity.swift"],
     "image_io": ["ImagePipeline.swift", "ImageThumbnailer.swift"]
   },

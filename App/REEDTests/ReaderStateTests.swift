@@ -920,7 +920,7 @@ final class ReaderStateTests: XCTestCase {
         let readerDir = repoRoot.appending(path: "App/REED/Reader")
         let plateViewerDir = repoRoot.appending(path: "App/REED/PlateViewer")
         let plateScrollSource = try String(contentsOf: plateViewerDir.appending(path: "PlateScrollList.swift"), encoding: .utf8)
-        let lineViewSource = try String(contentsOf: readerDir.appending(path: "ReadingLineView.swift"), encoding: .utf8)
+        let lineViewSource = try String(contentsOf: readerDir.appending(path: "ReadingLineHost.swift"), encoding: .utf8)
         let sessionSource = try String(contentsOf: readerDir.appending(path: "ReadingSession.swift"), encoding: .utf8)
 
         let removedSymbols = [

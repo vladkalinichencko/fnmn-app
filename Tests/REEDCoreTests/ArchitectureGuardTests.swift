@@ -186,7 +186,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testWebViewsAppearOnlyInTheLiveCropAndThePlayer() throws {
-        let allowed: Set<String> = ["LiveCropView.swift", "VideoReaderView.swift"]
+        let allowed: Set<String> = ["LiveCropWebView.swift", "VideoPlayers.swift"]
         for file in try AppSources.files() {
             let source = try String(contentsOf: file, encoding: .utf8)
             guard source.contains("import WebKit") || source.contains("WKWebView") else {
@@ -1206,7 +1206,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testCornerBadgesOverflowIconsSectionTitlesAndPlaceholderToken() throws {
-        let selectionSource = try contents(of: "ItemSelection.swift")
+        let selectionSource = try contents(of: "ItemSelectionViews.swift")
         let collectionsSource = try contents(of: "Collections.swift")
         let arrangedSource = try contents(of: "ArrangedItems.swift")
         let itemTileSource = try contents(of: "ItemTile.swift")
@@ -1446,12 +1446,13 @@ final class ArchitectureGuardTests: XCTestCase {
             materialReader.contains("idealWidth: 1000, maxWidth: .infinity, alignment: .leading"),
             "MaterialReader must keep short navigation titles left-aligned with an expanding ideal width"
         )
+        let headerChrome = try contents(of: "ReaderHeaderChrome.swift")
         XCTAssertTrue(
-            materialReader.contains("CATransition()") && materialReader.contains("transition.type = .fade"),
+            headerChrome.contains("CATransition()") && headerChrome.contains("transition.type = .fade"),
             "ReaderHeaderTitleView must crossfade title changes with a native UIKit fade transition"
         )
         XCTAssertTrue(
-            materialReader.contains("UIView.animate(") && materialReader.contains("CGAffineTransform(rotationAngle: .pi)"),
+            headerChrome.contains("UIView.animate(") && headerChrome.contains("CGAffineTransform(rotationAngle: .pi)"),
             "ReaderHeaderChevronView must animate its rotation with UIKit so ToolbarItem updates stay smooth"
         )
         XCTAssertTrue(
@@ -1462,14 +1463,14 @@ final class ArchitectureGuardTests: XCTestCase {
             speedReader.contains("NavigationStack") || speedReader.contains(".toolbar {"),
             "SpeedReader must reuse MaterialReader's navigation bar and contents overlay"
         )
-        let readingSession = try contents(of: "ReadingSession.swift")
+        let scrollDrivers = try contents(of: "ReadingScrollDrivers.swift")
         let coordinator = try contents(of: "ReaderCoordinator.swift")
         XCTAssertFalse(
             coordinator.contains("tapAdvanceLineY"),
             "ReaderCoordinator must not drive the reading line through SwiftUI state during scroll"
         )
         XCTAssertTrue(
-            readingSession.contains("CATransaction.setDisableActions(true)") && readingSession.contains("setDirectLineY"),
+            scrollDrivers.contains("CATransaction.setDisableActions(true)") && scrollDrivers.contains("setDirectLineY"),
             "TapAdvanceScrollDriver must update contentOffset and reading line inside one CATransaction"
         )
         let markedMarkdown = try contents(of: "MarkedMarkdown.swift")
