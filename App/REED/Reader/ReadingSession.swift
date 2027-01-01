@@ -3,23 +3,6 @@ import SwiftUI
 import Textual
 import REEDDesignSystem
 
-enum PlateMode: Equatable {
-    case reading
-    case noting(Int)
-}
-
-enum PlateAction {
-    case note(Int)
-    case done
-}
-
-func plateReduce(_ mode: PlateMode, _ action: PlateAction) -> PlateMode {
-    switch action {
-    case let .note(index): .noting(index)
-    case .done: .reading
-    }
-}
-
 extension AnnotationCommand {
     var title: String {
         switch self {

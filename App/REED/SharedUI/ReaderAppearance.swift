@@ -1,0 +1,479 @@
+import REEDCore
+import REEDDesignSystem
+import SwiftUI
+import Textual
+
+enum ReaderBackground: String, CaseIterable, Identifiable {
+    case plain, gray, paper
+
+    var id: String {
+        rawValue
+    }
+
+    var name: String {
+        switch self {
+        case .plain:
+            return "Black & White"
+        case .gray:
+            return "Gray"
+        case .paper:
+            return "Paper"
+        }
+    }
+
+    private var page: (light: UIColor, dark: UIColor) {
+        switch self {
+        case .plain:
+            return (UIColor(white: 1, alpha: 1), UIColor(white: 0, alpha: 1))
+        case .gray:
+            return (UIColor(white: 0.88, alpha: 1), UIColor(white: 0.17, alpha: 1))
+        case .paper:
+            return (
+                UIColor(red: 0.95, green: 0.915, blue: 0.84, alpha: 1),
+                UIColor(red: 0.18, green: 0.15, blue: 0.11, alpha: 1)
+            )
+        }
+    }
+
+    var canvas: Color {
+        Self.adaptive(light: page.light, dark: page.dark)
+    }
+
+    var plate: Color {
+        Self.adaptive(
+            light: PageColors.plate(on: page.light, dark: false),
+            dark: PageColors.plate(on: page.dark, dark: true)
+        )
+    }
+
+    var swatch: Image {
+        let swatchSize = CGSize(width: 22, height: 22)
+        let resolvedPageColor = UIColor(canvas)
+        let renderedImage = UIGraphicsImageRenderer(size: swatchSize).image { context in
+            let circleRect = CGRect(origin: .zero, size: swatchSize).insetBy(dx: 1, dy: 1)
+            resolvedPageColor
+                .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+                .setFill()
+            context.cgContext.fillEllipse(in: circleRect)
+
+            resolvedPageColor
+                .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+                .setFill()
+            context.cgContext.addArc(
+                center: CGPoint(x: 11, y: 11),
+                radius: 10,
+                startAngle: -.pi / 2,
+                endAngle: .pi / 2,
+                clockwise: false
+            )
+            context.cgContext.fillPath()
+
+            UIColor.separator.setStroke()
+            context.cgContext.setLineWidth(1)
+            context.cgContext.strokeEllipse(in: circleRect)
+        }
+
+        return Image(uiImage: renderedImage.withRenderingMode(.alwaysOriginal))
+    }
+
+    var link: Color {
+        guard self != .plain else {
+            return REEDColor.accent
+        }
+        return Self.adaptive(
+            light: PageColors.link(on: page.light, dark: false),
+            dark: PageColors.link(on: page.dark, dark: true)
+        )
+    }
+
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+}
+
+enum PageColors {
+    static func plate(on page: UIColor, dark: Bool) -> UIColor {
+        if dark {
+            return page.mixed(with: .white, by: 0.12)
+        }
+        return page.luminance > 0.95
+            ? page.mixed(with: .black, by: 0.05)
+            : page.mixed(with: .white, by: 0.35)
+    }
+
+    static func link(on page: UIColor, dark: Bool) -> UIColor {
+        let plateColor = plate(on: page, dark: dark)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        page.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+
+        let targetSaturation: CGFloat = saturation > 0.02 ? (dark ? 0.5 : 0.9) : 0
+        let brightnessSteps = stride(from: 0.0, through: 1.0, by: 0.01).map {
+            CGFloat(dark ? $0 : 1 - $0)
+        }
+
+        return brightnessSteps.lazy
+            .map { UIColor(hue: hue, saturation: targetSaturation, brightness: $0, alpha: 1) }
+            .first { $0.contrast(with: plateColor) >= 4.5 }
+            ?? (dark ? .white : .black)
+    }
+}
+
+private extension UIColor {
+    var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return (red, green, blue)
+    }
+
+    func mixed(with other: UIColor, by share: CGFloat) -> UIColor {
+        let baseComponents = rgb
+        let targetComponents = other.rgb
+        return UIColor(
+            red: baseComponents.red + (targetComponents.red - baseComponents.red) * share,
+            green: baseComponents.green + (targetComponents.green - baseComponents.green) * share,
+            blue: baseComponents.blue + (targetComponents.blue - baseComponents.blue) * share,
+            alpha: 1
+        )
+    }
+
+    var luminance: CGFloat {
+        func linearChannel(_ colorChannel: CGFloat) -> CGFloat {
+            colorChannel <= 0.04045 ? colorChannel / 12.92 : pow((colorChannel + 0.055) / 1.055, 2.4)
+        }
+
+        let components = rgb
+        return 0.2126 * linearChannel(components.red)
+            + 0.7152 * linearChannel(components.green)
+            + 0.0722 * linearChannel(components.blue)
+    }
+
+    func contrast(with other: UIColor) -> CGFloat {
+        let baseLuminance = luminance
+        let otherLuminance = other.luminance
+        return (max(baseLuminance, otherLuminance) + 0.05) / (min(baseLuminance, otherLuminance) + 0.05)
+    }
+}
+
+enum ReaderFont: String, CaseIterable, Identifiable {
+    case system, serif, libron, literata, atkinson
+
+    var id: String {
+        rawValue
+    }
+
+    var name: String {
+        switch self {
+        case .system:
+            return "San Francisco"
+        case .serif:
+            return "New York"
+        case .libron:
+            return "Libron"
+        case .literata:
+            return "Literata"
+        case .atkinson:
+            return "Atkinson Hyperlegible"
+        }
+    }
+
+    private var face: String? {
+        switch self {
+        case .system, .serif:
+            return nil
+        case .libron:
+            return "Libron-Regular"
+        case .literata:
+            return "Literata-Regular"
+        case .atkinson:
+            return "AtkinsonHyperlegibleNext-Regular"
+        }
+    }
+
+    private var design: Font.Design {
+        switch self {
+        case .system, .atkinson:
+            return .default
+        case .serif, .libron, .literata:
+            return .serif
+        }
+    }
+
+    func font(_ style: Font.TextStyle, scale: CGFloat = 1) -> Font {
+        guard scale == 1 else {
+            return font(size: Self.defaultSize(of: style) * scale, weight: .regular)
+        }
+        guard let face else {
+            return .system(style, design: design)
+        }
+        return .custom(face, size: Self.defaultSize(of: style), relativeTo: style)
+    }
+
+    func font(size: CGFloat, weight: Font.Weight) -> Font {
+        guard let face else {
+            return .system(size: size, weight: weight, design: design)
+        }
+        return .custom(face, size: size).weight(weight)
+    }
+
+    static func pointSize(of style: Font.TextStyle) -> CGFloat {
+        let platformStyle: UIFont.TextStyle = switch style {
+        case .extraLargeTitle2:
+            .extraLargeTitle2
+        case .extraLargeTitle:
+            .extraLargeTitle
+        case .largeTitle:
+            .largeTitle
+        case .title:
+            .title1
+        case .title2:
+            .title2
+        case .title3:
+            .title3
+        case .headline:
+            .headline
+        case .subheadline:
+            .subheadline
+        case .body:
+            .body
+        case .callout:
+            .callout
+        case .footnote:
+            .footnote
+        case .caption:
+            .caption1
+        case .caption2:
+            .caption2
+        @unknown default:
+            .body
+        }
+        return UIFont.preferredFont(forTextStyle: platformStyle).pointSize
+    }
+
+    private static func defaultSize(of style: Font.TextStyle) -> CGFloat {
+        let platformStyle: UIFont.TextStyle = switch style {
+        case .extraLargeTitle2:
+            .extraLargeTitle2
+        case .extraLargeTitle:
+            .extraLargeTitle
+        case .largeTitle:
+            .largeTitle
+        case .title:
+            .title1
+        case .title2:
+            .title2
+        case .title3:
+            .title3
+        case .headline:
+            .headline
+        case .subheadline:
+            .subheadline
+        case .callout:
+            .callout
+        case .footnote:
+            .footnote
+        case .caption:
+            .caption1
+        case .caption2:
+            .caption2
+        default:
+            .body
+        }
+        return UIFont.preferredFont(
+            forTextStyle: platformStyle,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+        ).pointSize
+    }
+}
+
+enum ReaderWidth: String, CaseIterable, Identifiable {
+    case comfortable, full
+
+    var id: String {
+        rawValue
+    }
+
+    var name: String {
+        switch self {
+        case .comfortable:
+            return "Comfortable"
+        case .full:
+            return "Full Width"
+        }
+    }
+
+    func maxContentWidth(in containerWidth: CGFloat) -> CGFloat? {
+        switch self {
+        case .comfortable:
+            return REEDMetrics.readingWidth(in: containerWidth)
+        case .full:
+            return nil
+        }
+    }
+}
+
+enum ReadingLineSide: String, CaseIterable, Identifiable {
+    case left, right
+
+    var id: String {
+        rawValue
+    }
+
+    var name: String {
+        switch self {
+        case .left:
+            return "Left"
+        case .right:
+            return "Right"
+        }
+    }
+
+    var alignment: Alignment {
+        switch self {
+        case .left:
+            return .leading
+        case .right:
+            return .trailing
+        }
+    }
+
+    var edge: Edge.Set {
+        switch self {
+        case .left:
+            return .leading
+        case .right:
+            return .trailing
+        }
+    }
+
+    var opposite: Edge.Set {
+        switch self {
+        case .left:
+            return .trailing
+        case .right:
+            return .leading
+        }
+    }
+}
+
+enum ReaderAppearance {
+    static let typeSizeKey = "readerTypeSize"
+    static let backgroundKey = "readerBackground"
+    static let fontKey = "readerFont"
+    static let widthKey = "readerWidth"
+    static let lineKey = "readerLine"
+    static let lineSideKey = "readerLineSide"
+    static let tapAdvanceLineKey = "readerTapAdvanceLine"
+    static let wordStartsKey = "readerWordStarts"
+    static let speedKey = "readerSpeedWordsPerMinute"
+    static let speedWordsKey = "readerSpeedWordsPerFrame"
+    static let speedOrientationKey = "readerSpeedOrientation"
+    static let optimalLineSpacing: CGFloat = 0.23
+
+    static let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
+    static let sizeScales: [CGFloat] = [0.82, 0.90, 0.95, 1.0, 1.12, 1.24, 1.38]
+    static let defaultSize = 3
+
+    static func sizeScale(for index: Int) -> CGFloat {
+        sizeScales[min(max(index, 0), sizeScales.count - 1)]
+    }
+}
+
+private struct ReaderTextScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    var readerTextScale: CGFloat {
+        get {
+            self[ReaderTextScaleKey.self]
+        }
+        set {
+            self[ReaderTextScaleKey.self] = newValue
+        }
+    }
+}
+
+struct ReaderAppearanceControls: View {
+    @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
+    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
+    @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
+    @AppStorage(ReaderAppearance.widthKey) private var width = ReaderWidth.comfortable
+
+    var body: some View {
+        ControlGroup {
+            Button("Smaller", systemImage: "textformat.size.smaller") {
+                size = max(size - 1, 0)
+            }
+            .disabled(size <= 0)
+            Button("Larger", systemImage: "textformat.size.larger") {
+                size = min(size + 1, ReaderAppearance.sizes.count - 1)
+            }
+            .disabled(size >= ReaderAppearance.sizes.count - 1)
+        }
+        .menuActionDismissBehavior(.disabled)
+        Picker("Background", selection: $background) {
+            ForEach(ReaderBackground.allCases) { option in
+                Label {
+                    Text(option.name)
+                } icon: {
+                    option.swatch
+                }
+                .tag(option)
+            }
+        }
+        .pickerStyle(.palette)
+        .menuActionDismissBehavior(.disabled)
+        Picker(selection: $font) {
+            ForEach(ReaderFont.allCases) { option in
+                Text(option.name).tag(option)
+            }
+        } label: {
+            Label("Font", systemImage: "textformat")
+            Text(font.name)
+        }
+        .pickerStyle(.menu)
+        Picker(selection: $width) {
+            ForEach(ReaderWidth.allCases) { option in
+                Text(option.name).tag(option)
+            }
+        } label: {
+            Label("Width", systemImage: "arrow.left.and.right")
+            Text(width.name)
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+struct ReaderAppearanceModifier: ViewModifier {
+    @AppStorage(ReaderAppearance.typeSizeKey) private var size = ReaderAppearance.defaultSize
+    @AppStorage(ReaderAppearance.backgroundKey) private var background = ReaderBackground.plain
+    @AppStorage(ReaderAppearance.fontKey) private var font = ReaderFont.system
+
+    func body(content: Content) -> some View {
+        let scale = ReaderAppearance.sizeScale(for: size)
+        content
+            .textual.fontScale(scale)
+            .font(font.font(.body))
+            .textual.paragraphStyle(ReaderParagraph(lineSpacing: ReaderAppearance.optimalLineSpacing))
+            .reedCanvasBackground(background.canvas)
+            .environment(\.readerTextScale, scale)
+            .environment(\.plateTint, background.plate)
+            .textual.inlineStyle(.default.link(.foregroundColor(background.link), .underlineStyle(.single)))
+    }
+}
+
+private struct ReaderParagraph: StructuredText.ParagraphStyle {
+    let lineSpacing: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textual.lineSpacing(.fontScaled(lineSpacing))
+            .textual.blockSpacing(.fontScaled(top: 0.8))
+    }
+}

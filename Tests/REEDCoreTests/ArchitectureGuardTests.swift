@@ -681,9 +681,9 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let searchSource = try String(contentsOf: root.appending(path: "App/REED/Library/SearchResults.swift"), encoding: .utf8)
-        let shelfSource = try String(contentsOf: root.appending(path: "App/REED/Shelf/ShelfScreen.swift"), encoding: .utf8)
-        let blockSource = try String(contentsOf: root.appending(path: "App/REED/Reader/BlockView.swift"), encoding: .utf8)
+        let searchSource = try String(contentsOf: AppSources.file(named: "SearchResults.swift"), encoding: .utf8)
+        let shelfSource = try String(contentsOf: AppSources.file(named: "ShelfScreen.swift"), encoding: .utf8)
+        let blockSource = try String(contentsOf: AppSources.file(named: "BlockView.swift"), encoding: .utf8)
 
         XCTAssertTrue(
             searchSource.contains("REEDCountTitle("),
@@ -726,9 +726,9 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let shelfSource = try String(contentsOf: root.appending(path: "App/REED/Shelf/ShelfScreen.swift"), encoding: .utf8)
-        let blockSource = try String(contentsOf: root.appending(path: "App/REED/Reader/BlockView.swift"), encoding: .utf8)
-        let coordinatorSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderCoordinator.swift"), encoding: .utf8)
+        let shelfSource = try String(contentsOf: AppSources.file(named: "ShelfScreen.swift"), encoding: .utf8)
+        let blockSource = try String(contentsOf: AppSources.file(named: "PlateView.swift"), encoding: .utf8)
+        let coordinatorSource = try String(contentsOf: AppSources.file(named: "ReaderCoordinator.swift"), encoding: .utf8)
 
         XCTAssertTrue(
             shelfSource.contains("@AppStorage(ReaderAppearance.fontKey)"),
@@ -762,22 +762,23 @@ final class ArchitectureGuardTests: XCTestCase {
             "PlateView must keep readButton mounted so releasing a swipe collapses it smoothly with the plate spring"
         )
 
-        let readerSettingsSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReaderSettings.swift"), encoding: .utf8)
-        let lineSource = try String(contentsOf: root.appending(path: "App/REED/Reader/ReadingLineView.swift"), encoding: .utf8)
+        let readerSettingsSource = try String(contentsOf: AppSources.file(named: "ReaderSettings.swift"), encoding: .utf8)
+        let readerAppearanceSource = try String(contentsOf: AppSources.file(named: "ReaderAppearance.swift"), encoding: .utf8)
+        let lineSource = try String(contentsOf: AppSources.file(named: "ReadingLineView.swift"), encoding: .utf8)
         XCTAssertFalse(
             readerSettingsSource.contains("Scroll Line to Top"),
             "ReaderMenu must not expose the removed Scroll Line to Top toggle"
         )
         XCTAssertFalse(
-            readerSettingsSource.contains("lineAutoScrollKey"),
+            readerAppearanceSource.contains("lineAutoScrollKey"),
             "ReaderAppearance must not define the removed lineAutoScrollKey"
         )
         XCTAssertFalse(
             lineSource.contains("lineAutoScrollKey"),
             "ReadingLineView must not reference the removed lineAutoScrollKey"
         )
-        let fontScaleRange = try XCTUnwrap(readerSettingsSource.range(of: ".textual.fontScale(scale)"))
-        let bodyFontRange = try XCTUnwrap(readerSettingsSource.range(of: ".font(font.font(.body))"))
+        let fontScaleRange = try XCTUnwrap(readerAppearanceSource.range(of: ".textual.fontScale(scale)"))
+        let bodyFontRange = try XCTUnwrap(readerAppearanceSource.range(of: ".font(font.font(.body))"))
         XCTAssertLessThan(
             fontScaleRange.lowerBound,
             bodyFontRange.lowerBound,
@@ -823,8 +824,8 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let searchSource = try String(contentsOf: root.appending(path: "App/REED/Library/SearchResults.swift"), encoding: .utf8)
-        let settingsSource = try String(contentsOf: root.appending(path: "App/REED/Settings/SettingsScreen.swift"), encoding: .utf8)
+        let searchSource = try String(contentsOf: AppSources.file(named: "SearchResults.swift"), encoding: .utf8)
+        let settingsSource = try String(contentsOf: AppSources.file(named: "SettingsScreen.swift"), encoding: .utf8)
 
         if let articleSectionStart = searchSource.range(of: "private func articleSection(") {
             let sectionSlice = searchSource[articleSectionStart.lowerBound...]

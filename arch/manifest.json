@@ -23,6 +23,7 @@
     "Sync": 2,
     "Server": 2,
     "Import": 2,
+    "SharedUI": 2,
     "Library": 3,
     "Reader": 3,
     "Video": 3,
@@ -114,6 +115,7 @@
   },
   "scroll_item_files": [
     "BlockView.swift",
+    "PlateView.swift",
     "ItemTile.swift",
     "ItemList.swift",
     "Collections.swift",

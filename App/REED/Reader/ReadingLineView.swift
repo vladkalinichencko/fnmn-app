@@ -3,50 +3,6 @@ import SwiftUI
 import REEDDesignSystem
 import UIKit
 
-enum ReadingLineSide: String, CaseIterable, Identifiable {
-    case left, right
-
-    var id: String {
-        rawValue
-    }
-
-    var name: String {
-        switch self {
-        case .left:
-            return "Left"
-        case .right:
-            return "Right"
-        }
-    }
-
-    var alignment: Alignment {
-        switch self {
-        case .left:
-            return .leading
-        case .right:
-            return .trailing
-        }
-    }
-
-    var edge: Edge.Set {
-        switch self {
-        case .left:
-            return .leading
-        case .right:
-            return .trailing
-        }
-    }
-
-    var opposite: Edge.Set {
-        switch self {
-        case .left:
-            return .trailing
-        case .right:
-            return .leading
-        }
-    }
-}
-
 struct ReadingLineView: View {
     let reader: ReaderCoordinator
     @Environment(\.colorScheme) private var colorScheme

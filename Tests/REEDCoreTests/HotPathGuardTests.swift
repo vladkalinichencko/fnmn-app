@@ -60,8 +60,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testCoverImagesDoNotUseLiveBlurFilter() throws {
-        let itemTileURL = try repoRoot()
-            .appending(path: "App/REED/Library/ItemTile.swift")
+        let itemTileURL = try AppSources.file(named: "ItemTile.swift")
         let source = try String(contentsOf: itemTileURL, encoding: .utf8)
         XCTAssertFalse(
             source.contains(".blur("),
@@ -99,8 +98,7 @@ final class HotPathGuardTests: XCTestCase {
             diskImageBody.contains("Self.materializeBitmap("),
             "diskImage must materialize cached thumbnails into a flat bitmap so CoreAnimation never calls CopyIOSurface on the main thread"
         )
-        let cellURL = try repoRoot()
-            .appending(path: "App/REED/Library/CardCollectionCell.swift")
+        let cellURL = try AppSources.file(named: "CardCollectionCell.swift")
         let cellSource = try String(contentsOf: cellURL, encoding: .utf8)
         XCTAssertTrue(
             cellSource.contains("REEDCardVignette.nineSlice("),
@@ -109,8 +107,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testCardCollectionCellClampsTextWithoutFullCountScan() throws {
-        let cellURL = try repoRoot()
-            .appending(path: "App/REED/Library/CardCollectionCell.swift")
+        let cellURL = try AppSources.file(named: "CardCollectionCell.swift")
         let source = try String(contentsOf: cellURL, encoding: .utf8)
         XCTAssertFalse(
             source.contains("excerptLabel.numberOfLines = 0"),
@@ -173,7 +170,7 @@ final class HotPathGuardTests: XCTestCase {
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
         )
 
-        let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderSettings.swift"), encoding: .utf8)
+        let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderAppearance.swift"), encoding: .utf8)
         XCTAssertTrue(
             settingsSource.contains(".reedCanvasBackground(background.canvas)"),
             "ReaderAppearanceModifier must attach its canvas directly without an identity-splitting branch"
@@ -242,8 +239,9 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testPlateViewMountsMarginNoteConditionallyAndParsesPlainTextLazily() throws {
+        let plateSource = try String(contentsOf: AppSources.file(named: "PlateView.swift"), encoding: .utf8)
         let source = try String(contentsOf: AppSources.file(named: "BlockView.swift"), encoding: .utf8)
-        let plateView = try XCTUnwrap(declarationBody("struct PlateView<", in: source))
+        let plateView = try XCTUnwrap(declarationBody("struct PlateView<", in: plateSource))
         let body = try XCTUnwrap(declarationBody("var body: some View", in: plateView))
 
         XCTAssertTrue(body.contains("MarginNote("), "PlateView.body no longer mounts MarginNote")
