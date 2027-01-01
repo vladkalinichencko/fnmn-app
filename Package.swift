@@ -39,6 +39,10 @@ let package = Package(
             dependencies: ["CorePrimitives"]
         ),
         .testTarget(
+            name: "FolderSyncTests",
+            dependencies: ["FolderSync"]
+        ),
+        .testTarget(
             name: "SearchEngineTests",
             dependencies: ["SearchEngine"]
         ),

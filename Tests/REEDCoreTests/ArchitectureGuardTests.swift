@@ -342,7 +342,7 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appending(path: "Sources/REEDCore/LibraryFile.swift")
+            .appending(path: "Sources/REEDCore/LibraryFile+Deliveries.swift")
         let diskSource = try String(contentsOf: libraryFile, encoding: .utf8)
         let deliveries = try XCTUnwrap(body(of: "func changedDeliveries(", in: diskSource))
         XCTAssertFalse(deliveries.contains("unreadJournalEvents("))

@@ -6,7 +6,7 @@ public enum CloudFolder {
         try requireLocal(item)
     }
 
-    static func requireLocal(_ item: URL) throws {
+    public static func requireLocal(_ item: URL) throws {
         let missingFiles = missing(in: item)
         start(missingFiles)
         guard missingFiles.isEmpty else {

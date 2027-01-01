@@ -79,7 +79,9 @@
   "allowed_adapters": {
     "posix_fs": ["LibraryStoragePort.swift", "LibraryFile.swift", "PosixStatScanner.swift", "StorageEntryScanner.swift"],
     "file_manager": [
-      "LibraryStoragePort.swift", "LibraryFile.swift", "CloudFolder.swift", "PerArticleState.swift",
+      "LibraryStoragePort.swift", "LibraryFile.swift", "LibraryFile+Deliveries.swift",
+      "LibraryFile+SearchBodies.swift", "LibraryFile+PerArticleSync.swift", "LibraryFile+Journal.swift",
+      "CloudFolder.swift", "PerArticleState.swift",
       "CaptureInbox.swift", "LocalCatalogCache.swift", "ImageFiles.swift", "DeliveryArchive.swift",
       "AudioNarrationPlayer.swift", "WidgetSnapshotBuilder.swift", "WidgetSnapshot.swift",
       "LiveServerControlAdapter.swift", "ServerProcess.swift", "ShareViewController.swift",

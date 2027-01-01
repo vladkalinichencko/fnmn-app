@@ -463,7 +463,7 @@ final class HotPathGuardTests: XCTestCase {
 
     func testScanPerArticleStatesUsesLstatAndSkipsPerItemCloudQueriesOnCacheHit() throws {
         let root = try repoRoot()
-        let libraryFileURL = root.appending(path: "Sources/REEDCore/LibraryFile.swift")
+        let libraryFileURL = root.appending(path: "Sources/REEDCore/LibraryFile+PerArticleSync.swift")
         let source = try String(contentsOf: libraryFileURL, encoding: .utf8)
         let method = try XCTUnwrap(declarationBody("private nonisolated static func scanPerArticleStates(", in: source))
         let collectionsRange = try XCTUnwrap(method.range(of: "var collections = CollectionsIndex()"))
