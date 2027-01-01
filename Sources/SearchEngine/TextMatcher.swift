@@ -10,7 +10,7 @@ public struct TextMatch: Equatable, Sendable {
     }
 }
 
-public enum ReadingSearch {
+public enum TextMatcher {
     private static let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
 
     @concurrent

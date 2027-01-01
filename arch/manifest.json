@@ -84,7 +84,7 @@
       "AudioNarrationPlayer.swift", "WidgetSnapshotBuilder.swift", "WidgetSnapshot.swift",
       "LiveServerControlAdapter.swift", "ServerProcess.swift", "ShareViewController.swift",
       "LibraryImporter.swift", "DeliverySync.swift", "JournalSync.swift", "LibraryModel.swift",
-      "ServerClient.swift", "LibraryFolderScreen.swift"
+      "ServerClient.swift", "LibraryFolderScreen.swift", "FullTextDatabase.swift"
     ],
     "file_coordination": ["LibraryFile.swift", "PerArticleState.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],

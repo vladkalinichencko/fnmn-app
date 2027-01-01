@@ -1,374 +1,35 @@
 import CryptoKit
 import Foundation
-import os
-import SQLite3
+@_exported import SearchEngine
+
+public typealias ReadingSearch = TextMatcher
 
 public struct SearchIndex: Sendable {
-    private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    private static let schemaVersion = "u61-v3"
-    private static let maxTotalHits = 5_000
-    private static let streamBatchLimit = 25
+    private let database: FullTextDatabase?
 
-    private enum OpenMode {
-        case readOnlyExisting
-        case readWriteExisting
-        case readWriteCreate
-    }
-
-    private final class Database: @unchecked Sendable {
-        let queue = DispatchQueue(label: "reed.search.sqlite", qos: .userInitiated)
-        let db: OpaquePointer
-        let cancelFlag = OSAllocatedUnfairLock(initialState: false)
-
-        init?(path: String, mode: OpenMode) {
-            let flags: Int32
-            switch mode {
-            case .readOnlyExisting:
-                flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-            case .readWriteExisting:
-                flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
-            case .readWriteCreate:
-                flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-            }
-            var handle: OpaquePointer?
-            guard sqlite3_open_v2(
-                path,
-                &handle,
-                flags,
-                nil
-            ) == SQLITE_OK, let handle else {
-                if let handle {
-                    sqlite3_close(handle)
-                }
-                return nil
-            }
-            db = handle
-            if mode == .readWriteCreate {
-                sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", nil, nil, nil)
-                sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nil, nil, nil)
-            }
-            let context = Unmanaged.passUnretained(self).toOpaque()
-            sqlite3_progress_handler(
-                db,
-                2_000,
-                { pointer in
-                    guard let pointer else {
-                        return 0
-                    }
-                    let instance = Unmanaged<Database>.fromOpaque(pointer).takeUnretainedValue()
-                    return instance.cancelFlag.withLock { $0 } ? 1 : 0
-                },
-                context
-            )
-        }
-
-        deinit {
-            sqlite3_progress_handler(db, 0, nil, nil)
-            sqlite3_close(db)
-        }
-
-        func hasDocsTable() -> Bool {
-            queue.sync {
-                let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs' LIMIT 1;"
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                    return false
-                }
-                defer {
-                    sqlite3_finalize(statement)
-                }
-                return sqlite3_step(statement) == SQLITE_ROW
-            }
-        }
-
-        func storedMetadata(key: String) -> String? {
-            queue.sync {
-                let sql = "SELECT value FROM meta WHERE key = ? LIMIT 1;"
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                    return nil
-                }
-                defer {
-                    sqlite3_finalize(statement)
-                }
-                sqlite3_bind_text(statement, 1, key, -1, SearchIndex.sqliteTransient)
-                guard sqlite3_step(statement) == SQLITE_ROW,
-                      let rawValue = sqlite3_column_text(statement, 0) else {
-                    return nil
-                }
-                return String(cString: rawValue)
-            }
-        }
-
-        func storedSignature() -> String? {
-            storedMetadata(key: "signature")
-        }
-
-        func rebuild(
-            signature: String,
-            incomplete: Bool,
-            bodies: [String: SearchBody],
-            plainText: @Sendable (String) -> String
-        ) -> Bool {
-            queue.sync {
-                let createSQL = """
-                DROP TABLE IF EXISTS docs;
-                DROP TABLE IF EXISTS meta;
-                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-                CREATE VIRTUAL TABLE docs USING fts5(
-                    item_id UNINDEXED,
-                    kind UNINDEXED,
-                    piece UNINDEXED,
-                    seconds UNINDEXED,
-                    text,
-                    tokenize='unicode61 remove_diacritics 2'
-                );
-                """
-                guard sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK else {
-                    return false
-                }
-                sqlite3_exec(db, "PRAGMA synchronous=OFF;", nil, nil, nil)
-                sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil)
-                let sql = "INSERT INTO docs(item_id, kind, piece, seconds, text) VALUES (?, ?, ?, ?, ?);"
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                    sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
-                    return false
-                }
-                defer {
-                    sqlite3_finalize(statement)
-                }
-
-                for (_, body) in bodies {
-                    for paragraph in body.paragraphs {
-                        let clean = plainText(paragraph.markdown)
-                        guard !clean.isEmpty else {
-                            continue
-                        }
-                        bindAndStep(
-                            statement,
-                            itemID: body.materialID,
-                            kind: 0,
-                            piece: paragraph.piece,
-                            seconds: nil,
-                            text: clean
-                        )
-                    }
-                    for cue in body.cues {
-                        let clean = plainText(cue.text)
-                        guard !clean.isEmpty else {
-                            continue
-                        }
-                        bindAndStep(
-                            statement,
-                            itemID: body.materialID,
-                            kind: 1,
-                            piece: nil,
-                            seconds: cue.seconds,
-                            text: clean
-                        )
-                    }
-                }
-
-                var metaStatement: OpaquePointer?
-                let metaSQL = "INSERT INTO meta(key, value) VALUES (?, ?);"
-                if sqlite3_prepare_v2(db, metaSQL, -1, &metaStatement, nil) == SQLITE_OK, let metaStatement {
-                    sqlite3_bind_text(metaStatement, 1, "signature", -1, SearchIndex.sqliteTransient)
-                    sqlite3_bind_text(metaStatement, 2, signature, -1, SearchIndex.sqliteTransient)
-                    sqlite3_step(metaStatement)
-                    sqlite3_reset(metaStatement)
-                    sqlite3_clear_bindings(metaStatement)
-                    sqlite3_bind_text(metaStatement, 1, "incomplete", -1, SearchIndex.sqliteTransient)
-                    sqlite3_bind_text(metaStatement, 2, incomplete ? "1" : "0", -1, SearchIndex.sqliteTransient)
-                    sqlite3_step(metaStatement)
-                    sqlite3_finalize(metaStatement)
-                }
-                sqlite3_exec(db, "COMMIT;", nil, nil, nil)
-                sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nil, nil, nil)
-                return true
-            }
-        }
-
-        private func bindAndStep(
-            _ statement: OpaquePointer,
-            itemID: String,
-            kind: Int32,
-            piece: Int?,
-            seconds: Double?,
-            text: String
-        ) {
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
-            sqlite3_bind_text(statement, 1, itemID, -1, SearchIndex.sqliteTransient)
-            sqlite3_bind_int(statement, 2, kind)
-            if let piece {
-                sqlite3_bind_int64(statement, 3, Int64(piece))
-            } else {
-                sqlite3_bind_null(statement, 3)
-            }
-            if let seconds {
-                sqlite3_bind_double(statement, 4, seconds)
-            } else {
-                sqlite3_bind_null(statement, 4)
-            }
-            sqlite3_bind_text(statement, 5, text, -1, SearchIndex.sqliteTransient)
-            sqlite3_step(statement)
-        }
-
-        func streamQuery(foldedQuery: String, originalQuery: String) -> AsyncStream<[SearchHit]> {
-            AsyncStream { continuation in
-                continuation.onTermination = { [weak self] termination in
-                    if case .cancelled = termination {
-                        self?.cancelFlag.withLock { $0 = true }
-                    }
-                }
-                self.queue.async { [weak self] in
-                    defer {
-                        continuation.finish()
-                    }
-                    guard let self else {
-                        return
-                    }
-                    if self.cancelFlag.withLock({ $0 }) {
-                        return
-                    }
-                    guard let matchExpression = Self.ftsExpression(from: foldedQuery) else {
-                        return
-                    }
-                    let sql = """
-                    SELECT item_id, kind, piece, seconds, text
-                    FROM docs
-                    WHERE docs MATCH ?
-                    LIMIT ?;
-                    """
-                    var statement: OpaquePointer?
-                    guard sqlite3_prepare_v2(self.db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                        return
-                    }
-                    defer {
-                        sqlite3_finalize(statement)
-                    }
-
-                    sqlite3_bind_text(statement, 1, matchExpression, -1, SearchIndex.sqliteTransient)
-                    sqlite3_bind_int(statement, 2, Int32(SearchIndex.maxTotalHits))
-
-                    var currentItemID: String?
-                    var currentBatch: [SearchHit] = []
-                    while sqlite3_step(statement) == SQLITE_ROW {
-                        if self.cancelFlag.withLock({ $0 }) {
-                            return
-                        }
-                        guard let rawItemID = sqlite3_column_text(statement, 0),
-                              let rawTextPointer = sqlite3_column_text(statement, 4) else {
-                            continue
-                        }
-                        let itemID = String(cString: rawItemID)
-                        let rawText = String(cString: rawTextPointer)
-                        guard let firstSpan = ReadingSearch.spans(of: originalQuery, in: rawText, wholeWords: true).first else {
-                            continue
-                        }
-                        let kindCode = sqlite3_column_int(statement, 1)
-                        let source: SearchSource = kindCode == 1 ? .transcript : .text
-                        let piece: Int? = sqlite3_column_type(statement, 2) == SQLITE_NULL
-                            ? nil
-                            : Int(sqlite3_column_int64(statement, 2))
-                        let seconds: Double? = sqlite3_column_type(statement, 3) == SQLITE_NULL
-                            ? nil
-                            : sqlite3_column_double(statement, 3)
-                        let excerpt = SearchExcerpt.around(rawText, span: firstSpan)
-                        let hit = SearchHit(
-                            itemID: itemID,
-                            source: source,
-                            piece: piece,
-                            seconds: seconds,
-                            text: excerpt.text,
-                            span: excerpt.span
-                        )
-                        if let activeItemID = currentItemID, activeItemID != itemID {
-                            continuation.yield(currentBatch)
-                            currentBatch.removeAll(keepingCapacity: true)
-                        }
-                        currentItemID = itemID
-                        currentBatch.append(hit)
-                        if currentBatch.count >= SearchIndex.streamBatchLimit {
-                            continuation.yield(currentBatch)
-                            currentBatch.removeAll(keepingCapacity: true)
-                        }
-                    }
-                    if !currentBatch.isEmpty {
-                        continuation.yield(currentBatch)
-                    }
-                }
-            }
-        }
-
-        private static func ftsExpression(from foldedQuery: String) -> String? {
-            let tokens = foldedQuery
-                .split { character in
-                    !(character.isLetter || character.isNumber)
-                }
-                .map { token in
-                    String(token).replacingOccurrences(of: "\"", with: "\"\"")
-                }
-                .filter { !$0.isEmpty }
-            guard !tokens.isEmpty else {
-                return nil
-            }
-            if tokens.count == 1 {
-                return "\"\(tokens[0])\""
-            }
-            let phrase = tokens.joined(separator: " ")
-            return "\"\(phrase)\""
-        }
-    }
-
-    private let database: Database?
-    private let storedSignatureValue: String?
-
-    private init(database: Database?, storedSignature: String? = nil) {
+    private init(database: FullTextDatabase?) {
         self.database = database
-        self.storedSignatureValue = storedSignature
     }
 
     public func isCurrent(forManifest manifestSignature: String) -> Bool {
-        storedSignatureValue == Self.qualifiedSignature(manifestSignature)
+        database?.isCurrent(forManifest: manifestSignature) ?? false
     }
 
     public static func openExisting(
         storageURL: URL,
         expectedManifestSignature: String? = nil
     ) async -> (index: SearchIndex, isUpToDate: Bool, incomplete: Bool)? {
-        await Task.detached(priority: .userInitiated) {
-            guard FileManager.default.fileExists(atPath: storageURL.path) else {
-                return nil
-            }
-            let candidate: Database?
-            if let readOnly = Database(path: storageURL.path, mode: .readOnlyExisting),
-               readOnly.hasDocsTable() {
-                candidate = readOnly
-            } else if let readWrite = Database(path: storageURL.path, mode: .readWriteExisting),
-                      readWrite.hasDocsTable() {
-                candidate = readWrite
-            } else {
-                return nil
-            }
-            guard let database = candidate else {
-                return nil
-            }
-            let storedSignature = database.storedSignature()
-            let incomplete = database.storedMetadata(key: "incomplete") == "1"
-            let isUpToDate: Bool
-            if let expectedManifestSignature {
-                isUpToDate = storedSignature == Self.qualifiedSignature(expectedManifestSignature)
-            } else {
-                isUpToDate = storedSignature?.hasPrefix("\(Self.schemaVersion):") == true
-            }
-            return (
-                index: SearchIndex(database: database, storedSignature: storedSignature),
-                isUpToDate: isUpToDate,
-                incomplete: incomplete
-            )
-        }.value
+        guard let opened = await FullTextDatabase.openExisting(
+            storageURL: storageURL,
+            expectedManifestSignature: expectedManifestSignature
+        ) else {
+            return nil
+        }
+        return (
+            index: SearchIndex(database: opened.database),
+            isUpToDate: opened.isUpToDate,
+            incomplete: opened.incomplete
+        )
     }
 
     public static func load(
@@ -378,120 +39,19 @@ public struct SearchIndex: Sendable {
         manifestSignature: String? = nil,
         incomplete: Bool = false
     ) async -> SearchIndex {
-        let signature = manifestSignature.map(Self.qualifiedSignature)
-            ?? Self.qualifiedSignature(Self.computeSignature(for: bodies))
-        let database = await Task.detached(priority: .userInitiated) { () -> Database? in
-            if let storageURL {
-                try? FileManager.default.createDirectory(
-                    at: storageURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                if FileManager.default.fileExists(atPath: storageURL.path),
-                   let existing = Database(path: storageURL.path, mode: .readOnlyExisting),
-                   existing.hasDocsTable(),
-                   existing.storedSignature() == signature {
-                    return existing
-                }
-                let tempURL = storageURL.appendingPathExtension("building-\(UUID().uuidString)")
-                Self.removeDatabaseFiles(at: tempURL)
-                let built = Self.writeDatabase(
-                    at: tempURL,
-                    signature: signature,
-                    incomplete: incomplete,
-                    bodies: bodies,
-                    plainText: plainText
-                )
-                guard built else {
-                    Self.removeDatabaseFiles(at: tempURL)
-                    return nil
-                }
-                guard rename(tempURL.path, storageURL.path) == 0 else {
-                    Self.removeDatabaseFiles(at: tempURL)
-                    return nil
-                }
-                return Database(path: storageURL.path, mode: .readOnlyExisting)
-            }
-            guard let memory = Database(path: ":memory:", mode: .readWriteCreate) else {
-                return nil
-            }
-            _ = memory.rebuild(
-                signature: signature,
-                incomplete: incomplete,
-                bodies: bodies,
-                plainText: plainText
-            )
-            return memory
-        }.value
-        return SearchIndex(database: database, storedSignature: signature)
-    }
-
-    private static func writeDatabase(
-        at url: URL,
-        signature: String,
-        incomplete: Bool,
-        bodies: [String: SearchBody],
-        plainText: @Sendable (String) -> String
-    ) -> Bool {
-        guard let builder = Database(path: url.path, mode: .readWriteCreate) else {
-            return false
-        }
-        return builder.rebuild(
+        let signature = manifestSignature ?? Self.computeSignature(for: bodies)
+        let database = await FullTextDatabase.load(
             signature: signature,
-            incomplete: incomplete,
-            bodies: bodies,
-            plainText: plainText
-        )
-    }
-
-    private static func removeDatabaseFiles(at url: URL) {
-        let manager = FileManager.default
-        try? manager.removeItem(at: url)
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-wal"))
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-shm"))
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-journal"))
-    }
-
-    private static func qualifiedSignature(_ raw: String) -> String {
-        "\(schemaVersion):\(raw)"
-    }
-
-    private struct ReplacementRule: @unchecked Sendable {
-        let regex: NSRegularExpression
-        let template: String
-
-        init(_ pattern: String, _ template: String) {
-            self.regex = try! NSRegularExpression(pattern: pattern)
-            self.template = template
+            storageURL: storageURL,
+            incomplete: incomplete
+        ) {
+            Self.records(from: bodies, plainText: plainText)
         }
+        return SearchIndex(database: database)
     }
-
-    private static let fastPlainTextRules: [ReplacementRule] = [
-        ReplacementRule(#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
-        ReplacementRule(#"\[([^\]]*)\]\([^)]*\)"#, "$1"),
-        ReplacementRule(#"\\(?:text|mathrm|mathbf|mathit|mathcal|operatorname)\{([^}]*)\}"#, "$1"),
-        ReplacementRule(#"\\(?:l?dots|cdots|vdots|ddots)\b"#, "…"),
-        ReplacementRule(#"\\(?:left|right|big|Big|bigg|Bigg)\b"#, ""),
-        ReplacementRule(#"\\[,;:! ]"#, " "),
-        ReplacementRule(#"\\[a-zA-Z]+\*?"#, " "),
-        ReplacementRule(#"\$\$([^$]*)\$\$"#, "$1"),
-        ReplacementRule(#"\$([^$]*)\$"#, "$1"),
-        ReplacementRule(#"\\\[|\\\]|\\\(|\\\)"#, " "),
-        ReplacementRule(#"[*_~`#{}^]"#, ""),
-        ReplacementRule(#"\s+"#, " "),
-        ReplacementRule(#"[ ]+([,;:.!?\)\]])"#, "$1"),
-        ReplacementRule(#"([\(\[])[ ]+"#, "$1")
-    ]
 
     public static func fastPlainText(_ markdown: String) -> String {
-        let buffer = NSMutableString(string: markdown)
-        for rule in fastPlainTextRules {
-            rule.regex.replaceMatches(
-                in: buffer,
-                range: NSRange(location: 0, length: buffer.length),
-                withTemplate: rule.template
-            )
-        }
-        return (buffer as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        PlainTextExtractor.extract(markdown)
     }
 
     public static func bodyHits(
@@ -506,7 +66,7 @@ public struct SearchIndex: Sendable {
         for paragraph in body.paragraphs {
             let clean = plainText(paragraph.markdown)
             guard !clean.isEmpty,
-                  let firstSpan = ReadingSearch.spans(of: query, in: clean, wholeWords: true).first else {
+                  let firstSpan = TextMatcher.spans(of: query, in: clean, wholeWords: true).first else {
                 continue
             }
             let excerpt = SearchExcerpt.around(clean, span: firstSpan)
@@ -523,7 +83,7 @@ public struct SearchIndex: Sendable {
         for cue in body.cues {
             let clean = plainText(cue.text)
             guard !clean.isEmpty,
-                  let firstSpan = ReadingSearch.spans(of: query, in: clean, wholeWords: true).first else {
+                  let firstSpan = TextMatcher.spans(of: query, in: clean, wholeWords: true).first else {
                 continue
             }
             let excerpt = SearchExcerpt.around(clean, span: firstSpan)
@@ -540,9 +100,49 @@ public struct SearchIndex: Sendable {
         return results
     }
 
+    private static func records(
+        from bodies: [String: SearchBody],
+        plainText: @Sendable (String) -> String
+    ) -> [FullTextRecord] {
+        var result: [FullTextRecord] = []
+        for (_, body) in bodies {
+            for paragraph in body.paragraphs {
+                let clean = plainText(paragraph.markdown)
+                guard !clean.isEmpty else {
+                    continue
+                }
+                result.append(
+                    FullTextRecord(
+                        documentID: body.materialID,
+                        kind: 0,
+                        piece: paragraph.piece,
+                        seconds: nil,
+                        text: clean
+                    )
+                )
+            }
+            for cue in body.cues {
+                let clean = plainText(cue.text)
+                guard !clean.isEmpty else {
+                    continue
+                }
+                result.append(
+                    FullTextRecord(
+                        documentID: body.materialID,
+                        kind: 1,
+                        piece: nil,
+                        seconds: cue.seconds,
+                        text: clean
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     private static func computeSignature(for bodies: [String: SearchBody]) -> String {
         var hasher = SHA256()
-        hasher.update(data: Data(schemaVersion.utf8))
+        hasher.update(data: Data(FullTextDatabase.schemaVersion.utf8))
         let separator = Data([0])
         for key in bodies.keys.sorted() {
             guard let body = bodies[key] else {
@@ -579,12 +179,12 @@ public struct SearchIndex: Sendable {
 
         let foldedQuery = TextFold.folded(query)
         let materialHits: [SearchHit] = articles.compactMap { article in
-            guard !ReadingSearch.spans(of: query, in: article.searchText, wholeWords: true).isEmpty else {
+            guard !TextMatcher.spans(of: query, in: article.searchText, wholeWords: true).isEmpty else {
                 return nil
             }
             let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-            let summarySpan = ReadingSearch.spans(of: query, in: summaryText, wholeWords: true).first
-                ?? ReadingSearch.spans(of: query, in: summaryText).first
+            let summarySpan = TextMatcher.spans(of: query, in: summaryText, wholeWords: true).first
+                ?? TextMatcher.spans(of: query, in: summaryText).first
             return SearchHit(
                 itemID: article.material.id,
                 source: .material,
@@ -600,12 +200,22 @@ public struct SearchIndex: Sendable {
         var yieldedItemIDs: Set<String> = []
 
         if let database {
-            database.cancelFlag.withLock { $0 = false }
+            database.resetCancellation()
             let stream = database.streamQuery(foldedQuery: foldedQuery, originalQuery: query)
             await withTaskCancellationHandler {
-                for await batch in stream {
+                for await rawBatch in stream {
                     guard !Task.isCancelled else {
                         return
+                    }
+                    let batch = rawBatch.map { match in
+                        SearchHit(
+                            itemID: match.documentID,
+                            source: match.kind == 1 ? .transcript : .text,
+                            piece: match.piece,
+                            seconds: match.seconds,
+                            text: match.text,
+                            span: match.span
+                        )
                     }
                     collectedHits += batch
                     guard let itemID = batch.first?.itemID else {
@@ -618,7 +228,7 @@ public struct SearchIndex: Sendable {
                     await yield(materialPrefix + batch)
                 }
             } onCancel: {
-                database.cancelFlag.withLock { $0 = true }
+                database.cancelQuery()
             }
             guard !Task.isCancelled else {
                 return []
@@ -640,7 +250,7 @@ public struct SearchIndex: Sendable {
             } else {
                 continue
             }
-            if let firstSpan = ReadingSearch.spans(of: query, in: matchedText, wholeWords: true).first {
+            if let firstSpan = TextMatcher.spans(of: query, in: matchedText, wholeWords: true).first {
                 let excerpt = SearchExcerpt.around(matchedText, span: firstSpan)
                 annotationHits.append(
                     SearchHit(
@@ -688,11 +298,11 @@ public struct SearchIndex: Sendable {
 
         if collectedHits.isEmpty {
             let fuzzyHits: [SearchHit] = articles.compactMap { article in
-                guard ReadingSearch.fuzzyMatches(query: query, in: article.searchText) else {
+                guard TextMatcher.fuzzyMatches(query: query, in: article.searchText) else {
                     return nil
                 }
                 let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-                let summarySpan = ReadingSearch.fuzzySpans(query: query, in: summaryText).first
+                let summarySpan = TextMatcher.fuzzySpans(query: query, in: summaryText).first
                 return SearchHit(
                     itemID: article.material.id,
                     source: .material,
