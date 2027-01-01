@@ -78,7 +78,16 @@ struct SearchResults: View {
             }
         }
         .task(id: "\(library.searchRevision):\(query)") {
-            await search()
+            expandedArticleIDs = []
+            await SearchExecutionRunner.run(
+                query: query,
+                sort: sort,
+                library: library,
+                include: include
+            ) { nextState, nextGroups in
+                state = nextState
+                collectionGroups = nextGroups
+            }
         }
         .onChange(of: sort) {
             guard case let .ready(completedQuery, _) = state,
@@ -222,56 +231,6 @@ struct SearchResults: View {
                 library.progress.readings[itemID]?.openedAt
             }
         )
-    }
-
-    private func search() async {
-        expandedArticleIDs = []
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            state = .idle
-            collectionGroups = []
-            return
-        }
-        let activeQuery = query
-        state = .searching(activeQuery, [])
-        try? await Task.sleep(for: .milliseconds(160))
-        guard !Task.isCancelled else {
-            return
-        }
-        collectionGroups = []
-        let searchHits = await library.search(activeQuery) { incomingHits in
-            guard !Task.isCancelled else {
-                return
-            }
-            let filteredHits = incomingHits.filter { searchHit in
-                include?(searchHit) ?? true
-            }
-            state.absorb(incomingHits, needle: activeQuery)
-            guard !filteredHits.isEmpty else {
-                return
-            }
-            collectionGroups = SearchCollectionGroup.appending(
-                filteredHits,
-                to: collectionGroups,
-                query: activeQuery,
-                titleOf: { itemID in
-                    library.queries.item(itemID)?.title ?? itemID
-                },
-                collectionsOf: { itemID in
-                    let albums = library.snapshot.albums(of: itemID)
-                    return albums.isEmpty ? ["Unsorted"] : albums
-                }
-            )
-        }
-
-        guard !Task.isCancelled else {
-            return
-        }
-        state = .ready(activeQuery, searchHits)
-        if sort != .standard {
-            rebuildGroups()
-        } else if collectionGroups.isEmpty && !searchHits.isEmpty {
-            rebuildGroups()
-        }
     }
 }
 

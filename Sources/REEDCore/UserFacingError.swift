@@ -191,122 +191,46 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         fallbackRetry: RetryKind?,
         severity: Severity
     ) -> UserFacingIssue? {
+        let resolved: (code: String, summary: String, fallbackDetail: String, retry: RetryKind?)
         switch code {
         case "captions_unavailable", "captions_missing", "no_captions", "subtitles_unavailable":
-            return UserFacingIssue(
-                code: code,
-                summary: "Captions were not available for this video.",
-                detail: detail.isEmpty ? "Captions could not be fetched." : detail,
-                retryAction: fallbackRetry ?? .captions,
-                severity: severity
-            )
+            resolved = (code, "Captions were not available for this video.", "Captions could not be fetched.", fallbackRetry ?? .captions)
         case "captions_rate_limited", "youtube_rate_limited":
-            return UserFacingIssue(
-                code: code,
-                summary: "YouTube temporarily rate-limited captions.",
-                detail: detail.isEmpty ? "Rate limited while fetching captions." : detail,
-                retryAction: fallbackRetry ?? .captions,
-                severity: severity
-            )
+            resolved = (code, "YouTube temporarily rate-limited captions.", "Rate limited while fetching captions.", fallbackRetry ?? .captions)
         case "timeout", "job_timeout", "server_timeout":
-            return UserFacingIssue(
-                code: "timeout",
-                summary: "Companion took too long to respond.",
-                detail: detail.isEmpty ? "Timed out waiting for server." : detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = ("timeout", "Companion took too long to respond.", "Timed out waiting for server.", fallbackRetry ?? .importJob)
         case "dns_error", "network_error", "server_unreachable", "site_unavailable":
-            return UserFacingIssue(
-                code: code,
-                summary: "Could not reach the source or Companion.",
-                detail: detail.isEmpty ? "Network connection failed." : detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = (code, "Could not reach the source or Companion.", "Network connection failed.", fallbackRetry ?? .importJob)
         case "http_403", "forbidden", "paywall", "access_denied":
-            return UserFacingIssue(
-                code: code,
-                summary: "This page blocked automated access.",
-                detail: detail.isEmpty ? "Source returned HTTP 403." : detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = (code, "This page blocked automated access.", "Source returned HTTP 403.", fallbackRetry ?? .importJob)
         case "http_404", "not_found":
-            return UserFacingIssue(
-                code: code,
-                summary: "This page could not be found.",
-                detail: detail.isEmpty ? "Source returned HTTP 404." : detail,
-                retryAction: fallbackRetry,
-                severity: severity
-            )
+            resolved = (code, "This page could not be found.", "Source returned HTTP 404.", fallbackRetry)
         case "http_429", "rate_limited":
-            return UserFacingIssue(
-                code: code,
-                summary: "Too many requests right now. Try again shortly.",
-                detail: detail.isEmpty ? "Source returned HTTP 429." : detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = (code, "Too many requests right now. Try again shortly.", "Source returned HTTP 429.", fallbackRetry ?? .importJob)
         case "browser_error", "render_failed":
-            return UserFacingIssue(
-                code: code,
-                summary: "The page could not be rendered.",
-                detail: detail.isEmpty ? "Browser rendering failed." : detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = (code, "The page could not be rendered.", "Browser rendering failed.", fallbackRetry ?? .importJob)
         case "not_configured":
-            return UserFacingIssue(
-                code: code,
-                summary: "Connect REED Companion in Settings.",
-                detail: detail.isEmpty ? "Server connection is not configured." : detail,
-                retryAction: nil,
-                severity: severity
-            )
+            resolved = (code, "Connect REED Companion in Settings.", "Server connection is not configured.", nil)
         case "unauthorized", "http_401":
-            return UserFacingIssue(
-                code: "unauthorized",
-                summary: "Companion rejected your access token.",
-                detail: detail.isEmpty ? "HTTP 401 Unauthorized." : detail,
-                retryAction: fallbackRetry,
-                severity: severity
-            )
+            resolved = ("unauthorized", "Companion rejected your access token.", "HTTP 401 Unauthorized.", fallbackRetry)
         case "assets_unavailable":
-            return UserFacingIssue(
-                code: code,
-                summary: "Some images could not be loaded.",
-                detail: detail,
-                retryAction: fallbackRetry ?? .importJob,
-                severity: severity
-            )
+            resolved = (code, "Some images could not be loaded.", "", fallbackRetry ?? .importJob)
         case "narration_failed":
-            return UserFacingIssue(
-                code: code,
-                summary: "Audio narration could not be generated.",
-                detail: detail,
-                retryAction: fallbackRetry ?? .narration,
-                severity: severity
-            )
+            resolved = (code, "Audio narration could not be generated.", "", fallbackRetry ?? .narration)
         case "narration_unavailable":
-            return UserFacingIssue(
-                code: code,
-                summary: "Audio narration is not available on Companion.",
-                detail: detail.isEmpty ? "Narration backend is unavailable." : detail,
-                retryAction: fallbackRetry ?? .narration,
-                severity: severity
-            )
+            resolved = (code, "Audio narration is not available on Companion.", "Narration backend is unavailable.", fallbackRetry ?? .narration)
         case "video_embed_failed":
-            return UserFacingIssue(
-                code: code,
-                summary: "This video could not play here.",
-                detail: detail.isEmpty ? "Embedded player failed." : detail,
-                retryAction: fallbackRetry ?? .videoLoad,
-                severity: severity
-            )
+            resolved = (code, "This video could not play here.", "Embedded player failed.", fallbackRetry ?? .videoLoad)
         default:
             return nil
         }
+        return UserFacingIssue(
+            code: resolved.code,
+            summary: resolved.summary,
+            detail: detail.isEmpty && !resolved.fallbackDetail.isEmpty ? resolved.fallbackDetail : detail,
+            retryAction: resolved.retry,
+            severity: severity
+        )
     }
 
     private static func defaultCode(for retryAction: RetryKind?, severity: Severity) -> String {

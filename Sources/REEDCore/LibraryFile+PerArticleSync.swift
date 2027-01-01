@@ -243,85 +243,33 @@ extension LibraryFile {
         cachedCollections: CachedCollections?
     ) async throws -> ScannedArticleStates {
         let store = PerArticleStateStore(cloudRoot: cloudRoot)
-        let resourceKeys: Set<URLResourceKey> = [
-            .contentModificationDateKey,
-            .fileSizeKey,
-            .ubiquitousItemHasUnresolvedConflictsKey
-        ]
         var waitingCount = 0
         var statesByID: [String: PerArticleState] = [:]
         var updatedStates: [URL: CachedArticleState] = [:]
         var packages: [ScannedPackageEntry] = []
-        let itemsPath = store.itemsDirectory.path
-        let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: itemsPath)) ?? []
-        let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
+        let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: store.itemsDirectory.path)) ?? []
         let stateDecoder = JSONDecoder()
         let uncachedConflictURLs = await CloudConflictQuery.unresolvedConflictURLs(in: cloudRoot)
 
         for folderName in folderNames {
             let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
-            let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
-            switch PosixStatScanner.inspectFile(
-                at: packageURL,
-                placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
-                in: folderURL
-            ) {
-            case .missing:
-                break
-            case .pendingCloud:
-                packages.append(ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true))
-            case let .local(modified, _):
-                packages.append(ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false))
+            if let packageEntry = inspectPackageEntry(folderName: folderName, in: folderURL) {
+                packages.append(packageEntry)
             }
-
-            let stateURL = folderURL.appending(path: "state.json")
-            let stateStatus = PosixStatScanner.inspectFile(
-                at: stateURL,
-                placeholderName: ".state.json.icloud",
-                in: folderURL
+            let scanResult = try await readScannedArticleState(
+                in: folderURL,
+                store: store,
+                cachedStates: cachedStates,
+                uncachedConflictURLs: uncachedConflictURLs,
+                stateDecoder: stateDecoder
             )
-            let modified: Date
-            let size: Int
-            switch stateStatus {
-            case .missing:
-                continue
-            case .pendingCloud:
-                try? await CloudFolder.requestDownload(stateURL)
+            if scanResult.isWaiting {
                 waitingCount += 1
-                continue
-            case let .local(fileModified, fileSize):
-                modified = fileModified
-                size = fileSize
             }
-
-            let loadedState: PerArticleState?
-            let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: stateURL)
-
-            if !hasCommonDuplicate,
-               let cached = cachedStates[stateURL],
-               cached.modified == modified,
-               cached.size == size {
-                loadedState = cached.state
-                updatedStates[stateURL] = cached
-            } else {
-                let hasConflicts: Bool
-                if hasCommonDuplicate || !PerArticleStateStore.duplicateConflictURLs(for: stateURL).isEmpty {
-                    hasConflicts = true
-                } else if let uncachedConflictURLs {
-                    hasConflicts = uncachedConflictURLs.contains(stateURL.standardizedFileURL)
-                } else {
-                    hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
-                }
-                if hasConflicts {
-                    loadedState = try store.readState(at: stateURL)
-                } else {
-                    loadedState = try store.readStateFast(at: stateURL, decoder: stateDecoder)
-                    if let loadedState {
-                        updatedStates[stateURL] = CachedArticleState(modified: modified, size: size, state: loadedState)
-                    }
-                }
+            if let cachedEntry = scanResult.cached {
+                updatedStates[scanResult.stateURL] = cachedEntry
             }
-            if let loadedState {
+            if let loadedState = scanResult.state {
                 if let existing = statesByID[loadedState.itemID] {
                     statesByID[loadedState.itemID] = PerArticleState.merged(existing, with: loadedState)
                 } else {
@@ -330,49 +278,129 @@ extension LibraryFile {
             }
         }
 
-        var collections = CollectionsIndex()
-        var updatedCollections = cachedCollections
-        let collectionsURL = store.collectionsFileURL
-        if CloudFolder.contains(collectionsURL) {
-            if CloudFolder.isLocal(collectionsURL) {
-                let values = try? collectionsURL.resourceValues(forKeys: resourceKeys)
-                let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: collectionsURL)
-                let hasConflicts = hasCommonDuplicate
-                    || values?.ubiquitousItemHasUnresolvedConflicts == true
-                    || !PerArticleStateStore.duplicateConflictURLs(for: collectionsURL).isEmpty
-                let modified = values?.contentModificationDate
-                let size = values?.fileSize
-                if !hasConflicts,
-                   let modified,
-                   let size,
-                   let cachedCollections,
-                   cachedCollections.modified == modified,
-                   cachedCollections.size == size {
-                    collections = cachedCollections.index
-                } else {
-                    collections = try store.readCollections()
-                    if !hasConflicts, let modified, let size {
-                        updatedCollections = CachedCollections(modified: modified, size: size, index: collections)
-                    } else {
-                        updatedCollections = nil
-                    }
-                }
-            } else {
-                try? await CloudFolder.requestDownload(collectionsURL)
-                waitingCount += 1
-            }
-        } else {
-            updatedCollections = nil
-        }
+        let collectionsScan = try await scanCollectionsIndex(
+            store: store,
+            cachedCollections: cachedCollections
+        )
+        waitingCount += collectionsScan.waiting
 
         return ScannedArticleStates(
             states: statesByID,
             updatedStates: updatedStates,
-            collections: collections,
-            updatedCollections: updatedCollections,
+            collections: collectionsScan.collections,
+            updatedCollections: collectionsScan.updatedCollections,
             waiting: waitingCount,
             packages: packages
         )
+    }
+
+    private nonisolated static func inspectPackageEntry(
+        folderName: String,
+        in folderURL: URL
+    ) -> ScannedPackageEntry? {
+        let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
+        switch PosixStatScanner.inspectFile(
+            at: packageURL,
+            placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
+            in: folderURL
+        ) {
+        case .missing:
+            return nil
+        case .pendingCloud:
+            return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true)
+        case let .local(modified, _):
+            return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false)
+        }
+    }
+
+    private nonisolated static func readScannedArticleState(
+        in folderURL: URL,
+        store: PerArticleStateStore,
+        cachedStates: [URL: CachedArticleState],
+        uncachedConflictURLs: Set<URL>?,
+        stateDecoder: JSONDecoder
+    ) async throws -> (stateURL: URL, state: PerArticleState?, cached: CachedArticleState?, isWaiting: Bool) {
+        let stateURL = folderURL.appending(path: "state.json")
+        let stateStatus = PosixStatScanner.inspectFile(
+            at: stateURL,
+            placeholderName: ".state.json.icloud",
+            in: folderURL
+        )
+        let modified: Date
+        let size: Int
+        switch stateStatus {
+        case .missing:
+            return (stateURL, nil, nil, false)
+        case .pendingCloud:
+            try? await CloudFolder.requestDownload(stateURL)
+            return (stateURL, nil, nil, true)
+        case let .local(fileModified, fileSize):
+            modified = fileModified
+            size = fileSize
+        }
+
+        let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: stateURL)
+        if !hasCommonDuplicate,
+           let cached = cachedStates[stateURL],
+           cached.modified == modified,
+           cached.size == size {
+            return (stateURL, cached.state, cached, false)
+        }
+
+        let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
+        let hasConflicts: Bool
+        if hasCommonDuplicate || !PerArticleStateStore.duplicateConflictURLs(for: stateURL).isEmpty {
+            hasConflicts = true
+        } else if let uncachedConflictURLs {
+            hasConflicts = uncachedConflictURLs.contains(stateURL.standardizedFileURL)
+        } else {
+            hasConflicts = (try? stateURL.resourceValues(forKeys: conflictKeys))?.ubiquitousItemHasUnresolvedConflicts == true
+        }
+        if hasConflicts {
+            return (stateURL, try store.readState(at: stateURL), nil, false)
+        }
+        let loadedState = try store.readStateFast(at: stateURL, decoder: stateDecoder)
+        let cachedEntry = loadedState.map { CachedArticleState(modified: modified, size: size, state: $0) }
+        return (stateURL, loadedState, cachedEntry, false)
+    }
+
+    private nonisolated static func scanCollectionsIndex(
+        store: PerArticleStateStore,
+        cachedCollections: CachedCollections?
+    ) async throws -> (collections: CollectionsIndex, updatedCollections: CachedCollections?, waiting: Int) {
+        let collectionsURL = store.collectionsFileURL
+        guard CloudFolder.contains(collectionsURL) else {
+            return (CollectionsIndex(), nil, 0)
+        }
+        guard CloudFolder.isLocal(collectionsURL) else {
+            try? await CloudFolder.requestDownload(collectionsURL)
+            return (CollectionsIndex(), cachedCollections, 1)
+        }
+        let resourceKeys: Set<URLResourceKey> = [
+            .contentModificationDateKey,
+            .fileSizeKey,
+            .ubiquitousItemHasUnresolvedConflictsKey
+        ]
+        let values = try? collectionsURL.resourceValues(forKeys: resourceKeys)
+        let hasCommonDuplicate = PerArticleStateStore.hasCommonDuplicateSibling(for: collectionsURL)
+        let hasConflicts = hasCommonDuplicate
+            || values?.ubiquitousItemHasUnresolvedConflicts == true
+            || !PerArticleStateStore.duplicateConflictURLs(for: collectionsURL).isEmpty
+        let modified = values?.contentModificationDate
+        let size = values?.fileSize
+        if !hasConflicts,
+           let modified,
+           let size,
+           let cachedCollections,
+           cachedCollections.modified == modified,
+           cachedCollections.size == size {
+            return (cachedCollections.index, cachedCollections, 0)
+        }
+        let collections = try store.readCollections()
+        let updated = (!hasConflicts && modified != nil && size != nil)
+            ? CachedCollections(modified: modified!, size: size!, index: collections)
+            : nil
+        return (collections, updated, 0)
     }
 
     public func runPassiveJournalAudit(

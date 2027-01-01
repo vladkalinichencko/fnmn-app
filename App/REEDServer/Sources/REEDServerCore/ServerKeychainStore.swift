@@ -19,7 +19,7 @@ final class ServerKeychainStore: @unchecked Sendable {
         if let existing = cachedToken.withLock({ $0 }) {
             return existing
         }
-        let result = try await runProcess(
+        let result = try await ServerProcessAdapter.run(
             executable: "/usr/bin/security",
             arguments: [
                 "find-generic-password",
@@ -78,7 +78,7 @@ final class ServerKeychainStore: @unchecked Sendable {
         let quotedAccount = quoteForSecurityCLI(account)
         let quotedSecret = quoteForSecurityCLI(token)
         let script = "add-generic-password -U -s \(quotedService) -a \(quotedAccount) -w \(quotedSecret)\n"
-        let result = try await runProcess(
+        let result = try await ServerProcessAdapter.run(
             executable: "/usr/bin/security",
             arguments: ["-i"],
             stdin: script

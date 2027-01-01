@@ -20,7 +20,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     var library: LibraryModel?
     var onSelect: ((GridCard) -> Void)?
     var onContextMenu: ((GridCard) -> UIMenu?)?
-    var onRefresh: (() async -> Void)? {
+    var onRefresh: (@MainActor () async -> Void)? {
         didSet {
             updateRefreshControl()
         }
@@ -56,6 +56,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     private var lastHasTop = false
     private var lastHasBottom = false
     private var prefetchDriver = GridPrefetchDriver<URL>(policy: .standard)
+    private let refreshRunner = CardGridRefreshRunner()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -295,9 +296,8 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
             control.endRefreshing()
             return
         }
-        Task { @MainActor in
-            await onRefresh()
-            control.endRefreshing()
+        refreshRunner.begin(action: onRefresh) { [weak control] in
+            control?.endRefreshing()
         }
     }
 

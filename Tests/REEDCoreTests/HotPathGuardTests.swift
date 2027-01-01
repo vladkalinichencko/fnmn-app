@@ -159,11 +159,11 @@ final class HotPathGuardTests: XCTestCase {
             "ReaderCoordinator must read its viewport fraction from REEDMetrics.readingAnchorFraction"
         )
 
-        let sessionSource = try String(contentsOf: AppSources.file(named: "ReadingSession.swift"), encoding: .utf8)
-        let returnButton = try XCTUnwrap(declarationBody("private func returnToReadingButton(", in: sessionSource))
+        let chromeSource = try String(contentsOf: AppSources.file(named: "ReadingSessionChrome.swift"), encoding: .utf8)
+        let returnButton = try XCTUnwrap(declarationBody("struct ReturnToReadingButton:", in: chromeSource))
         XCTAssertTrue(
             returnButton.contains("REEDMetrics.readingAnchor") && returnButton.contains("scrollToReadingLine("),
-            "returnToReadingButton must scroll to the shared REEDMetrics.readingAnchor instead of the top edge"
+            "ReturnToReadingButton must scroll to the shared REEDMetrics.readingAnchor instead of the top edge"
         )
 
         let gridSource = try String(contentsOf: AppSources.file(named: "CardGridController.swift"), encoding: .utf8)
@@ -172,7 +172,7 @@ final class HotPathGuardTests: XCTestCase {
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"
         )
 
-        let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderAppearance.swift"), encoding: .utf8)
+        let settingsSource = try String(contentsOf: AppSources.file(named: "ReaderAppearanceViews.swift"), encoding: .utf8)
         XCTAssertTrue(
             settingsSource.contains(".reedCanvasBackground(background.canvas)"),
             "ReaderAppearanceModifier must attach its canvas directly without an identity-splitting branch"
@@ -187,10 +187,10 @@ final class HotPathGuardTests: XCTestCase {
             completeBody.contains("offsetLocker.lock(") && completeBody.contains("heldReleaseOffsetY = releaseOffsetY"),
             "completeArticle must lock the release scroll offset immediately via ReleaseOffsetLocker before waiting on markReadConfirmHold or disk load"
         )
-        let bubbleBody = try XCTUnwrap(declarationBody("private func nextArticleBubble(", in: sessionGuardSource))
+        let bubbleBody = try XCTUnwrap(declarationBody("struct NextArticleBubble:", in: chromeSource))
         XCTAssertTrue(
             bubbleBody.contains("bottomOverscroll > NextPullState.showThreshold") && !bubbleBody.contains("nextArticleRevealDistance"),
-            "nextArticleBubble must stay hidden until rubber-band overscroll begins and track the pull directly"
+            "NextArticleBubble must stay hidden until rubber-band overscroll begins and track the pull directly"
         )
         let listSource = try String(contentsOf: AppSources.file(named: "ScrollToTopDisabler.swift"), encoding: .utf8)
         XCTAssertTrue(
@@ -212,7 +212,7 @@ final class HotPathGuardTests: XCTestCase {
         )
 
         XCTAssertTrue(
-            sessionSource.contains("canMarkReadAndAdvance"),
+            sessionGuardSource.contains("canMarkReadAndAdvance"),
             "ReadingSession must gate next-article pull on ItemStatus.canMarkReadAndAdvance so read articles never show Mark Read & Next"
         )
 
@@ -288,8 +288,9 @@ final class HotPathGuardTests: XCTestCase {
             tracksLineLayout.contains("state.showsLine") && tracksLineLayout.contains("isNarrationActive"),
             "ReaderCoordinator.tracksLineLayout must gate on state.showsLine or isNarrationActive"
         )
+        let chromeSource = try String(contentsOf: AppSources.file(named: "ReadingSessionChrome.swift"), encoding: .utf8)
         XCTAssertTrue(
-            sessionSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
+            chromeSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
             "TextLinesListModifier must pass isActive to onTextLinesChange so toggling preserves ScrollView identity"
         )
         XCTAssertTrue(
@@ -297,7 +298,7 @@ final class HotPathGuardTests: XCTestCase {
             "PlateScrollList must attach contentModifier inside the scroll content coordinate space"
         )
         XCTAssertFalse(
-            sessionSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
+            chromeSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
             "TextLinesListModifier must keep onTextLinesChange always attached instead of branching on optional closure"
         )
         let contentsSource = try String(contentsOf: AppSources.file(named: "ReaderContentsOverlay.swift"), encoding: .utf8)
@@ -496,9 +497,9 @@ final class HotPathGuardTests: XCTestCase {
         let root = try repoRoot()
         let libraryFileURL = root.appending(path: "Sources/REEDCore/LibraryFile+PerArticleSync.swift")
         let source = try String(contentsOf: libraryFileURL, encoding: .utf8)
-        let method = try XCTUnwrap(declarationBody("private nonisolated static func scanPerArticleStates(", in: source))
-        let collectionsRange = try XCTUnwrap(method.range(of: "var collections = CollectionsIndex()"))
-        let itemScan = String(method[..<collectionsRange.lowerBound])
+        let scanMethod = try XCTUnwrap(declarationBody("private nonisolated static func scanPerArticleStates(", in: source))
+        let stateReadMethod = try XCTUnwrap(declarationBody("private nonisolated static func readScannedArticleState(", in: source))
+        let itemScan = scanMethod + "\n" + stateReadMethod
 
         let scannerURL = root.appending(path: "Sources/FolderSync/PosixStatScanner.swift")
         let scannerSource = try String(contentsOf: scannerURL, encoding: .utf8)

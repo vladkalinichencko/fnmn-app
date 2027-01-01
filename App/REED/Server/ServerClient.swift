@@ -191,7 +191,7 @@ struct ServerClient: ServerPort {
             let (responseData, response) = try await session.upload(
                 for: uploadRequest,
                 fromFile: file,
-                delegate: Transfer(.sending, onStep: onStep)
+                delegate: TransferAdapter(.sending, onStep: onStep)
             )
             try accept(response, data: responseData)
             return try JSONDecoder().decode(ServerJob.self, from: responseData)
@@ -263,11 +263,10 @@ struct ServerClient: ServerPort {
         let suggestedExtension = response.suggestedFilename.map { filename in
             URL(filePath: filename).pathExtension
         } ?? ""
-        let destinationVideoURL = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString)
-            .appendingPathExtension(suggestedExtension.isEmpty ? "mp4" : suggestedExtension)
-        try FileManager.default.moveItem(at: downloadedFileURL, to: destinationVideoURL)
-        return destinationVideoURL
+        return try ServerTempFileStore.moveDownloadedVideo(
+            from: downloadedFileURL,
+            suggestedExtension: suggestedExtension
+        )
     }
 
     func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -332,12 +331,12 @@ struct ServerClient: ServerPort {
     ) async throws -> (URL, URLResponse) {
         let (tempFileURL, response) = try await session.download(
             for: request,
-            delegate: Transfer(.receiving, onStep: onStep)
+            delegate: TransferAdapter(.receiving, onStep: onStep)
         )
         do {
             try accept(response, data: Data())
         } catch {
-            try? FileManager.default.removeItem(at: tempFileURL)
+            ServerTempFileStore.removeTempFile(at: tempFileURL)
             throw error
         }
         return (tempFileURL, response)
@@ -434,7 +433,7 @@ struct ServerClient: ServerPort {
     }
 }
 
-private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class TransferAdapter: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     enum Direction {
         case sending
         case receiving

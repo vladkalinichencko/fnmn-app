@@ -63,102 +63,8 @@ public enum JournalAudit {
         var contradictions: [JournalContradiction] = []
 
         for event in latestByKey.values.sorted(by: { $0.time < $1.time }) {
-            switch event.change {
-            case let .library(.renameMaterial(itemID, expectedTitle)):
-                if let state = states[itemID] {
-                    let stateTime = state.customTitleUpdatedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    if !stateIsNewer && state.customTitle != expectedTitle {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "customTitle",
-                                journalValue: expectedTitle,
-                                stateValue: state.customTitle ?? "nil",
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
-            case let .library(.addToCollection(name, itemIDs)) where itemIDs.count == 1:
-                let itemID = itemIDs[0]
-                if let state = states[itemID] {
-                    let stateTime = state.collectionsUpdatedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    let present = state.collections?.contains(name) ?? false
-                    if !stateIsNewer && !present {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "collections",
-                                journalValue: "+\(name)",
-                                stateValue: (state.collections ?? []).joined(separator: ","),
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
-            case let .library(.removeFromCollection(name, itemID)):
-                if let state = states[itemID] {
-                    let stateTime = state.collectionsUpdatedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    let stillPresent = state.collections?.contains(name) ?? false
-                    if !stateIsNewer && stillPresent {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "collections",
-                                journalValue: "-\(name)",
-                                stateValue: (state.collections ?? []).joined(separator: ","),
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
-            case let .progress(.setRead(expectedRead, itemID)):
-                if let state = states[itemID] {
-                    let stateTime = state.isReadUpdatedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    if !stateIsNewer && state.isRead != expectedRead {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "isRead",
-                                journalValue: expectedRead ? "true" : "false",
-                                stateValue: state.isRead ? "true" : "false",
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
-            case let .progress(.readThrough(expectedPiece, itemID)):
-                if let state = states[itemID] {
-                    let stateTime = state.readThroughUpdatedAt
-                    let stateIsNewer = stateTime.map { $0 >= event.time } ?? false
-                    if !stateIsNewer && state.readThrough != expectedPiece {
-                        contradictions.append(
-                            JournalContradiction(
-                                itemID: itemID,
-                                field: "readThrough",
-                                journalValue: expectedPiece.map(String.init) ?? "nil",
-                                stateValue: state.readThrough.map(String.init) ?? "nil",
-                                journalTime: event.time,
-                                stateTime: stateTime
-                            )
-                        )
-                    }
-                }
-
-            default:
-                break
+            if let found = contradiction(for: event, states: states) {
+                contradictions.append(found)
             }
         }
 
@@ -181,6 +87,96 @@ public enum JournalAudit {
         }
 
         return contradictions
+    }
+
+    private static func contradiction(
+        for event: JournalEvent,
+        states: [String: PerArticleState]
+    ) -> JournalContradiction? {
+        switch event.change {
+        case let .library(.renameMaterial(itemID, expectedTitle)):
+            guard let state = states[itemID],
+                  !isNewer(state.customTitleUpdatedAt, than: event.time),
+                  state.customTitle != expectedTitle else {
+                return nil
+            }
+            return JournalContradiction(
+                itemID: itemID,
+                field: "customTitle",
+                journalValue: expectedTitle,
+                stateValue: state.customTitle ?? "nil",
+                journalTime: event.time,
+                stateTime: state.customTitleUpdatedAt
+            )
+
+        case let .library(.addToCollection(name, itemIDs)) where itemIDs.count == 1:
+            let itemID = itemIDs[0]
+            guard let state = states[itemID],
+                  !isNewer(state.collectionsUpdatedAt, than: event.time),
+                  !(state.collections?.contains(name) ?? false) else {
+                return nil
+            }
+            return JournalContradiction(
+                itemID: itemID,
+                field: "collections",
+                journalValue: "+\(name)",
+                stateValue: (state.collections ?? []).joined(separator: ","),
+                journalTime: event.time,
+                stateTime: state.collectionsUpdatedAt
+            )
+
+        case let .library(.removeFromCollection(name, itemID)):
+            guard let state = states[itemID],
+                  !isNewer(state.collectionsUpdatedAt, than: event.time),
+                  state.collections?.contains(name) ?? false else {
+                return nil
+            }
+            return JournalContradiction(
+                itemID: itemID,
+                field: "collections",
+                journalValue: "-\(name)",
+                stateValue: (state.collections ?? []).joined(separator: ","),
+                journalTime: event.time,
+                stateTime: state.collectionsUpdatedAt
+            )
+
+        case let .progress(.setRead(expectedRead, itemID)):
+            guard let state = states[itemID],
+                  !isNewer(state.isReadUpdatedAt, than: event.time),
+                  state.isRead != expectedRead else {
+                return nil
+            }
+            return JournalContradiction(
+                itemID: itemID,
+                field: "isRead",
+                journalValue: expectedRead ? "true" : "false",
+                stateValue: state.isRead ? "true" : "false",
+                journalTime: event.time,
+                stateTime: state.isReadUpdatedAt
+            )
+
+        case let .progress(.readThrough(expectedPiece, itemID)):
+            guard let state = states[itemID],
+                  !isNewer(state.readThroughUpdatedAt, than: event.time),
+                  state.readThrough != expectedPiece else {
+                return nil
+            }
+            return JournalContradiction(
+                itemID: itemID,
+                field: "readThrough",
+                journalValue: expectedPiece.map(String.init) ?? "nil",
+                stateValue: state.readThrough.map(String.init) ?? "nil",
+                journalTime: event.time,
+                stateTime: state.readThroughUpdatedAt
+            )
+
+        default:
+            return nil
+        }
+    }
+
+    private static func isNewer(_ stateTime: Date?, than eventTime: Date) -> Bool {
+        stateTime.map { $0 >= eventTime } ?? false
     }
 
     public static func writeLog(_ contradictions: [JournalContradiction], to logURL: URL) throws {

@@ -76,22 +76,22 @@ final class LibraryModel {
     private(set) var failure: Failure?
     private(set) var lastIssue: UserFacingIssue?
     let storageURL: URL
-    private let file: LibraryFile
-    private let importer: LibraryImporter
-    private let journal: JournalSync
-    private let sync: LibrarySync
-    private let searchRunner: LibrarySearchRunner
-    private let originalsRunner: LibraryOriginalsRunner
-    private var lastWrite: Task<Void, Never>?
+    let file: LibraryFile
+    let importer: LibraryImporter
+    let journal: JournalSync
+    let sync: LibrarySync
+    let searchRunner: LibrarySearchRunner
+    let originalsRunner: LibraryOriginalsRunner
+    var lastWrite: Task<Void, Never>?
     @ObservationIgnored private var places: [ProgressChange] = []
     @ObservationIgnored private let progressWrite = LatestTask()
     @ObservationIgnored private var progressUnsaved = false
     @ObservationIgnored private var pendingProgressRevision = 0
     @ObservationIgnored private var dirtyProgressChanges: [String: [(ProgressChange, Date)]] = [:]
-    @ObservationIgnored private let coverPreloadTask = LatestTask()
-    private let folderSync = SerialPass()
-    @ObservationIgnored private var folderObservation: StorageObservation?
-    @ObservationIgnored private let folderChangeTask = LatestTask()
+    @ObservationIgnored let coverPreloadTask = LatestTask()
+    let folderSync = SerialPass()
+    @ObservationIgnored var folderObservation: StorageObservation?
+    @ObservationIgnored let folderChangeTask = LatestTask()
 
     init(
         storageURL: URL = LibraryFile.defaultStorageURL,
@@ -128,6 +128,44 @@ final class LibraryModel {
 
     func closePreview() {
         previewedOriginal = nil
+    }
+
+    func setTransferActive(_ active: Bool) {
+        hasActiveTransfer = active
+    }
+
+    func setPendingFileCount(_ count: Int) {
+        pendingFileCount = count
+    }
+
+    func setCloudFolder(_ folder: URL?) {
+        cloudFolder = folder
+    }
+
+    func setPreviewedOriginal(_ url: URL?) {
+        previewedOriginal = url
+    }
+
+    func setOriginals(_ updated: [String: URL]) {
+        originals = updated
+    }
+
+    func mergeSyncedProgress(_ transform: (ReadingProgress) -> ReadingProgress) {
+        foldPlaces()
+        var merged = transform(progress)
+        for changes in dirtyProgressChanges.values {
+            for (change, date) in changes {
+                merged = merged.applying(change, at: date)
+            }
+        }
+        if merged != progress {
+            let readChanged = merged.readIDs != progress.readIDs
+            progress = merged
+            progressRevision += 1
+            if readChanged {
+                refreshQueries()
+            }
+        }
     }
 
     func send(_ command: LibraryCommand) {
@@ -319,6 +357,16 @@ final class LibraryModel {
         }
     }
 
+    static let emptyQueries = LibraryQueries(LibrarySnapshot())
+
+    func setSearchIncomplete(_ incomplete: Bool) {
+        searchIncomplete = incomplete
+    }
+
+    func bumpSearchRevision() {
+        searchRevision += 1
+    }
+
     private func foldPlaces() {
         let updatedProgress = places.reduce(progress) { accumulatedProgress, pendingChange in
             accumulatedProgress.applying(pendingChange)
@@ -328,128 +376,6 @@ final class LibraryModel {
             progress = updatedProgress
             progressRevision += 1
         }
-    }
-
-    func syncWithOtherDevices() async {
-        await folderSync.run {
-            let outcome = await self.runSync(onStep: { _ in })
-            if case let .failed(errorMessage) = outcome {
-                let issue = UserFacingIssue.from(
-                    code: nil,
-                    message: errorMessage,
-                    detail: errorMessage,
-                    retryAction: .sync
-                )
-                self.reportFailure(title: "Sync failed", message: issue.summary, issue: issue)
-                SyncLog.library.error("Sync failure: \(errorMessage, privacy: .public)")
-            }
-        }
-    }
-
-    private func runSync(onStep: @escaping @MainActor (ImportStep) -> Void) async -> SyncState {
-        await lastWrite?.value
-        SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
-        logLocalState()
-        journal.logState()
-
-        let syncHost = LibrarySync.Host(
-            cloudFolder: cloudFolder,
-            write: self.write,
-            mergeProgress: { [weak self] transform in
-                guard let self else {
-                    return
-                }
-                self.foldPlaces()
-                var merged = transform(self.progress)
-                for changes in self.dirtyProgressChanges.values {
-                    for (change, date) in changes {
-                        merged = merged.applying(change, at: date)
-                    }
-                }
-                if merged != self.progress {
-                    let readChanged = merged.readIDs != self.progress.readIDs
-                    self.progress = merged
-                    self.progressRevision += 1
-                    if readChanged {
-                        self.refreshQueries()
-                    }
-                }
-            },
-            saveProgress: { [weak self] in
-                await self?.saveProgress()
-            },
-            currentSnapshotAndProgress: { [weak self] in
-                guard let self else {
-                    return (LibrarySnapshot(), ReadingProgress())
-                }
-                return (self.snapshot, self.progress)
-            },
-            setTransferActive: { [weak self] active in
-                self?.hasActiveTransfer = active
-            },
-            onStep: onStep
-        )
-        let latestOutcome = await sync.run(host: syncHost)
-        hasActiveTransfer = false
-        await readOriginals()
-
-        pendingFileCount = 0
-        switch latestOutcome {
-        case let .finished(count) where count > 0:
-            pendingFileCount = count
-            startFolderObservation()
-            SyncLog.library.log("Sync finished with \(count, privacy: .public) files still in iCloud")
-        case .finished:
-            SyncLog.library.log("Sync finished")
-        default:
-            break
-        }
-
-        logLocalState()
-        searchRunner.scheduleReindex { [weak self] in
-            await self?.reindexSearch()
-        }
-        return latestOutcome
-    }
-
-    func handleObservedFolderChange() {
-        folderChangeTask.schedule(after: .milliseconds(300)) { [weak self] in
-            await self?.syncWithOtherDevices()
-        }
-    }
-
-    private func startFolderObservation() {
-        guard folderObservation == nil else {
-            return
-        }
-        folderObservation = importer.observeFolderChanges { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handleObservedFolderChange()
-            }
-        }
-    }
-
-    private func logLocalState() {
-        let readMaterialCount = progress.readings.values.filter { readingState in
-            readingState.isRead == true
-        }.count
-        SyncLog.library.log("Local catalog: \(self.snapshot.articles.count, privacy: .public) materials (\(readMaterialCount, privacy: .public) read), \(self.snapshot.albums, privacy: .public), deletions: \(self.snapshot.deletedAt, privacy: .public)")
-    }
-
-    func reindexSearch() async {
-        await searchRunner.reindex(
-            articles: snapshot.articles,
-            hasCloudFolder: cloudFolder != nil,
-            queries: { [weak self] in
-                self?.queries ?? LibraryQueries(LibrarySnapshot())
-            },
-            onIncomplete: { [weak self] incomplete in
-                self?.searchIncomplete = incomplete
-            },
-            onRevision: { [weak self] in
-                self?.searchRevision += 1
-            }
-        )
     }
 
     private func scheduleSave() {
@@ -488,188 +414,16 @@ final class LibraryModel {
         queries = LibraryQueries(snapshot, readIDs: progress.readIDs)
     }
 
-    @discardableResult
-    func store(archive: URL) async throws -> String {
-        let itemID = try await importer.store(archive: archive, write: self.write)
-        ImageFiles.invalidate(url: coverFile(itemID))
-        await awaitSearchWarm()
-        return itemID
-    }
-
-    @discardableResult
-    func storePlaceholder(for source: Original) async throws -> String {
-        let itemID = try await importer.storePlaceholder(for: source, write: self.write)
-        if case .file = source {
-            await readOriginals()
-        }
-        return itemID
-    }
-
-    func linkLibraryFolder(_ folder: URL, onStep: @escaping @MainActor (ImportStep) -> Void) async throws {
-        folderObservation?.cancel()
-        folderObservation = nil
-        try await importer.adopt(folder)
-        cloudFolder = folder
-        try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
-        try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-        onStep(.readingLibraryFolder)
-        var outcome: SyncState = .idle
-        await folderSync.run {
-            outcome = await self.runSync(onStep: onStep)
-        }
-        if case let .failed(errorMessage) = outcome {
-            throw DeliverySyncError.failed(errorMessage)
-        }
-        startFolderObservation()
-    }
-
-    func original(of itemID: String, page: URL?) -> Original? {
-        if let page {
-            return .web(page)
-        }
-        return originalFile(itemID).map(Original.file)
-    }
-
-    func originalFile(_ itemID: String) -> URL? {
-        queries.entry(itemID)?.originalStem.flatMap { originalStem in
-            originals[originalStem]
-        }
-    }
-
-    func storeOriginal(_ download: URL, of itemID: String) async throws {
-        guard let materialEntry = queries.entry(itemID) else {
-            throw LibraryError.cloudFolderMissing
-        }
-        try await file.storeOriginal(download, of: materialEntry)
-        await readOriginals()
-    }
-
-    func removeOriginal(of itemID: String) async {
-        guard let originalURL = originalFile(itemID) else {
-            return
-        }
-        do {
-            try await file.removeOriginal(originalURL)
-        } catch {
-            reportFailure(title: "Couldn’t remove the download", message: error.localizedDescription)
-        }
-        await readOriginals()
-    }
-
-    func preview(_ original: URL) async {
-        await originalsRunner.downloadPreview(
-            original,
-            onReady: { [weak self] readyURL in
-                self?.previewedOriginal = readyURL
-            },
-            onFailure: { [weak self] title, message in
-                self?.reportFailure(title: title, message: message)
-            }
-        )
-    }
-
-    private func readOriginals() async {
-        guard let originalFilesByStem = await originalsRunner.scanOriginals(in: cloudFolder) else {
-            return
-        }
-        originals = originalFilesByStem
-    }
-
-    func coverFile(_ materialID: String) -> URL {
-        LibraryFile.coverFile(root: storageURL, materialID: materialID)
-    }
-
-    func articleFolder(_ materialID: String) -> URL? {
-        queries.entry(materialID).map { file.itemFolder(of: $0, in: cloudFolder) }
-    }
-
-    func article(_ materialID: String) async throws -> ImportPackage {
-        guard let materialEntry = queries.entry(materialID) else {
-            throw LibraryError.cloudFolderMissing
-        }
-        return try await originalsRunner.openArticle(materialEntry)
-    }
-
     private(set) var searchRevision = 0
     private(set) var searchIncomplete = false
 
-    func scheduleSearchWarm() {
-        searchRunner.scheduleWarm(
-            queries: { [weak self] in
-                self?.queries ?? LibraryQueries(LibrarySnapshot())
-            },
-            onIncomplete: { [weak self] incomplete in
-                self?.searchIncomplete = incomplete
-            },
-            onRevision: { [weak self] in
-                self?.searchRevision += 1
-            }
-        )
-    }
-
-    private func awaitSearchWarm() async {
-        await searchRunner.awaitWarm(
-            queries: { [weak self] in
-                self?.queries ?? LibraryQueries(LibrarySnapshot())
-            },
-            onIncomplete: { [weak self] incomplete in
-                self?.searchIncomplete = incomplete
-            },
-            onRevision: { [weak self] in
-                self?.searchRevision += 1
-            }
-        )
-    }
-
-    func search(_ query: String, yield: @MainActor @escaping ([SearchHit]) -> Void = { _ in }) async -> [SearchHit] {
-        await searchRunner.search(
-            query,
-            snapshot: snapshot,
-            queries: { [weak self] in
-                self?.queries ?? LibraryQueries(LibrarySnapshot())
-            },
-            onIncomplete: { [weak self] incomplete in
-                self?.searchIncomplete = incomplete
-            },
-            onRevision: { [weak self] in
-                self?.searchRevision += 1
-            },
-            yield: yield
-        )
-    }
-
-    func recordReadingMode(_ event: ReadingModeEvent) async {
-        try? await file.appendReadingMode(event, device: journal.device)
-    }
-
-    func scheduleCoverPreload(displayScale: CGFloat = LibraryModel.defaultDisplayScale) {
-        let coverURLs = queries.allItems.compactMap { item -> URL? in
-            guard let itemCover = item.cover else {
-                return nil
-            }
-            switch itemCover {
-            case let .articleFile(materialID, _), let .stored(materialID):
-                return coverFile(materialID)
-            case .remote:
-                return nil
-            }
-        }
-        guard !coverURLs.isEmpty else {
-            return
-        }
-        coverPreloadTask.replace(priority: .utility) {
-            await ImageFiles.preloadCovers(urls: coverURLs, displayScale: displayScale)
-        }
-    }
-
-    private static var defaultDisplayScale: CGFloat {
+    static var defaultDisplayScale: CGFloat {
         #if targetEnvironment(macCatalyst)
         2.0
         #else
         3.0
         #endif
     }
-
 
     private func affectedItemID(of change: ProgressChange) -> String? {
         switch change {
@@ -706,18 +460,7 @@ final class LibraryModel {
         await readOriginals()
     }
 
-    private func finishCloudRelinkInBackground() {
-        Task { @MainActor in
-            do {
-                try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
-                try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
-            } catch {
-                reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
-            }
-        }
-    }
-
-    private func write(
+    func write(
         saving: Bool,
         _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
     ) async throws {

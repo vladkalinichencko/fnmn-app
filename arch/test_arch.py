@@ -261,6 +261,35 @@ class ArchRulesTests(unittest.TestCase):
             role_hits = [v for v in res.violations if v.rule == "role_boundary"]
             self.assertTrue(any("Pure Reducer SampleFind" in v.message for v in role_hits))
 
+    def test_monolithic_capability_matrix_catches_view_async_static_var_nondeterminism_and_multi_channel(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Reader" / "BadMix.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "import SwiftUI\n"
+                "struct BadScreen: View {\n"
+                "    static var sharedCount = 0\n"
+                "    var body: some View { EmptyView() }\n"
+                "    func load() async {}\n"
+                "}\n"
+                "enum BadReducer: FeatureReducer {\n"
+                "    static func reduce(_ state: inout Date, action: Int) {\n"
+                "        state = Date.now\n"
+                "    }\n"
+                "}\n"
+                "func freeWork() async {}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/Reader/BadMix.swift"])
+            res = run_audit(parsed, [], _manifest())
+            cap_hits = [v for v in res.violations if v.rule == "capability_matrix"]
+            self.assertGreaterEqual(len(cap_hits), 4)
+            self.assertTrue(any("static var" in v.message for v in cap_hits))
+            self.assertTrue(any("async method" in v.message for v in cap_hits))
+            self.assertTrue(any("Nondeterministic call" in v.message for v in cap_hits))
+            self.assertTrue(any("Free async func" in v.message for v in cap_hits))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,7 @@ struct CardGrid<TopContent: View, BottomContent: View, HeaderAccessory: View>: U
     let library: LibraryModel
     var onSelect: (GridCard) -> Void
     var onContextMenu: ((GridCard) -> UIMenu?)?
-    var onRefresh: (() async -> Void)?
+    var onRefresh: (@MainActor () async -> Void)?
     var headerAccessory: ((String) -> HeaderAccessory?)?
     var topContent: TopContent?
     var bottomContent: BottomContent?
@@ -94,7 +94,7 @@ extension CardGrid where TopContent == EmptyView, BottomContent == EmptyView, He
         library: LibraryModel,
         onSelect: @escaping (GridCard) -> Void,
         onContextMenu: ((GridCard) -> UIMenu?)? = nil,
-        onRefresh: (() async -> Void)? = nil,
+        onRefresh: (@MainActor () async -> Void)? = nil,
         verticalPadding: CGFloat = 0,
         usesCanvasBackground: Bool = true
     ) {

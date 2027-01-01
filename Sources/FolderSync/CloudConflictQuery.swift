@@ -101,8 +101,8 @@ private final class ConflictQueryBox {
                 format: "%K == TRUE",
                 NSMetadataUbiquitousItemHasUnresolvedConflictsKey
             )
-            token = NotificationCenter.default.addObserver(
-                forName: .NSMetadataQueryDidFinishGathering,
+            token = MetadataNotificationAdapter.observe(
+                name: .NSMetadataQueryDidFinishGathering,
                 object: query,
                 queue: .main
             ) { [weak self] _ in
@@ -138,7 +138,7 @@ private final class ConflictQueryBox {
         }
         self.continuation = nil
         if let token {
-            NotificationCenter.default.removeObserver(token)
+            MetadataNotificationAdapter.remove(token)
             self.token = nil
         }
         query.stop()
@@ -156,9 +156,8 @@ private final class MetadataQueryBox {
         let metadataQuery = NSMetadataQuery()
         metadataQuery.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         metadataQuery.predicate = NSPredicate(value: true)
-        let center = NotificationCenter.default
-        let updateToken = center.addObserver(
-            forName: .NSMetadataQueryDidUpdate,
+        let updateToken = MetadataNotificationAdapter.observe(
+            name: .NSMetadataQueryDidUpdate,
             object: metadataQuery,
             queue: .main
         ) { [weak self] notification in
@@ -176,8 +175,8 @@ private final class MetadataQueryBox {
                 }
             }
         }
-        let finishToken = center.addObserver(
-            forName: .NSMetadataQueryDidFinishGathering,
+        let finishToken = MetadataNotificationAdapter.observe(
+            name: .NSMetadataQueryDidFinishGathering,
             object: metadataQuery,
             queue: .main
         ) { [weak self] _ in
@@ -226,7 +225,7 @@ private final class MetadataQueryBox {
         query?.stop()
         query = nil
         for token in tokens {
-            NotificationCenter.default.removeObserver(token)
+            MetadataNotificationAdapter.remove(token)
         }
         tokens = []
     }

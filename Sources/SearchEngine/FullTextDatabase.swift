@@ -374,7 +374,7 @@ public struct FullTextDatabase: Sendable {
         expectedManifestSignature: String? = nil
     ) async -> (database: FullTextDatabase, isUpToDate: Bool, incomplete: Bool)? {
         await Task.detached(priority: .userInitiated) {
-            guard FileManager.default.fileExists(atPath: storageURL.path) else {
+            guard FullTextFileStore.exists(at: storageURL) else {
                 return nil
             }
             let candidate: Connection?
@@ -415,11 +415,8 @@ public struct FullTextDatabase: Sendable {
         let signature = Self.qualifiedSignature(rawSignature)
         let connection = await Task.detached(priority: .userInitiated) { () -> Connection? in
             if let storageURL {
-                try? FileManager.default.createDirectory(
-                    at: storageURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                if FileManager.default.fileExists(atPath: storageURL.path),
+                FullTextFileStore.ensureParentDirectory(for: storageURL)
+                if FullTextFileStore.exists(at: storageURL),
                    let existing = Connection(path: storageURL.path, mode: .readOnlyExisting),
                    existing.hasDocsTable(),
                    existing.storedSignature() == signature {
@@ -489,10 +486,6 @@ public struct FullTextDatabase: Sendable {
     }
 
     private static func removeDatabaseFiles(at url: URL) {
-        let manager = FileManager.default
-        try? manager.removeItem(at: url)
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-wal"))
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-shm"))
-        try? manager.removeItem(at: URL(fileURLWithPath: url.path + "-journal"))
+        FullTextFileStore.removeDatabaseFiles(at: url)
     }
 }

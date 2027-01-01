@@ -186,6 +186,20 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         let mergedResetAt = latestDate(local.resetAt, remote.resetAt)
         result.resetAt = mergedResetAt
 
+        mergeReadingFields(into: &result, local: local, remote: remote)
+        mergeMetadataFields(into: &result, local: local, remote: remote)
+        mergeAnnotations(into: &result, local: local, remote: remote)
+        if let resetDate = mergedResetAt {
+            applyResetBoundary(to: &result, resetDate: resetDate)
+        }
+        return result
+    }
+
+    private static func mergeReadingFields(
+        into result: inout PerArticleState,
+        local: PerArticleState,
+        remote: PerArticleState
+    ) {
         let localLastOpenedTime = local.lastOpenedUpdatedAt ?? local.lastOpened ?? .distantPast
         let remoteLastOpenedTime = remote.lastOpenedUpdatedAt ?? remote.lastOpened ?? .distantPast
         if remoteLastOpenedTime > localLastOpenedTime {
@@ -226,17 +240,19 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         } else if remoteIsReadTime == localIsReadTime {
             result.isRead = local.isRead || remote.isRead
         }
+    }
 
-        let localFoldedTime = local.foldedUpdatedAt ?? .distantPast
-        let remoteFoldedTime = remote.foldedUpdatedAt ?? .distantPast
-        if remoteFoldedTime > localFoldedTime {
+    private static func mergeMetadataFields(
+        into result: inout PerArticleState,
+        local: PerArticleState,
+        remote: PerArticleState
+    ) {
+        if (remote.foldedUpdatedAt ?? .distantPast) > (local.foldedUpdatedAt ?? .distantPast) {
             result.folded = remote.folded
             result.foldedUpdatedAt = remote.foldedUpdatedAt
         }
 
-        let localLineTime = local.readingLineUpdatedAt ?? .distantPast
-        let remoteLineTime = remote.readingLineUpdatedAt ?? .distantPast
-        if remoteLineTime > localLineTime {
+        if (remote.readingLineUpdatedAt ?? .distantPast) > (local.readingLineUpdatedAt ?? .distantPast) {
             result.readingLine = remote.readingLine
             result.readingLineUpdatedAt = remote.readingLineUpdatedAt
         }
@@ -246,21 +262,23 @@ public struct PerArticleState: Codable, Equatable, Sendable {
         if remoteCollectionsTime > localCollectionsTime {
             result.collections = remote.collections
             result.collectionsUpdatedAt = remote.collectionsUpdatedAt
-        } else if remoteCollectionsTime == localCollectionsTime {
-            if local.collections == nil && remote.collections != nil {
-                result.collections = remote.collections
-            }
+        } else if remoteCollectionsTime == localCollectionsTime, local.collections == nil && remote.collections != nil {
+            result.collections = remote.collections
         }
 
-        let localTitleTime = local.customTitleUpdatedAt ?? .distantPast
-        let remoteTitleTime = remote.customTitleUpdatedAt ?? .distantPast
-        if remoteTitleTime > localTitleTime {
+        if (remote.customTitleUpdatedAt ?? .distantPast) > (local.customTitleUpdatedAt ?? .distantPast) {
             result.customTitle = remote.customTitle
             result.customTitleUpdatedAt = remote.customTitleUpdatedAt
         }
 
         result.addedAt = earliestDate(local.addedAt, remote.addedAt)
+    }
 
+    private static func mergeAnnotations(
+        into result: inout PerArticleState,
+        local: PerArticleState,
+        remote: PerArticleState
+    ) {
         var mergedTombstones = local.deletedAnnotationTimestamps
         for (annotationID, deletedDate) in remote.deletedAnnotationTimestamps {
             mergedTombstones[annotationID] = max(mergedTombstones[annotationID] ?? .distantPast, deletedDate)
@@ -289,8 +307,7 @@ public struct PerArticleState: Codable, Equatable, Sendable {
                 guard let deletedDate = mergedTombstones[annotation.id] else {
                     return true
                 }
-                let annotationDate = annotation.updatedAt ?? .distantPast
-                return annotationDate > deletedDate
+                return (annotation.updatedAt ?? .distantPast) > deletedDate
             }
             .sorted { left, right in
                 if left.piece != right.piece {
@@ -298,27 +315,25 @@ public struct PerArticleState: Codable, Equatable, Sendable {
                 }
                 return left.id.uuidString < right.id.uuidString
             }
+    }
 
-        if let resetDate = mergedResetAt {
-            if (result.positionUpdatedAt ?? .distantPast) <= resetDate {
-                result.position = nil
-                result.progress = nil
-            }
-            if (result.readThroughUpdatedAt ?? .distantPast) <= resetDate {
-                result.readThrough = nil
-            }
-            if (result.readingLineUpdatedAt ?? .distantPast) <= resetDate {
-                result.readingLine = nil
-            }
-            if (result.lastOpenedUpdatedAt ?? result.lastOpened ?? .distantPast) <= resetDate {
-                result.lastOpened = nil
-            }
-            if (result.isReadUpdatedAt ?? .distantPast) <= resetDate {
-                result.isRead = false
-            }
+    private static func applyResetBoundary(to result: inout PerArticleState, resetDate: Date) {
+        if (result.positionUpdatedAt ?? .distantPast) <= resetDate {
+            result.position = nil
+            result.progress = nil
         }
-
-        return result
+        if (result.readThroughUpdatedAt ?? .distantPast) <= resetDate {
+            result.readThrough = nil
+        }
+        if (result.readingLineUpdatedAt ?? .distantPast) <= resetDate {
+            result.readingLine = nil
+        }
+        if (result.lastOpenedUpdatedAt ?? result.lastOpened ?? .distantPast) <= resetDate {
+            result.lastOpened = nil
+        }
+        if (result.isReadUpdatedAt ?? .distantPast) <= resetDate {
+            result.isRead = false
+        }
     }
 
     private static func mergeTiedAnnotation(_ left: Annotation, _ right: Annotation) -> Annotation {

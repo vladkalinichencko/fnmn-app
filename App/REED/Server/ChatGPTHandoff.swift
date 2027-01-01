@@ -26,7 +26,7 @@ enum ChatGPTHandoff {
             passage: passage,
             context: context
         )
-        UIPasteboard.general.string = prompt
+        ClipboardAdapter.copy(prompt)
         PreferenceStore.set(["title": title, "passage": passage, "context": context], forKey: passageKey)
         if showsToast {
             AppToast.shared.show("Prompt copied", systemImage: "doc.on.clipboard")

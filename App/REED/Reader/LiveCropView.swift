@@ -38,28 +38,45 @@ struct LiveCropView: View {
     let selector: String?
     @Environment(\.openURL) private var openURL
     @State private var phase = CropPhase.loading
-    private static var shownHeights: [String: CGFloat] = [:]
-    private static var shownHeightOrder: [String] = []
+    @MainActor
+    private final class HeightCache {
+        private var heights: [String: CGFloat] = [:]
+        private var order: [String] = []
+
+        func store(_ value: CGFloat, for key: String, limit: Int) {
+            if heights[key] == nil {
+                order.append(key)
+            }
+            heights[key] = value
+            while order.count > limit {
+                let evictedKey = order.removeFirst()
+                heights.removeValue(forKey: evictedKey)
+            }
+        }
+
+        func value(for key: String) -> CGFloat? {
+            heights[key]
+        }
+
+        func clear() {
+            heights.removeAll()
+            order.removeAll()
+        }
+    }
+
+    private static let heightCache = HeightCache()
     static let maxCachedHeights = 200
 
     static func cacheHeight(_ value: CGFloat, for key: String) {
-        if shownHeights[key] == nil {
-            shownHeightOrder.append(key)
-        }
-        shownHeights[key] = value
-        while shownHeightOrder.count > maxCachedHeights {
-            let evictedKey = shownHeightOrder.removeFirst()
-            shownHeights.removeValue(forKey: evictedKey)
-        }
+        heightCache.store(value, for: key, limit: maxCachedHeights)
     }
 
     static func cachedHeight(for key: String) -> CGFloat? {
-        shownHeights[key]
+        heightCache.value(for: key)
     }
 
     static func clearHeightCache() {
-        shownHeights.removeAll()
-        shownHeightOrder.removeAll()
+        heightCache.clear()
     }
 
     var body: some View {
@@ -96,7 +113,7 @@ struct LiveCropView: View {
         case let .shown(measuredHeight):
             return max(measuredHeight, 44)
         case .loading:
-            return Self.shownHeights[cacheKey].map { max($0, 44) } ?? REEDMetrics.embedHeight
+            return Self.cachedHeight(for: cacheKey).map { max($0, 44) } ?? REEDMetrics.embedHeight
         case .failed:
             return nil
         }

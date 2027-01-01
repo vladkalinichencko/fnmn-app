@@ -52,6 +52,7 @@ def main() -> int:
             python_edges=result.python_edges,
             module_roles=result.module_roles,
             file_count=result.file_count,
+            coverage=result.coverage,
         )
 
     print(format_terminal_report(result))

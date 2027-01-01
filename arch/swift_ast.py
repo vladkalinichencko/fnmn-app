@@ -1,8 +1,9 @@
 """Swift AST parser backed by Apple's `xcrun swiftc -swift-version 6 -parse-as-library -dump-parse`.
 
 Turns Swift source files into a uniform intermediate representation of files,
-modules, declarations, roles, type references, function calls, and SwiftUI
-properties without external dependencies.
+modules, top-level types, extensions (resolved cross-file to their target type's role),
+properties (let/var/static/attributes), functions (async/throws/mutating/static/depth),
+global variables, type references, and call expressions.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ class PropertyDecl:
     type_text: str
     is_stored: bool
     is_closure: bool
+    is_static: bool = False
+    is_let: bool = False
     attributes: list[str] = field(default_factory=list)
 
 
@@ -32,6 +35,7 @@ class FuncDecl:
     dot_refs: set[str] = field(default_factory=set)
     type_refs: set[str] = field(default_factory=set)
     has_async: bool = False
+    has_throws: bool = False
     is_mutating: bool = False
     is_static: bool = False
 
@@ -57,12 +61,30 @@ class TypeDecl:
 
 
 @dataclass
+class ExtensionDecl:
+    target_name: str
+    file_path: str
+    module: str
+    line: int
+    end_line: int
+    inherits: list[str] = field(default_factory=list)
+    properties: list[PropertyDecl] = field(default_factory=list)
+    methods: list[FuncDecl] = field(default_factory=list)
+    calls: set[str] = field(default_factory=set)
+    dot_refs: set[str] = field(default_factory=set)
+    type_refs: set[str] = field(default_factory=set)
+    resolved_role: str = "External"
+
+
+@dataclass
 class SwiftFileIR:
     path: str
     module: str
     imports: list[str] = field(default_factory=list)
     types: list[TypeDecl] = field(default_factory=list)
+    extensions: list[ExtensionDecl] = field(default_factory=list)
     free_funcs: list[FuncDecl] = field(default_factory=list)
+    global_vars: list[PropertyDecl] = field(default_factory=list)
     type_refs: set[str] = field(default_factory=set)
     calls: set[str] = field(default_factory=set)
     dot_refs: set[str] = field(default_factory=set)
@@ -75,6 +97,7 @@ TYPE_DECL_KINDS = {
     "enum_decl": "enum",
     "actor_decl": "actor",
     "protocol_decl": "protocol",
+    "protocol": "protocol",
 }
 
 RANGE_RE = re.compile(r"range=\[[^:\]]+:(\d+):\d+\s*-\s*line:(\d+):\d+\]")
@@ -140,6 +163,48 @@ def _decl_name(header: str) -> str:
     return match.group(1) if match else ""
 
 
+def _parse_inherits(raw_lines: list[str], start_line: int) -> list[str]:
+    inherits: list[str] = []
+    if start_line <= 0 or start_line > len(raw_lines):
+        return inherits
+    header_slice = " ".join(raw_lines[start_line - 1 : min(len(raw_lines), start_line + 4)])
+    brace_pos = header_slice.find("{")
+    if brace_pos != -1:
+        header_slice = header_slice[:brace_pos]
+    header_no_generics = re.sub(r"<[^>]*>", "", header_slice)
+    inh_match = INHERITS_HEADER_RE.search(header_no_generics)
+    if inh_match:
+        for item in inh_match.group(1).split(","):
+            cleaned = item.strip().lstrip("@preconcurrency ").strip()
+            if cleaned:
+                inherits.append(cleaned)
+    return inherits
+
+
+def _parse_property(stripped: str, raw_lines: list[str]) -> PropertyDecl | None:
+    start_line, _ = _line_range(stripped)
+    name = _decl_name(stripped)
+    if not name or start_line <= 0 or start_line > len(raw_lines):
+        return None
+    src_line = raw_lines[start_line - 1].strip()
+    header_before_brace = src_line.split("{")[0]
+    is_stored = "{" not in src_line or "didSet" in src_line or "willSet" in src_line or "=" in header_before_brace
+    is_closure = bool(CLOSURE_TYPE_RE.search(src_line)) and ("let " in src_line or "var " in src_line)
+    is_static = " static" in stripped or stripped.endswith("static)") or "static " in header_before_brace or "class " in header_before_brace
+    is_let = " let" in stripped or stripped.endswith("let)") or re.search(r"\blet\s+" + re.escape(name) + r"\b", header_before_brace) is not None
+    attrs = re.findall(r"@([A-Za-z_][A-Za-z0-9_]*)", src_line)
+    return PropertyDecl(
+        name=name,
+        line=start_line,
+        type_text=src_line,
+        is_stored=is_stored,
+        is_closure=is_closure,
+        is_static=is_static,
+        is_let=is_let,
+        attributes=attrs,
+    )
+
+
 def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> SwiftFileIR:
     module = module_for_swift_path(path)
     raw_lines = raw_text.splitlines()
@@ -154,19 +219,22 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
     for line in ast_lines:
         stripped = line.lstrip()
         if not stripped.startswith("("):
-            depth += line.count("(") - line.count(")")
-            while stack and depth < stack[-1][0]:
-                stack.pop()
             continue
 
-        node_depth = depth
+        indent = len(line) - len(stripped)
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+
+        node_depth = indent
         tag_end = 1
         while tag_end < len(stripped) and (stripped[tag_end].isalnum() or stripped[tag_end] == "_"):
             tag_end += 1
         tag = stripped[1:tag_end]
 
         active_type = next((obj for _, kind, obj in reversed(stack) if kind == "type"), None)
+        active_ext = next((obj for _, kind, obj in reversed(stack) if kind == "extension"), None)
         active_func = next((obj for _, kind, obj in reversed(stack) if kind == "func"), None)
+        active_owner = active_type if isinstance(active_type, TypeDecl) else (active_ext if isinstance(active_ext, ExtensionDecl) else None)
 
         if tag == "import_decl":
             mod_match = MODULE_RE.search(stripped)
@@ -174,27 +242,24 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
                 file_ir.imports.append(mod_match.group(1))
 
         elif tag == "extension_decl":
-            stack.append((node_depth, "extension", None))
+            start_line, end_line = _line_range(stripped)
+            target_name = _decl_name(stripped)
+            inherits = _parse_inherits(raw_lines, start_line)
+            ext = ExtensionDecl(
+                target_name=target_name,
+                file_path=path,
+                module=module,
+                line=start_line,
+                end_line=end_line,
+                inherits=inherits,
+            )
+            file_ir.extensions.append(ext)
+            stack.append((node_depth, "extension", ext))
 
         elif tag in TYPE_DECL_KINDS:
             start_line, end_line = _line_range(stripped)
             name = _decl_name(stripped)
-            inherits: list[str] = []
-            if start_line > 0 and start_line <= len(raw_lines):
-                header_slice = " ".join(
-                    raw_lines[start_line - 1 : min(len(raw_lines), start_line + 4)]
-                )
-                brace_pos = header_slice.find("{")
-                if brace_pos != -1:
-                    header_slice = header_slice[:brace_pos]
-                header_no_generics = re.sub(r"<[^>]*>", "", header_slice)
-                inh_match = INHERITS_HEADER_RE.search(header_no_generics)
-                if inh_match:
-                    raw_inh = inh_match.group(1)
-                    for item in raw_inh.split(","):
-                        cleaned = item.strip().lstrip("@preconcurrency ").strip()
-                        if cleaned:
-                            inherits.append(cleaned)
+            inherits = _parse_inherits(raw_lines, start_line)
             in_extension = any(kind == "extension" for _, kind, _ in stack)
             tdecl = TypeDecl(
                 kind=TYPE_DECL_KINDS[tag],
@@ -207,7 +272,7 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
                 is_top_level=(active_type is None and not in_extension),
             )
             if start_line > 0 and start_line <= len(raw_lines):
-                header_window = "\n".join(raw_lines[max(0, start_line - 3):start_line])
+                header_window = "\n".join(raw_lines[max(0, start_line - 3) : start_line])
                 tdecl.attributes = re.findall(r"@([A-Za-z_][A-Za-z0-9_]*)", header_window)
             if name:
                 file_ir.types.append(tdecl)
@@ -215,7 +280,7 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
 
         elif tag == "access_control_attr" and active_type is not None and active_func is None:
             type_entry = next(((d, obj) for d, kind, obj in reversed(stack) if kind == "type"), None)
-            if type_entry is not None and node_depth == type_entry[0] + 1 and isinstance(active_type, TypeDecl):
+            if type_entry is not None and node_depth == type_entry[0] + 2 and isinstance(active_type, TypeDecl):
                 acc = ACCESS_RE.search(stripped)
                 if acc and active_type.access == "internal":
                     active_type.access = acc.group(1)
@@ -225,42 +290,33 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
             name = _decl_name(stripped)
             fdecl = FuncDecl(name=name, line=start_line, end_line=end_line)
             if start_line > 0 and start_line <= len(raw_lines):
-                sig = raw_lines[start_line - 1]
-                fdecl.has_async = " async" in sig
-                fdecl.is_mutating = "mutating " in sig
-                fdecl.is_static = "static " in sig
-            if isinstance(active_type, TypeDecl):
-                active_type.methods.append(fdecl)
+                sig_window = " ".join(raw_lines[start_line - 1 : min(len(raw_lines), start_line + 6)])
+                sig_header = sig_window.split("{")[0]
+                fdecl.has_async = re.search(r"\basync\b", sig_header) is not None
+                fdecl.has_throws = re.search(r"\bthrows\b", sig_header) is not None
+                fdecl.is_mutating = re.search(r"\bmutating\b", sig_header) is not None
+                fdecl.is_static = re.search(r"\bstatic\b", sig_header) is not None
+            if active_owner is not None:
+                active_owner.methods.append(fdecl)
             else:
                 file_ir.free_funcs.append(fdecl)
             stack.append((node_depth, "func", fdecl))
 
-        elif tag == "var_decl" and isinstance(active_type, TypeDecl) and active_func is None:
-            start_line, _ = _line_range(stripped)
-            name = _decl_name(stripped)
-            if name and start_line > 0 and start_line <= len(raw_lines):
-                src_line = raw_lines[start_line - 1].strip()
-                is_stored = "{" not in src_line or "didSet" in src_line or "willSet" in src_line or "=" in src_line.split("{")[0]
-                is_closure = bool(CLOSURE_TYPE_RE.search(src_line)) and ("let " in src_line or "var " in src_line)
-                attrs = re.findall(r"@([A-Za-z_][A-Za-z0-9_]*)", src_line)
-                active_type.properties.append(
-                    PropertyDecl(
-                        name=name,
-                        line=start_line,
-                        type_text=src_line,
-                        is_stored=is_stored,
-                        is_closure=is_closure,
-                        attributes=attrs,
-                    )
-                )
+        elif tag == "var_decl" and active_func is None:
+            prop = _parse_property(stripped, raw_lines)
+            if prop is not None:
+                if active_owner is not None:
+                    active_owner.properties.append(prop)
+                else:
+                    file_ir.global_vars.append(prop)
 
         elif tag == "unresolved_decl_ref_expr":
             m = NAME_ATTR_RE.search(stripped)
             if m:
                 sym = m.group(1)
                 file_ir.calls.add(sym)
-                if isinstance(active_type, TypeDecl):
-                    active_type.calls.add(sym)
+                if active_owner is not None:
+                    active_owner.calls.add(sym)
                 if isinstance(active_func, FuncDecl):
                     active_func.calls.add(sym)
 
@@ -269,21 +325,20 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
             if m:
                 sym = m.group(1)
                 file_ir.dot_refs.add(sym)
-                if isinstance(active_type, TypeDecl):
-                    active_type.dot_refs.add(sym)
+                if active_owner is not None:
+                    active_owner.dot_refs.add(sym)
                 if isinstance(active_func, FuncDecl):
                     active_func.dot_refs.add(sym)
 
-        for tid in TYPE_IDENT_RE.findall(stripped):
-            file_ir.type_refs.add(tid)
-            if isinstance(active_type, TypeDecl):
-                active_type.type_refs.add(tid)
-            if isinstance(active_func, FuncDecl):
-                active_func.type_refs.add(tid)
-
-        depth += line.count("(") - line.count(")")
-        while stack and depth <= stack[-1][0]:
-            stack.pop()
+        elif tag == "type_unqualified_ident":
+            m = TYPE_IDENT_RE.search(stripped)
+            if m:
+                sym = m.group(1)
+                file_ir.type_refs.add(sym)
+                if active_owner is not None:
+                    active_owner.type_refs.add(sym)
+                if isinstance(active_func, FuncDecl):
+                    active_func.type_refs.add(sym)
 
     for tdecl in file_ir.types:
         tdecl.role = classify_type_role(tdecl)
@@ -298,30 +353,152 @@ def classify_type_role(tdecl: TypeDecl) -> str:
         return "Contract"
     if "FeatureReducer" in inherits_set or "ThrowingFeatureReducer" in inherits_set:
         return "Reducer"
-    if "View" in inherits_set or "ViewModifier" in inherits_set or "Layout" in inherits_set or "UIViewRepresentable" in inherits_set or "UIViewControllerRepresentable" in inherits_set or "Widget" in inherits_set or "App" in inherits_set:
+    view_protocols = {
+        "View",
+        "ViewModifier",
+        "Layout",
+        "ToolbarContent",
+        "Scene",
+        "Widget",
+        "App",
+        "Shape",
+        "ButtonStyle",
+        "UICollectionViewCell",
+        "UICollectionReusableView",
+        "UIScrollView",
+        "UIView",
+        "UIViewController",
+        "UIViewRepresentable",
+        "UIViewControllerRepresentable",
+        "NSViewRepresentable",
+    }
+    if (inherits_set & view_protocols) or any(inh.endswith("Style") or inh.endswith("ViewModifier") for inh in inherits_set):
         return "View"
-    if any(name.endswith(suffix) for suffix in ("View", "Screen", "Bar", "Button", "Tile", "Row", "List", "Cell", "Overlay", "Controls", "Picker", "Popover", "Header", "Card", "Badge", "Stack", "Grid")):
-        if tdecl.kind == "struct" or tdecl.kind == "class":
-            return "View"
-    if name.endswith("Action") or name.endswith("Event") or name.endswith("Change") or name.endswith("Command") or name.endswith("Intent"):
-        return "Action"
-    if name.endswith("State") or name.endswith("Phase") or name.endswith("Snapshot") or name.endswith("Mode") or name.endswith("Status") or name.endswith("Result") or name.endswith("Issue") or name.endswith("Error"):
-        return "State"
+    if "Observable" in tdecl.attributes or "AppIntent" in inherits_set or "LiveActivityIntent" in inherits_set:
+        return "Orchestrator"
     if name.endswith("Reducer"):
         return "Reducer"
+    if tdecl.kind in ("struct", "enum") and not tdecl.methods:
+        return "Data"
+    os_adapter_tokens = {
+        "URLSession",
+        "URLSessionConfiguration",
+        "FileManager",
+        "UserDefaults",
+        "NotificationCenter",
+        "WKWebView",
+        "AVPlayer",
+        "AVAudioPlayer",
+        "AVAudioSession",
+        "AVAssetImageGenerator",
+        "BGTaskScheduler",
+        "CGImageSourceCreateWithURL",
+        "CGImageSourceCreateWithData",
+        "Process",
+        "SMAppService",
+        "sqlite3_open_v2",
+        "UIPasteboard",
+        "NSPasteboard",
+        "NSWorkspace",
+    }
+    if (tdecl.calls | tdecl.type_refs) & os_adapter_tokens:
+        return "Adapter"
     if name.endswith("Queries") or name.endswith("Selector") or name.endswith("Selectors") or name.endswith("Plan"):
         return "Selector"
-    if name.endswith("Fence") or name.endswith("Pass") or name.endswith("Generation") or name.endswith("Debouncer") or name.endswith("SingleFlight") or name.endswith("RetryPolicy") or name.endswith("TimelineSync") or name.endswith("LatestOnly"):
+    if (
+        name.endswith("Fence")
+        or name.endswith("Pass")
+        or name.endswith("Generation")
+        or name.endswith("Debouncer")
+        or name.endswith("SingleFlight")
+        or name.endswith("RetryPolicy")
+        or name.endswith("TimelineSync")
+        or name.endswith("LatestOnly")
+        or name.endswith("LatestTask")
+    ):
         return "Effector"
-    if name.endswith("Coordinator") or name.endswith("Model") or name.endswith("Importer") or name.endswith("Jobs") or name.endswith("Sync") or name.endswith("Player") or name.endswith("Controller"):
-        return "Orchestrator"
-    if name.endswith("Adapter") or name.endswith("Client") or name.endswith("Storage") or name.endswith("Store") or name.endswith("Scanner") or name.endswith("Cache") or name.endswith("Folder") or name.endswith("Files") or name.endswith("Link") or name.endswith("QueryBox") or name.endswith("Inbox"):
+    if (
+        name.endswith("Adapter")
+        or name.endswith("Client")
+        or name.endswith("Storage")
+        or name.endswith("Store")
+        or name.endswith("Scanner")
+        or name.endswith("Cache")
+        or name.endswith("Folder")
+        or name.endswith("Files")
+        or name.endswith("Link")
+        or name.endswith("QueryBox")
+        or name.endswith("Inbox")
+        or name.endswith("Transport")
+        or name.endswith("Database")
+        or name.endswith("Pipeline")
+        or name.endswith("Thumbnailer")
+        or name.endswith("FileIO")
+        or name.endswith("Query")
+        or name.endswith("Watcher")
+        or name.endswith("Activity")
+        or name.endswith("Handoff")
+    ):
         return "Adapter"
-    if tdecl.kind == "struct" or tdecl.kind == "enum":
+    if (
+        tdecl.kind == "actor"
+        or name.endswith("Coordinator")
+        or name.endswith("Model")
+        or name.endswith("Importer")
+        or name.endswith("Jobs")
+        or name.endswith("Sync")
+        or name.endswith("Player")
+        or name.endswith("Controller")
+        or name.endswith("Runner")
+        or name.endswith("Opener")
+        or name.endswith("Builder")
+        or name.endswith("Matcher")
+        or name.endswith("Index")
+        or name.endswith("ContextMenus")
+    ):
+        return "Orchestrator"
+    if (
+        name.endswith("Action")
+        or name.endswith("Event")
+        or name.endswith("Change")
+        or name.endswith("Command")
+        or name.endswith("Intent")
+        or name.endswith("State")
+        or name.endswith("Phase")
+        or name.endswith("Snapshot")
+        or name.endswith("Mode")
+        or name.endswith("Status")
+        or name.endswith("Result")
+        or name.endswith("Issue")
+        or name.endswith("Error")
+        or name.endswith("Config")
+        or name.endswith("Policy")
+        or name.endswith("Metrics")
+    ):
+        return "Data"
+    if tdecl.kind in ("struct", "enum"):
         if not tdecl.methods:
-            return "State"
+            return "Data"
         return "Algorithm"
     return "Orchestrator"
+
+
+def resolve_extensions(files: list[SwiftFileIR]) -> None:
+    role_by_type: dict[str, str] = {}
+    for file_ir in files:
+        for tdecl in file_ir.types:
+            if tdecl.is_top_level:
+                role_by_type[tdecl.name] = tdecl.role
+
+    for file_ir in files:
+        for ext in file_ir.extensions:
+            base_target = ext.target_name.split(".")[0]
+            if "FeatureReducer" in ext.inherits or "ThrowingFeatureReducer" in ext.inherits:
+                ext.resolved_role = "Reducer"
+            elif base_target in role_by_type:
+                ext.resolved_role = role_by_type[base_target]
+            else:
+                ext.resolved_role = "External"
 
 
 def parse_swift_files(root: Path, rel_paths: list[str]) -> list[SwiftFileIR]:
@@ -337,23 +514,23 @@ def parse_swift_files(root: Path, rel_paths: list[str]) -> list[SwiftFileIR]:
     current_path: str | None = None
     current_lines: list[str] = []
 
-    combined = res.stderr if res.stderr.strip() else res.stdout
+    combined = res.stdout if res.stdout.strip() else res.stderr
     for line in combined.splitlines():
         if line.startswith('(source_file "'):
             if current_path is not None:
                 chunks.append((current_path, current_lines))
             end_q = line.find('"', len('(source_file "'))
-            current_path = line[len('(source_file "'):end_q]
+            current_path = line[len('(source_file "') : end_q]
             current_lines = [line]
         elif current_path is not None:
             current_lines.append(line)
-
     if current_path is not None:
         chunks.append((current_path, current_lines))
 
     results: list[SwiftFileIR] = []
-    for path, ast_lines in chunks:
-        full_path = root / path
+    for rel_path, ast_lines in chunks:
+        full_path = root / rel_path
         raw_text = full_path.read_text(encoding="utf-8") if full_path.exists() else ""
-        results.append(_parse_single_file_ast(path, ast_lines, raw_text))
+        results.append(_parse_single_file_ast(rel_path, ast_lines, raw_text))
+    resolve_extensions(results)
     return results

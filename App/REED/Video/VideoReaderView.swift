@@ -141,7 +141,8 @@ struct VideoReaderView: View {
             guard let videoID = youTubeAspectTaskID else {
                 return
             }
-            if let aspectRatio = await YouTubeEmbedView.fetchAspectRatio(videoID: videoID) {
+            if let data = await YouTubeOEmbedClient.fetchData(videoID: videoID),
+               let aspectRatio = YouTubeEmbedView.aspectRatio(fromOEmbedData: data) {
                 video.send(.aspectRatio(aspectRatio))
             }
         }
@@ -483,7 +484,7 @@ private struct CuePlateBody: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = cue.text
+                    ClipboardAdapter.copy(cue.text)
                 }
             }
         }

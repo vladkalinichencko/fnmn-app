@@ -186,7 +186,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testWebViewsAppearOnlyInTheLiveCropAndThePlayer() throws {
-        let allowed: Set<String> = ["LiveCropWebView.swift", "VideoPlayers.swift"]
+        let allowed: Set<String> = ["LiveCropWebView.swift", "YouTubeEmbedPlayer.swift"]
         for file in try AppSources.files() {
             let source = try String(contentsOf: file, encoding: .utf8)
             guard source.contains("import WebKit") || source.contains("WKWebView") else {
@@ -337,13 +337,13 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testFolderFirstPrimaryStateNeverReadsJournalsOrWritesSyncedIndex() throws {
-        let modelSource = try contents(of: "LibraryModel.swift")
+        let modelSource = try contents(of: "LibraryModel.swift") + "\n" + contents(of: "LibraryModel+Sync.swift")
         let syncSource = try contents(of: "LibrarySync.swift")
         let libraryFile = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appending(path: "Sources/REEDCore/LibraryFile+Deliveries.swift")
+            .appending(path: "Sources/REEDCore/LibraryFile+LegacyDeliveries.swift")
         let diskSource = try String(contentsOf: libraryFile, encoding: .utf8)
         let deliveries = try XCTUnwrap(body(of: "func changedDeliveries(", in: diskSource))
         XCTAssertFalse(deliveries.contains("unreadJournalEvents("))
@@ -610,6 +610,9 @@ final class ArchitectureGuardTests: XCTestCase {
         let widgetSource = try String(
             contentsOf: root.appending(path: "App/Activity/ContinueWidget.swift"),
             encoding: .utf8
+        ) + "\n" + String(
+            contentsOf: root.appending(path: "App/Activity/ContinueWidgetViews.swift"),
+            encoding: .utf8
         )
         XCTAssertTrue(
             widgetSource.contains("REEDCardThumbnail("),
@@ -768,6 +771,8 @@ final class ArchitectureGuardTests: XCTestCase {
 
         let readerSettingsSource = try String(contentsOf: AppSources.file(named: "ReaderSettings.swift"), encoding: .utf8)
         let readerAppearanceSource = try String(contentsOf: AppSources.file(named: "ReaderAppearance.swift"), encoding: .utf8)
+            + "\n"
+            + String(contentsOf: AppSources.file(named: "ReaderAppearanceViews.swift"), encoding: .utf8)
         let lineSource = try String(contentsOf: AppSources.file(named: "ReadingLineView.swift"), encoding: .utf8)
         XCTAssertFalse(
             readerSettingsSource.contains("Scroll Line to Top"),
@@ -807,7 +812,7 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let widgetSource = try String(contentsOf: root.appending(path: "App/Activity/ContinueWidget.swift"), encoding: .utf8)
+        let widgetSource = try String(contentsOf: root.appending(path: "App/Activity/ContinueWidgetViews.swift"), encoding: .utf8)
 
         XCTAssertTrue(
             widgetSource.contains("unit * 2 + REEDSpacing.md"),
@@ -847,9 +852,10 @@ final class ArchitectureGuardTests: XCTestCase {
             XCTFail("Missing articleSection in SearchResults.swift")
         }
 
+        let searchRunnerSource = try String(contentsOf: AppSources.file(named: "SearchExecutionRunner.swift"), encoding: .utf8)
         XCTAssertTrue(
-            searchSource.contains("library.search(activeQuery) { incomingHits in"),
-            "SearchResults must pass a streaming yield closure to library.search"
+            searchRunnerSource.contains("library.search(query) { incomingHits in"),
+            "SearchExecutionRunner must pass a streaming yield closure to library.search"
         )
         XCTAssertTrue(
             settingsSource.contains("LayoutPicker(selection: $layout, presentation: .segmented)"),
@@ -1356,7 +1362,7 @@ final class ArchitectureGuardTests: XCTestCase {
             )
         }
 
-        let collectionsSource = try contents(of: "Collections.swift")
+        let collectionsSource = try contents(of: "CollectionScreens.swift")
         for screen in ["GroupScreen", "AlbumScreen", "SourceScreen"] {
             let screenBody = try XCTUnwrap(body(of: "struct \(screen): View", in: collectionsSource))
             XCTAssertTrue(
@@ -1373,6 +1379,9 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
         let menuSource = try String(
             contentsOf: root.appending(path: "App/REEDServer/Sources/REEDServer/ServerMenuView.swift"),
+            encoding: .utf8
+        ) + "\n" + String(
+            contentsOf: root.appending(path: "App/REEDServer/Sources/REEDServer/ServerMenuSections.swift"),
             encoding: .utf8
         )
         let componentsSource = try String(

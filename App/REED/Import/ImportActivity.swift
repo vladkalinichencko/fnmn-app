@@ -99,30 +99,39 @@ enum ImportActivity {
         }
     }
 
-    private(set) static var state = State.idle
+    @MainActor
+    private final class StateStore {
+        var current = State.idle
+    }
+
+    private static let stateStore = StateStore()
+
+    static var state: State {
+        stateStore.current
+    }
 
     static func start(title: String, step: ImportStep) {
-        state = state.send(.end(success: true))
+        stateStore.current = stateStore.current.send(.end(success: true))
         let id = "local.reed.reader.import.\(UUID().uuidString)"
         guard request(id: id, title: title, step: step) else {
             return
         }
-        state = .requested(id: id, title: title, step: step)
+        stateStore.current = .requested(id: id, title: title, step: step)
     }
 
     static func update(_ step: ImportStep) {
-        state = state.send(.update(step))
+        stateStore.current = stateStore.current.send(.update(step))
     }
 
     static func end(success: Bool) {
-        state = state.send(.end(success: success))
+        stateStore.current = stateStore.current.send(.end(success: success))
     }
 
     private static func request(id: String, title: String, step: ImportStep) -> Bool {
         #if targetEnvironment(macCatalyst)
         let task = MacImportActivityTask(title: title)
         Task { @MainActor in
-            state = state.send(.adopt(task: task, id: id))
+            stateStore.current = stateStore.current.send(.adopt(task: task, id: id))
         }
         return true
         #else
@@ -140,7 +149,7 @@ enum ImportActivity {
             do {
                 try await BGTaskScheduler.shared.submitTaskRequest(request)
             } catch {
-                state = state.send(.submitFailed(id: id))
+                stateStore.current = stateStore.current.send(.submitFailed(id: id))
             }
         }
         return true
@@ -157,10 +166,10 @@ enum ImportActivity {
                 guard let task else {
                     return
                 }
-                state = state.send(.expire(task: task))
+                stateStore.current = stateStore.current.send(.expire(task: task))
             }
         }
-        state = state.send(.adopt(task: task, id: id))
+        stateStore.current = stateStore.current.send(.adopt(task: task, id: id))
     }
     #endif
 }

@@ -158,7 +158,7 @@ struct ItemScreen: View {
             return
         }
         preloadTask.replace {
-            let loaded = await ArticleOpener.loadWithResume(
+            let loaded = await ArticleLoadRunner.loadWithResume(
                 itemID: nextID,
                 target: nil,
                 showsLine: showsLine,
@@ -180,7 +180,7 @@ struct ItemScreen: View {
             return
         }
         transitionTask.replace {
-            let loaded = await ArticleOpener.loadWithResume(
+            let loaded = await ArticleLoadRunner.loadWithResume(
                 itemID: nextID,
                 target: nil,
                 showsLine: showsLine,
@@ -319,13 +319,6 @@ private struct LinkScreen: View {
     }
 }
 
-private enum ArticleText {
-    case loading
-    case article(ReaderCoordinator, sourceURL: URL?)
-    case video(VideoCoordinator)
-    case failed(UserFacingIssue)
-}
-
 private struct LoadKey: Equatable {
     let digest: String?
     let attempt: Int
@@ -390,7 +383,7 @@ private struct ArticleOpener: View {
                 return
             }
             loadedContent = .loading
-            let nextContent = await Self.load(
+            let nextContent = await ArticleLoadRunner.load(
                 itemID: itemID,
                 target: target,
                 showsLine: showsLine,
@@ -401,132 +394,5 @@ private struct ArticleOpener: View {
             }
             loadedContent = nextContent
         }
-    }
-
-    @MainActor
-    static func loadWithResume(
-        itemID: String,
-        target: ReadingPosition?,
-        showsLine: Bool,
-        library: LibraryModel,
-        startsAtTop: Bool = false
-    ) async -> (content: ArticleText, resumePiece: Int?) {
-        let signpostInterval = Signposts.library.beginInterval("Open material")
-        defer {
-            Signposts.library.endInterval("Open material", signpostInterval)
-        }
-        do {
-            return try await openWithResume(
-                itemID: itemID,
-                target: target,
-                showsLine: showsLine,
-                library: library,
-                startsAtTop: startsAtTop
-            )
-        } catch is CancellationError {
-            return (.loading, nil)
-        } catch {
-            return (.failed(UserFacingIssue.from(error: error, retryAction: .articleLoad)), nil)
-        }
-    }
-
-    @MainActor
-    static func load(
-        itemID: String,
-        target: ReadingPosition?,
-        showsLine: Bool,
-        library: LibraryModel,
-        startsAtTop: Bool = false
-    ) async -> ArticleText {
-        await loadWithResume(
-            itemID: itemID,
-            target: target,
-            showsLine: showsLine,
-            library: library,
-            startsAtTop: startsAtTop
-        ).content
-    }
-
-    private static func openWithResume(
-        itemID: String,
-        target: ReadingPosition?,
-        showsLine: Bool,
-        library: LibraryModel,
-        startsAtTop: Bool = false
-    ) async throws -> (content: ArticleText, resumePiece: Int?) {
-        let package = try await library.article(itemID)
-        let document = package.material.kind == .video ? nil : await Self.document(of: package)
-        let opening = library.opening(
-            itemID,
-            at: target,
-            textCount: document?.blocks.count,
-            showsLine: showsLine
-        )
-        guard let document else {
-            return (
-                .video(VideoCoordinator(package: package, library: library, startSeconds: opening.destination?.videoSeconds ?? 0)),
-                nil
-            )
-        }
-
-        guard let baseURL = library.articleFolder(itemID) else {
-            throw LibraryError.cloudFolderMissing
-        }
-
-        let displayTitle = library.queries.item(itemID)?.title ?? package.material.title
-        let resumePiece = opening.destination?.pieceIndex ?? opening.resume?.pieceIndex
-        let reader = ReaderCoordinator(
-            document: document,
-            materialID: itemID,
-            title: displayTitle,
-            source: library.queries.item(itemID)?.source,
-            baseURL: baseURL,
-            kind: package.material.kind,
-            place: startsAtTop ? nil : opening.resume?.pieceIndex,
-            opening: startsAtTop ? nil : opening.destination?.pieceIndex,
-            showsLine: showsLine,
-            library: library,
-            plainText: { MarkedMarkdown.plainText($0, baseURL: baseURL) }
-        )
-
-        return (.article(reader, sourceURL: package.material.sourceURL), resumePiece)
-    }
-
-    @concurrent
-    private static func document(of package: ImportPackage) async -> ReaderDocument {
-        ReaderDocument(
-            markdown: ArticleBody.readingMarkdown(body: package.body, blocks: package.blocks),
-            title: package.material.title
-        )
-    }
-}
-
-struct MaterialHeader: View {
-    let title: String
-    let source: SourceRef?
-    @Environment(WindowNavigation.self) private var navigation
-    @Environment(\.readerTextScale) private var textScale
-    @AppStorage(ReaderAppearance.fontKey) private var readerFont = ReaderFont.system
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: REEDSpacing.xs) {
-            if let source {
-                Button(source.name) {
-                    navigation.open(.source(source.id))
-                }
-                .font(REEDTypography.meta)
-                .foregroundStyle(.secondary)
-                .buttonStyle(.plain)
-            }
-
-            Text(title)
-                .font(readerFont.font(.largeTitle, scale: textScale).bold())
-                .contextMenu {
-                    Button("Copy", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = title
-                    }
-                }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

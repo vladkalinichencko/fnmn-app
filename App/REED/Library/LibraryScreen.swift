@@ -344,7 +344,7 @@ private struct SourceGrid: View {
                         Label("Open Site", systemImage: "arrow.up.right")
                     }
                     Button("Copy Link", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.url = url
+                        ClipboardAdapter.copy(url)
                     }
                     Divider()
                     Button("Delete", systemImage: "trash", role: .destructive) {

@@ -128,22 +128,14 @@ public enum PerArticleStateMigration {
                 .filter { !$0.isActive }
                 .map(\.name)
         )
-        if hasAuthoritativeCollections {
-            nextSnapshot.albums = activeCollections
-        } else {
-            for name in activeCollections where !nextSnapshot.albums.contains(name) {
-                nextSnapshot.albums.append(name)
-            }
-            if !deletedCollectionNames.isEmpty {
-                nextSnapshot.albums.removeAll { deletedCollectionNames.contains($0) }
-            }
-        }
+        applyCollectionNames(
+            activeCollections: activeCollections,
+            hasAuthoritativeCollections: hasAuthoritativeCollections,
+            deletedCollectionNames: deletedCollectionNames,
+            to: &nextSnapshot
+        )
 
-        var articleIndexByID: [String: Int] = [:]
-        articleIndexByID.reserveCapacity(nextSnapshot.articles.count)
-        for (index, entry) in nextSnapshot.articles.enumerated() {
-            articleIndexByID[entry.material.id] = index
-        }
+        var articleIndexByID = indexArticles(in: nextSnapshot)
         var replacedAnnotationsByID: [String: [Annotation]] = [:]
 
         for (itemID, itemState) in states {
@@ -153,10 +145,7 @@ public enum PerArticleStateMigration {
                 if imported <= deletion && (nextSnapshot.deletedAt[itemID] ?? .distantPast) < deletion {
                     nextSnapshot.delete(itemID, at: deletion)
                     nextProgress = nextProgress.applying(.forget(itemID: itemID))
-                    articleIndexByID.removeAll(keepingCapacity: true)
-                    for (index, entry) in nextSnapshot.articles.enumerated() {
-                        articleIndexByID[entry.material.id] = index
-                    }
+                    articleIndexByID = indexArticles(in: nextSnapshot)
                 }
                 if (itemState.addedAt ?? .distantPast) <= deletion {
                     continue
@@ -166,72 +155,17 @@ public enum PerArticleStateMigration {
                 continue
             }
 
-            if let itemCollections = itemState.collections {
-                let filtered = hasAuthoritativeCollections
-                    ? itemCollections.filter { activeCollectionSet.contains($0) }
-                    : itemCollections.filter { !deletedCollectionNames.contains($0) }
-                nextSnapshot.placements[itemID] = filtered
-                if !hasAuthoritativeCollections {
-                    for name in filtered where !nextSnapshot.albums.contains(name) {
-                        nextSnapshot.albums.append(name)
-                    }
-                }
-            }
-
-            if itemState.customTitle != nil || itemState.customTitleUpdatedAt != nil {
-                let title = itemState.customTitle.flatMap { $0.isEmpty ? nil : $0 }
-                nextSnapshot.titles[itemID] = title
-                if let index = articleIndexByID[itemID] {
-                    let entry = nextSnapshot.articles[index]
-                    if let effectiveTitle = title ?? entry.originalTitle, effectiveTitle != entry.material.title {
-                        nextSnapshot.articles[index] = entry.renamed(to: effectiveTitle)
-                    }
-                }
-            }
-
-            if let addedAt = itemState.addedAt, nextSnapshot.addedAt[itemID] == nil {
-                nextSnapshot.addedAt[itemID] = addedAt
-            }
-
+            applyItemSnapshotMetadata(
+                itemID: itemID,
+                itemState: itemState,
+                articleIndexByID: articleIndexByID,
+                hasAuthoritativeCollections: hasAuthoritativeCollections,
+                activeCollectionSet: activeCollectionSet,
+                deletedCollectionNames: deletedCollectionNames,
+                to: &nextSnapshot
+            )
             replacedAnnotationsByID[itemID] = itemState.annotations
-
-            if itemState.resetAt != nil {
-                nextProgress = nextProgress.applying(.reset(itemID: itemID))
-            }
-            let localReading = nextProgress.readings[itemID]
-            let localOpenedTime = localReading?.openedAt ?? .distantPast
-            let remoteOpenedTime = itemState.lastOpenedUpdatedAt ?? itemState.lastOpened ?? .distantPast
-            let remotePositionTime = itemState.positionUpdatedAt ?? remoteOpenedTime
-            let localHasNewerSession = itemState.resetAt == nil
-                && localReading?.openedAt != nil
-                && localOpenedTime > max(remoteOpenedTime, remotePositionTime)
-
-            if !localHasNewerSession {
-                if itemState.position != nil || itemState.positionUpdatedAt != nil {
-                    nextProgress.positions[itemID] = itemState.position
-                }
-                if itemState.readThrough != nil || itemState.readThroughUpdatedAt != nil {
-                    nextProgress.readThrough[itemID] = itemState.readThrough
-                }
-                if itemState.readingLine != nil || itemState.readingLineUpdatedAt != nil {
-                    nextProgress.lines[itemID] = itemState.readingLine
-                }
-            }
-            if !itemState.folded.isEmpty || itemState.foldedUpdatedAt != nil {
-                nextProgress.folded[itemID] = itemState.folded.isEmpty ? nil : itemState.folded
-            }
-
-            var reading = localReading ?? MaterialReading()
-            if !localHasNewerSession, itemState.lastOpened != nil || itemState.lastOpenedUpdatedAt != nil {
-                reading.openedAt = itemState.lastOpened
-            }
-            if itemState.isRead || itemState.isReadUpdatedAt != nil {
-                reading.isRead = itemState.isRead
-            }
-            if !localHasNewerSession, itemState.progress != nil || itemState.positionUpdatedAt != nil {
-                reading.progress = itemState.progress
-            }
-            nextProgress.readings[itemID] = reading == MaterialReading() ? nil : reading
+            applyItemProgress(itemID: itemID, itemState: itemState, to: &nextProgress)
         }
 
         if hasAuthoritativeCollections {
@@ -254,5 +188,113 @@ public enum PerArticleStateMigration {
         }
 
         return (nextSnapshot, nextProgress)
+    }
+
+    private static func indexArticles(in snapshot: LibrarySnapshot) -> [String: Int] {
+        var result: [String: Int] = [:]
+        result.reserveCapacity(snapshot.articles.count)
+        for (index, entry) in snapshot.articles.enumerated() {
+            result[entry.material.id] = index
+        }
+        return result
+    }
+
+    private static func applyCollectionNames(
+        activeCollections: [String],
+        hasAuthoritativeCollections: Bool,
+        deletedCollectionNames: Set<String>,
+        to snapshot: inout LibrarySnapshot
+    ) {
+        if hasAuthoritativeCollections {
+            snapshot.albums = activeCollections
+        } else {
+            for name in activeCollections where !snapshot.albums.contains(name) {
+                snapshot.albums.append(name)
+            }
+            if !deletedCollectionNames.isEmpty {
+                snapshot.albums.removeAll { deletedCollectionNames.contains($0) }
+            }
+        }
+    }
+
+    private static func applyItemSnapshotMetadata(
+        itemID: String,
+        itemState: PerArticleState,
+        articleIndexByID: [String: Int],
+        hasAuthoritativeCollections: Bool,
+        activeCollectionSet: Set<String>,
+        deletedCollectionNames: Set<String>,
+        to snapshot: inout LibrarySnapshot
+    ) {
+        if let itemCollections = itemState.collections {
+            let filtered = hasAuthoritativeCollections
+                ? itemCollections.filter { activeCollectionSet.contains($0) }
+                : itemCollections.filter { !deletedCollectionNames.contains($0) }
+            snapshot.placements[itemID] = filtered
+            if !hasAuthoritativeCollections {
+                for name in filtered where !snapshot.albums.contains(name) {
+                    snapshot.albums.append(name)
+                }
+            }
+        }
+
+        if itemState.customTitle != nil || itemState.customTitleUpdatedAt != nil {
+            let title = itemState.customTitle.flatMap { $0.isEmpty ? nil : $0 }
+            snapshot.titles[itemID] = title
+            if let index = articleIndexByID[itemID] {
+                let entry = snapshot.articles[index]
+                if let effectiveTitle = title ?? entry.originalTitle, effectiveTitle != entry.material.title {
+                    snapshot.articles[index] = entry.renamed(to: effectiveTitle)
+                }
+            }
+        }
+
+        if let addedAt = itemState.addedAt, snapshot.addedAt[itemID] == nil {
+            snapshot.addedAt[itemID] = addedAt
+        }
+    }
+
+    private static func applyItemProgress(
+        itemID: String,
+        itemState: PerArticleState,
+        to progress: inout ReadingProgress
+    ) {
+        if itemState.resetAt != nil {
+            progress = progress.applying(.reset(itemID: itemID))
+        }
+        let localReading = progress.readings[itemID]
+        let localOpenedTime = localReading?.openedAt ?? .distantPast
+        let remoteOpenedTime = itemState.lastOpenedUpdatedAt ?? itemState.lastOpened ?? .distantPast
+        let remotePositionTime = itemState.positionUpdatedAt ?? remoteOpenedTime
+        let localHasNewerSession = itemState.resetAt == nil
+            && localReading?.openedAt != nil
+            && localOpenedTime > max(remoteOpenedTime, remotePositionTime)
+
+        if !localHasNewerSession {
+            if itemState.position != nil || itemState.positionUpdatedAt != nil {
+                progress.positions[itemID] = itemState.position
+            }
+            if itemState.readThrough != nil || itemState.readThroughUpdatedAt != nil {
+                progress.readThrough[itemID] = itemState.readThrough
+            }
+            if itemState.readingLine != nil || itemState.readingLineUpdatedAt != nil {
+                progress.lines[itemID] = itemState.readingLine
+            }
+        }
+        if !itemState.folded.isEmpty || itemState.foldedUpdatedAt != nil {
+            progress.folded[itemID] = itemState.folded.isEmpty ? nil : itemState.folded
+        }
+
+        var reading = localReading ?? MaterialReading()
+        if !localHasNewerSession, itemState.lastOpened != nil || itemState.lastOpenedUpdatedAt != nil {
+            reading.openedAt = itemState.lastOpened
+        }
+        if itemState.isRead || itemState.isReadUpdatedAt != nil {
+            reading.isRead = itemState.isRead
+        }
+        if !localHasNewerSession, itemState.progress != nil || itemState.positionUpdatedAt != nil {
+            reading.progress = itemState.progress
+        }
+        progress.readings[itemID] = reading == MaterialReading() ? nil : reading
     }
 }

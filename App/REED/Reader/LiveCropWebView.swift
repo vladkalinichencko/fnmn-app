@@ -48,10 +48,7 @@ struct LiveCropWebView: UIViewRepresentable {
             return
         }
 
-        context.coordinator.start(url, selector: selector, in: webView)
-        Task { @MainActor in
-            phase = .loading
-        }
+        context.coordinator.start(url, selector: selector, in: webView, resetPhase: true)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -64,8 +61,13 @@ struct LiveCropWebView: UIViewRepresentable {
         private var generation = EpochFence()
         private var activeNavigation: WKNavigation?
 
-        func start(_ url: URL, selector: String?, in webView: WKWebView) {
+        func start(_ url: URL, selector: String?, in webView: WKWebView, resetPhase: Bool = false) {
             loaded = LoadedTarget(url: url, selector: selector)
+            if resetPhase {
+                Task { @MainActor [weak self] in
+                    self?.onPhase?(.loading)
+                }
+            }
             let nextGeneration = generation.next()
             let contentController = webView.configuration.userContentController
             contentController.removeAllUserScripts()
@@ -124,42 +126,7 @@ struct LiveCropWebView: UIViewRepresentable {
             }
         }
 
-        static func script(selector: String?, generation: Int) -> String {
-            let encodedSelector = (try? JSONEncoder().encode(selector)) ?? Data("null".utf8)
-            let selectorLiteral = String(decoding: encodedSelector, as: UTF8.self)
-            let paddingPixels = Int(REEDMetrics.cardPadding)
-            return """
-            (function crop() {
-              const selector = \(selectorLiteral);
-              const generation = \(generation);
-              const pad = \(paddingPixels);
-              let lastHeight = -1;
-              function report(height) {
-                const rounded = Math.ceil(height);
-                if (rounded <= 0 || Math.abs(rounded - lastHeight) < 1) return;
-                lastHeight = rounded;
-                window.webkit.messageHandlers.crop.postMessage({kind: "height", height: rounded, generation: generation});
-              }
-              if (!selector) {
-                if (location.protocol === "file:" && !document.querySelector('meta[name="viewport"]')) {
-                  const viewport = document.createElement("meta");
-                  viewport.name = "viewport";
-                  viewport.content = "width=device-width, initial-scale=1";
-                  document.head.append(viewport);
-                }
-                if (location.protocol === "file:") {
-                  document.body.style.setProperty("box-sizing", "border-box", "important");
-                  document.body.style.setProperty("padding", pad + "px", "important");
-                  document.body.style.setProperty("margin", "0", "important");
-                }
-                if (location.protocol === "file:" && document.compatMode === "BackCompat") {
-                  document.body.style.height = "fit-content";
-                }
-                const page = () => report(document.body.getBoundingClientRect().height);
-                page();
-                if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);
-                return;
-              }
+        private static let cropAttachScript = """
               function attach(target) {
                 const keep = new Set();
                 let node = target;
@@ -192,11 +159,9 @@ struct LiveCropWebView: UIViewRepresentable {
                 fit();
                 if (window.ResizeObserver) new ResizeObserver(fit).observe(target);
               }
-              const initialTarget = document.querySelector(selector);
-              if (initialTarget) {
-                attach(initialTarget);
-                return;
-              }
+            """
+
+        private static let cropWaitScript = """
               let finished = false;
               let observer = null;
               let timer = null;
@@ -243,6 +208,51 @@ struct LiveCropWebView: UIViewRepresentable {
               } else {
                 startWait();
               }
+            """
+
+        static func script(selector: String?, generation: Int) -> String {
+            let encodedSelector = (try? JSONEncoder().encode(selector)) ?? Data("null".utf8)
+            let selectorLiteral = String(decoding: encodedSelector, as: UTF8.self)
+            let paddingPixels = Int(REEDMetrics.cardPadding)
+            return """
+            (function crop() {
+              const selector = \(selectorLiteral);
+              const generation = \(generation);
+              const pad = \(paddingPixels);
+              let lastHeight = -1;
+              function report(height) {
+                const rounded = Math.ceil(height);
+                if (rounded <= 0 || Math.abs(rounded - lastHeight) < 1) return;
+                lastHeight = rounded;
+                window.webkit.messageHandlers.crop.postMessage({kind: "height", height: rounded, generation: generation});
+              }
+              if (!selector) {
+                if (location.protocol === "file:" && !document.querySelector('meta[name="viewport"]')) {
+                  const viewport = document.createElement("meta");
+                  viewport.name = "viewport";
+                  viewport.content = "width=device-width, initial-scale=1";
+                  document.head.append(viewport);
+                }
+                if (location.protocol === "file:") {
+                  document.body.style.setProperty("box-sizing", "border-box", "important");
+                  document.body.style.setProperty("padding", pad + "px", "important");
+                  document.body.style.setProperty("margin", "0", "important");
+                }
+                if (location.protocol === "file:" && document.compatMode === "BackCompat") {
+                  document.body.style.height = "fit-content";
+                }
+                const page = () => report(document.body.getBoundingClientRect().height);
+                page();
+                if (window.ResizeObserver) new ResizeObserver(page).observe(document.body);
+                return;
+              }
+            \(cropAttachScript)
+              const initialTarget = document.querySelector(selector);
+              if (initialTarget) {
+                attach(initialTarget);
+                return;
+              }
+            \(cropWaitScript)
             })();
             """
         }

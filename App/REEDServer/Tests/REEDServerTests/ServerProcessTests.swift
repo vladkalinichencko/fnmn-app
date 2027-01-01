@@ -5,7 +5,7 @@ import XCTest
 final class ServerProcessTests: XCTestCase {
     @MainActor
     func testProcessDrainsBothPipesBeforeExit() async throws {
-        let result = try await runProcess(
+        let result = try await ServerProcessAdapter.run(
             executable: "/bin/sh",
             arguments: ["-c", "head -c 1048576 /dev/zero >&2 && head -c 1048576 /dev/zero"]
         )

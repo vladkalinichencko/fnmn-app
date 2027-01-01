@@ -99,8 +99,7 @@ final class CardCollectionCell: UICollectionViewCell {
     private var showsVignette = false
     private var hasProgressLine = false
     private var progressFraction = 0.0
-    private var imageToken = 0
-    private var imageTask: Task<Void, Never>?
+    private let coverRunner = CardCellCoverRunner()
 
     private static let fadeLocations: [NSNumber] = (0 ... 12).map { step in
         NSNumber(value: Double(step) / 12)
@@ -204,9 +203,7 @@ final class CardCollectionCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        imageToken &+= 1
-        imageTask?.cancel()
-        imageTask = nil
+        coverRunner.cancel()
         coverImageView.image = nil
         coverImageView.isHidden = true
         excerptLabel.text = nil
@@ -236,9 +233,7 @@ final class CardCollectionCell: UICollectionViewCell {
         library: LibraryModel,
         displayScale: CGFloat
     ) {
-        imageToken &+= 1
-        imageTask?.cancel()
-        imageTask = nil
+        coverRunner.cancel()
 
         let cover: Cover?
         switch card.kind {
@@ -333,13 +328,8 @@ final class CardCollectionCell: UICollectionViewCell {
                 applyAsset(asset)
             } else {
                 applyMissingCover()
-                let expectedToken = imageToken
-                imageTask = Task { [weak self] in
-                    let loaded = await ImageFiles.asset(at: coverURL, covering: pixels)
-                    guard !Task.isCancelled, let self, self.imageToken == expectedToken, let loaded else {
-                        return
-                    }
-                    self.applyAsset(loaded)
+                coverRunner.load(url: coverURL, pixels: pixels) { [weak self] loaded in
+                    self?.applyAsset(loaded)
                 }
             }
         } else {

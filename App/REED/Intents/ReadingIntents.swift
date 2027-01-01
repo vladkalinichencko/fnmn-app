@@ -54,7 +54,7 @@ struct AskAboutSelectionIntent: AppIntent {
            let passage = selection["passage"] as? String, !passage.isEmpty {
             ChatGPTHandoff.copyAndOpen(title: title, passage: passage, context: selection["context"] as? String ?? "")
         } else if let legacy = PreferenceStore.string(forKey: ChatGPTHandoff.passageKey), !legacy.isEmpty {
-            UIPasteboard.general.string = legacy
+            ClipboardAdapter.copy(legacy)
             if let destination = ChatGPTHandoff.currentProvider.destinationURL(for: legacy) {
                 await UIApplication.shared.open(destination)
             }

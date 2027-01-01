@@ -68,6 +68,98 @@ enum LibraryDialog: Equatable, FeatureReducer {
             dialog = .none
         }
     }
+
+    var isAddingLink: Bool {
+        if case .addingLink = self {
+            return true
+        }
+        return false
+    }
+
+    var isPickingAlbum: Bool {
+        if case .pickingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isSettings: Bool {
+        if case .settings = self {
+            return true
+        }
+        return false
+    }
+
+    var isNamingAlbum: Bool {
+        if case .namingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isRenamingAlbum: Bool {
+        if case .renamingAlbum = self {
+            return true
+        }
+        return false
+    }
+
+    var isRenamingMaterial: Bool {
+        if case .renamingMaterial = self {
+            return true
+        }
+        return false
+    }
+
+    var isConfirmingDelete: Bool {
+        if case .confirmingDelete = self {
+            return true
+        }
+        return false
+    }
+
+    var isConfirmingRemoval: Bool {
+        removal != nil
+    }
+
+    var draft: String {
+        switch self {
+        case let .namingAlbum(_, draftText),
+             let .renamingAlbum(_, draftText),
+             let .renamingMaterial(_, _, draftText):
+            draftText
+        default:
+            ""
+        }
+    }
+
+    var albumItems: [String]?? {
+        if case let .namingAlbum(targetItemIDs, _) = self {
+            return targetItemIDs
+        }
+        return nil
+    }
+
+    var renamedAlbum: String? {
+        if case let .renamingAlbum(collectionName, _) = self {
+            return collectionName
+        }
+        return nil
+    }
+
+    var renamedMaterial: String? {
+        if case let .renamingMaterial(materialItemID, _, _) = self {
+            return materialItemID
+        }
+        return nil
+    }
+
+    var deletedItems: [String]? {
+        if case let .confirmingDelete(targetItemIDs) = self {
+            return targetItemIDs
+        }
+        return nil
+    }
 }
 
 enum DialogAction {

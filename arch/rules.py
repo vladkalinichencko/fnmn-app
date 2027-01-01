@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
+from grammar import (
+    BUDGETS,
+    CAPABILITY_MATRIX,
+    CHANNEL_FAMILIES,
+    NONDETERMINISM_RE,
+    SWIFTUI_PROPERTY_ATTRS,
+    TASK_SPAWN_RE,
+    is_forbidden_role_pair,
+)
 from python_ast import PythonFileIR
 from swift_ast import SwiftFileIR, TypeDecl
 
@@ -38,6 +47,7 @@ class AuditResult:
     python_edges: list[EdgeInfo]
     module_roles: dict[str, dict[str, int]]
     file_count: int
+    coverage: dict[str, int] = field(default_factory=dict)
 
 
 MANUAL_EPOCH_RE = re.compile(
@@ -650,20 +660,6 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             if t.role in ("Reducer", "Selector")
         ]
 
-        if swiftui_views and observable_types:
-            names = ", ".join(t.name for t in observable_types)
-            violations.append(
-                Violation(
-                    rule="role_boundary",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=observable_types[0].line,
-                    symbol=observable_types[0].name,
-                    message=f"File mixes SwiftUI View with @Observable coordinator ({names}); split coordinator into its own file",
-                )
-            )
-
         if swiftui_views and uikit_bridges:
             names = ", ".join(t.name for t in uikit_bridges)
             violations.append(
@@ -675,20 +671,6 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
                     line=uikit_bridges[0].line,
                     symbol=uikit_bridges[0].name,
                     message=f"File mixes SwiftUI View with UIKit controller/bridge ({names}); isolate UIKit bridge in its own file",
-                )
-            )
-
-        if swiftui_views and driver_classes:
-            names = ", ".join(t.name for t in driver_classes)
-            violations.append(
-                Violation(
-                    rule="role_boundary",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=driver_classes[0].line,
-                    symbol=driver_classes[0].name,
-                    message=f"File mixes SwiftUI View with imperative class driver ({names}); extract driver into its own file",
                 )
             )
 
@@ -706,21 +688,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
                 )
             )
 
-        if swiftui_views and adapters:
-            names = ", ".join(t.name for t in adapters)
-            violations.append(
-                Violation(
-                    rule="role_boundary",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=adapters[0].line,
-                    symbol=adapters[0].name,
-                    message=f"File mixes SwiftUI View with IO Adapter ({names}); isolate adapter from UI",
-                )
-            )
-
-        if (pure_types or reducers) and adapters:
+        if reducers and adapters:
             names = ", ".join(t.name for t in adapters)
             violations.append(
                 Violation(
@@ -793,16 +761,248 @@ def _max_brace_depth(lines: list[str]) -> int:
     return peak
 
 
-def _check_function_grammar(files: list[SwiftFileIR], max_depth: int = 5) -> list[Violation]:
+def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[Violation]:
+    violations: list[Violation] = []
+    boundary_apis: dict[str, list[str]] = manifest["boundary_apis"]
+
+    for file_ir in files:
+        raw = file_ir.raw_lines
+        for gvar in file_ir.global_vars:
+            if not gvar.is_let:
+                violations.append(
+                    Violation(
+                        rule="capability_matrix",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=gvar.line,
+                        symbol=gvar.name,
+                        message=f"Global mutable var '{gvar.name}' is forbidden; move state into an explicit Store or Reducer",
+                    )
+                )
+
+        file_tokens = file_ir.calls | file_ir.type_refs
+        io_families: set[str] = set()
+        for channel, apis in boundary_apis.items():
+            if set(apis) & file_tokens:
+                family = CHANNEL_FAMILIES.get(channel)
+                if family:
+                    io_families.add(family)
+        if len(io_families) > BUDGETS.max_io_families_per_adapter:
+            violations.append(
+                Violation(
+                    rule="role_boundary",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=1,
+                    symbol=file_ir.path.split("/")[-1],
+                    message=f"File mixes {len(io_families)} OS IO channel families ({', '.join(sorted(io_families))}); isolate 1 IO family per adapter",
+                )
+            )
+
+        roles_in_file: dict[str, int] = {}
+        for tdecl in file_ir.types:
+            if tdecl.is_top_level:
+                roles_in_file.setdefault(tdecl.role, tdecl.line)
+        for ext in file_ir.extensions:
+            if ext.resolved_role != "External":
+                roles_in_file.setdefault(ext.resolved_role, ext.line)
+        role_names = sorted(roles_in_file.keys())
+        for idx, role_a in enumerate(role_names):
+            for role_b in role_names[idx + 1 :]:
+                if is_forbidden_role_pair(role_a, role_b):
+                    violations.append(
+                        Violation(
+                            rule="role_boundary",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=min(roles_in_file[role_a], roles_in_file[role_b]),
+                            symbol=f"{role_a}+{role_b}",
+                            message=f"File mixes forbidden role combination ({role_a} + {role_b}); separate into distinct files",
+                        )
+                    )
+
+        def check_owner(role: str, owner_name: str, line: int, attrs: list[str], props: list, methods: list) -> None:
+            caps = CAPABILITY_MATRIX.get(role)
+            if not caps:
+                return
+            if "Observable" in attrs and caps["observable_attr"] == "FORB":
+                violations.append(
+                    Violation(
+                        rule="capability_matrix",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line,
+                        symbol=owner_name,
+                        message=f"@Observable is forbidden on {role} {owner_name} (Orchestrator-only)",
+                    )
+                )
+            for prop in props:
+                if prop.is_static and not prop.is_let and prop.is_stored:
+                    violations.append(
+                        Violation(
+                            rule="capability_matrix",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=prop.line,
+                            symbol=f"{owner_name}.{prop.name}",
+                            message=f"Mutable static var {owner_name}.{prop.name} is forbidden; encapsulate state in an instance or lock box",
+                        )
+                    )
+                if (set(prop.attributes) & SWIFTUI_PROPERTY_ATTRS) and caps["swiftui_property"] == "FORB":
+                    violations.append(
+                        Violation(
+                            rule="capability_matrix",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=prop.line,
+                            symbol=f"{owner_name}.{prop.name}",
+                            message=f"SwiftUI property wrapper on {role} {owner_name}.{prop.name} is forbidden (View-only)",
+                        )
+                    )
+            for method in methods:
+                if method.has_async and caps["async_func"] == "FORB":
+                    violations.append(
+                        Violation(
+                            rule="capability_matrix",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=method.line,
+                            symbol=f"{owner_name}.{method.name}",
+                            message=f"async method {owner_name}.{method.name} is forbidden on {role}",
+                        )
+                    )
+                if method.is_mutating and caps["mutating_func"] == "FORB":
+                    violations.append(
+                        Violation(
+                            rule="capability_matrix",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=method.line,
+                            symbol=f"{owner_name}.{method.name}",
+                            message=f"mutating method {owner_name}.{method.name} is forbidden on {role}",
+                        )
+                    )
+                if raw and method.line > 0 and method.end_line >= method.line:
+                    full_text = "\n".join(raw[method.line - 1 : method.end_line])
+                    brace_pos = full_text.find("{")
+                    body_text = full_text[brace_pos:] if brace_pos != -1 else ""
+                    if caps["unstructured_task"] == "FORB" and TASK_SPAWN_RE.search(body_text):
+                        violations.append(
+                            Violation(
+                                rule="capability_matrix",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"{owner_name}.{method.name}",
+                                message=f"Task {{ }} inside {role} {owner_name}.{method.name} is forbidden",
+                            )
+                        )
+                    if caps["nondeterminism"] == "FORB":
+                        nd_match = NONDETERMINISM_RE.search(body_text)
+                        if nd_match:
+                            violations.append(
+                                Violation(
+                                    rule="capability_matrix",
+                                    severity="error",
+                                    module=file_ir.module,
+                                    file_path=file_ir.path,
+                                    line=method.line,
+                                    symbol=f"{owner_name}.{method.name}",
+                                    message=f"Nondeterministic call '{nd_match.group(0)}' forbidden inside pure {role} {owner_name}.{method.name}",
+                                )
+                            )
+
+        for tdecl in file_ir.types:
+            check_owner(tdecl.role, tdecl.name, tdecl.line, tdecl.attributes, tdecl.properties, tdecl.methods)
+        for ext in file_ir.extensions:
+            if ext.resolved_role != "External":
+                check_owner(ext.resolved_role, f"ext({ext.target_name})", ext.line, [], ext.properties, ext.methods)
+
+        for fn in file_ir.free_funcs:
+            if fn.has_async:
+                violations.append(
+                    Violation(
+                        rule="capability_matrix",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=fn.line,
+                        symbol=fn.name,
+                        message=f"Free async func {fn.name} is forbidden; place inside an Adapter or Orchestrator",
+                    )
+                )
+
+    return violations
+
+
+def _check_function_grammar(files: list[SwiftFileIR], max_depth: int = BUDGETS.max_brace_depth) -> list[Violation]:
     violations: list[Violation] = []
 
     for file_ir in files:
         if not file_ir.raw_lines:
             continue
+        if len(file_ir.raw_lines) > BUDGETS.max_file_lines:
+            violations.append(
+                Violation(
+                    rule="function_grammar",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=1,
+                    symbol=file_ir.path.split("/")[-1],
+                    message=f"File has {len(file_ir.raw_lines)} lines (> {BUDGETS.max_file_lines}); decompose into cohesive single-responsibility files",
+                )
+            )
+        top_types = [t for t in file_ir.types if t.is_top_level]
+        if len(top_types) > BUDGETS.max_top_level_types:
+            violations.append(
+                Violation(
+                    rule="function_grammar",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=1,
+                    symbol=file_ir.path.split("/")[-1],
+                    message=f"File declares {len(top_types)} top-level types (> {BUDGETS.max_top_level_types}); split by domain concern",
+                )
+            )
         for tdecl in file_ir.types:
+            if tdecl.end_line >= tdecl.line and (tdecl.end_line - tdecl.line + 1) > BUDGETS.max_type_lines:
+                violations.append(
+                    Violation(
+                        rule="function_grammar",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=tdecl.line,
+                        symbol=tdecl.name,
+                        message=f"{tdecl.role} {tdecl.name} is {tdecl.end_line - tdecl.line + 1} lines (> {BUDGETS.max_type_lines}); extract focused sub-components or runners",
+                    )
+                )
             for method in tdecl.methods:
                 if method.end_line >= method.line:
                     slice_lines = file_ir.raw_lines[method.line - 1 : method.end_line]
+                    if len(slice_lines) > BUDGETS.max_func_lines:
+                        violations.append(
+                            Violation(
+                                rule="function_grammar",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"{tdecl.name}.{method.name}",
+                                message=f"Function {tdecl.name}.{method.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
+                            )
+                        )
                     depth = _max_brace_depth(slice_lines)
                     if depth > max_depth:
                         violations.append(
@@ -816,9 +1016,62 @@ def _check_function_grammar(files: list[SwiftFileIR], max_depth: int = 5) -> lis
                                 message=f"Function {tdecl.name}.{method.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
                             )
                         )
+        for ext in file_ir.extensions:
+            if ext.end_line >= ext.line and (ext.end_line - ext.line + 1) > BUDGETS.max_type_lines:
+                violations.append(
+                    Violation(
+                        rule="function_grammar",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=ext.line,
+                        symbol=f"ext({ext.target_name})",
+                        message=f"Extension of {ext.target_name} is {ext.end_line - ext.line + 1} lines (> {BUDGETS.max_type_lines}); decompose into focused units",
+                    )
+                )
+            for method in ext.methods:
+                if method.end_line >= method.line:
+                    slice_lines = file_ir.raw_lines[method.line - 1 : method.end_line]
+                    if len(slice_lines) > BUDGETS.max_func_lines:
+                        violations.append(
+                            Violation(
+                                rule="function_grammar",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"ext({ext.target_name}).{method.name}",
+                                message=f"Function ext({ext.target_name}).{method.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
+                            )
+                        )
+                    depth = _max_brace_depth(slice_lines)
+                    if depth > max_depth:
+                        violations.append(
+                            Violation(
+                                rule="function_grammar",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"ext({ext.target_name}).{method.name}",
+                                message=f"Function ext({ext.target_name}).{method.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
+                            )
+                        )
         for fn in file_ir.free_funcs:
             if fn.end_line >= fn.line:
                 slice_lines = file_ir.raw_lines[fn.line - 1 : fn.end_line]
+                if len(slice_lines) > BUDGETS.max_func_lines:
+                    violations.append(
+                        Violation(
+                            rule="function_grammar",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=fn.line,
+                            symbol=fn.name,
+                            message=f"Function {fn.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
+                        )
+                    )
                 depth = _max_brace_depth(slice_lines)
                 if depth > max_depth:
                     violations.append(
@@ -846,6 +1099,7 @@ def run_audit(
     v_py, py_edges = _check_python_graph(python_files, manifest)
     v_purity = _check_engine_purity(swift_files, manifest)
     v_bounds = _check_boundaries_and_levels(swift_files, manifest)
+    v_matrix = _check_capability_matrix(swift_files, manifest)
     v_nodes = _check_node_contracts(swift_files)
     v_unify = _check_unified_primitives(swift_files)
     v_hot = _check_swiftui_hot_paths(swift_files, manifest)
@@ -857,7 +1111,34 @@ def run_audit(
         for tdecl in file_ir.types:
             module_roles[file_ir.module][tdecl.role] += 1
 
-    all_violations = v_graph + v_py + v_purity + v_bounds + v_nodes + v_unify + v_hot + v_cohesion + v_grammar
+    coverage = {
+        "swift_files": len(swift_files),
+        "python_files": len(python_files),
+        "top_level_types": sum(1 for f in swift_files for t in f.types if t.is_top_level),
+        "extensions_resolved": sum(1 for f in swift_files for e in f.extensions if e.resolved_role != "External"),
+        "methods_checked": sum(
+            len(t.methods) for f in swift_files for t in f.types
+        ) + sum(len(e.methods) for f in swift_files for e in f.extensions),
+        "free_funcs_checked": sum(len(f.free_funcs) for f in swift_files),
+        "properties_checked": sum(
+            len(t.properties) for f in swift_files for t in f.types
+        ) + sum(len(e.properties) for f in swift_files for e in f.extensions),
+        "global_vars_checked": sum(len(f.global_vars) for f in swift_files),
+        "unclassified_types": sum(1 for f in swift_files for t in f.types if t.is_top_level and t.role == "Unclassified"),
+    }
+
+    all_violations = (
+        v_graph
+        + v_py
+        + v_purity
+        + v_bounds
+        + v_matrix
+        + v_nodes
+        + v_unify
+        + v_hot
+        + v_cohesion
+        + v_grammar
+    )
     all_violations.sort(key=lambda v: (0 if v.severity == "error" else 1, v.rule, v.file_path, v.line))
 
     return AuditResult(
@@ -866,4 +1147,5 @@ def run_audit(
         python_edges=py_edges,
         module_roles={m: dict(r) for m, r in sorted(module_roles.items())},
         file_count=len(swift_files) + len(python_files),
+        coverage=coverage,
     )

@@ -312,9 +312,11 @@ private struct AnnotationCard: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = [annotation.quoted, annotation.note]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n\n")
+                ClipboardAdapter.copy(
+                    [annotation.quoted, annotation.note]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n\n")
+                )
             }
             Button("Delete", systemImage: "trash", role: .destructive) {
                 dialogs.sendAfterMenu(.confirmAnnotationDelete(annotation.id))

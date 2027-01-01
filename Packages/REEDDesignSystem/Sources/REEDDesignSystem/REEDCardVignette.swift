@@ -61,8 +61,28 @@ public struct REEDCardVignette: View {
         let scale: Int
     }
 
-    private static let cacheLock = NSLock()
-    private static var cache: [CacheKey: NineSlice] = [:]
+    private final class CacheStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [CacheKey: NineSlice] = [:]
+
+        func value(for key: CacheKey) -> NineSlice? {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            return entries[key]
+        }
+
+        func store(_ slice: NineSlice, for key: CacheKey) {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            entries[key] = slice
+        }
+    }
+
+    private static let cacheStore = CacheStore()
     private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     public static func nineSlice(
@@ -80,12 +100,9 @@ public struct REEDCardVignette: View {
             blurRadius: Int(blurRadius.rounded()),
             scale: roundedScale
         )
-        cacheLock.lock()
-        if let existing = cache[key] {
-            cacheLock.unlock()
+        if let existing = cacheStore.value(for: key) {
             return existing
         }
-        cacheLock.unlock()
 
         let scaleFloat = CGFloat(roundedScale)
         let capInset = ceil(max(cornerRadius, lineWidth / 2 + blurRadius * 2.5))
@@ -164,9 +181,7 @@ public struct REEDCardVignette: View {
             capInset: capInset,
             contentsCenter: CGRect(x: normalizedCap, y: normalizedCap, width: normalizedSpan, height: normalizedSpan)
         )
-        cacheLock.lock()
-        cache[key] = slice
-        cacheLock.unlock()
+        cacheStore.store(slice, for: key)
         return slice
     }
 }

@@ -1,7 +1,5 @@
-import AppKit
 import Foundation
 import REEDCore
-import ServiceManagement
 
 public struct LiveServerControlConfig: Sendable {
     public let localBaseURL: URL
@@ -147,64 +145,26 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
 
     public func startServer() async throws {
         let script = try requireServerScript()
-        let result = try await runProcess(
-            executable: "/bin/zsh",
-            arguments: [script.path, "on"]
+        try await ServerProcessAdapter.runScript(
+            scriptPath: script.path,
+            verb: "on",
+            failureSummary: "Could not start the REED server.",
+            code: "start_failed"
         )
-        if result.exitCode != 0 {
-            throw ServerControlError(
-                summary: "Could not start the REED server.",
-                code: "start_failed",
-                technicalDetail: ServerProcessDiagnostics.failureDetail(
-                    command: "\(script.path) on",
-                    result: result
-                )
-            )
-        }
     }
 
     public func stopServer() async throws {
         let script = try requireServerScript()
-        let result = try await runProcess(
-            executable: "/bin/zsh",
-            arguments: [script.path, "off"]
+        try await ServerProcessAdapter.runScript(
+            scriptPath: script.path,
+            verb: "off",
+            failureSummary: "Could not stop the REED server.",
+            code: "stop_failed"
         )
-        if result.exitCode != 0 {
-            throw ServerControlError(
-                summary: "Could not stop the REED server.",
-                code: "stop_failed",
-                technicalDetail: ServerProcessDiagnostics.failureDetail(
-                    command: "\(script.path) off",
-                    result: result
-                )
-            )
-        }
     }
 
     public func restartServer() async throws {
-        let uid = getuid()
-        let target = "gui/\(uid)/\(config.launchdServiceLabel)"
-        let result = try await runProcess(
-            executable: "/bin/launchctl",
-            arguments: ["kickstart", "-k", target]
-        )
-        if result.exitCode != 0 {
-            let combined = (result.stderr + "\n" + result.stdout).lowercased()
-            let summary: String
-            if combined.contains("could not find service") || combined.contains("no such process") {
-                summary = "REED server service is not loaded. Use Start Server instead."
-            } else {
-                summary = "Could not restart the REED server."
-            }
-            throw ServerControlError(
-                summary: summary,
-                code: "restart_failed",
-                technicalDetail: ServerProcessDiagnostics.failureDetail(
-                    command: "launchctl kickstart -k \(target)",
-                    result: result
-                )
-            )
-        }
+        try await ServerProcessAdapter.kickstartService(label: config.launchdServiceLabel)
     }
 
     public func readToken() async throws -> String {
@@ -220,47 +180,11 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func launchAtLoginStatus() async -> LaunchAtLoginStatus {
-        guard Bundle.main.bundleURL.pathExtension == "app" else {
-            return .unavailable(reason: "Install REED Companion as an app bundle to enable launch at login.")
-        }
-        switch SMAppService.mainApp.status {
-        case .enabled:
-            return .enabled
-        case .notRegistered:
-            return .disabled
-        case .requiresApproval:
-            return .requiresApproval
-        case .notFound:
-            return .unavailable(reason: "App registration was not found by macOS.")
-        @unknown default:
-            return .unknown
-        }
+        await ServerProcessAdapter.launchAtLoginStatus()
     }
 
     public func setLaunchAtLogin(enabled: Bool) async throws -> LaunchAtLoginStatus {
-        guard Bundle.main.bundleURL.pathExtension == "app" else {
-            throw ServerControlError(
-                summary: "Launch at login requires running REED Companion from an app bundle.",
-                code: "launch_at_login_unavailable",
-                technicalDetail: "Bundle URL \(Bundle.main.bundleURL.path) is not an .app bundle."
-            )
-        }
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try await SMAppService.mainApp.unregister()
-            }
-        } catch {
-            throw ServerControlError(
-                summary: enabled
-                    ? "Could not enable launch at login."
-                    : "Could not disable launch at login.",
-                code: "launch_at_login_failed",
-                technicalDetail: "SMAppService.mainApp.\(enabled ? "register" : "unregister") failed: \(error)"
-            )
-        }
-        return await launchAtLoginStatus()
+        try await ServerProcessAdapter.setLaunchAtLogin(enabled: enabled)
     }
 
     public func submitWebsite(url: URL, folders: [String]) async throws -> ServerJob {
@@ -310,26 +234,11 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         let pipPath = repoRoot
             .appendingPathComponent(".venv/bin/pip", isDirectory: false)
             .path
-        let result = try await runProcess(
-            executable: pipPath,
-            arguments: ["install", "mlx-audio"]
-        )
-        if result.exitCode != 0 {
-            let detail = result.stderr.isEmpty ? result.stdout : result.stderr
-            throw ServerControlError(
-                summary: "Could not install audio narration backend.",
-                code: "narration_install_failed",
-                technicalDetail: detail
-            )
-        }
+        try await ServerProcessAdapter.installNarration(pipPath: pipPath)
     }
 
     public func copyToPasteboard(_ text: String) async {
-        await MainActor.run {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
-        }
+        await ServerDesktopAdapter.copyToPasteboard(text)
     }
 
     public func openCloudFolder() async throws {
@@ -341,14 +250,12 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Expected folder at \(target.path)"
             )
         }
-        let opened = await MainActor.run {
-            NSWorkspace.shared.open(target)
-        }
+        let opened = await ServerDesktopAdapter.openInWorkspace(target)
         if !opened {
             throw ServerControlError(
                 summary: "Finder could not open the REED iCloud folder.",
                 code: "open_failed",
-                technicalDetail: "NSWorkspace.open returned false for \(target.path)"
+                technicalDetail: "Workspace open returned false for \(target.path)"
             )
         }
     }
@@ -369,14 +276,12 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Neither \(logFile.path) nor \(logsFolder.path) exists."
             )
         }
-        let opened = await MainActor.run {
-            NSWorkspace.shared.open(target)
-        }
+        let opened = await ServerDesktopAdapter.openInWorkspace(target)
         if !opened {
             throw ServerControlError(
                 summary: "macOS could not open the REED server logs.",
                 code: "open_failed",
-                technicalDetail: "NSWorkspace.open returned false for \(target.path)"
+                technicalDetail: "Workspace open returned false for \(target.path)"
             )
         }
     }
@@ -424,23 +329,10 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         guard FileManager.default.fileExists(atPath: config.tailscaleSocketPath) else {
             return .offline(reason: "Tailscale daemon socket is not active.")
         }
-        do {
-            let result = try await runProcess(
-                executable: executable,
-                arguments: [
-                    "--socket=\(config.tailscaleSocketPath)",
-                    "status",
-                    "--json",
-                ]
-            )
-            if result.exitCode != 0 {
-                return .offline(reason: "Tailscale is offline.")
-            }
-            let data = Data(result.stdout.utf8)
-            return try ServerWireDecoder.decodeTailscaleStatus(from: data)
-        } catch {
-            return .offline(reason: "Could not query Tailscale status.")
-        }
+        return await ServerProcessAdapter.queryTailscaleStatus(
+            executable: executable,
+            socketPath: config.tailscaleSocketPath
+        )
     }
 
     private func locateTailscaleExecutable() -> String? {

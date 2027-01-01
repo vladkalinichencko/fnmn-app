@@ -93,38 +93,47 @@ enum ReaderAction {
     case found([TextMatch], query: String)
 }
 
+private func applyReaderNavigation(_ state: inout ReaderState, _ navAction: ReaderNavigation.Action) {
+    var nav = ReaderNavigation.State(
+        place: state.place,
+        furthestPlace: state.furthestPlace,
+        scrollID: state.scrollID,
+        column: state.column,
+        keepsPlace: state.keepsPlace
+    )
+    ReaderNavigation.reduce(&nav, action: navAction)
+    state.place = nav.place
+    state.furthestPlace = nav.furthestPlace
+    state.scrollID = nav.scrollID
+    state.column = nav.column
+    state.keepsPlace = nav.keepsPlace
+}
+
+private func applyReaderLine(_ state: inout ReaderState, _ lineAction: ReaderLine.Action) {
+    var lineState = ReaderLine.State(showsLine: state.showsLine, line: state.line)
+    ReaderLine.reduce(&lineState, action: lineAction)
+    state.showsLine = lineState.showsLine
+    state.line = lineState.line
+}
+
+private func applyNarratedLine(_ state: inout ReaderState, line: ReadingLine, document: ReaderDocument) {
+    guard document.blocks.indices.contains(line.piece) else {
+        return
+    }
+    ReaderFold.reduce(&state.folded, action: .reveal(line.piece, document: document, removeSelf: true))
+    applyReaderNavigation(&state, .advanceTo(line.piece))
+    applyReaderLine(&state, .syncIfVisible(line))
+}
+
 func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: ReaderDocument) -> ReaderState {
     var nextState = state
 
-    func applyNavigation(_ navAction: ReaderNavigation.Action) {
-        var nav = ReaderNavigation.State(
-            place: nextState.place,
-            furthestPlace: nextState.furthestPlace,
-            scrollID: nextState.scrollID,
-            column: nextState.column,
-            keepsPlace: nextState.keepsPlace
-        )
-        ReaderNavigation.reduce(&nav, action: navAction)
-        nextState.place = nav.place
-        nextState.furthestPlace = nav.furthestPlace
-        nextState.scrollID = nav.scrollID
-        nextState.column = nav.column
-        nextState.keepsPlace = nav.keepsPlace
-    }
-
-    func applyLine(_ lineAction: ReaderLine.Action) {
-        var lineState = ReaderLine.State(showsLine: nextState.showsLine, line: nextState.line)
-        ReaderLine.reduce(&lineState, action: lineAction)
-        nextState.showsLine = lineState.showsLine
-        nextState.line = lineState.line
-    }
-
     switch action {
     case .opened:
-        applyNavigation(.opened)
+        applyReaderNavigation(&nextState, .opened)
 
     case let .scrolled(pieceIndex):
-        applyNavigation(.scrolled(pieceIndex, validBlockIndices: document.blocks.indices))
+        applyReaderNavigation(&nextState, .scrolled(pieceIndex, validBlockIndices: document.blocks.indices))
 
     case let .plate(plateAction):
         PlateMode.reduce(&nextState.mode, action: plateAction)
@@ -139,23 +148,23 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
             return nextState
         }
         ReaderFold.reduce(&nextState.folded, action: .reveal(piece, document: document, removeSelf: true))
-        applyNavigation(.jumpTo(piece, hiding: false))
+        applyReaderNavigation(&nextState, .jumpTo(piece, hiding: false))
 
     case let .foldAll(closed):
         ReaderFold.reduce(&nextState.folded, action: .foldAll(closed, document: document))
 
     case let .readThrough(piece):
         let visibleBlocks = document.visibleBlocks(folded: nextState.folded)
-        applyLine(.readThrough(piece, visibleBlocks: visibleBlocks))
+        applyReaderLine(&nextState, .readThrough(piece, visibleBlocks: visibleBlocks))
 
     case let .showLine(showsLine):
         let fallback = nextState.place ?? document.visibleBlocks(folded: nextState.folded).first
-        applyLine(.show(showsLine, fallbackPiece: fallback))
+        applyReaderLine(&nextState, .show(showsLine, fallbackPiece: fallback))
 
     case let .moveLine(movedLine):
         let visibleBeforeMove = document.visibleBlocks(folded: nextState.folded)
         let previousPiece = nextState.line?.piece
-        applyLine(.move(movedLine))
+        applyReaderLine(&nextState, .move(movedLine))
         ReaderFold.reduce(
             &nextState.folded,
             action: .unfoldRange(previous: previousPiece, target: movedLine.piece, visibleBeforeMove: visibleBeforeMove)
@@ -186,26 +195,20 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
 
     case let .speedRead(shownLine):
         let targetLine = ReaderSpeed.resolvedLine(from: shownLine, in: document)
-        applyNavigation(.advanceTo(targetLine.piece))
-        applyLine(.syncIfVisible(targetLine))
+        applyReaderNavigation(&nextState, .advanceTo(targetLine.piece))
+        applyReaderLine(&nextState, .syncIfVisible(targetLine))
         ReaderFold.reduce(&nextState.folded, action: .reveal(targetLine.piece, document: document, removeSelf: false))
-        applyNavigation(.jumpTo(targetLine.piece, hiding: false))
+        applyReaderNavigation(&nextState, .jumpTo(targetLine.piece, hiding: false))
 
     case let .narratedPiece(piece):
-        guard document.blocks.indices.contains(piece) else {
-            return nextState
-        }
-        ReaderFold.reduce(&nextState.folded, action: .reveal(piece, document: document, removeSelf: true))
-        applyNavigation(.advanceTo(piece))
-        applyLine(.syncIfVisible(ReadingLine(piece: piece, fraction: 0)))
+        applyNarratedLine(&nextState, line: ReadingLine(piece: piece, fraction: 0), document: document)
 
     case let .narratedCursor(cursor):
-        guard document.blocks.indices.contains(cursor.piece) else {
-            return nextState
-        }
-        ReaderFold.reduce(&nextState.folded, action: .reveal(cursor.piece, document: document, removeSelf: true))
-        applyNavigation(.advanceTo(cursor.piece))
-        applyLine(.syncIfVisible(ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction)))
+        applyNarratedLine(
+            &nextState,
+            line: ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction),
+            document: document
+        )
 
     case .find(true):
         ReaderFind.reduce(&nextState.find, action: .open)

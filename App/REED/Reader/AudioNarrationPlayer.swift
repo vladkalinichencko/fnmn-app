@@ -1,98 +1,6 @@
-import AVFoundation
 import Foundation
 import Observation
 import REEDCore
-
-@MainActor
-protocol NarrationAudioEngine: AnyObject {
-    var onFinish: ((Bool) -> Void)? {
-        get set
-    }
-    var currentTime: TimeInterval {
-        get
-    }
-    var duration: TimeInterval {
-        get
-    }
-    var isPlaying: Bool {
-        get
-    }
-    func prepare(audioData: Data) throws
-    func play(at time: TimeInterval, rate: Float)
-    func pause()
-    func seek(to time: TimeInterval)
-    func setRate(_ rate: Float)
-    func stop()
-}
-
-@MainActor
-final class AVAudioPlayerEngine: NSObject, NarrationAudioEngine, AVAudioPlayerDelegate {
-    private var player: AVAudioPlayer?
-    var onFinish: ((Bool) -> Void)?
-
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        if player === self.player {
-            onFinish?(flag)
-        }
-    }
-
-    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        audioPlayerDidFinishPlaying(player, successfully: false)
-    }
-
-    var currentTime: TimeInterval {
-        player?.currentTime ?? 0
-    }
-
-    var duration: TimeInterval {
-        player?.duration ?? 0
-    }
-
-    var isPlaying: Bool {
-        player?.isPlaying ?? false
-    }
-
-    func prepare(audioData: Data) throws {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        let audioPlayer = try AVAudioPlayer(data: audioData)
-        audioPlayer.delegate = self
-        audioPlayer.enableRate = true
-        audioPlayer.prepareToPlay()
-        player = audioPlayer
-    }
-
-    func play(at time: TimeInterval, rate: Float) {
-        guard let player else {
-            return
-        }
-        player.currentTime = min(max(time, 0), player.duration)
-        player.rate = rate
-        if !player.play() {
-            onFinish?(false)
-        }
-    }
-
-    func pause() {
-        player?.pause()
-    }
-
-    func seek(to time: TimeInterval) {
-        guard let player else {
-            return
-        }
-        player.currentTime = min(max(time, 0), player.duration)
-    }
-
-    func setRate(_ rate: Float) {
-        player?.rate = rate
-    }
-
-    func stop() {
-        player?.stop()
-        player = nil
-    }
-}
 
 @MainActor @Observable
 final class AudioNarrationPlayer {
@@ -371,82 +279,13 @@ final class AudioNarrationPlayer {
         }
 
         do {
-            let jobID = try await server.port.startNarration(
-                itemID: request.itemID,
-                title: request.title,
-                blocks: request.blocks,
-                voice: request.voice,
-                connection: connection
-            )
-            guard !Task.isCancelled, state.requestID == requestID else {
-                return
-            }
-
-            apply(
-                .progress(
-                    requestID: requestID,
-                    stage: "Waiting for Companion",
-                    done: nil,
-                    total: nil,
-                    jobID: jobID
-                )
-            )
-
-            let initialJob = ServerJob(
-                id: jobID,
-                phase: .queued,
-                stage: "narration",
-                done: nil,
-                total: nil,
-                error: nil
-            )
-            let finishedJob = try await server.port.finished(
-                initialJob,
-                connection: connection,
-                pollStep: pollStep
-            ) { [weak self] step in
-                guard let self else {
-                    return
-                }
-                let donePercent = step.fraction.map { Int(($0 * 100).rounded()) }
-                let totalPercent = step.fraction == nil ? nil : 100
-                self.apply(
-                    .progress(
-                        requestID: requestID,
-                        stage: step.text,
-                        done: donePercent,
-                        total: totalPercent,
-                        jobID: jobID
-                    )
-                )
-            }
-
-            guard !Task.isCancelled, state.requestID == requestID else {
-                return
-            }
-
-            if finishedJob.phase == .failed {
-                apply(.failed(requestID: requestID, finishedJob.failureIssue(retryAction: .narration)))
-                return
-            }
-
-            apply(.downloading(requestID: requestID))
-            let fetchedTimeline = try await server.port.narrationTimeline(jobID: jobID, connection: connection)
-            try Task.checkCancellation()
-            let audioData = try await server.port.narrationAudio(jobID: jobID, connection: connection)
-
-            await NarrationCache.save(audioData: audioData, narrationTimeline: fetchedTimeline, in: directory)
-            guard !Task.isCancelled, state.requestID == requestID else {
-                return
-            }
-
-            beginPlayback(
+            try await fetchAndPlayFromServer(
+                request: request,
                 requestID: requestID,
-                audioData: audioData,
-                narrationTimeline: fetchedTimeline,
+                connection: connection,
+                directory: directory,
                 startPiece: startPiece
             )
-            try? await server.port.forget(jobID, connection: connection)
         } catch is CancellationError {
             return
         } catch let serverError as ServerError {
@@ -460,6 +299,91 @@ final class AudioNarrationPlayer {
             }
             apply(.failed(requestID: requestID, UserFacingIssue.from(error: error, retryAction: .narration)))
         }
+    }
+
+    private func fetchAndPlayFromServer(
+        request: NarrationRequest,
+        requestID: Int,
+        connection: ServerConnection,
+        directory: URL?,
+        startPiece: Int?
+    ) async throws {
+        let jobID = try await server.port.startNarration(
+            itemID: request.itemID,
+            title: request.title,
+            blocks: request.blocks,
+            voice: request.voice,
+            connection: connection
+        )
+        guard !Task.isCancelled, state.requestID == requestID else {
+            return
+        }
+
+        apply(
+            .progress(
+                requestID: requestID,
+                stage: "Waiting for Companion",
+                done: nil,
+                total: nil,
+                jobID: jobID
+            )
+        )
+
+        let initialJob = ServerJob(
+            id: jobID,
+            phase: .queued,
+            stage: "narration",
+            done: nil,
+            total: nil,
+            error: nil
+        )
+        let finishedJob = try await server.port.finished(
+            initialJob,
+            connection: connection,
+            pollStep: pollStep
+        ) { [weak self] step in
+            guard let self else {
+                return
+            }
+            let donePercent = step.fraction.map { Int(($0 * 100).rounded()) }
+            let totalPercent = step.fraction == nil ? nil : 100
+            self.apply(
+                .progress(
+                    requestID: requestID,
+                    stage: step.text,
+                    done: donePercent,
+                    total: totalPercent,
+                    jobID: jobID
+                )
+            )
+        }
+
+        guard !Task.isCancelled, state.requestID == requestID else {
+            return
+        }
+
+        if finishedJob.phase == .failed {
+            apply(.failed(requestID: requestID, finishedJob.failureIssue(retryAction: .narration)))
+            return
+        }
+
+        apply(.downloading(requestID: requestID))
+        let fetchedTimeline = try await server.port.narrationTimeline(jobID: jobID, connection: connection)
+        try Task.checkCancellation()
+        let audioData = try await server.port.narrationAudio(jobID: jobID, connection: connection)
+
+        await NarrationCache.save(audioData: audioData, narrationTimeline: fetchedTimeline, in: directory)
+        guard !Task.isCancelled, state.requestID == requestID else {
+            return
+        }
+
+        beginPlayback(
+            requestID: requestID,
+            audioData: audioData,
+            narrationTimeline: fetchedTimeline,
+            startPiece: startPiece
+        )
+        try? await server.port.forget(jobID, connection: connection)
     }
 
     private func beginPlayback(
