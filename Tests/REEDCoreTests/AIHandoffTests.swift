@@ -4,20 +4,15 @@ import XCTest
 
 final class AIHandoffTests: XCTestCase {
     func testProviderTemplatesStartWithTheSharedPromptAndResetIndependently() throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-        }
-        defaults.set("Translate", forKey: AIHandoff.promptKey)
+        var stored: [String: String] = [AIHandoff.promptKey: "Translate"]
         for provider in AIProvider.allCases {
-            XCTAssertEqual(provider.template(in: defaults), "Translate")
-            defaults.set(provider.displayName, forKey: provider.promptKey)
+            XCTAssertEqual(provider.template { stored[$0] }, "Translate")
+            stored[provider.promptKey] = provider.displayName
         }
         for provider in AIProvider.allCases {
-            XCTAssertEqual(provider.template(in: defaults), provider.displayName)
-            defaults.set(AIHandoff.defaultPrompt, forKey: provider.promptKey)
-            XCTAssertEqual(provider.template(in: defaults), AIHandoff.defaultPrompt)
+            XCTAssertEqual(provider.template { stored[$0] }, provider.displayName)
+            stored[provider.promptKey] = AIHandoff.defaultPrompt
+            XCTAssertEqual(provider.template { stored[$0] }, AIHandoff.defaultPrompt)
         }
     }
 

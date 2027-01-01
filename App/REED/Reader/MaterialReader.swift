@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 import Textual
@@ -17,6 +18,7 @@ struct MaterialReader: View {
     @State private var contentsPhase = ContentsPhase.closed
     @State private var contentsReveal: CGFloat = 0
     @State private var contentsTransitionID = 0
+    @State private var contentsTask = LatestTask()
 
     private static let contentsAnimation = REEDMotion.contentsReveal
     private static let contentsCloseAnimation = REEDMotion.smooth
@@ -211,7 +213,7 @@ struct MaterialReader: View {
         let animation = targetVisible ? Self.contentsAnimation : Self.contentsCloseAnimation
         let targetProgress: CGFloat = targetVisible ? 1 : 0
 
-        DispatchQueue.main.async {
+        contentsTask.replace {
             guard transitionID == contentsTransitionID else {
                 return
             }

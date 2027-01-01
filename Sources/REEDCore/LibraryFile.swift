@@ -24,6 +24,24 @@ public struct PreparedDelivery: Sendable {
 }
 
 public actor LibraryFile {
+    public static var defaultStorageURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "REED")
+    }
+
+    public static var defaultCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "REED")
+    }
+
+    public static func fileExists(at url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    public static func removeTemporaryFile(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
     private struct UserState: Codable {
         var legacyProgress: ReadingProgress?
         var albums: [String] = []

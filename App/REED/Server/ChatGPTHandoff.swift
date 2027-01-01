@@ -5,7 +5,7 @@ enum ChatGPTHandoff {
     static let passageKey = "reed.lastPrompt"
 
     static var currentProvider: AIProvider {
-        guard let rawValue = UserDefaults.standard.string(forKey: AIHandoff.providerKey),
+        guard let rawValue = PreferenceStore.string(forKey: AIHandoff.providerKey),
               let provider = AIProvider(rawValue: rawValue) else {
             return .chatgpt
         }
@@ -21,13 +21,13 @@ enum ChatGPTHandoff {
         showsToast: Bool = true
     ) -> String {
         let prompt = AIHandoff.prompt(
-            template: currentProvider.template(),
+            template: PreferenceStore.template(for: currentProvider),
             title: title,
             passage: passage,
             context: context
         )
         UIPasteboard.general.string = prompt
-        UserDefaults.standard.set(["title": title, "passage": passage, "context": context], forKey: passageKey)
+        PreferenceStore.set(["title": title, "passage": passage, "context": context], forKey: passageKey)
         if showsToast {
             AppToast.shared.show("Prompt copied", systemImage: "doc.on.clipboard")
         }

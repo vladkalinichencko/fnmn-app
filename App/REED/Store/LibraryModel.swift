@@ -94,8 +94,8 @@ final class LibraryModel {
     @ObservationIgnored private let folderChangeTask = LatestTask()
 
     init(
-        storageURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "REED"),
-        cacheURL: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "REED"),
+        storageURL: URL = LibraryFile.defaultStorageURL,
+        cacheURL: URL = LibraryFile.defaultCacheURL,
         storagePort: (any LibraryStoragePort)? = nil
     ) {
         self.storageURL = storageURL
@@ -451,7 +451,7 @@ final class LibraryModel {
                 continue
             }
             if let packageURL = await file.packageFileURL(of: materialEntry),
-               FileManager.default.fileExists(atPath: packageURL.path),
+               LibraryFile.fileExists(at: packageURL),
                !CloudFolder.isLocal(packageURL) {
                 continue
             }

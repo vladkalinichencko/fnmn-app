@@ -12,7 +12,7 @@ struct SettingsScreen: View {
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
     @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
-    @State private var templates = Dictionary(uniqueKeysWithValues: AIProvider.allCases.map { ($0, $0.template()) })
+    @State private var templates = Dictionary(uniqueKeysWithValues: AIProvider.allCases.map { ($0, PreferenceStore.template(for: $0)) })
 
     private var prompt: Binding<String> {
         let provider = aiProvider
@@ -20,7 +20,7 @@ struct SettingsScreen: View {
             get: { templates[provider] ?? AIHandoff.defaultPrompt },
             set: { text in
                 templates[provider] = text
-                UserDefaults.standard.set(text, forKey: provider.promptKey)
+                PreferenceStore.set(text, forKey: provider.promptKey)
             }
         )
     }

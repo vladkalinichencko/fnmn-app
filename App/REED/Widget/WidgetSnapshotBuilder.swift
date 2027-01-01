@@ -224,7 +224,7 @@ enum WidgetSnapshotBuilder {
         }
 
         let sourceCoverURL = LibraryFile.coverFile(root: storageURL, materialID: coverMaterialID)
-        guard FileManager.default.fileExists(atPath: sourceCoverURL.path) else {
+        guard LibraryFile.fileExists(at: sourceCoverURL) else {
             return nil
         }
 

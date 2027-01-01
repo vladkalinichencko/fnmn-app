@@ -230,8 +230,8 @@ private struct WindowRoot: View {
              "reader-speed-v2",
              "reader-speed-bubble":
             if target == "reader-line" {
-                UserDefaults.standard.set(true, forKey: ReaderAppearance.lineKey)
-                UserDefaults.standard.set(true, forKey: ReaderAppearance.tapAdvanceLineKey)
+                PreferenceStore.set(true, forKey: ReaderAppearance.lineKey)
+                PreferenceStore.set(true, forKey: ReaderAppearance.tapAdvanceLineKey)
             }
             navigation.enqueueContinue(phase: library.phase) {
                 continuedRoute()

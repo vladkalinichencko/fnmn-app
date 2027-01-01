@@ -1,5 +1,4 @@
 import AVFoundation
-import CryptoKit
 import Foundation
 import Observation
 import REEDCore
@@ -153,8 +152,7 @@ final class AudioNarrationPlayer {
     }
 
     static var defaultCacheRoot: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "REED/narration")
+        NarrationCache.defaultRoot
     }
 
     static func narrationBlocks(
@@ -343,8 +341,8 @@ final class AudioNarrationPlayer {
             return
         }
 
-        let directory = await Self.cacheDirectory(for: request, in: cacheRoot)
-        let cached = await Self.loadCachedNarration(in: directory, itemID: request.itemID)
+        let directory = await NarrationCache.directory(for: request, in: cacheRoot)
+        let cached = await NarrationCache.load(in: directory, itemID: request.itemID)
         guard !Task.isCancelled, state.requestID == requestID else {
             return
         }
@@ -437,7 +435,7 @@ final class AudioNarrationPlayer {
             try Task.checkCancellation()
             let audioData = try await server.port.narrationAudio(jobID: jobID, connection: connection)
 
-            await Self.saveCachedNarration(audioData: audioData, narrationTimeline: fetchedTimeline, in: directory)
+            await NarrationCache.save(audioData: audioData, narrationTimeline: fetchedTimeline, in: directory)
             guard !Task.isCancelled, state.requestID == requestID else {
                 return
             }
@@ -578,56 +576,5 @@ final class AudioNarrationPlayer {
             )
         }
         return serverError.userFacingIssue(retryAction: .narration)
-    }
-
-    @concurrent
-    private static func cacheDirectory(for request: NarrationRequest, in root: URL) async -> URL? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard !Task.isCancelled, let payload = try? encoder.encode(request) else {
-            return nil
-        }
-        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
-        return root.appending(path: digest, directoryHint: .isDirectory)
-    }
-
-    @concurrent
-    private static func loadCachedNarration(
-        in directory: URL?,
-        itemID: String
-    ) async -> (audioData: Data, timeline: NarrationTimeline)? {
-        guard !Task.isCancelled, let directory else {
-            return nil
-        }
-        let audioURL = directory.appending(path: "audio.wav")
-        let timelineURL = directory.appending(path: "timeline.json")
-        guard let timelineData = try? Data(contentsOf: timelineURL),
-              let decodedTimeline = try? JSONDecoder().decode(NarrationTimeline.self, from: timelineData),
-              decodedTimeline.itemID == itemID,
-              !Task.isCancelled,
-              let audioData = try? Data(contentsOf: audioURL),
-              !audioData.isEmpty else {
-            return nil
-        }
-        return (audioData, decodedTimeline)
-    }
-
-    @concurrent
-    private static func saveCachedNarration(
-        audioData: Data,
-        narrationTimeline: NarrationTimeline,
-        in directory: URL?
-    ) async {
-        guard !Task.isCancelled, let directory else {
-            return
-        }
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let timelineData = try JSONEncoder().encode(narrationTimeline)
-            try audioData.write(to: directory.appending(path: "audio.wav"), options: .atomic)
-            try timelineData.write(to: directory.appending(path: "timeline.json"), options: .atomic)
-        } catch {
-            return
-        }
     }
 }

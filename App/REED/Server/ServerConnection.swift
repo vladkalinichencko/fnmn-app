@@ -57,7 +57,7 @@ struct KeychainServerConnectionStore: ServerConnectionStorage {
     private let addressKey = "macServiceAddress"
 
     func load() -> ServerConnection? {
-        if let savedAddress = UserDefaults.standard.string(forKey: addressKey),
+        if let savedAddress = PreferenceStore.string(forKey: addressKey),
            let savedToken = KeychainCredential.serverToken.read() {
             return try? ServerConnection(address: savedAddress, token: savedToken)
         }
@@ -81,7 +81,7 @@ struct KeychainServerConnectionStore: ServerConnectionStorage {
         } catch let KeychainCredentialError.status(status) {
             throw ServerConnectionError.keychain(status)
         }
-        UserDefaults.standard.set(connection.endpoint.absoluteString, forKey: addressKey)
+        PreferenceStore.set(connection.endpoint.absoluteString, forKey: addressKey)
     }
 }
 

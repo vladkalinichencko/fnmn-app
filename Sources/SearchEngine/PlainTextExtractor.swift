@@ -5,8 +5,11 @@ public enum PlainTextExtractor {
         let regex: NSRegularExpression
         let template: String
 
-        init(_ pattern: String, _ template: String) {
-            self.regex = try! NSRegularExpression(pattern: pattern)
+        init?(_ pattern: String, _ template: String) {
+            guard let compiled = try? NSRegularExpression(pattern: pattern) else {
+                return nil
+            }
+            self.regex = compiled
             self.template = template
         }
     }
@@ -26,7 +29,7 @@ public enum PlainTextExtractor {
         ReplacementRule(#"\s+"#, " "),
         ReplacementRule(#"[ ]+([,;:.!?\)\]])"#, "$1"),
         ReplacementRule(#"([\(\[])[ ]+"#, "$1")
-    ]
+    ].compactMap { $0 }
 
     public static func extract(_ markdown: String) -> String {
         let buffer = NSMutableString(string: markdown)

@@ -113,7 +113,8 @@ private final class ConflictQueryBox {
                     self.finish(with: self.collectConflictedURLs())
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
                 self?.finish(with: nil)
             }
             query.start()

@@ -15,8 +15,8 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         "\(AIHandoff.promptKey).\(rawValue)"
     }
 
-    public func template(in defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: promptKey) ?? defaults.string(forKey: AIHandoff.promptKey) ?? AIHandoff.defaultPrompt
+    public func template(read: (String) -> String?) -> String {
+        read(promptKey) ?? read(AIHandoff.promptKey) ?? AIHandoff.defaultPrompt
     }
 
     public var displayName: String {

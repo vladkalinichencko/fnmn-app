@@ -188,6 +188,30 @@ class ArchRulesTests(unittest.TestCase):
         self.assertEqual(len(grammar_hits), 1)
         self.assertEqual(grammar_hits[0].symbol, "deep()")
 
+    def test_ironclad_channel_boundaries_catch_os_escapes_and_unclassified_types(self):
+        unclassified = TypeDecl(
+            kind="class", name="MysteryHelper", file_path="App/REED/Library/Mystery.swift",
+            module="Library", line=1, end_line=10, role="Unclassified",
+        )
+        file_ir = SwiftFileIR(
+            path="App/REED/Library/Mystery.swift", module="Library",
+            types=[unclassified],
+            calls={"UserDefaults", "FileManager", "DispatchQueue", "NotificationCenter"},
+            raw_lines=[
+                "final class MysteryHelper {",
+                "    let s = URLSession.shared",
+                "    let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in }",
+                "    let x = try! compute()",
+                '    func log() { print("oops") }',
+                "}",
+            ],
+        )
+        res = run_audit([file_ir], [], _manifest())
+        role_hits = [v for v in res.violations if v.rule == "role_boundary"]
+        state_hits = [v for v in res.violations if v.rule == "state_primitives"]
+        self.assertGreaterEqual(len(role_hits), 7)
+        self.assertEqual(len(state_hits), 2)
+
     def test_swift_parser_preserves_top_level_access_and_ignores_nested_shadowing(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

@@ -468,15 +468,13 @@ private final class Transfer: NSObject, URLSessionTaskDelegate, @unchecked Senda
             return
         }
 
-        DispatchQueue.main.async { [self] in
-            MainActor.assumeIsolated {
-                let currentPercent = Int(completedBytes * 100 / totalBytes)
-                guard currentPercent != lastReportedPercent else {
-                    return
-                }
-                lastReportedPercent = currentPercent
-                onStep(step(completedBytes, of: totalBytes))
+        Task { @MainActor [self] in
+            let currentPercent = Int(completedBytes * 100 / totalBytes)
+            guard currentPercent != lastReportedPercent else {
+                return
             }
+            lastReportedPercent = currentPercent
+            onStep(step(completedBytes, of: totalBytes))
         }
     }
 
@@ -539,6 +537,13 @@ enum ServerError: Error, LocalizedError, Equatable {
 }
 
 enum YouTubeOEmbedClient {
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
+        return URLSession(configuration: configuration)
+    }()
+
     static func fetchData(videoID: String) async -> Data? {
         guard var components = URLComponents(string: "https://www.youtube.com/oembed") else {
             return nil
@@ -548,7 +553,7 @@ enum YouTubeOEmbedClient {
             URLQueryItem(name: "format", value: "json")
         ]
         guard let url = components.url,
-              let (data, response) = try? await URLSession.shared.data(from: url),
+              let (data, response) = try? await session.data(from: url),
               let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode) else {
             return nil

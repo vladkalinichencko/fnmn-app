@@ -50,6 +50,10 @@ MANUAL_TASK_REPLACE_RE = re.compile(r"(\w+(?:\[\w+\])?)\?\.cancel\(\)\s*\n\s*\1\
 FOREACH_ENUMERATED_RE = re.compile(r"ForEach\([^)]*\.enumerated\(\)")
 RAW_APP_STORAGE_RE = re.compile(r'@AppStorage\s*\(\s*"')
 VIEW_TASK_RE = re.compile(r"\bTask\s*(?:\([^)]*\))?\s*\{")
+URL_SESSION_SHARED_RE = re.compile(r"\bURLSession\.shared\b")
+LEGACY_TIMER_RE = re.compile(r"\bTimer\.")
+FORCE_UNSAFE_RE = re.compile(r"\b(?:try|as)!(?!=)")
+STDOUT_PRINT_RE = re.compile(r"(?<![A-Za-z0-9_.])print\s*\(")
 TRIPLE_STR_RE = re.compile(r'""".*?"""', re.DOTALL)
 SINGLE_STR_RE = re.compile(r'#+"(?:[^"]|"(?!#))*"#+|"(?:[^"\\]|\\.)*"')
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -237,9 +241,14 @@ def _check_engine_purity(files: list[SwiftFileIR], manifest: dict) -> list[Viola
     return violations
 
 
+def _strip_literals_and_comments(line: str) -> str:
+    return SINGLE_STR_RE.sub('""', COMMENT_RE.sub("", line))
+
+
 def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> list[Violation]:
     boundary_apis: dict[str, list[str]] = manifest["boundary_apis"]
     strict_targets: dict[str, list[str]] = manifest["strict_adapter_targets"]
+    print_allowed = set(manifest.get("print_allowed_files", []))
     pure_cfg = manifest["pure_leaf_indicators"]
     reducer_suffixes = tuple(pure_cfg["reducer_funcs"])
     forbidden_pure = set(pure_cfg["forbidden_calls_in_pure"])
@@ -248,6 +257,33 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
     for file_ir in files:
         fname = file_ir.path.split("/")[-1]
         all_tokens = file_ir.calls | file_ir.type_refs
+
+        for line_no, raw_line in enumerate(file_ir.raw_lines, 1):
+            cleaned = _strip_literals_and_comments(raw_line)
+            if URL_SESSION_SHARED_RE.search(cleaned):
+                violations.append(
+                    Violation(
+                        rule="role_boundary",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol="URLSession.shared",
+                        message="Unbounded URLSession.shared is forbidden; configure a bounded URLSession with explicit timeouts",
+                    )
+                )
+            if fname not in print_allowed and STDOUT_PRINT_RE.search(cleaned):
+                violations.append(
+                    Violation(
+                        rule="role_boundary",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol="print(",
+                        message="Raw stdout print() is forbidden in production code; use structured OSLog or diagnostics",
+                    )
+                )
 
         for category, allowed_files in strict_targets.items():
             if fname in allowed_files:
@@ -268,6 +304,18 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                 )
 
         for tdecl in file_ir.types:
+            if tdecl.is_top_level and tdecl.role == "Unclassified":
+                violations.append(
+                    Violation(
+                        rule="role_boundary",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=tdecl.line,
+                        symbol=tdecl.name,
+                        message=f"Top-level type {tdecl.name} has no architectural role; every type must belong to an explicit slot",
+                    )
+                )
             t_tokens = tdecl.calls | tdecl.type_refs
             touched_categories = [
                 cat
@@ -396,6 +444,31 @@ def _check_unified_primitives(files: list[SwiftFileIR]) -> list[Violation]:
                         line=line_no,
                         symbol=raw_line.strip(),
                         message="Stored async boolean flag; represent waiting states as an explicit phase enum",
+                    )
+                )
+            cleaned = _strip_literals_and_comments(raw_line)
+            if LEGACY_TIMER_RE.search(cleaned):
+                violations.append(
+                    Violation(
+                        rule="state_primitives",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol="Timer",
+                        message="Legacy Foundation Timer is forbidden; use CorePrimitives.LatestTask or Task.sleep",
+                    )
+                )
+            if FORCE_UNSAFE_RE.search(cleaned):
+                violations.append(
+                    Violation(
+                        rule="state_primitives",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol=raw_line.strip(),
+                        message="Force try!/as! is forbidden in production code; handle failures through typed states",
                     )
                 )
 

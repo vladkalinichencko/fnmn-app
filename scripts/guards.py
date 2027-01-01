@@ -601,6 +601,8 @@ def run_fast(runner: Runner, base: str) -> None:
     runner.check("device installer test", device_installer_test)
     runner.check("diff self-test", diff_self_test)
     runner.check("lint self-test", lint_self_test)
+    runner.command("arch verifier self-test", [sys.executable, "arch/test_arch.py"])
+    runner.command("arch verifier", [sys.executable, "arch/check.py"])
     run_ruff(runner, SERVER_LINT_PATHS)
     run_pyright(runner)
     runner.command("swiftlint --strict", ["swiftlint", "--strict"])
@@ -663,12 +665,16 @@ def run_changed(runner: Runner, base: str) -> None:
     has_reed_server = any(path.startswith("App/REEDServer/") for path in files)
     has_app = any(path.startswith(("App/REED/", "App/REEDTests/", "App/REED.xcodeproj/")) for path in files)
     has_device_script = "App/run-device.sh" in files
+    has_arch = any(path.startswith("arch/") for path in files)
     has_source_files = any(path.endswith((".swift", ".py")) or path == ".swiftlint.yml" for path in files)
 
     if in_scope:
         runner.check(f"diff checks against {base}", lambda: diff_checks(base))
     if has_source_files or has_guards_script:
         runner.check("source checks", source_checks)
+    if has_source_files or has_arch or has_guards_script:
+        runner.command("arch verifier self-test", [sys.executable, "arch/test_arch.py"])
+        runner.command("arch verifier", [sys.executable, "arch/check.py"])
     if has_guards_script:
         runner.check("source self-test", source_self_test)
         runner.check("diff self-test", diff_self_test)

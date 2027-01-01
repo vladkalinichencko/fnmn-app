@@ -532,7 +532,7 @@ final class ImportJobs {
             download = try await server.port.delivery(of: result.id, connection: connection, onStep: progress)
         }
         defer {
-            try? FileManager.default.removeItem(at: download)
+            LibraryFile.removeTemporaryFile(at: download)
         }
 
         cancelDeletedCards()

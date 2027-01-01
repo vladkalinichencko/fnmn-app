@@ -49,12 +49,11 @@ struct AskAboutSelectionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let defaults = UserDefaults.standard
-        if let selection = defaults.dictionary(forKey: ChatGPTHandoff.passageKey),
+        if let selection = PreferenceStore.dictionary(forKey: ChatGPTHandoff.passageKey),
            let title = selection["title"] as? String,
            let passage = selection["passage"] as? String, !passage.isEmpty {
             ChatGPTHandoff.copyAndOpen(title: title, passage: passage, context: selection["context"] as? String ?? "")
-        } else if let legacy = defaults.string(forKey: ChatGPTHandoff.passageKey), !legacy.isEmpty {
+        } else if let legacy = PreferenceStore.string(forKey: ChatGPTHandoff.passageKey), !legacy.isEmpty {
             UIPasteboard.general.string = legacy
             if let destination = ChatGPTHandoff.currentProvider.destinationURL(for: legacy) {
                 await UIApplication.shared.open(destination)

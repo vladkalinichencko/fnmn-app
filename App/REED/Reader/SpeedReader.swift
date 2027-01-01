@@ -17,7 +17,6 @@ struct SpeedReaderMenuControls: View {
         }
         nonmutating set {
             orientationRaw = newValue.rawValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: ReaderAppearance.speedOrientationKey)
         }
     }
 
@@ -76,7 +75,6 @@ struct SpeedReaderMenuControls: View {
         if wordsPerMinute != clamped {
             wordsPerMinute = clamped
         }
-        UserDefaults.standard.set(clamped, forKey: ReaderAppearance.speedKey)
     }
 }
 
@@ -117,7 +115,6 @@ struct SpeedReader: View {
         }
         nonmutating set {
             orientationRaw = newValue.rawValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: ReaderAppearance.speedOrientationKey)
         }
     }
 
@@ -508,7 +505,6 @@ struct SpeedReader: View {
         if wordsPerMinute != clamped {
             wordsPerMinute = clamped
         }
-        UserDefaults.standard.set(clamped, forKey: ReaderAppearance.speedKey)
     }
 
     private func saveShown() {
