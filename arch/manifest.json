@@ -81,14 +81,14 @@
     "file_manager": [
       "LibraryStoragePort.swift", "LibraryFile.swift", "LibraryFile+Deliveries.swift",
       "LibraryFile+SearchBodies.swift", "LibraryFile+PerArticleSync.swift", "LibraryFile+Journal.swift",
-      "CloudFolder.swift", "PerArticleState.swift",
+      "CloudFolder.swift", "PerArticleStateStore.swift", "PerArticleStateMigration.swift",
       "CaptureInbox.swift", "LocalCatalogCache.swift", "ImageFiles.swift", "DeliveryArchive.swift",
       "AudioNarrationPlayer.swift", "WidgetSnapshotBuilder.swift", "WidgetSnapshot.swift",
       "LiveServerControlAdapter.swift", "ServerProcess.swift", "ShareViewController.swift",
       "LibraryImporter.swift", "DeliverySync.swift", "JournalSync.swift", "LibraryModel.swift",
       "ServerClient.swift", "LibraryFolderScreen.swift", "FullTextDatabase.swift", "TarArchive.swift"
     ],
-    "file_coordination": ["LibraryFile.swift", "PerArticleState.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
+    "file_coordination": ["LibraryFile.swift", "PerArticleStateStore.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
     "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift", "DeviceIdentity.swift", "ServerConnection.swift"],
@@ -99,7 +99,7 @@
   },
   "strict_adapter_targets": {
     "posix_fs": ["PosixStatScanner.swift", "StorageEntryScanner.swift", "LibraryStoragePort.swift"],
-    "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleState.swift", "CloudFolder.swift"],
+    "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleStateStore.swift", "CloudFolder.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
     "webview": ["LiveCropView.swift", "VideoReaderView.swift"],

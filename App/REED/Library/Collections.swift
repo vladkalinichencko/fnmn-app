@@ -145,9 +145,7 @@ private struct AlbumRow: View {
                     await library.apply(.removeFromCollection(album.name, itemID: itemID))
                 }
             } else {
-                for itemID in pickerItemIDs {
-                    await library.apply(.addToCollection(album.name, itemID: itemID))
-                }
+                await library.apply(.addToCollection(album.name, itemIDs: pickerItemIDs))
             }
         }
     }

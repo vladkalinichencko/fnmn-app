@@ -223,7 +223,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testCardListStaysDividerlessWithoutGiantGlassSlab() throws {
-        let source = try contents(of: "ItemList.swift")
+        let source = try contents(of: "ItemLayout.swift")
         let cardList = try XCTUnwrap(body(of: "struct CardList", in: source))
         XCTAssertFalse(cardList.contains("Divider("), "CardList must stay dividerless")
         XCTAssertFalse(cardList.contains(".plate("), "CardList must not wrap rows in one giant glass slab")
@@ -247,17 +247,18 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testMacCatalystAppRefreshPairsTitleAndSyncIndicator() throws {
-        let source = try contents(of: "AppRefresh.swift")
+        let chromeSource = try contents(of: "NavigationChrome.swift")
+        let refreshSource = try contents(of: "AppRefresh.swift")
         XCTAssertFalse(
-            source.contains("ToolbarItem(placement: .navigation)"),
-            "AppRefresh.swift must not place the Mac Catalyst sync spinner in .navigation between Settings and the tab bar"
+            chromeSource.contains("ToolbarItem(placement: .navigation)"),
+            "NavigationChrome.swift must not place the Mac Catalyst sync spinner in .navigation between Settings and the tab bar"
         )
         XCTAssertTrue(
-            source.contains("ToolbarItem(placement: .title)"),
-            "AppRefresh.swift must pair the Mac Catalyst title and sync indicator in .title"
+            chromeSource.contains("ToolbarItem(placement: .title)"),
+            "NavigationChrome.swift must pair the Mac Catalyst title and sync indicator in .title"
         )
         XCTAssertTrue(
-            try XCTUnwrap(body(of: "var syncIndicator:", in: source)).contains("lifecycle.requestSync("),
+            try XCTUnwrap(body(of: "var syncIndicator:", in: refreshSource)).contains("lifecycle.requestSync("),
             "AppRefresh.swift must let the user tap the waiting iCloud icon to retry downloads"
         )
     }
@@ -318,8 +319,8 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testSettingsToolbarButtonsAvoidAccentFill() throws {
-        let appRefresh = try contents(of: "AppRefresh.swift")
-        let settingsButton = try XCTUnwrap(body(of: "struct SettingsToolbarButton", in: appRefresh))
+        let chrome = try contents(of: "NavigationChrome.swift")
+        let settingsButton = try XCTUnwrap(body(of: "struct SettingsToolbarButton", in: chrome))
         XCTAssertTrue(settingsButton.contains(".tint(nil)"))
         XCTAssertFalse(settingsButton.contains(".buttonStyle(.glass)"))
         for fileName in ["LibraryScreen.swift"] {
@@ -1290,14 +1291,15 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testNavigationScreensShareLeadingTitleModifier() throws {
+        let chrome = try contents(of: "NavigationChrome.swift")
         let appRefresh = try contents(of: "AppRefresh.swift")
         XCTAssertTrue(
-            appRefresh.contains("func leadingNavigationTitle("),
-            "AppRefresh.swift must expose leadingNavigationTitle(_:)"
+            chrome.contains("func leadingNavigationTitle("),
+            "NavigationChrome.swift must expose leadingNavigationTitle(_:)"
         )
         XCTAssertTrue(
-            appRefresh.contains("private struct LeadingNavigationTitle<"),
-            "AppRefresh.swift must centralize leading title chrome in LeadingNavigationTitle"
+            chrome.contains("struct LeadingNavigationTitle<"),
+            "NavigationChrome.swift must centralize leading title chrome in LeadingNavigationTitle"
         )
         let appRefreshBody = try XCTUnwrap(body(of: "private struct AppRefresh:", in: appRefresh))
         XCTAssertTrue(
@@ -1306,7 +1308,7 @@ final class ArchitectureGuardTests: XCTestCase {
         )
 
         var bareNavigationTitles: [String] = []
-        for fileURL in try AppSources.files() {
+        for fileURL in try AppSources.files() where fileURL.lastPathComponent != "NavigationChrome.swift" {
             let source = try String(contentsOf: fileURL, encoding: .utf8)
             guard source.contains(".navigationTitle(") else {
                 continue

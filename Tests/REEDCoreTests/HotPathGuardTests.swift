@@ -370,7 +370,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testLayoutPickerHidesInlineSectionLabel() throws {
-        let source = try String(contentsOf: AppSources.file(named: "ItemList.swift"), encoding: .utf8)
+        let source = try String(contentsOf: AppSources.file(named: "ItemLayout.swift"), encoding: .utf8)
         let layoutPicker = try XCTUnwrap(declarationBody("struct LayoutPicker:", in: source))
         XCTAssertTrue(layoutPicker.contains(".pickerStyle(.inline)"))
         XCTAssertTrue(layoutPicker.contains(".labelsHidden()"))
@@ -494,7 +494,7 @@ final class HotPathGuardTests: XCTestCase {
         let conflictBox = try XCTUnwrap(declarationBody("private final class ConflictQueryBox", in: conflictQuerySource))
         XCTAssertTrue(conflictBox.contains("NSMetadataQuery()"), "ConflictQueryBox must use one NSMetadataQuery instead of per-file IPC")
 
-        let perArticleURL = root.appending(path: "Sources/REEDCore/PerArticleState.swift")
+        let perArticleURL = root.appending(path: "Sources/REEDCore/PerArticleStateMigration.swift")
         let perArticleSource = try String(contentsOf: perArticleURL, encoding: .utf8)
         let applyBody = try XCTUnwrap(declarationBody("public static func apply(", in: perArticleSource))
         XCTAssertFalse(applyBody.contains("nextSnapshot.archived.removeAll"), "PerArticleStateMigration.apply must not scan archived array per item")
