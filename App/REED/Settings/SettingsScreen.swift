@@ -124,11 +124,19 @@ struct KeychainAPIKeyStore: APIKeyStoragePort {
     }
 
     func save(_ key: String, for provider: AIProvider) throws {
-        try KeychainCredential.apiKey(provider).save(key)
+        do {
+            try KeychainCredential.apiKey(provider).save(key)
+        } catch let KeychainCredentialError.status(status) {
+            throw APIKeyStoreError.keychain(status)
+        }
     }
 
     func delete(for provider: AIProvider) throws {
-        try KeychainCredential.apiKey(provider).delete()
+        do {
+            try KeychainCredential.apiKey(provider).delete()
+        } catch let KeychainCredentialError.status(status) {
+            throw APIKeyStoreError.keychain(status)
+        }
     }
 }
 

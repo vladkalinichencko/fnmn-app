@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 
@@ -179,7 +180,7 @@ struct VideoState: Equatable {
     var activeIndex: Int
     var transcript = TranscriptPosition.synced
     var pendingSeek: VideoSeek?
-    var nextSeekID = 1
+    var seekFence = EpochFence()
     var embed = EmbedPhase.loading
     var embedRetryToken = 0
     var seekError: UserFacingIssue?
@@ -250,8 +251,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
         }
         nextState.activeIndex = cueIndex
         nextState.transcript = .synced
-        nextState.pendingSeek = VideoSeek(id: nextState.nextSeekID, seconds: cues[cueIndex].startSeconds)
-        nextState.nextSeekID += 1
+        nextState.pendingSeek = VideoSeek(id: nextState.seekFence.next(), seconds: cues[cueIndex].startSeconds)
         nextState.seekError = nil
     case let .seekCompleted(seekID):
         if let seek = state.pendingSeek, seek.id == seekID {
@@ -313,19 +313,7 @@ func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -
 }
 
 func activeCue(in cues: [VideoCue], at seconds: Double) -> Int {
-    var lowIndex = 0
-    var highIndex = cues.count
-
-    while lowIndex < highIndex {
-        let middleIndex = (lowIndex + highIndex) / 2
-        if cues[middleIndex].startSeconds <= seconds + 0.05 {
-            lowIndex = middleIndex + 1
-        } else {
-            highIndex = middleIndex
-        }
-    }
-
-    return max(lowIndex - 1, 0)
+    TimelineSync.activeIndex(in: cues, at: seconds, tolerance: 0.05) { $0.startSeconds }
 }
 
 @MainActor @Observable

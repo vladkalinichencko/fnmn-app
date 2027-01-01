@@ -416,7 +416,7 @@ struct AlbumPicker: View {
         NavigationStack {
             Group {
                 if layout == .grid {
-                    ReusableCardGrid(
+                    CardGrid(
                         sections: [
                             GridSectionModel(
                                 id: "picker",

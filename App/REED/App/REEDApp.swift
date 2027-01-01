@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import QuickLook
 import SwiftUI
@@ -7,7 +8,7 @@ import REEDDesignSystem
 final class AppLifecycleCoordinator {
     private let library: LibraryModel
     private let imports: ImportJobs
-    private let importCheck = SyncPass()
+    private let importCheck = SerialPass()
     @ObservationIgnored private var hasStartedLoad = false
     @ObservationIgnored private var lastHandledScenePhase: ScenePhase?
     @ObservationIgnored private var widgetRefreshTask: Task<Void, Never>?

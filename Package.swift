@@ -4,12 +4,23 @@ import PackageDescription
 let package = Package(
     name: "REEDCore",
     platforms: [.iOS(.v27), .macOS(.v15)],
-    products: [.library(name: "REEDCore", targets: ["REEDCore"])],
+    products: [
+        .library(name: "CorePrimitives", targets: ["CorePrimitives"]),
+        .library(name: "REEDCore", targets: ["REEDCore"]),
+    ],
     targets: [
-        .target(name: "REEDCore"),
+        .target(name: "CorePrimitives"),
+        .target(
+            name: "REEDCore",
+            dependencies: ["CorePrimitives"]
+        ),
+        .testTarget(
+            name: "CorePrimitivesTests",
+            dependencies: ["CorePrimitives"]
+        ),
         .testTarget(
             name: "REEDCoreTests",
-            dependencies: ["REEDCore"],
+            dependencies: ["REEDCore", "CorePrimitives"],
             resources: [.copy("Fixtures")]
         ),
     ]

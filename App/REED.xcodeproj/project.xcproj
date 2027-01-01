@@ -122,6 +122,10 @@
       "package-product-members": [
         {
           "package": "..",
+          "product-name": "CorePrimitives",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "..",
           "product-name": "REEDCore",
           "build-phase": { "build-phase": "frameworks" },
         }, {
@@ -261,6 +265,10 @@
       ],
       "package-product-members": [
         {
+          "package": "..",
+          "product-name": "CorePrimitives",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "..",
           "product-name": "REEDCore",
           "build-phase": { "build-phase": "frameworks" },

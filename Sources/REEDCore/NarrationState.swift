@@ -1,3 +1,4 @@
+import CorePrimitives
 import Foundation
 
 public enum NarrationPhase: Equatable, Sendable {
@@ -59,8 +60,12 @@ public struct NarrationState: Equatable, Sendable {
     public static let skipInterval: TimeInterval = 10
 
     public var phase: NarrationPhase
-    public var requestID: Int
+    public var requestFence: EpochFence
     public var rate: Float
+
+    public var requestID: Int {
+        requestFence.current
+    }
 
     public init(
         phase: NarrationPhase = .idle,
@@ -68,7 +73,7 @@ public struct NarrationState: Equatable, Sendable {
         rate: Float = 1.0
     ) {
         self.phase = phase
-        self.requestID = requestID
+        self.requestFence = EpochFence(initial: requestID)
         self.rate = rate
     }
 }
@@ -93,17 +98,17 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
 
     switch action {
     case let .start(requestID):
-        nextState.requestID = requestID
+        nextState.requestFence.adopt(requestID)
         nextState.phase = .preparing(stage: "Starting narration", done: nil, total: nil, jobID: nil)
 
     case let .progress(requestID, stage, done, total, jobID):
-        guard requestID == nextState.requestID, case .preparing = nextState.phase else {
+        guard nextState.requestFence.accepts(requestID), case .preparing = nextState.phase else {
             return nextState
         }
         nextState.phase = .preparing(stage: stage, done: done, total: total, jobID: jobID)
 
     case let .downloading(requestID):
-        guard requestID == nextState.requestID else {
+        guard nextState.requestFence.accepts(requestID) else {
             return nextState
         }
         switch nextState.phase {
@@ -114,7 +119,7 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
         }
 
     case let .ready(requestID, piece, currentTime, duration):
-        guard requestID == nextState.requestID else {
+        guard nextState.requestFence.accepts(requestID) else {
             return nextState
         }
         let clampedDuration = max(duration, 0)
@@ -218,13 +223,13 @@ public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) 
         )
 
     case let .failed(requestID, issue):
-        if let requestID, requestID != nextState.requestID {
+        if let requestID, !nextState.requestFence.accepts(requestID) {
             return nextState
         }
         nextState.phase = .failed(issue)
 
     case .stop:
-        nextState.requestID += 1
+        nextState.requestFence.invalidate()
         nextState.phase = .idle
     }
 

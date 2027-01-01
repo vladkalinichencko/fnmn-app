@@ -98,7 +98,7 @@ private struct ArrangedCardGrid: View {
 
     var body: some View {
         let isSelecting = selection?.isSelecting ?? false
-        ReusableCardGrid(
+        CardGrid(
             sections: arrangedSections.enumerated().map { index, section in
                 GridSectionModel(
                     id: section.title ?? "section-\(index)",

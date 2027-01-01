@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 import WebKit
@@ -161,7 +162,7 @@ struct LiveCropWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var loaded: LoadedTarget?
         var onPhase: ((CropPhase) -> Void)?
-        private var generation = WebGeneration()
+        private var generation = EpochFence()
         private var activeNavigation: WKNavigation?
 
         func start(_ url: URL, selector: String?, in webView: WKWebView) {

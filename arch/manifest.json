@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "swift_roots": [
+    "Sources",
+    "Packages",
+    "App/REED",
+    "App/Activity",
+    "App/Share",
+    "App/REEDServer/Sources"
+  ],
+  "python_root": "server",
+  "layers": {
+    "CorePrimitives": 0,
+    "REEDDesignSystem": 0,
+    "FolderSync": 1,
+    "SearchEngine": 1,
+    "MediaPipeline": 1,
+    "CardSurface": 1,
+    "PlateViewer": 1,
+    "RemoteJobs": 1,
+    "REEDCore": 2,
+    "Store": 2,
+    "Sync": 2,
+    "Server": 2,
+    "Import": 2,
+    "Library": 3,
+    "Reader": 3,
+    "Video": 3,
+    "Shelf": 3,
+    "Settings": 3,
+    "Intents": 3,
+    "Widget": 3,
+    "App": 4,
+    "Activity": 4,
+    "Share": 4,
+    "REEDServerCore": 4,
+    "REEDServer": 4
+  },
+  "reusable_modules": [
+    "CorePrimitives",
+    "REEDDesignSystem",
+    "FolderSync",
+    "SearchEngine",
+    "MediaPipeline",
+    "CardSurface",
+    "PlateViewer",
+    "RemoteJobs"
+  ],
+  "reed_domain_symbols": [
+    "LibrarySnapshot",
+    "LibraryModel",
+    "LibraryQueries",
+    "LibraryChange",
+    "LibraryItem",
+    "LibraryFile",
+    "ArticleEntry",
+    "ImportJobs",
+    "ImportJob",
+    "ImportPackage",
+    "ReadingProgress",
+    "AlbumSummary",
+    "PerArticleState",
+    "ReaderDocument",
+    "WindowNavigation"
+  ],
+  "boundary_apis": {
+    "posix_fs": ["lstat", "stat", "SF_DATALESS", "opendir", "readdir"],
+    "file_manager": ["FileManager"],
+    "file_coordination": ["NSFileCoordinator", "NSFileVersion", "NSMetadataQuery"],
+    "network": ["URLSession", "URLSessionConfiguration"],
+    "keychain": ["SecItemAdd", "SecItemCopyMatching", "SecItemUpdate", "SecItemDelete"],
+    "defaults": ["UserDefaults"],
+    "webview": ["WKWebView", "WKUserContentController"],
+    "audio_video": ["AVPlayer", "AVAudioPlayer", "AVAudioSession", "AVPlayerViewController"],
+    "background_task": ["BGTaskScheduler", "BGContinuedProcessingTask"],
+    "image_io": ["CGImageSourceCreateWithURL", "CGImageSourceCreateWithData", "CGImageSourceCreateThumbnailAtIndex"]
+  },
+  "allowed_adapters": {
+    "posix_fs": ["LibraryStoragePort.swift", "LibraryFile.swift", "PosixStatScanner.swift", "StorageEntryScanner.swift"],
+    "file_manager": [
+      "LibraryStoragePort.swift", "LibraryFile.swift", "CloudFolder.swift", "PerArticleState.swift",
+      "CaptureInbox.swift", "LocalCatalogCache.swift", "ImageFiles.swift", "DeliveryArchive.swift",
+      "AudioNarrationPlayer.swift", "WidgetSnapshotBuilder.swift", "WidgetSnapshot.swift",
+      "LiveServerControlAdapter.swift", "ServerProcess.swift", "ShareViewController.swift",
+      "LibraryImporter.swift", "DeliverySync.swift", "JournalSync.swift", "LibraryModel.swift",
+      "ServerClient.swift", "LibraryFolderScreen.swift"
+    ],
+    "file_coordination": ["LibraryFile.swift", "PerArticleState.swift", "CloudFolder.swift", "CloudConflictQuery.swift"],
+    "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
+    "keychain": ["ServerConnection.swift", "SettingsScreen.swift", "LiveServerControlAdapter.swift"],
+    "defaults": ["LibraryStoragePort.swift", "JournalSync.swift", "CaptureInbox.swift", "REEDApp.swift", "ReaderSettings.swift", "Features.swift", "SettingsScreen.swift"],
+    "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
+    "audio_video": ["AudioNarrationPlayer.swift", "VideoReaderView.swift", "BlockView.swift"],
+    "background_task": ["ImportActivity.swift"],
+    "image_io": ["ImageFiles.swift", "LibraryFile.swift", "WidgetSnapshotBuilder.swift"]
+  },
+  "strict_adapter_targets": {
+    "posix_fs": ["PosixStatScanner.swift", "StorageEntryScanner.swift", "LibraryStoragePort.swift"],
+    "file_coordination": ["CloudConflictQuery.swift", "PerArticleState.swift", "CloudFolder.swift"],
+    "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
+    "keychain": ["ServerConnection.swift", "LiveServerControlAdapter.swift"],
+    "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
+    "background_task": ["ImportActivity.swift"],
+    "image_io": ["ImageFiles.swift"]
+  },
+  "pure_leaf_indicators": {
+    "reducer_funcs": ["Reduce", "applying"],
+    "selector_types": ["LibraryQueries", "Queries", "Selector", "Selectors"],
+    "forbidden_calls_in_pure": [
+      "FileManager", "URLSession", "UserDefaults", "DispatchQueue", "lstat",
+      "NSMetadataQuery", "NSFileCoordinator", "SecItemAdd", "SecItemCopyMatching",
+      "BGTaskScheduler", "AVAudioSession", "WKWebView"
+    ]
+  },
+  "scroll_item_files": [
+    "BlockView.swift",
+    "ItemTile.swift",
+    "ItemList.swift",
+    "Collections.swift",
+    "CardCollectionCell.swift",
+    "REEDComponents.swift"
+  ],
+  "python_layers": {
+    "net": 0,
+    "sources": 1,
+    "package": 1,
+    "markdown": 1,
+    "publisher": 1,
+    "adapters": 2,
+    "importer": 3,
+    "narration": 3,
+    "jobs": 3,
+    "service": 4
+  }
+}

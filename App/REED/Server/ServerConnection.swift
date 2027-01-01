@@ -76,9 +76,17 @@ struct KeychainServerConnectionStore: ServerConnectionStorage {
     }
 
     func save(_ connection: ServerConnection) throws {
-        try KeychainCredential.serverToken.save(connection.token)
+        do {
+            try KeychainCredential.serverToken.save(connection.token)
+        } catch let KeychainCredentialError.status(status) {
+            throw ServerConnectionError.keychain(status)
+        }
         UserDefaults.standard.set(connection.endpoint.absoluteString, forKey: addressKey)
     }
+}
+
+enum KeychainCredentialError: Error, Equatable {
+    case status(OSStatus)
 }
 
 enum KeychainCredential {
@@ -141,11 +149,6 @@ enum KeychainCredential {
         guard status != errSecSuccess else {
             return
         }
-        switch self {
-        case .serverToken:
-            throw ServerConnectionError.keychain(status)
-        case .apiKey:
-            throw APIKeyStoreError.keychain(status)
-        }
+        throw KeychainCredentialError.status(status)
     }
 }

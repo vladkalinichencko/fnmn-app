@@ -1,4 +1,5 @@
 import AVKit
+import CorePrimitives
 import REEDCore
 import SwiftUI
 import WebKit
@@ -758,7 +759,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
         var onSeekDone: (@MainActor (Int) -> Void)?
         var onSeekFailed: (@MainActor (Int, String) -> Void)?
         var onPause: (@MainActor () -> Void)?
-        private var generation = WebGeneration()
+        private var generation = EpochFence()
         private var activeNavigation: WKNavigation?
 
         func start(_ videoID: String, retryToken: Int, origin: URL, start: Double, in webView: WKWebView) {

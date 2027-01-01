@@ -151,13 +151,14 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
         let columns = Self.split(visibleItems, into: columnCount, columnWidth: columnWidth, height: height)
 
         return HStack(alignment: .top, spacing: spacing) {
-            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+            ForEach(columns.indices, id: \.self) { columnIndex in
+                let column = columns[columnIndex]
                 LazyVStack(spacing: rowSpacing ?? spacing) {
-                    ForEach(Array(column.enumerated()), id: \.element.id) { index, item in
+                    ForEach(column.indices, id: \.self) { index in
                         if separates, index > 0 {
                             Divider()
                         }
-                        cardItem(item)
+                        cardItem(column[index])
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)

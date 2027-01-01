@@ -14,7 +14,7 @@ struct GridSectionModel: Hashable, Identifiable {
     let cards: [GridCard]
 }
 
-struct ReusableCardGrid: UIViewControllerRepresentable {
+struct CardGrid: UIViewControllerRepresentable {
     let sections: [GridSectionModel]
     let library: LibraryModel
     var onSelect: (GridCard) -> Void

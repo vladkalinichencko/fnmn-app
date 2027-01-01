@@ -167,7 +167,7 @@ final class HotPathGuardTests: XCTestCase {
             "returnToReadingButton must scroll to the shared REEDMetrics.readingAnchor instead of the top edge"
         )
 
-        let gridSource = try String(contentsOf: AppSources.file(named: "ReusableCardGrid.swift"), encoding: .utf8)
+        let gridSource = try String(contentsOf: AppSources.file(named: "CardGrid.swift"), encoding: .utf8)
         XCTAssertTrue(
             gridSource.contains("topEdgeEffect.style = .soft") && gridSource.contains("bottomEdgeEffect.style = .soft"),
             "CardGridViewController must opt into soft scroll edge effects matching SwiftUI ScrollViews"

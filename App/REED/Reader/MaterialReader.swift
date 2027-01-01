@@ -798,8 +798,8 @@ private struct ContentsChapterBars: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Self.dotSpacing) {
-                ForEach(Array(shares.enumerated()), id: \.offset) { _, share in
-                    chapterDot(share: min(max(share, 0), 1))
+                ForEach(shares.indices, id: \.self) { index in
+                    chapterDot(share: min(max(shares[index], 0), 1))
                 }
             }
         }

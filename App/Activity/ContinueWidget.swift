@@ -178,8 +178,8 @@ private struct ContinueColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: REEDSpacing.md) {
             WidgetSectionHeader(title: sectionTitle(othersStart: othersStart))
-            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                switch cell {
+            ForEach(cells.indices, id: \.self) { cellIndex in
+                switch cells[cellIndex] {
                 case .header(let title):
                     WidgetSectionHeader(title: title)
                         .padding(.top, REEDSpacing.xs)
@@ -268,8 +268,8 @@ private struct ContinueColumns: View {
         let featuredCoverWidth = max(min(featuredHeight * REEDMetrics.cardAspect, columnWidth * 0.34), 0)
 
         return VStack(alignment: .leading, spacing: REEDSpacing.md) {
-            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                switch cell {
+            ForEach(cells.indices, id: \.self) { cellIndex in
+                switch cells[cellIndex] {
                 case .header(let title):
                     WidgetSectionHeader(title: title)
                         .padding(.top, title == sectionTitle(othersStart: othersStart) ? 0 : REEDSpacing.xs)

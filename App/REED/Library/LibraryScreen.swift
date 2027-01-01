@@ -166,7 +166,7 @@ struct LibraryScreen: View {
                 )
             )
 
-            return ReusableCardGrid(
+            return CardGrid(
                 sections: gridSections,
                 library: library,
                 onSelect: { card in

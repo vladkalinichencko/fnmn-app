@@ -1,35 +1,8 @@
+import CorePrimitives
 import REEDCore
 import Foundation
 import Observation
 import os
-
-@MainActor @Observable
-final class SyncPass {
-    private var task: Task<Void, Never>?
-    @ObservationIgnored private var pending: (@MainActor () async -> Void)?
-
-    var isRunning: Bool {
-        task != nil
-    }
-
-    func run(_ operation: @escaping @MainActor () async -> Void) async {
-        if let task {
-            pending = operation
-            await task.value
-            return
-        }
-        let task = Task {
-            await operation()
-            while let next = pending {
-                pending = nil
-                await next()
-            }
-            self.task = nil
-        }
-        self.task = task
-        await task.value
-    }
-}
 
 enum Signposts {
     static let library = OSSignposter(subsystem: "local.reed.reader", category: .pointsOfInterest)
@@ -111,7 +84,7 @@ final class LibraryModel {
     @ObservationIgnored private var reindex: Task<Void, Never>?
     @ObservationIgnored private var coverPreloadTask: Task<Void, Never>?
     @ObservationIgnored private var previewGeneration = 0
-    private let folderSync = SyncPass()
+    private let folderSync = SerialPass()
     @ObservationIgnored private var folderObservation: StorageObservation?
     @ObservationIgnored private var folderChangeTask: Task<Void, Never>?
 
