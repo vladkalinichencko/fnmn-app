@@ -79,7 +79,7 @@ struct DesignSystemTests {
             let schemes: [(String, ColorScheme)] = [("light", .light), ("dark", .dark)]
             for (schemeName, scheme) in schemes {
                 let key = "\(story.id)__\(schemeName)"
-                let content = story.view
+                let content = story.bodyView
                     .frame(width: story.width)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.colorScheme, scheme)

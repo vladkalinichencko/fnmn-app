@@ -14,44 +14,95 @@ struct GridSectionModel: Hashable, Identifiable {
     let cards: [GridCard]
 }
 
-struct CardGrid: UIViewControllerRepresentable {
+struct CardGrid<TopContent: View, BottomContent: View, HeaderAccessory: View>: UIViewControllerRepresentable {
     let sections: [GridSectionModel]
     let library: LibraryModel
     var onSelect: (GridCard) -> Void
     var onContextMenu: ((GridCard) -> UIMenu?)?
     var onRefresh: (() async -> Void)?
-    var headerAccessory: ((String) -> AnyView?)?
-    var topContent: AnyView?
-    var bottomContent: AnyView?
+    var headerAccessory: ((String) -> HeaderAccessory?)?
+    var topContent: TopContent?
+    var bottomContent: BottomContent?
     var verticalPadding: CGFloat = 0
     var usesCanvasBackground = true
 
     func makeUIViewController(context: Context) -> CardGridViewController {
         let controller = CardGridViewController()
-        controller.library = library
-        controller.onSelect = onSelect
-        controller.onContextMenu = onContextMenu
-        controller.onRefresh = onRefresh
-        controller.headerAccessory = headerAccessory
-        controller.topContent = topContent
-        controller.bottomContent = bottomContent
-        controller.verticalPadding = verticalPadding
-        controller.usesCanvasBackground = usesCanvasBackground
-        controller.apply(sections: sections)
+        configure(controller)
         return controller
     }
 
     func updateUIViewController(_ controller: CardGridViewController, context: Context) {
+        configure(controller)
+    }
+
+    private func configure(_ controller: CardGridViewController) {
         controller.library = library
         controller.onSelect = onSelect
         controller.onContextMenu = onContextMenu
         controller.onRefresh = onRefresh
-        controller.headerAccessory = headerAccessory
-        controller.topContent = topContent
-        controller.bottomContent = bottomContent
+        if let headerAccessory {
+            controller.configureHeaderAccessory = { sectionID, existing in
+                guard let view = headerAccessory(sectionID) else {
+                    return nil
+                }
+                if let host = existing as? UIHostingController<HeaderAccessory> {
+                    host.rootView = view
+                    return host
+                }
+                return UIHostingController(rootView: view)
+            }
+        } else {
+            controller.configureHeaderAccessory = nil
+        }
+        if let topContent {
+            controller.makeTopConfig = {
+                UIHostingConfiguration {
+                    topContent
+                }
+                .margins(.all, 0)
+                .background(.clear)
+            }
+        } else {
+            controller.makeTopConfig = nil
+        }
+        if let bottomContent {
+            controller.makeBottomConfig = {
+                UIHostingConfiguration {
+                    bottomContent
+                }
+                .margins(.all, 0)
+                .background(.clear)
+            }
+        } else {
+            controller.makeBottomConfig = nil
+        }
         controller.verticalPadding = verticalPadding
         controller.usesCanvasBackground = usesCanvasBackground
         controller.apply(sections: sections)
+    }
+}
+
+extension CardGrid where TopContent == EmptyView, BottomContent == EmptyView, HeaderAccessory == EmptyView {
+    init(
+        sections: [GridSectionModel],
+        library: LibraryModel,
+        onSelect: @escaping (GridCard) -> Void,
+        onContextMenu: ((GridCard) -> UIMenu?)? = nil,
+        onRefresh: (() async -> Void)? = nil,
+        verticalPadding: CGFloat = 0,
+        usesCanvasBackground: Bool = true
+    ) {
+        self.sections = sections
+        self.library = library
+        self.onSelect = onSelect
+        self.onContextMenu = onContextMenu
+        self.onRefresh = onRefresh
+        self.headerAccessory = nil
+        self.topContent = nil
+        self.bottomContent = nil
+        self.verticalPadding = verticalPadding
+        self.usesCanvasBackground = usesCanvasBackground
     }
 }
 
@@ -75,9 +126,9 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
             updateRefreshControl()
         }
     }
-    var headerAccessory: ((String) -> AnyView?)?
-    var topContent: AnyView?
-    var bottomContent: AnyView?
+    var configureHeaderAccessory: ((String, UIViewController?) -> UIViewController?)?
+    var makeTopConfig: (() -> UIContentConfiguration)?
+    var makeBottomConfig: (() -> UIContentConfiguration)?
     var verticalPadding: CGFloat = 0
     var usesCanvasBackground = true {
         didSet {
@@ -149,22 +200,14 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
                 return cell
             case .top:
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Self.hostingCellID, for: indexPath)
-                if let topContent = self.topContent {
-                    cell.contentConfiguration = UIHostingConfiguration {
-                        topContent
-                    }
-                    .margins(.all, 0)
-                    .background(.clear)
+                if let makeTopConfig = self.makeTopConfig {
+                    cell.contentConfiguration = makeTopConfig()
                 }
                 return cell
             case .bottom:
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Self.hostingCellID, for: indexPath)
-                if let bottomContent = self.bottomContent {
-                    cell.contentConfiguration = UIHostingConfiguration {
-                        bottomContent
-                    }
-                    .margins(.all, 0)
-                    .background(.clear)
+                if let makeBottomConfig = self.makeBottomConfig {
+                    cell.contentConfiguration = makeBottomConfig()
                 }
                 return cell
             }
@@ -183,8 +226,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
                   let title = model.title else {
                 return UICollectionReusableView()
             }
-            let accessory = self.headerAccessory?(sectionID)
-            header.configure(title: title, accessory: accessory)
+            header.configure(title: title, sectionID: sectionID, configureAccessory: self.configureHeaderAccessory)
             return header
         }
 
@@ -193,8 +235,8 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     func apply(sections: [GridSectionModel]) {
-        let hasTop = topContent != nil
-        let hasBottom = bottomContent != nil
+        let hasTop = makeTopConfig != nil
+        let hasBottom = makeBottomConfig != nil
         let structuralChange = sections != lastAppliedSections || hasTop != lastHasTop || hasBottom != lastHasBottom
         lastAppliedSections = sections
         lastHasTop = hasTop
@@ -414,7 +456,7 @@ private final class CardGridHeaderView: UICollectionReusableView {
 
     private let titleLabel = UILabel()
     private var titleTrailingConstraint: NSLayoutConstraint?
-    private var accessoryHost: UIHostingController<AnyView>?
+    private var accessoryHost: UIViewController?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -440,23 +482,25 @@ private final class CardGridHeaderView: UICollectionReusableView {
         nil
     }
 
-    func configure(title: String, accessory: AnyView?) {
+    func configure(
+        title: String,
+        sectionID: String,
+        configureAccessory: ((String, UIViewController?) -> UIViewController?)?
+    ) {
         titleLabel.text = title
-        if let accessory {
+        if let nextHost = configureAccessory?(sectionID, accessoryHost) {
             titleTrailingConstraint?.isActive = false
-            if let existing = accessoryHost {
-                existing.rootView = accessory
-            } else {
-                let host = UIHostingController(rootView: accessory)
-                host.view.backgroundColor = .clear
-                host.view.translatesAutoresizingMaskIntoConstraints = false
-                addSubview(host.view)
+            if nextHost !== accessoryHost {
+                accessoryHost?.view.removeFromSuperview()
+                nextHost.view.backgroundColor = .clear
+                nextHost.view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(nextHost.view)
                 NSLayoutConstraint.activate([
-                    host.view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                    host.view.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-                    host.view.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: REEDSpacing.xs),
+                    nextHost.view.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    nextHost.view.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+                    nextHost.view.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: REEDSpacing.xs),
                 ])
-                accessoryHost = host
+                accessoryHost = nextHost
             }
         } else {
             if let existing = accessoryHost {

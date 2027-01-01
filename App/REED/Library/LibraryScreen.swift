@@ -185,24 +185,19 @@ struct LibraryScreen: View {
                     await lifecycle.sync()
                 },
                 headerAccessory: { sectionID in
-                    guard sectionID == "collections" else {
-                        return nil
-                    }
-                    return AnyView(
-                        ViewOptionsMenu(
+                    sectionID == "collections"
+                        ? ViewOptionsMenu(
                             grouping: $grouping,
                             groupingTitle: \.title,
                             sort: $sort,
                             sortTitle: \.title
                         )
-                    )
+                        : nil
                 },
-                topContent: activeJobs.isEmpty ? nil : AnyView(InProgressSection()),
-                bottomContent: standaloneSources.isEmpty ? nil : AnyView(
-                    LibrarySection("Other Saved Sources") {
-                        SourceGrid(sources: standaloneSources)
-                    }
-                )
+                topContent: activeJobs.isEmpty ? nil : InProgressSection(),
+                bottomContent: standaloneSources.isEmpty ? nil : LibrarySection("Other Saved Sources") {
+                    SourceGrid(sources: standaloneSources)
+                }
             )
             .ignoresSafeArea()
         }

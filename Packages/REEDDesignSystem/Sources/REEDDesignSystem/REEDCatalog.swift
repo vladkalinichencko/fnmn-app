@@ -1,21 +1,47 @@
 import SwiftUI
 
-public struct REEDCatalogStory: Identifiable {
+public enum REEDCatalogKind: String, CaseIterable, Sendable {
+    case surfaces
+    case controls
+    case rowsJobs = "rows-jobs"
+    case tiles
+    case reader
+    case widgets
+}
+
+public struct REEDCatalogStory: Identifiable, Sendable {
     public let id: String
     public let title: String
     public let width: CGFloat
-    public let view: AnyView
+    public let kind: REEDCatalogKind
 
-    public init<Content: View>(
-        id: String,
+    public init(
+        kind: REEDCatalogKind,
         title: String,
-        width: CGFloat = 390,
-        @ViewBuilder content: () -> Content
+        width: CGFloat = 390
     ) {
-        self.id = id
+        self.id = kind.rawValue
         self.title = title
         self.width = width
-        self.view = AnyView(content())
+        self.kind = kind
+    }
+
+    @MainActor @ViewBuilder
+    public var bodyView: some View {
+        switch kind {
+        case .surfaces:
+            REEDCatalog.surfacesSheet
+        case .controls:
+            REEDCatalog.controlsSheet
+        case .rowsJobs:
+            REEDCatalog.rowsSheet
+        case .tiles:
+            REEDCatalog.tileSheet
+        case .reader:
+            REEDCatalog.readerSheet
+        case .widgets:
+            REEDCatalog.widgetsSheet
+        }
     }
 }
 
@@ -23,24 +49,12 @@ public struct REEDCatalogStory: Identifiable {
 public enum REEDCatalog {
     public static func stories() -> [REEDCatalogStory] {
         [
-            REEDCatalogStory(id: "surfaces", title: "Tokens and Surfaces") {
-                surfacesSheet
-            },
-            REEDCatalogStory(id: "controls", title: "Controls and Notices", width: REEDMetrics.popoverWidth) {
-                controlsSheet
-            },
-            REEDCatalogStory(id: "rows-jobs", title: "Rows and Jobs", width: REEDMetrics.popoverWidth) {
-                rowsSheet
-            },
-            REEDCatalogStory(id: "tiles", title: "Tile and Progress") {
-                tileSheet
-            },
-            REEDCatalogStory(id: "reader", title: "Reader Bar") {
-                readerSheet
-            },
-            REEDCatalogStory(id: "widgets", title: "Widgets", width: REEDMetrics.popoverWidth) {
-                widgetsSheet
-            },
+            REEDCatalogStory(kind: .surfaces, title: "Tokens and Surfaces"),
+            REEDCatalogStory(kind: .controls, title: "Controls and Notices", width: REEDMetrics.popoverWidth),
+            REEDCatalogStory(kind: .rowsJobs, title: "Rows and Jobs", width: REEDMetrics.popoverWidth),
+            REEDCatalogStory(kind: .tiles, title: "Tile and Progress"),
+            REEDCatalogStory(kind: .reader, title: "Reader Bar"),
+            REEDCatalogStory(kind: .widgets, title: "Widgets", width: REEDMetrics.popoverWidth),
         ]
     }
 
