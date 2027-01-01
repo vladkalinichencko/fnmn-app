@@ -315,7 +315,6 @@ struct GroupScreen: View {
     let grouping: LibraryGrouping
     let key: String
     @Environment(LibraryModel.self) private var library
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -353,7 +352,6 @@ struct AlbumScreen: View {
     let name: String
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -398,7 +396,7 @@ struct AlbumPicker: View {
     let itemIDs: [String]
     @Environment(LibraryModel.self) private var library
     @Environment(LibraryDialogs.self) private var dialogs
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
 
     var body: some View {
         let allAlbums = library.queries.albumSummaries
@@ -494,7 +492,6 @@ struct AlbumPicker: View {
 struct SourceScreen: View {
     let id: String
     @Environment(LibraryModel.self) private var library
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 

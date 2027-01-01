@@ -73,7 +73,7 @@ struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
     let empty: Bool
     var summary: String?
     var incomplete = false
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @ViewBuilder let headerAccessory: () -> HeaderAccessory
     @ViewBuilder let content: () -> Content
 

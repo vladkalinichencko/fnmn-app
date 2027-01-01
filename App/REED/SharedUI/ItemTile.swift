@@ -300,7 +300,7 @@ struct ItemActions: View {
         if let singleEntry = menuPlan.single,
            menuPlan.jobs.isEmpty,
            let warnings = imports.recentWarnings[singleEntry.id] {
-            Section(Set(warnings.map(\.summary)).sorted().joined(separator: " ")) {
+            Section(UserFacingIssue.combinedSummary(warnings)) {
                 if singleEntry.kind == .video,
                    let videoURL = singleEntry.originalURL,
                    warnings.contains(where: { $0.retryAction == .captions }) {

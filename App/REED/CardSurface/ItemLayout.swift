@@ -5,6 +5,8 @@ enum ItemLayout: String, CaseIterable {
     case grid
     case list
 
+    static let storageKey = "libraryLayout"
+
     var title: String {
         switch self {
         case .grid:

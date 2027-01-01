@@ -7,7 +7,7 @@ struct ShelfScreen: View {
     @Environment(AppSyncPort.self) private var lifecycle
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
     @State private var contentWidth: CGFloat = 0
@@ -181,7 +181,7 @@ private struct ShelfSection<Content: View>: View {
 
 struct AnnotationsScreen: View {
     @Environment(LibraryModel.self) private var library
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @State private var query = ""
     @State private var debouncedQuery = ""
 
@@ -243,7 +243,7 @@ struct ReadScreen: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
     @State private var debouncedQuery = ""
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
 
     var body: some View {
         let filteredReadItems = library.queries.search(

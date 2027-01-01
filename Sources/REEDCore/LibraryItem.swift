@@ -124,10 +124,14 @@ public enum Cover: Codable, Hashable, Sendable {
 
 public enum LibraryGrouping: String, CaseIterable, Hashable, Sendable {
     case albums, authors, types, months
+
+    public static let storageKey = "collectionGrouping"
 }
 
 public enum GroupSort: String, CaseIterable, Hashable, Sendable {
     case standard, name, size, recent, opened
+
+    public static let storageKey = "collectionSort"
 }
 
 public enum ItemSort: String, CaseIterable, Hashable, Sendable {

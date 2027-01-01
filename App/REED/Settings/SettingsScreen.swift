@@ -10,7 +10,7 @@ struct SettingsScreen: View {
     @State private var checker = ServerConnectionChecker()
 
     @AppStorage(ReaderAppearance.lineSideKey) private var readingLineSide = ReadingLineSide.left
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @AppStorage(AIHandoff.providerKey) private var aiProvider = AIProvider.chatgpt
     @State private var templates = Dictionary(uniqueKeysWithValues: AIProvider.allCases.map { ($0, $0.template()) })
 

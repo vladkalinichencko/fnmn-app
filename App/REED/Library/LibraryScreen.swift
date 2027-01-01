@@ -9,9 +9,9 @@ struct LibraryScreen: View {
     @Environment(LibraryDialogs.self) private var dialogs
     @Environment(AppSyncPort.self) private var lifecycle
     @Environment(\.openURL) private var openURL
-    @AppStorage("collectionGrouping") private var grouping = LibraryGrouping.albums
-    @AppStorage("collectionSort") private var sort = GroupSort.standard
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(LibraryGrouping.storageKey) private var grouping = LibraryGrouping.albums
+    @AppStorage(GroupSort.storageKey) private var sort = GroupSort.standard
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @State private var query = ""
 
     var body: some View {
@@ -278,7 +278,7 @@ enum InProgressFilter {
 
 private struct InProgressSection: View {
     @Environment(ImportJobs.self) private var imports
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
 
     var body: some View {
         let activeJobs = InProgressFilter.visibleJobs(from: imports.jobs)

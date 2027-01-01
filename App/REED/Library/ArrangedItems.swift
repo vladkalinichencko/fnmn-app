@@ -10,7 +10,7 @@ struct ArrangedItems: View {
     @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
     @Environment(\.openURL) private var openURL
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
     @AppStorage private var sort: ItemSort
     @AppStorage private var grouping: ItemGrouping
     @State private var arrangedSections: [ItemSection] = []

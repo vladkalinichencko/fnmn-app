@@ -28,7 +28,7 @@ struct ItemCollection: View {
     var query = ""
     var dimmed = false
     var showsEmptyProgress = false
-    @AppStorage("libraryLayout") private var layout = ItemLayout.grid
+    @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
 
     var body: some View {
         if layout == .grid {

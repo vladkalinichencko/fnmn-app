@@ -54,6 +54,10 @@ public struct UserFacingIssue: Error, Codable, Equatable, Hashable, Identifiable
         return lines.joined(separator: "\n")
     }
 
+    public static func combinedSummary(_ issues: [UserFacingIssue]) -> String {
+        Set(issues.map(\.summary)).sorted().joined(separator: " ")
+    }
+
     public static func from(
         code: String?,
         message: String?,
