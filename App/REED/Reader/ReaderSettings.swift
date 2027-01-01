@@ -11,6 +11,7 @@ struct ReaderMenu: View {
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @AppStorage(ReaderAppearance.tapAdvanceLineKey) private var tapAdvancesLine = false
     @AppStorage(ReaderAppearance.wordStartsKey) private var boldsWordStarts = false
+    @State private var pendingMode: ReadingMode?
 
     private enum ReadingMode: Hashable {
         case column, fast, listen
@@ -74,6 +75,33 @@ struct ReaderMenu: View {
             Label("Reading Options", systemImage: "ellipsis")
                 .foregroundStyle(.primary)
         }
+        .task(id: pendingMode) {
+            guard let selectedMode = pendingMode else {
+                return
+            }
+            pendingMode = nil
+            applyMode(selectedMode)
+        }
+    }
+
+    private func applyMode(_ selectedMode: ReadingMode) {
+        switch selectedMode {
+        case .column:
+            if isListening {
+                onListen?()
+            }
+            reader.send(.speedReading(false))
+        case .fast:
+            if isListening {
+                onListen?()
+            }
+            reader.send(.speedReading(true))
+        case .listen:
+            reader.send(.speedReading(false))
+            if !isListening {
+                onListen?()
+            }
+        }
     }
 
     private var mode: Binding<ReadingMode> {
@@ -85,25 +113,7 @@ struct ReaderMenu: View {
                 return isListening ? .listen : .column
             },
             set: { selectedMode in
-                Task { @MainActor in
-                    switch selectedMode {
-                    case .column:
-                        if isListening {
-                            onListen?()
-                        }
-                        reader.send(.speedReading(false))
-                    case .fast:
-                        if isListening {
-                            onListen?()
-                        }
-                        reader.send(.speedReading(true))
-                    case .listen:
-                        reader.send(.speedReading(false))
-                        if !isListening {
-                            onListen?()
-                        }
-                    }
-                }
+                pendingMode = selectedMode
             }
         )
     }

@@ -1,6 +1,21 @@
+import CorePrimitives
 import Foundation
 import Observation
 import REEDCore
+
+enum SpeedPlayerAction {
+    case toggle
+    case play(ramping: Bool = true, advanceImmediately: Bool = false)
+    case pause
+    case scrub(to: Int)
+    case scrubRow(to: Int)
+    case coast(by: Int)
+    case sentenceBack
+    case sentenceForward
+    case wordBack
+    case wordForward
+    case jumpToHeading(Int, in: ReaderDocument, onShown: @MainActor (ReadingLine) -> Void)
+}
 
 @MainActor @Observable
 final class SpeedPlayer {
@@ -28,8 +43,9 @@ final class SpeedPlayer {
             rebuildRows(preservingToken: frame.lowerBound)
         }
     }
-    @ObservationIgnored private var clock: Task<Void, Never>?
-    @ObservationIgnored private var coastTask: Task<Void, Never>?
+    @ObservationIgnored private let clock = LatestTask()
+    @ObservationIgnored private let coastTask = LatestTask()
+    @ObservationIgnored private let jumpTask = LatestTask()
     @ObservationIgnored private var rampStartedAt: Date?
     @ObservationIgnored private var advanceFirstBeat = false
     private(set) var backs = 0
@@ -45,6 +61,41 @@ final class SpeedPlayer {
 
     var isPlaying: Bool {
         mode == .playing
+    }
+
+    func send(_ action: SpeedPlayerAction) {
+        switch action {
+        case .toggle:
+            toggle()
+        case let .play(ramping, advanceImmediately):
+            play(ramping: ramping, advanceImmediately: advanceImmediately)
+        case .pause:
+            pause()
+        case let .scrub(index):
+            scrub(to: index)
+        case let .scrubRow(rowIndex):
+            scrubRow(to: rowIndex)
+        case let .coast(rowDelta):
+            coast(by: rowDelta)
+        case .sentenceBack:
+            sentenceBack()
+        case .sentenceForward:
+            sentenceForward()
+        case .wordBack:
+            wordBack()
+        case .wordForward:
+            wordForward()
+        case let .jumpToHeading(piece, document, onShown):
+            jumpTask.replace { [weak self] in
+                guard let self else {
+                    return
+                }
+                await self.jump(toHeading: piece, in: document)
+                if let shownLine = self.shown {
+                    onShown(shownLine)
+                }
+            }
+        }
     }
 
     func load(_ document: ReaderDocument, from start: ReadingLine) async {
@@ -194,7 +245,7 @@ final class SpeedPlayer {
             return
         }
         isCoasting = true
-        coastTask = Task { [weak self] in
+        coastTask.replace { [weak self] in
             await self?.runCoast(direction: direction, steps: stepCount)
         }
     }
@@ -270,10 +321,8 @@ final class SpeedPlayer {
     }
 
     private func enter(_ nextPlayback: SpeedPlayback) {
-        clock?.cancel()
-        clock = nil
-        coastTask?.cancel()
-        coastTask = nil
+        clock.cancel()
+        coastTask.cancel()
         isCoasting = false
         if nextPlayback != .playing {
             rampStartedAt = nil
@@ -285,7 +334,7 @@ final class SpeedPlayer {
         }
         let shouldAdvanceFirst = advanceFirstBeat
         advanceFirstBeat = false
-        clock = Task { [weak self] in
+        clock.replace { [weak self] in
             await self?.run(advanceFirst: shouldAdvanceFirst)
         }
     }
@@ -375,7 +424,6 @@ final class SpeedPlayer {
             }
             let nextRow = min(max(activeRowIndex + direction, 0), rows.count - 1)
             guard nextRow != activeRowIndex else {
-                coastTask = nil
                 isCoasting = false
                 return
             }
@@ -383,7 +431,6 @@ final class SpeedPlayer {
             scrubTick &+= 1
             showRow(nextRow)
         }
-        coastTask = nil
         isCoasting = false
     }
 }

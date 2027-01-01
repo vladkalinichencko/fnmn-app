@@ -52,6 +52,14 @@ enum PendingRoute: Equatable {
     }
 }
 
+enum NavigationCommand {
+    case open(Route)
+    case show(Route)
+    case enqueue(Route, phase: LibraryPhase)
+    case enqueueContinue(phase: LibraryPhase, continued: () -> Route?)
+    case resolvePending(phase: LibraryPhase, continued: () -> Route?)
+}
+
 @MainActor @Observable
 final class WindowNavigation {
     var tab = ShellTab.library
@@ -62,6 +70,21 @@ final class WindowNavigation {
 
     var isAtRoot: Bool {
         (tab == .library ? library : shelf).isEmpty
+    }
+
+    func send(_ command: NavigationCommand) {
+        switch command {
+        case let .open(route):
+            open(route)
+        case let .show(route):
+            show(route)
+        case let .enqueue(route, phase):
+            enqueue(route, phase: phase)
+        case let .enqueueContinue(phase, continued):
+            enqueueContinue(phase: phase, continued: continued)
+        case let .resolvePending(phase, continued):
+            resolvePending(phase: phase, continued: continued)
+        }
     }
 
     func open(_ route: Route) {

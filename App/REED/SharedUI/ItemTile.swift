@@ -331,12 +331,8 @@ struct ItemActions: View {
 
         if let album, !menuPlan.removable.isEmpty {
             Button("Remove from Collection", systemImage: "rectangle.stack.badge.minus") {
-                Task {
-                    for removableEntry in menuPlan.removable {
-                        await library.apply(.removeFromCollection(album, itemID: removableEntry.id))
-                    }
-                    finishBatch()
-                }
+                library.send(.applyBatch(menuPlan.removable.map { .removeFromCollection(album, itemID: $0.id) }))
+                finishBatch()
             }
         }
 

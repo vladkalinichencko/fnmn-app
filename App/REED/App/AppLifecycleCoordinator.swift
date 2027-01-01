@@ -4,6 +4,14 @@ import Observation
 import REEDCore
 import SwiftUI
 
+enum AppLifecycleEvent {
+    case scenePhase(ScenePhase)
+    case libraryReady
+    case requestSync
+    case refreshWidgets(after: Duration = .seconds(2))
+    case takeSharedItems
+}
+
 @MainActor @Observable
 final class AppLifecycleCoordinator {
     private let library: LibraryModel
@@ -20,6 +28,21 @@ final class AppLifecycleCoordinator {
     init(library: LibraryModel, imports: ImportJobs) {
         self.library = library
         self.imports = imports
+    }
+
+    func send(_ event: AppLifecycleEvent) {
+        switch event {
+        case let .scenePhase(phase):
+            handleScenePhase(phase)
+        case .libraryReady:
+            handleLibraryReady()
+        case .requestSync:
+            requestSync()
+        case let .refreshWidgets(delay):
+            scheduleWidgetRefresh(after: delay)
+        case .takeSharedItems:
+            takeSharedItems()
+        }
     }
 
     func loadIfNeeded() async {

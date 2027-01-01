@@ -288,9 +288,7 @@ private struct MarginNote: View {
 
     private func persistNote(_ text: String) {
         let change = LibraryChange.note(text, host.plateTarget(for: blockIndex))
-        Task {
-            await library.apply(change)
-        }
+        library.send(.apply(change))
     }
 
     private var draftBinding: Binding<String> {

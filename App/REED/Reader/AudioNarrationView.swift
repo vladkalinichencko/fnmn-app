@@ -93,23 +93,7 @@ struct AudioNarrationBar: View {
             }
 
             HStack(spacing: 12) {
-                Button {
-                    showsSpeedPicker.toggle()
-                } label: {
-                    Text(Self.formatRate(rate))
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(showsSpeedPicker ? REEDColor.onAccent : .primary)
-                        .padding(.horizontal, REEDSpacing.sm)
-                        .frame(minWidth: 46, minHeight: 30)
-                        .background {
-                            if showsSpeedPicker {
-                                Capsule()
-                                    .fill(REEDColor.accent)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Playback Speed \(Self.formatRate(rate))")
+                speedToggleButton(rate: rate)
 
                 Spacer(minLength: 4)
 
@@ -144,6 +128,26 @@ struct AudioNarrationBar: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private func speedToggleButton(rate: Float) -> some View {
+        Button {
+            showsSpeedPicker.toggle()
+        } label: {
+            Text(Self.formatRate(rate))
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .foregroundStyle(showsSpeedPicker ? REEDColor.onAccent : .primary)
+                .padding(.horizontal, REEDSpacing.sm)
+                .frame(minWidth: 46, minHeight: 30)
+                .background {
+                    if showsSpeedPicker {
+                        Capsule()
+                            .fill(REEDColor.accent)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Playback Speed \(Self.formatRate(rate))")
     }
 
     private func scrubTrack(progress: Double, duration: Double) -> some View {
@@ -182,24 +186,7 @@ struct AudioNarrationBar: View {
     private func speedPickerRow(activeRate: Float) -> some View {
         HStack(spacing: REEDSpacing.xs) {
             ForEach(NarrationState.supportedRates, id: \.self) { option in
-                let isSelected = abs(option - activeRate) < 0.01
-                Button {
-                    player.setRate(option)
-                    showsSpeedPicker = false
-                } label: {
-                    Text(Self.formatRate(option))
-                        .font(.footnote.weight(isSelected ? .semibold : .medium).monospacedDigit())
-                        .foregroundStyle(isSelected ? REEDColor.onAccent : .primary)
-                        .frame(maxWidth: .infinity, minHeight: 30)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(REEDColor.accent)
-                            }
-                        }
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
+                speedRateButton(option: option, isSelected: abs(option - activeRate) < 0.01)
             }
         }
         .padding(REEDSpacing.xxs)
@@ -207,6 +194,26 @@ struct AudioNarrationBar: View {
             Capsule()
                 .fill(REEDColor.hoverFill)
         }
+    }
+
+    private func speedRateButton(option: Float, isSelected: Bool) -> some View {
+        Button {
+            player.setRate(option)
+            showsSpeedPicker = false
+        } label: {
+            Text(Self.formatRate(option))
+                .font(.footnote.weight(isSelected ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(isSelected ? REEDColor.onAccent : .primary)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(REEDColor.accent)
+                    }
+                }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
     }
 
     private func failedContent(issue: UserFacingIssue) -> some View {

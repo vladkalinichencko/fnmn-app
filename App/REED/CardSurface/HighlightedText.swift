@@ -29,28 +29,35 @@ enum DisplayTitle {
             while tokenEnd < text.endIndex, !text[tokenEnd].isWhitespace {
                 tokenEnd = text.index(after: tokenEnd)
             }
-            if tokenStart < tokenEnd {
-                let token = text[tokenStart..<tokenEnd]
-                if looksLikeDomain(token) {
-                    var current = tokenStart
-                    while current < tokenEnd {
-                        let next = text.index(after: current)
-                        let character = text[current]
-                        if next < tokenEnd {
-                            let following = text[next]
-                            if character == ".", following.isASCII, following.isLetter || following.isNumber {
-                                result.append(next)
-                            } else if character == "/", following != "/" {
-                                result.append(next)
-                            }
-                        }
-                        current = next
-                    }
-                }
+            if tokenStart < tokenEnd, looksLikeDomain(text[tokenStart..<tokenEnd]) {
+                result.append(contentsOf: domainBreakIndices(in: text, range: tokenStart..<tokenEnd))
             }
             tokenStart = tokenEnd
         }
         return result
+    }
+
+    private static func domainBreakIndices(
+        in text: String,
+        range: Range<String.Index>
+    ) -> [String.Index] {
+        var indices: [String.Index] = []
+        var current = range.lowerBound
+        while current < range.upperBound {
+            let next = text.index(after: current)
+            if next < range.upperBound, shouldBreak(after: text[current], before: text[next]) {
+                indices.append(next)
+            }
+            current = next
+        }
+        return indices
+    }
+
+    private static func shouldBreak(after character: Character, before following: Character) -> Bool {
+        if character == "." {
+            return following.isASCII && (following.isLetter || following.isNumber)
+        }
+        return character == "/" && following != "/"
     }
 
     private static func looksLikeDomain(_ token: Substring) -> Bool {

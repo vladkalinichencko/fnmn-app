@@ -194,24 +194,29 @@ struct YouTubeEmbedView: UIViewRepresentable {
             context.coordinator.start(videoID, retryToken: retryToken, origin: origin, start: start, in: webView)
         }
 
-        if phase == .ready {
-            if let seek = pendingSeek {
-                guard context.coordinator.lastDispatchedSeekID != seek.id else {
-                    return
+        guard phase == .ready else {
+            return
+        }
+        if let seek = pendingSeek {
+            dispatchSeek(seek, in: webView, coordinator: context.coordinator)
+        } else if let resumeSeconds = context.coordinator.takeResume() {
+            webView.evaluateJavaScript("window.reedCue(\(resumeSeconds));")
+        }
+    }
+
+    private func dispatchSeek(_ seek: VideoSeek, in webView: WKWebView, coordinator: Coordinator) {
+        guard coordinator.lastDispatchedSeekID != seek.id else {
+            return
+        }
+        coordinator.resumeAt = nil
+        coordinator.lastDispatchedSeekID = seek.id
+        let failureHandler = onSeekFailed
+        let seekID = seek.id
+        webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID));") { _, error in
+            Task { @MainActor in
+                if let error {
+                    failureHandler(seekID, error.localizedDescription)
                 }
-                context.coordinator.resumeAt = nil
-                context.coordinator.lastDispatchedSeekID = seek.id
-                let failureHandler = onSeekFailed
-                let seekID = seek.id
-                webView.evaluateJavaScript("window.reedSeek(\(seek.seconds), \(seekID));") { _, error in
-                    Task { @MainActor in
-                        if let error {
-                            failureHandler(seekID, error.localizedDescription)
-                        }
-                    }
-                }
-            } else if let resumeSeconds = context.coordinator.takeResume() {
-                webView.evaluateJavaScript("window.reedCue(\(resumeSeconds));")
             }
         }
     }

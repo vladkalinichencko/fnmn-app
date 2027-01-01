@@ -110,14 +110,7 @@ private final class ConflictQueryBox {
                     guard let self else {
                         return
                     }
-                    var conflicted = Set<URL>()
-                    for index in 0..<self.query.resultCount {
-                        if let item = self.query.result(at: index) as? NSMetadataItem,
-                           let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL {
-                            conflicted.insert(url.standardizedFileURL)
-                        }
-                    }
-                    self.finish(with: conflicted)
+                    self.finish(with: self.collectConflictedURLs())
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -125,6 +118,17 @@ private final class ConflictQueryBox {
             }
             query.start()
         }
+    }
+
+    private func collectConflictedURLs() -> Set<URL> {
+        var conflicted = Set<URL>()
+        for index in 0..<query.resultCount {
+            if let item = query.result(at: index) as? NSMetadataItem,
+               let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL {
+                conflicted.insert(url.standardizedFileURL)
+            }
+        }
+        return conflicted
     }
 
     private func finish(with urls: Set<URL>?) {

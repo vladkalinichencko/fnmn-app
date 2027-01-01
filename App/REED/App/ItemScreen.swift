@@ -314,9 +314,7 @@ private struct LinkScreen: View {
         case let .web(destinationURL):
             openURL(destinationURL)
         case let .file(fileURL):
-            Task {
-                await library.preview(fileURL)
-            }
+            library.send(.preview(fileURL))
         }
     }
 }

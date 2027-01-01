@@ -178,7 +178,140 @@ public struct SearchIndex: Sendable {
         }
 
         let foldedQuery = TextFold.folded(query)
-        let materialHits: [SearchHit] = articles.compactMap { article in
+        let materialHits = Self.materialTitleHits(query: query, articles: articles)
+        let materialHitsByItemID = Dictionary(grouping: materialHits, by: \.itemID)
+        var collectedHits = materialHits
+        var yieldedItemIDs: Set<String> = []
+
+        if let database {
+            let dbHits = await streamDatabaseHits(
+                database: database,
+                foldedQuery: foldedQuery,
+                query: query,
+                materialHitsByItemID: materialHitsByItemID,
+                yieldedItemIDs: &yieldedItemIDs,
+                yield: yield
+            )
+            guard !Task.isCancelled else {
+                return []
+            }
+            collectedHits += dbHits
+        }
+
+        let annotationHits = Self.matchingAnnotations(
+            annotations,
+            query: query,
+            foldedQuery: foldedQuery
+        )
+        guard !Task.isCancelled else {
+            return []
+        }
+        if !annotationHits.isEmpty {
+            collectedHits += annotationHits
+            let completed = await yieldAnnotationHits(
+                annotationHits,
+                materialHitsByItemID: materialHitsByItemID,
+                yieldedItemIDs: &yieldedItemIDs,
+                yield: yield
+            )
+            guard completed else {
+                return []
+            }
+        }
+
+        for hit in materialHits where !yieldedItemIDs.contains(hit.itemID) {
+            guard !Task.isCancelled else {
+                return []
+            }
+            yieldedItemIDs.insert(hit.itemID)
+            await yield(materialHitsByItemID[hit.itemID] ?? [hit])
+        }
+
+        if collectedHits.isEmpty {
+            let fuzzyHits = Self.fuzzyMaterialHits(query: query, articles: articles)
+            collectedHits = fuzzyHits
+            for hit in fuzzyHits where !yieldedItemIDs.contains(hit.itemID) {
+                guard !Task.isCancelled else {
+                    return []
+                }
+                yieldedItemIDs.insert(hit.itemID)
+                await yield([hit])
+            }
+        }
+
+        return Self.sortHits(collectedHits, addedAt: addedAt)
+    }
+
+    private func streamDatabaseHits(
+        database: FullTextDatabase,
+        foldedQuery: String,
+        query: String,
+        materialHitsByItemID: [String: [SearchHit]],
+        yieldedItemIDs: inout Set<String>,
+        yield: @MainActor ([SearchHit]) -> Void
+    ) async -> [SearchHit] {
+        var collected: [SearchHit] = []
+        database.resetCancellation()
+        let stream = database.streamQuery(foldedQuery: foldedQuery, originalQuery: query)
+        await withTaskCancellationHandler {
+            for await rawBatch in stream {
+                guard !Task.isCancelled else {
+                    return
+                }
+                let batch = rawBatch.map { match in
+                    SearchHit(
+                        itemID: match.documentID,
+                        source: match.kind == 1 ? .transcript : .text,
+                        piece: match.piece,
+                        seconds: match.seconds,
+                        text: match.text,
+                        span: match.span
+                    )
+                }
+                collected += batch
+                guard let itemID = batch.first?.itemID else {
+                    continue
+                }
+                let materialPrefix = yieldedItemIDs.contains(itemID)
+                    ? []
+                    : (materialHitsByItemID[itemID] ?? [])
+                yieldedItemIDs.insert(itemID)
+                await yield(materialPrefix + batch)
+            }
+        } onCancel: {
+            database.cancelQuery()
+        }
+        return collected
+    }
+
+    private func yieldAnnotationHits(
+        _ annotationHits: [SearchHit],
+        materialHitsByItemID: [String: [SearchHit]],
+        yieldedItemIDs: inout Set<String>,
+        yield: @MainActor ([SearchHit]) -> Void
+    ) async -> Bool {
+        var annotationOrder: [String] = []
+        var annotationByItemID: [String: [SearchHit]] = [:]
+        for hit in annotationHits {
+            if annotationByItemID[hit.itemID] == nil {
+                annotationOrder.append(hit.itemID)
+                annotationByItemID[hit.itemID] = []
+            }
+            annotationByItemID[hit.itemID]?.append(hit)
+        }
+        for itemID in annotationOrder {
+            guard !Task.isCancelled else {
+                return false
+            }
+            let materialPrefix = yieldedItemIDs.contains(itemID) ? [] : (materialHitsByItemID[itemID] ?? [])
+            yieldedItemIDs.insert(itemID)
+            await yield(materialPrefix + (annotationByItemID[itemID] ?? []))
+        }
+        return true
+    }
+
+    private static func materialTitleHits(query: String, articles: [ArticleEntry]) -> [SearchHit] {
+        articles.compactMap { article in
             guard !TextMatcher.spans(of: query, in: article.searchText, wholeWords: true).isEmpty else {
                 return nil
             }
@@ -192,138 +325,72 @@ public struct SearchIndex: Sendable {
                 span: summarySpan
             )
         }
-        var materialHitsByItemID: [String: [SearchHit]] = [:]
-        for hit in materialHits {
-            materialHitsByItemID[hit.itemID, default: []].append(hit)
-        }
-        var collectedHits = materialHits
-        var yieldedItemIDs: Set<String> = []
+    }
 
-        if let database {
-            database.resetCancellation()
-            let stream = database.streamQuery(foldedQuery: foldedQuery, originalQuery: query)
-            await withTaskCancellationHandler {
-                for await rawBatch in stream {
-                    guard !Task.isCancelled else {
-                        return
-                    }
-                    let batch = rawBatch.map { match in
-                        SearchHit(
-                            itemID: match.documentID,
-                            source: match.kind == 1 ? .transcript : .text,
-                            piece: match.piece,
-                            seconds: match.seconds,
-                            text: match.text,
-                            span: match.span
-                        )
-                    }
-                    collectedHits += batch
-                    guard let itemID = batch.first?.itemID else {
-                        continue
-                    }
-                    let materialPrefix = yieldedItemIDs.contains(itemID)
-                        ? []
-                        : (materialHitsByItemID[itemID] ?? [])
-                    yieldedItemIDs.insert(itemID)
-                    await yield(materialPrefix + batch)
-                }
-            } onCancel: {
-                database.cancelQuery()
-            }
-            guard !Task.isCancelled else {
-                return []
-            }
-        }
-
+    private static func matchingAnnotations(
+        _ annotations: [Annotation],
+        query: String,
+        foldedQuery: String
+    ) -> [SearchHit] {
         var annotationHits: [SearchHit] = []
         for annotation in annotations {
             guard !Task.isCancelled else {
                 return []
             }
-            let matchedText: String
-            if !annotation.note.isEmpty, TextFold.folded(annotation.note).contains(foldedQuery) {
-                matchedText = annotation.note
-            } else if let matchingMark = annotation.marks.first(where: { TextFold.folded($0.quote).contains(foldedQuery) }) {
-                matchedText = matchingMark.quote
-            } else if TextFold.folded(annotation.text).contains(foldedQuery) {
-                matchedText = annotation.text
-            } else {
+            guard let matchedText = matchedAnnotationText(annotation, foldedQuery: foldedQuery),
+                  let firstSpan = TextMatcher.spans(of: query, in: matchedText, wholeWords: true).first else {
                 continue
             }
-            if let firstSpan = TextMatcher.spans(of: query, in: matchedText, wholeWords: true).first {
-                let excerpt = SearchExcerpt.around(matchedText, span: firstSpan)
-                annotationHits.append(
-                    SearchHit(
-                        itemID: annotation.materialID,
-                        source: .annotation,
-                        piece: annotation.openingPiece,
-                        seconds: annotation.seconds,
-                        text: excerpt.text,
-                        span: excerpt.span
-                    )
+            let excerpt = SearchExcerpt.around(matchedText, span: firstSpan)
+            annotationHits.append(
+                SearchHit(
+                    itemID: annotation.materialID,
+                    source: .annotation,
+                    piece: annotation.openingPiece,
+                    seconds: annotation.seconds,
+                    text: excerpt.text,
+                    span: excerpt.span
                 )
-            }
+            )
         }
-        guard !Task.isCancelled else {
-            return []
-        }
-        if !annotationHits.isEmpty {
-            collectedHits += annotationHits
-            var annotationOrder: [String] = []
-            var annotationByItemID: [String: [SearchHit]] = [:]
-            for hit in annotationHits {
-                if annotationByItemID[hit.itemID] == nil {
-                    annotationOrder.append(hit.itemID)
-                    annotationByItemID[hit.itemID] = []
-                }
-                annotationByItemID[hit.itemID]?.append(hit)
-            }
-            for itemID in annotationOrder {
-                guard !Task.isCancelled else {
-                    return []
-                }
-                let materialPrefix = yieldedItemIDs.contains(itemID) ? [] : (materialHitsByItemID[itemID] ?? [])
-                yieldedItemIDs.insert(itemID)
-                await yield(materialPrefix + (annotationByItemID[itemID] ?? []))
-            }
-        }
+        return annotationHits
+    }
 
-        for hit in materialHits where !yieldedItemIDs.contains(hit.itemID) {
-            guard !Task.isCancelled else {
-                return []
-            }
-            yieldedItemIDs.insert(hit.itemID)
-            await yield(materialHitsByItemID[hit.itemID] ?? [hit])
+    private static func matchedAnnotationText(
+        _ annotation: Annotation,
+        foldedQuery: String
+    ) -> String? {
+        if !annotation.note.isEmpty, TextFold.folded(annotation.note).contains(foldedQuery) {
+            return annotation.note
         }
-
-        if collectedHits.isEmpty {
-            let fuzzyHits: [SearchHit] = articles.compactMap { article in
-                guard TextMatcher.fuzzyMatches(query: query, in: article.searchText) else {
-                    return nil
-                }
-                let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
-                let summarySpan = TextMatcher.fuzzySpans(query: query, in: summaryText).first
-                return SearchHit(
-                    itemID: article.material.id,
-                    source: .material,
-                    text: summaryText,
-                    span: summarySpan
-                )
-            }
-            if !fuzzyHits.isEmpty {
-                collectedHits = fuzzyHits
-                for hit in fuzzyHits where !yieldedItemIDs.contains(hit.itemID) {
-                    guard !Task.isCancelled else {
-                        return []
-                    }
-                    yieldedItemIDs.insert(hit.itemID)
-                    await yield([hit])
-                }
-            }
+        if let matchingMark = annotation.marks.first(where: { TextFold.folded($0.quote).contains(foldedQuery) }) {
+            return matchingMark.quote
         }
+        if TextFold.folded(annotation.text).contains(foldedQuery) {
+            return annotation.text
+        }
+        return nil
+    }
 
+    private static func fuzzyMaterialHits(query: String, articles: [ArticleEntry]) -> [SearchHit] {
+        articles.compactMap { article in
+            guard TextMatcher.fuzzyMatches(query: query, in: article.searchText) else {
+                return nil
+            }
+            let summaryText = article.excerpt ?? article.material.byline ?? article.material.sourceURL?.host() ?? ""
+            let summarySpan = TextMatcher.fuzzySpans(query: query, in: summaryText).first
+            return SearchHit(
+                itemID: article.material.id,
+                source: .material,
+                text: summaryText,
+                span: summarySpan
+            )
+        }
+    }
+
+    private static func sortHits(_ hits: [SearchHit], addedAt: [String: Date]) -> [SearchHit] {
         let sourceOrder = Dictionary(uniqueKeysWithValues: SearchSource.allCases.enumerated().map { ($1, $0) })
-        return collectedHits.sorted { left, right in
+        return hits.sorted { left, right in
             let leftOrder = sourceOrder[left.source] ?? 0
             let rightOrder = sourceOrder[right.source] ?? 0
             if leftOrder != rightOrder {

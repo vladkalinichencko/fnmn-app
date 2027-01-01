@@ -21,6 +21,16 @@ enum LibrarySyncState: Equatable {
     case waiting(Int)
 }
 
+enum LibraryCommand {
+    case apply(LibraryChange)
+    case applyBatch([LibraryChange])
+    case load
+    case saveProgress
+    case preview(URL)
+    case removeOriginal(String)
+    case recordReadingMode(ReadingModeEvent)
+}
+
 @MainActor @Observable
 final class LibraryModel {
     private(set) var snapshot = LibrarySnapshot()
@@ -115,6 +125,41 @@ final class LibraryModel {
 
     func closePreview() {
         previewedOriginal = nil
+    }
+
+    func send(_ command: LibraryCommand) {
+        switch command {
+        case let .apply(change):
+            Task {
+                await apply(change)
+            }
+        case let .applyBatch(changes):
+            Task {
+                for change in changes {
+                    await apply(change)
+                }
+            }
+        case .load:
+            Task {
+                await load()
+            }
+        case .saveProgress:
+            Task {
+                await saveProgress()
+            }
+        case let .preview(original):
+            Task {
+                await preview(original)
+            }
+        case let .removeOriginal(itemID):
+            Task {
+                await removeOriginal(of: itemID)
+            }
+        case let .recordReadingMode(event):
+            Task {
+                await recordReadingMode(event)
+            }
+        }
     }
 
     func load() async {

@@ -347,9 +347,7 @@ private struct SourceGrid: View {
                     }
                     Divider()
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        Task {
-                            await library.apply(.delete(itemID: source.id))
-                        }
+                        library.send(.apply(.delete(itemID: source.id)))
                     }
                     .tint(REEDColor.destructive)
                 }

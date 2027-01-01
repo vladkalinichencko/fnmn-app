@@ -174,16 +174,16 @@ struct MarkedMarkdown: MarkupParser {
                 }
             }
 
-            if !result.isEmpty {
-                if let rowComponent, let cellComponent {
-                    if let previousRow, previousRow != rowComponent.identity {
-                        result.append("\n")
-                    } else if let previousColumn, previousColumn != cellComponent.identity {
-                        result.append(" | ")
-                    }
-                } else if let blockComponent, let previousBlockIdentity, previousBlockIdentity != blockComponent.identity {
-                    result.append("\n")
-                }
+            if !result.isEmpty,
+               let separator = runSeparator(
+                   row: rowComponent?.identity,
+                   cell: cellComponent?.identity,
+                   block: blockComponent?.identity,
+                   previousRow: previousRow,
+                   previousColumn: previousColumn,
+                   previousBlock: previousBlockIdentity
+               ) {
+                result.append(separator)
             }
 
             previousRow = rowComponent?.identity
@@ -199,6 +199,29 @@ struct MarkedMarkdown: MarkupParser {
             .replacing(/[ \t]{2,}/, with: " ")
             .replacing(/[ ]*\n[ ]*/, with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func runSeparator(
+        row: Int?,
+        cell: Int?,
+        block: Int?,
+        previousRow: Int?,
+        previousColumn: Int?,
+        previousBlock: Int?
+    ) -> String? {
+        if let row, let cell {
+            if let previousRow, previousRow != row {
+                return "\n"
+            }
+            if let previousColumn, previousColumn != cell {
+                return " | "
+            }
+            return nil
+        }
+        if let block, let previousBlock, previousBlock != block {
+            return "\n"
+        }
+        return nil
     }
 
     private static func parse(_ markdown: String, baseURL: URL?) throws -> AttributedString {

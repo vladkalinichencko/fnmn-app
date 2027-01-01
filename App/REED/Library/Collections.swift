@@ -139,14 +139,10 @@ private struct AlbumRow: View {
         }
         let currentState = membership ?? .none
         dialogs.send(.dismiss)
-        Task {
-            if currentState == .all {
-                for itemID in pickerItemIDs {
-                    await library.apply(.removeFromCollection(album.name, itemID: itemID))
-                }
-            } else {
-                await library.apply(.addToCollection(album.name, itemIDs: pickerItemIDs))
-            }
+        if currentState == .all {
+            library.send(.applyBatch(pickerItemIDs.map { .removeFromCollection(album.name, itemID: $0) }))
+        } else {
+            library.send(.apply(.addToCollection(album.name, itemIDs: pickerItemIDs)))
         }
     }
 }
@@ -288,9 +284,7 @@ private struct AlbumTileBehavior: ViewModifier {
         if album.grouping == .albums {
             content
                 .dropDestination(for: String.self) { droppedItemIDs, _ in
-                    Task {
-                        await library.apply(.addToCollection(album.name, itemIDs: droppedItemIDs))
-                    }
+                    library.send(.apply(.addToCollection(album.name, itemIDs: droppedItemIDs)))
                     return !droppedItemIDs.isEmpty
                 }
                 .sensoryFeedback(.success, trigger: album.count) { previousCount, updatedCount in
@@ -477,14 +471,10 @@ struct AlbumPicker: View {
     private func toggle(_ album: AlbumSummary) {
         let currentState = membership(of: album)
         dialogs.send(.dismiss)
-        Task {
-            if currentState == .all {
-                for itemID in itemIDs {
-                    await library.apply(.removeFromCollection(album.name, itemID: itemID))
-                }
-            } else {
-                await library.apply(.addToCollection(album.name, itemIDs: itemIDs))
-            }
+        if currentState == .all {
+            library.send(.applyBatch(itemIDs.map { .removeFromCollection(album.name, itemID: $0) }))
+        } else {
+            library.send(.apply(.addToCollection(album.name, itemIDs: itemIDs)))
         }
     }
 }

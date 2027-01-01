@@ -746,32 +746,34 @@ public final class ServerCoordinator {
             isServerHealthy = false
         }
         let shouldPoll = (isPopoverOpen && isServerHealthy) || !ServerSelectors.pollingJobIDs(in: state).isEmpty
-        if shouldPoll {
-            if pollingTask == nil {
-                pollingTask = Task { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    while !Task.isCancelled {
-                        do {
-                            try await Task.sleep(for: self.pollInterval)
-                        } catch {
-                            return
-                        }
-                        if Task.isCancelled {
-                            return
-                        }
-                        if !self.isPopoverOpen && ServerSelectors.pollingJobIDs(in: self.state).isEmpty {
-                            self.pollingTask = nil
-                            return
-                        }
-                        await self.pollActiveJobsOnce()
-                    }
-                }
-            }
-        } else {
+        guard shouldPoll else {
             pollingTask?.cancel()
             pollingTask = nil
+            return
+        }
+        guard pollingTask == nil else {
+            return
+        }
+        pollingTask = Task { [weak self] in
+            await self?.runPollingLoop()
+        }
+    }
+
+    private func runPollingLoop() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: pollInterval)
+            } catch {
+                return
+            }
+            if Task.isCancelled {
+                return
+            }
+            if !isPopoverOpen && ServerSelectors.pollingJobIDs(in: state).isEmpty {
+                pollingTask = nil
+                return
+            }
+            await pollActiveJobsOnce()
         }
     }
 

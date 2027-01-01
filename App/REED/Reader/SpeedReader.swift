@@ -91,7 +91,6 @@ struct SpeedReader: View {
     @State private var bubbleDecayJob = LatestTask()
     @State private var bubbleAnchor = CGPoint.zero
     @State private var bubbleStretch: CGFloat = 0
-    @State private var bubbleDecayID = 0
     @State private var ribbonPosition = 0.0
     @State private var lastDragSample: (location: CGPoint, time: Date)?
     @State private var lastSavedLine: ReadingLine?
@@ -431,24 +430,12 @@ struct SpeedReader: View {
                 bubbleStretch = targetStretch
             }
         }
-        bubbleDecayID &+= 1
-        if !bubbleDecayJob.isRunning {
-            bubbleDecayJob.replace {
-                var observedID = bubbleDecayID
-                while !Task.isCancelled, press.isHolding {
-                    try? await Task.sleep(for: .milliseconds(75))
-                    guard !Task.isCancelled, press.isHolding else {
-                        break
-                    }
-                    if bubbleDecayID == observedID {
-                        withAnimation(SpeedBubblePhysics.morphSpring) {
-                            bubbleStretch = 0
-                        }
-                        break
-                    }
-                    observedID = bubbleDecayID
-                }
-                bubbleDecayJob.cancel()
+        bubbleDecayJob.schedule(after: .milliseconds(75)) {
+            guard press.isHolding else {
+                return
+            }
+            withAnimation(SpeedBubblePhysics.morphSpring) {
+                bubbleStretch = 0
             }
         }
     }
@@ -541,9 +528,7 @@ struct SpeedReader: View {
         guard summary.words > 0 else {
             return
         }
-        Task {
-            await library.recordReadingMode(summary)
-        }
+        library.send(.recordReadingMode(summary))
     }
 }
 

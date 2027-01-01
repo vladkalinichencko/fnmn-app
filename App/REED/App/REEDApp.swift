@@ -1,3 +1,4 @@
+import CorePrimitives
 import QuickLook
 import REEDCore
 import REEDDesignSystem
@@ -56,6 +57,9 @@ private struct WindowRoot: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var navigation = WindowNavigation()
     @State private var dialogs = LibraryDialogs()
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var qaRouteTask = LatestTask()
+    #endif
 
     var body: some View {
         Group {
@@ -69,9 +73,7 @@ private struct WindowRoot: View {
                     message: message
                 ) {
                     Button("Try Again", systemImage: "arrow.clockwise") {
-                        Task {
-                            await library.load()
-                        }
+                        library.send(.load)
                     }
                     .reedSystemButton(prominent: true)
                 }
@@ -189,8 +191,7 @@ private struct WindowRoot: View {
             return
         }
         let delayMs = rawRoute == "continue-delayed" ? 1800 : 200
-        Task {
-            try? await Task.sleep(for: .milliseconds(delayMs))
+        qaRouteTask.schedule(after: .milliseconds(delayMs)) {
             if rawRoute == "continue-delayed" {
                 navigation.enqueueContinue(phase: library.phase) {
                     continuedRoute()

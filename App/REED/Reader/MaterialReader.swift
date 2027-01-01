@@ -116,9 +116,7 @@ struct MaterialReader: View {
             reader.setNarrationActive(false)
             reader.onNarrationSeek = nil
             narration?.stop()
-            Task {
-                await library.saveProgress()
-            }
+            library.send(.saveProgress)
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -186,12 +184,11 @@ struct MaterialReader: View {
             reader.isContentsOpen = false
         }
         if reader.state.speedStart != nil {
-            Task {
-                await speedPlayer.jump(toHeading: headingPiece, in: reader.document)
-                if let shownLine = speedPlayer.shown {
+            speedPlayer.send(
+                .jumpToHeading(headingPiece, in: reader.document) { shownLine in
                     reader.send(.speedRead(shownLine))
                 }
-            }
+            )
         } else {
             reader.send(.jumpToHeading(headingPiece))
         }

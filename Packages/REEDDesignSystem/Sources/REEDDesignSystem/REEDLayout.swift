@@ -152,16 +152,7 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
 
         return HStack(alignment: .top, spacing: spacing) {
             ForEach(columns.indices, id: \.self) { columnIndex in
-                let column = columns[columnIndex]
-                LazyVStack(spacing: rowSpacing ?? spacing) {
-                    ForEach(column.indices, id: \.self) { index in
-                        if separates, index > 0 {
-                            Divider()
-                        }
-                        cardItem(column[index])
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .top)
+                masonryColumn(columns[columnIndex])
             }
         }
         .frame(maxWidth: .infinity)
@@ -171,6 +162,18 @@ public struct REEDCardColumns<Item: Identifiable, Content: View>: View {
             width = $0
         }
         .opacity(width > 0 ? 1 : 0)
+    }
+
+    private func masonryColumn(_ column: [Item]) -> some View {
+        LazyVStack(spacing: rowSpacing ?? spacing) {
+            ForEach(column.indices, id: \.self) { index in
+                if separates, index > 0 {
+                    Divider()
+                }
+                cardItem(column[index])
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
     public nonisolated static func columns(forWidth width: CGFloat, idealWidth: CGFloat, spacing: CGFloat) -> Int {

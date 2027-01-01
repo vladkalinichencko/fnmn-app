@@ -515,30 +515,10 @@ extension LibraryFile {
         if let scannedPackages {
             packages = scannedPackages
         } else {
-            guard let cloudFolder else {
-                return ([], [], [])
-            }
-            let store = PerArticleStateStore(cloudRoot: cloudFolder)
-            guard FileManager.default.fileExists(atPath: store.itemsDirectory.path) else {
-                return ([], [], [])
-            }
-            let folderNames = try FileManager.default.contentsOfDirectory(atPath: store.itemsDirectory.path)
-            packages = folderNames.compactMap { folderName in
-                let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
-                let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
-                switch PosixStatScanner.inspectFile(
-                    at: packageURL,
-                    placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
-                    in: folderURL
-                ) {
-                case .missing:
-                    return nil
-                case .pendingCloud:
-                    return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true)
-                case let .local(modified, _):
-                    return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false)
-                }
-            }
+            packages = try scanItemPackages()
+        }
+        guard !packages.isEmpty else {
+            return ([], [], [])
         }
 
         var deliveredAtByFolder: [String: Date?] = [:]
@@ -658,5 +638,32 @@ extension LibraryFile {
             try writeSearchBody(package)
         }
         return package
+    }
+
+    private func scanItemPackages() throws -> [ScannedPackageEntry] {
+        guard let cloudFolder else {
+            return []
+        }
+        let store = PerArticleStateStore(cloudRoot: cloudFolder)
+        guard FileManager.default.fileExists(atPath: store.itemsDirectory.path) else {
+            return []
+        }
+        let folderNames = try FileManager.default.contentsOfDirectory(atPath: store.itemsDirectory.path)
+        return folderNames.compactMap { folderName in
+            let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
+            let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
+            switch PosixStatScanner.inspectFile(
+                at: packageURL,
+                placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
+                in: folderURL
+            ) {
+            case .missing:
+                return nil
+            case .pendingCloud:
+                return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: nil, isPending: true)
+            case let .local(modified, _):
+                return ScannedPackageEntry(folderName: folderName, url: packageURL, modified: modified, isPending: false)
+            }
+        }
     }
 }

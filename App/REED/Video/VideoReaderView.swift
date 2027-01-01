@@ -159,9 +159,7 @@ struct VideoReaderView: View {
 
         if library.originalFile(materialID) != nil {
             Button("Remove Download", systemImage: "trash") {
-                Task {
-                    await library.removeOriginal(of: materialID)
-                }
+                library.send(.removeOriginal(materialID))
             }
         } else if !Features.videoDownload {
             EmptyView()

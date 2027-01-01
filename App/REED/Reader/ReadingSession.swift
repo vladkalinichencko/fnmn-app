@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 import Textual
@@ -146,6 +147,7 @@ struct ReadingSession: View {
     @State private var mediaPresenter = MediaPresenter()
     @State private var tapAdvanceDriver = TapAdvanceScrollDriver()
     @State private var offsetLocker = ReleaseOffsetLocker()
+    @State private var completeTask = LatestTask()
 
     var body: some View {
         let document = reader.document
@@ -736,12 +738,9 @@ struct ReadingSession: View {
         }
         let itemID = reader.materialID
 
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(REEDMotion.markReadConfirmHold))
+        completeTask.schedule(after: .seconds(REEDMotion.markReadConfirmHold)) {
             library.apply(.setRead(true, itemID: itemID))
-            Task {
-                await library.saveProgress()
-            }
+            library.send(.saveProgress)
             if nextItem == nil {
                 isConfirmingComplete = false
                 completingNextItem = nil

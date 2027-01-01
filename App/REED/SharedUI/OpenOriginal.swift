@@ -13,9 +13,7 @@ struct OpenOriginalButton: View {
             }
         case let .file(originalFileURL)?:
             Button("Open Original", systemImage: "doc") {
-                Task {
-                    await library.preview(originalFileURL)
-                }
+                library.send(.preview(originalFileURL))
             }
         case nil:
             EmptyView()

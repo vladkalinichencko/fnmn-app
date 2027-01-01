@@ -94,12 +94,10 @@ private struct LibraryDialogsModifier: ViewModifier {
                 presenting: dialogs.dialog.deletedItems
             ) { targetItemIDs in
                 Button("Delete", role: .destructive) {
-                    Task {
-                        for itemID in targetItemIDs {
-                            imports.send(.deleted(itemID: itemID))
-                            await library.apply(.delete(itemID: itemID))
-                        }
+                    for itemID in targetItemIDs {
+                        imports.send(.deleted(itemID: itemID))
                     }
+                    library.send(.applyBatch(targetItemIDs.map { .delete(itemID: $0) }))
                 }
             } message: { targetItemIDs in
                 Text(
@@ -115,9 +113,7 @@ private struct LibraryDialogsModifier: ViewModifier {
                 presenting: dialogs.dialog.removal
             ) { removal in
                 Button(removal.button, role: .destructive) {
-                    Task {
-                        await library.apply(removal.change)
-                    }
+                    library.send(.apply(removal.change))
                 }
             } message: { removal in
                 Text(removal.message)
@@ -157,26 +153,21 @@ private struct LibraryDialogsModifier: ViewModifier {
 
     private func createAlbum(adding itemIDs: [String]?) {
         let collectionName = dialogs.dialog.draft
-        Task {
-            await library.apply(.createCollection(collectionName))
-            if let itemIDs {
-                await library.apply(.addToCollection(collectionName, itemIDs: itemIDs))
-            }
+        var changes: [LibraryChange] = [.createCollection(collectionName)]
+        if let itemIDs {
+            changes.append(.addToCollection(collectionName, itemIDs: itemIDs))
         }
+        library.send(.applyBatch(changes))
     }
 
     private func rename(_ name: String) {
         let updatedCollectionName = dialogs.dialog.draft
-        Task {
-            await library.apply(.renameCollection(name, to: updatedCollectionName))
-        }
+        library.send(.apply(.renameCollection(name, to: updatedCollectionName)))
     }
 
     private func renameMaterial(_ itemID: String) {
         let updatedTitle = dialogs.dialog.draft
-        Task {
-            await library.apply(.renameMaterial(itemID: itemID, title: updatedTitle))
-        }
+        library.send(.apply(.renameMaterial(itemID: itemID, title: updatedTitle)))
     }
 }
 
