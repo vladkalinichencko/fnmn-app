@@ -1,5 +1,5 @@
 import CryptoKit
-import ImageIO
+import MediaPipeline
 import REEDDesignSystem
 import SwiftUI
 import UIKit
@@ -110,7 +110,7 @@ enum ImageFiles {
         func asset(
             at url: URL,
             covering pixels: CGSize? = nil,
-            session: URLSession = .shared
+            fetcher: ImageFetcher = .shared
         ) async -> CachedAsset? {
             guard !Task.isCancelled else {
                 return nil
@@ -138,7 +138,7 @@ enum ImageFiles {
                 if let pixels, let decodeHandler = self.decodeHandler {
                     decoded = await decodeHandler(url, pixels)
                 } else {
-                    decoded = await self.defaultDecode(at: url, covering: pixels, session: session)
+                    decoded = await self.defaultDecode(at: url, covering: pixels, fetcher: fetcher)
                 }
                 guard !Task.isCancelled, let decoded else {
                     return nil
@@ -163,9 +163,9 @@ enum ImageFiles {
         func picture(
             at url: URL,
             covering pixels: CGSize? = nil,
-            session: URLSession = .shared
+            fetcher: ImageFetcher = .shared
         ) async -> UIImage? {
-            await asset(at: url, covering: pixels, session: session)?.image
+            await asset(at: url, covering: pixels, fetcher: fetcher)?.image
         }
 
         func hasDiskCache(for url: URL, covering pixels: CGSize) -> Bool {
@@ -183,65 +183,12 @@ enum ImageFiles {
         private func defaultDecode(
             at url: URL,
             covering pixels: CGSize?,
-            session: URLSession
+            fetcher: ImageFetcher
         ) async -> (image: UIImage, shouldCacheToDisk: Bool)? {
-            guard !Task.isCancelled else {
+            guard let decoded = await ImagePipeline.decode(at: url, covering: pixels, fetcher: fetcher) else {
                 return nil
             }
-            let source: CGImageSource?
-            if url.isFileURL {
-                source = CGImageSourceCreateWithURL(url as CFURL, nil)
-            } else {
-                guard let data = await fetchRemoteData(from: url, session: session), !Task.isCancelled else {
-                    return nil
-                }
-                source = CGImageSourceCreateWithData(data as CFData, nil)
-            }
-            guard !Task.isCancelled,
-                  let source,
-                  let natural = ImageFiles.headerSize(of: source) else {
-                return nil
-            }
-
-            let target = pixels ?? natural
-            let scale = min(max(target.width / natural.width, target.height / natural.height), 1)
-            let maxPixelDimension = Int((max(natural.width, natural.height) * scale).rounded(.up))
-            let thumbnailOptions: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
-            ]
-            guard !Task.isCancelled,
-                  let rawImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
-                return nil
-            }
-            let cgImage = Self.materializeBitmap(rawImage) ?? rawImage
-
-            return (UIImage(cgImage: cgImage), !url.isFileURL || scale < 0.99)
-        }
-
-        private func fetchRemoteData(from url: URL, session: URLSession) async -> Data? {
-            if let data = await downloadSuccessData(from: url, session: session) {
-                return data
-            }
-            guard !Task.isCancelled,
-                  url.host == "i.ytimg.com",
-                  url.lastPathComponent == "maxresdefault.jpg" else {
-                return nil
-            }
-            let fallbackURL = url.deletingLastPathComponent().appending(path: "mqdefault.jpg")
-            return await downloadSuccessData(from: fallbackURL, session: session)
-        }
-
-        private func downloadSuccessData(from url: URL, session: URLSession) async -> Data? {
-            guard let (data, response) = try? await session.data(from: url), !Task.isCancelled else {
-                return nil
-            }
-            if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
-                return nil
-            }
-            return data
+            return (UIImage(cgImage: decoded.image), decoded.shouldCacheToDisk)
         }
 
         private func pixelCost(_ image: UIImage) -> Int {
@@ -265,49 +212,10 @@ enum ImageFiles {
         }
 
         private func diskImage(key: NSString) -> UIImage? {
-            guard let cachedData = try? Data(contentsOf: diskURL(key)),
-                  let source = CGImageSourceCreateWithData(cachedData as CFData, nil) else {
+            guard let cgImage = ImagePipeline.decodeDiskImage(at: diskURL(key)) else {
                 return nil
             }
-            let decodeOptions: [CFString: Any] = [
-                kCGImageSourceShouldCacheImmediately: true
-            ]
-            guard let rawImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
-                return nil
-            }
-            let cgImage = Self.materializeBitmap(rawImage) ?? rawImage
             return UIImage(cgImage: cgImage)
-        }
-
-        private static func materializeBitmap(_ image: CGImage) -> CGImage? {
-            let width = image.width
-            let height = image.height
-            guard width > 0, height > 0 else {
-                return nil
-            }
-            let hasAlpha: Bool
-            switch image.alphaInfo {
-            case .premultipliedLast, .premultipliedFirst, .last, .first:
-                hasAlpha = true
-            default:
-                hasAlpha = false
-            }
-            let alphaInfo: CGImageAlphaInfo = hasAlpha ? .premultipliedFirst : .noneSkipFirst
-            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-            guard let context = CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
-            ) else {
-                return nil
-            }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return context.makeImage()
         }
 
         private func writeDisk(_ image: UIImage, key: NSString) {
@@ -429,25 +337,7 @@ enum ImageFiles {
     static let shared = Pipeline()
 
     nonisolated static func headerSize(of url: URL) -> CGSize? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            return nil
-        }
-        return headerSize(of: source)
-    }
-
-    private nonisolated static func headerSize(of source: CGImageSource) -> CGSize? {
-        guard let imageProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let pixelWidth = imageProperties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let pixelHeight = imageProperties[kCGImagePropertyPixelHeight] as? CGFloat,
-              pixelWidth > 0,
-              pixelHeight > 0 else {
-            return nil
-        }
-
-        let exifOrientation = imageProperties[kCGImagePropertyOrientation] as? UInt32 ?? 1
-        return exifOrientation >= 5
-            ? CGSize(width: pixelHeight, height: pixelWidth)
-            : CGSize(width: pixelWidth, height: pixelHeight)
+        ImagePipeline.headerSize(of: url)
     }
 
     nonisolated static func alignedPixels(_ points: CGFloat, displayScale: CGFloat) -> CGFloat {
@@ -518,108 +408,5 @@ enum ImageFiles {
                 }
             }
         }
-    }
-}
-
-struct FileImage<Fallback: View>: View {
-    let url: URL
-    let contentMode: ContentMode
-    let targetPointSize: CGSize?
-    private let fallback: (_ isLoading: Bool) -> Fallback
-    @Environment(\.displayScale) private var displayScale
-    @State private var viewSize = CGSize.zero
-    @State private var result: (url: URL, image: UIImage?)?
-
-    init(
-        url: URL,
-        contentMode: ContentMode,
-        targetPointSize: CGSize? = nil,
-        @ViewBuilder fallback: @escaping (_ isLoading: Bool) -> Fallback = { _ in Color.clear }
-    ) {
-        self.url = url
-        self.contentMode = contentMode
-        self.targetPointSize = targetPointSize
-        self.fallback = fallback
-    }
-
-    var body: some View {
-        let base = Group {
-            if contentMode == .fill {
-                Color.clear.overlay {
-                    picture
-                }
-            } else {
-                picture.frame(maxWidth: .infinity)
-            }
-        }
-        return Group {
-            if targetPointSize != nil {
-                base
-            } else {
-                base.onGeometryChange(for: CGSize.self) { proxy in
-                    proxy.size
-                } action: { measuredSize in
-                    viewSize = measuredSize
-                }
-            }
-        }
-        .task(id: thumbnailRequest) {
-            let request = thumbnailRequest
-            guard request.pixels.width > 0, contentMode == .fit || request.pixels.height > 0 else {
-                return
-            }
-            if ImageFiles.cachedPicture(at: request.url, covering: request.pixels, exactOnly: true) != nil {
-                return
-            }
-            let loadedImage = await ImageFiles.picture(at: request.url, covering: request.pixels)
-            guard !Task.isCancelled else {
-                return
-            }
-            result = (request.url, loadedImage)
-        }
-    }
-
-    private var effectivePointSize: CGSize {
-        targetPointSize ?? viewSize
-    }
-
-    @ViewBuilder
-    private var picture: some View {
-        let measured = effectivePointSize
-        let hasMeasuredSize = measured.width > 0 && (contentMode == .fit || measured.height > 0)
-        let requestedPixels = hasMeasuredSize ? thumbnailRequest.pixels : nil
-        let displayedImage: UIImage? = if let result, result.url == url {
-            result.image
-        } else {
-            ImageFiles.cachedPicture(at: url, covering: requestedPixels)
-        }
-        if let image = displayedImage {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: contentMode)
-                .frame(maxWidth: contentMode == .fit && url.isFileURL ? image.size.width : nil)
-        } else {
-            fallback(result?.url != url)
-        }
-    }
-
-    private var thumbnailRequest: Request {
-        func alignedPixels(_ points: CGFloat) -> CGFloat {
-            ((points * displayScale) / 128).rounded(.up) * 128
-        }
-
-        let measured = effectivePointSize
-        return Request(
-            url: url,
-            pixels: CGSize(
-                width: alignedPixels(measured.width),
-                height: contentMode == .fit ? 0 : alignedPixels(measured.height)
-            )
-        )
-    }
-
-    private struct Request: Equatable {
-        let url: URL
-        let pixels: CGSize
     }
 }

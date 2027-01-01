@@ -59,10 +59,14 @@ def _build_swift_graph(files: list[SwiftFileIR]) -> tuple[dict[tuple[str, str], 
     unique_owner = {name: next(iter(mods)) for name, mods in owners.items() if len(mods) == 1}
     edges: dict[tuple[str, str], set[str]] = defaultdict(set)
 
+    swiftui_std_types = {"Section", "Text", "Image", "Group", "Color", "Label", "Link"}
     for file_ir in files:
+        imports_set = set(file_ir.imports)
         for ref in file_ir.type_refs:
             target = unique_owner.get(ref)
             if target and target != file_ir.module:
+                if ref in swiftui_std_types and "SwiftUI" in imports_set and target not in imports_set:
+                    continue
                 edges[(file_ir.module, target)].add(ref)
         for imp in file_ir.imports:
             if imp != file_ir.module and imp in {f.module for f in files}:
@@ -446,7 +450,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
                         violations.append(
                             Violation(
                                 rule="swiftui_hot_path",
-                                severity="warning",
+                                severity="error",
                                 module=file_ir.module,
                                 file_path=file_ir.path,
                                 line=prop.line,
@@ -471,6 +475,124 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
     return violations
 
 
+def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[Violation]:
+    reducer_suffixes = tuple(manifest["pure_leaf_indicators"]["reducer_funcs"])
+    violations: list[Violation] = []
+
+    for file_ir in files:
+        top_types = [t for t in file_ir.types if t.is_top_level]
+        swiftui_views = [
+            t for t in top_types
+            if "View" in t.inherits or "ViewModifier" in t.inherits
+        ]
+        uikit_bridges = [
+            t for t in top_types
+            if any(
+                base in (
+                    "UIViewController",
+                    "UICollectionViewCell",
+                    "UITableViewCell",
+                    "UIViewRepresentable",
+                    "UIViewControllerRepresentable",
+                )
+                for base in t.inherits
+            )
+        ]
+        observable_types = [
+            t for t in top_types
+            if "Observable" in t.attributes
+        ]
+        driver_classes = [
+            t for t in top_types
+            if t.kind == "class"
+            and t.role == "Orchestrator"
+            and "UIViewController" not in t.inherits
+            and "UICollectionViewCell" not in t.inherits
+            and "UITableViewCell" not in t.inherits
+            and "Observable" not in t.attributes
+        ]
+        adapters = [
+            t for t in top_types
+            if t.role == "Adapter" and t.access != "private"
+        ]
+        reducers = [
+            f for f in file_ir.free_funcs
+            if any(f.name.split("(")[0].endswith(s) for s in reducer_suffixes)
+        ]
+
+        if swiftui_views and observable_types:
+            names = ", ".join(t.name for t in observable_types)
+            violations.append(
+                Violation(
+                    rule="file_role_cohesion",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=observable_types[0].line,
+                    symbol=observable_types[0].name,
+                    message=f"File mixes SwiftUI View with @Observable coordinator ({names}); split coordinator into its own file",
+                )
+            )
+
+        if swiftui_views and uikit_bridges:
+            names = ", ".join(t.name for t in uikit_bridges)
+            violations.append(
+                Violation(
+                    rule="file_role_cohesion",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=uikit_bridges[0].line,
+                    symbol=uikit_bridges[0].name,
+                    message=f"File mixes SwiftUI View with UIKit controller/bridge ({names}); isolate UIKit bridge in its own file",
+                )
+            )
+
+        if swiftui_views and driver_classes:
+            names = ", ".join(t.name for t in driver_classes)
+            violations.append(
+                Violation(
+                    rule="file_role_cohesion",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=driver_classes[0].line,
+                    symbol=driver_classes[0].name,
+                    message=f"File mixes SwiftUI View with imperative class driver ({names}); extract driver into its own file",
+                )
+            )
+
+        if swiftui_views and reducers:
+            names = ", ".join(f.name.split("(")[0] for f in reducers)
+            violations.append(
+                Violation(
+                    rule="file_role_cohesion",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=reducers[0].line,
+                    symbol=reducers[0].name,
+                    message=f"File mixes SwiftUI View with pure reducer ({names}); keep pure state transitions separate from UI",
+                )
+            )
+
+        if swiftui_views and adapters:
+            names = ", ".join(t.name for t in adapters)
+            violations.append(
+                Violation(
+                    rule="file_role_cohesion",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=adapters[0].line,
+                    symbol=adapters[0].name,
+                    message=f"File mixes SwiftUI View with IO Adapter ({names}); isolate adapter from UI",
+                )
+            )
+
+    return violations
+
+
 def run_audit(
     swift_files: list[SwiftFileIR],
     python_files: list[PythonFileIR],
@@ -483,13 +605,14 @@ def run_audit(
     v_bounds = _check_boundaries_and_levels(swift_files, manifest)
     v_unify = _check_unified_primitives(swift_files)
     v_hot = _check_swiftui_hot_paths(swift_files, manifest)
+    v_cohesion = _check_file_role_cohesion(swift_files, manifest)
 
     module_roles: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for file_ir in swift_files:
         for tdecl in file_ir.types:
             module_roles[file_ir.module][tdecl.role] += 1
 
-    all_violations = v_graph + v_py + v_purity + v_bounds + v_unify + v_hot
+    all_violations = v_graph + v_py + v_purity + v_bounds + v_unify + v_hot + v_cohesion
     all_violations.sort(key=lambda v: (0 if v.severity == "error" else 1, v.rule, v.file_path, v.line))
 
     return AuditResult(

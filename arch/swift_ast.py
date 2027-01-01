@@ -79,7 +79,7 @@ TYPE_DECL_KINDS = {
 
 RANGE_RE = re.compile(r"range=\[[^:\]]+:(\d+):\d+\s*-\s*line:(\d+):\d+\]")
 QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
-INHERITS_RE = re.compile(r'inherits="([^"]*)"')
+INHERITS_HEADER_RE = re.compile(r":\s*([^{]+?)(?:\s+where\b|\s*\{|$)")
 MODULE_RE = re.compile(r'module="([^"]*)"')
 ACCESS_RE = re.compile(r"access_level=(\w+)")
 NAME_ATTR_RE = re.compile(r'name="([^"]*)"')
@@ -176,10 +176,22 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
         elif tag in TYPE_DECL_KINDS:
             start_line, end_line = _line_range(stripped)
             name = _decl_name(stripped)
-            inh_match = INHERITS_RE.search(stripped)
             inherits: list[str] = []
-            if inh_match and inh_match.group(1) != "<null>":
-                inherits = [item.strip() for item in inh_match.group(1).split(",") if item.strip()]
+            if start_line > 0 and start_line <= len(raw_lines):
+                header_slice = " ".join(
+                    raw_lines[start_line - 1 : min(len(raw_lines), start_line + 4)]
+                )
+                brace_pos = header_slice.find("{")
+                if brace_pos != -1:
+                    header_slice = header_slice[:brace_pos]
+                inh_match = INHERITS_HEADER_RE.search(header_slice)
+                if inh_match:
+                    raw_inh = inh_match.group(1)
+                    raw_inh = re.sub(r"<[^>]*>", "", raw_inh)
+                    for item in raw_inh.split(","):
+                        cleaned = item.strip().lstrip("@preconcurrency ").strip()
+                        if cleaned:
+                            inherits.append(cleaned)
             tdecl = TypeDecl(
                 kind=TYPE_DECL_KINDS[tag],
                 name=name,

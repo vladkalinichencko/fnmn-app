@@ -100,11 +100,11 @@
   "strict_adapter_targets": {
     "posix_fs": ["PosixStatScanner.swift", "StorageEntryScanner.swift", "LibraryStoragePort.swift"],
     "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleStateStore.swift", "CloudFolder.swift"],
-    "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
+    "network": ["ServerClient.swift", "ImagePipeline.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["KeychainSecretStore.swift", "LiveServerControlAdapter.swift"],
     "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
     "background_task": ["ImportActivity.swift"],
-    "image_io": ["ImageFiles.swift", "ImageThumbnailer.swift"]
+    "image_io": ["ImagePipeline.swift", "ImageThumbnailer.swift"]
   },
   "pure_leaf_indicators": {
     "reducer_funcs": ["Reduce", "applying"],

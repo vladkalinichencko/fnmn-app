@@ -222,6 +222,10 @@
       ],
       "package-product-members": [
         {
+          "package": "..",
+          "product-name": "MediaPipeline",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "REEDDesignSystem",
           "product-name": "REEDDesignSystem",
           "build-phase": { "build-phase": "frameworks" },

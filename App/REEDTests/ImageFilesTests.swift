@@ -1,5 +1,6 @@
 import ImageIO
 import os
+import MediaPipeline
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -257,13 +258,14 @@ final class ImageFilesTests: XCTestCase {
         let remoteURL = try XCTUnwrap(URL(string: "https://i.ytimg.com/vi/test123/hqdefault.jpg"))
         let targetSize = CGSize(width: 256, height: 256)
 
-        let first = await pipeline.picture(at: remoteURL, covering: targetSize, session: session)
+        let fetcher = ImageFetcher(session: session)
+        let first = await pipeline.picture(at: remoteURL, covering: targetSize, fetcher: fetcher)
         XCTAssertNotNil(first)
         XCTAssertEqual(StubImageURLProtocol.totalRequests, 1)
         XCTAssertTrue(pipeline.hasDiskCache(for: remoteURL, covering: targetSize))
 
         let coldPipeline = ImageFiles.Pipeline(diskFolder: diskRoot, maxConcurrentLoads: 4)
-        let second = await coldPipeline.picture(at: remoteURL, covering: targetSize, session: session)
+        let second = await coldPipeline.picture(at: remoteURL, covering: targetSize, fetcher: fetcher)
         XCTAssertNotNil(second)
         XCTAssertEqual(StubImageURLProtocol.totalRequests, 1)
     }

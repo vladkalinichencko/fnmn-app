@@ -29,6 +29,7 @@ def format_terminal_report(result: AuditResult) -> str:
         "level_separation",
         "unified_primitives",
         "swiftui_hot_path",
+        "file_role_cohesion",
         "python_hygiene",
     ]
     for rule in all_rules:

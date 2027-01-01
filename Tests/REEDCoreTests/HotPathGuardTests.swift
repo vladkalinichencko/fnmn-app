@@ -84,18 +84,18 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testImageFilesMaterializesBitmapsAndVignetteUsesNineSlice() throws {
-        let imageFilesURL = try repoRoot()
-            .appending(path: "App/REED/Store/ImageFiles.swift")
-        let source = try String(contentsOf: imageFilesURL, encoding: .utf8)
-        let defaultDecodeBody = try XCTUnwrap(declarationBody("private func defaultDecode(", in: source))
+        let pipelineURL = try repoRoot()
+            .appending(path: "Sources/MediaPipeline/ImagePipeline.swift")
+        let source = try String(contentsOf: pipelineURL, encoding: .utf8)
+        let defaultDecodeBody = try XCTUnwrap(declarationBody("public static func decode(", in: source))
         XCTAssertTrue(
-            defaultDecodeBody.contains("Self.materializeBitmap("),
-            "defaultDecode must materialize thumbnails into a flat bitmap so CoreAnimation never decodes JPEGs on the main thread"
+            defaultDecodeBody.contains("materializeBitmap("),
+            "ImagePipeline.decode must materialize thumbnails into a flat bitmap so CoreAnimation never decodes JPEGs on the main thread"
         )
-        let diskImageBody = try XCTUnwrap(declarationBody("private func diskImage(", in: source))
+        let diskImageBody = try XCTUnwrap(declarationBody("public static func decodeDiskImage(", in: source))
         XCTAssertTrue(
-            diskImageBody.contains("Self.materializeBitmap("),
-            "diskImage must materialize cached thumbnails into a flat bitmap so CoreAnimation never calls CopyIOSurface on the main thread"
+            diskImageBody.contains("materializeBitmap("),
+            "ImagePipeline.decodeDiskImage must materialize cached thumbnails into a flat bitmap so CoreAnimation never calls CopyIOSurface on the main thread"
         )
         let cellURL = try AppSources.file(named: "CardCollectionCell.swift")
         let cellSource = try String(contentsOf: cellURL, encoding: .utf8)

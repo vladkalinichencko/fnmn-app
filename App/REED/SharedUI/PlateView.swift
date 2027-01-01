@@ -118,12 +118,8 @@ struct PlateView<Content: View>: View {
                 MarginNote(
                     saved: paragraphNote,
                     active: noting && drag == 0,
-                    save: { text in
-                        let change = LibraryChange.note(text, host.plateTarget(for: blockIndex))
-                        Task {
-                            await library.apply(change)
-                        }
-                    }
+                    blockIndex: blockIndex,
+                    host: host
                 )
                 .frame(width: max(noteWidth - REEDSpacing.gap, 0), height: size.height)
                 .opacity(offset < 0 ? 1 : 0)
@@ -297,7 +293,9 @@ struct NoteEdit: Equatable {
 private struct MarginNote: View {
     let saved: String
     let active: Bool
-    let save: (String) -> Void
+    let blockIndex: Int
+    let host: any PlateHost
+    @Environment(LibraryModel.self) private var library
     @State private var note = NoteEdit(saved: "")
     @State private var overflow = Overflow()
     @State private var room: CGFloat = 0
@@ -353,7 +351,7 @@ private struct MarginNote: View {
             guard active else {
                 focused = false
                 if let finishedNote = note.finish() {
-                    save(finishedNote)
+                    persistNote(finishedNote)
                 }
                 return
             }
@@ -361,8 +359,15 @@ private struct MarginNote: View {
         }
         .onDisappear {
             if let abandonedNote = note.abandon() {
-                save(abandonedNote)
+                persistNote(abandonedNote)
             }
+        }
+    }
+
+    private func persistNote(_ text: String) {
+        let change = LibraryChange.note(text, host.plateTarget(for: blockIndex))
+        Task {
+            await library.apply(change)
         }
     }
 

@@ -1090,8 +1090,8 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testViewOptionsMenusShareOneComponentWithGroupBeforeSort() throws {
-        let itemListSource = try contents(of: "ItemList.swift")
-        let menuBody = try XCTUnwrap(body(of: "struct ViewOptionsMenu<", in: itemListSource))
+        let menuSource = try contents(of: "ViewOptionsMenu.swift")
+        let menuBody = try XCTUnwrap(body(of: "struct ViewOptionsMenu<", in: menuSource))
         let groupIndex = try XCTUnwrap(menuBody.range(of: "groupSection"))
         let sortIndex = try XCTUnwrap(menuBody.range(of: "Section(\"Sort By\")"))
         XCTAssertLessThan(

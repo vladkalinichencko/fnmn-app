@@ -43,6 +43,10 @@ let package = Package(
             dependencies: ["FolderSync"]
         ),
         .testTarget(
+            name: "MediaPipelineTests",
+            dependencies: ["MediaPipeline"]
+        ),
+        .testTarget(
             name: "SearchEngineTests",
             dependencies: ["SearchEngine"]
         ),

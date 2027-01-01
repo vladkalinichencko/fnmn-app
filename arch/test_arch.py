@@ -125,6 +125,24 @@ class ArchRulesTests(unittest.TestCase):
             self.assertTrue(by_name["SampleScreen"].is_top_level)
             self.assertFalse(by_name["State"].is_top_level)
 
+    def test_file_role_cohesion_catches_view_mixed_with_coordinator_and_uikit_bridge(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Library" / "Mixed.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "import SwiftUI\n"
+                "@Observable\n"
+                "final class MixedCoordinator {}\n"
+                "struct MixedScreen: View { var body: some View { EmptyView() } }\n"
+                "final class MixedController: UIViewController {}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/Library/Mixed.swift"])
+            res = run_audit(parsed, [], _manifest())
+            cohesion_hits = [v for v in res.violations if v.rule == "file_role_cohesion"]
+            self.assertEqual(len(cohesion_hits), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
