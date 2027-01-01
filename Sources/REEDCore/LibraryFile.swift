@@ -1,7 +1,7 @@
 import CryptoKit
-import Darwin
+import FolderSync
 import Foundation
-import ImageIO
+import MediaPipeline
 import UniformTypeIdentifiers
 
 private struct Note: Codable, Equatable, Identifiable, Sendable {
@@ -149,32 +149,6 @@ public actor LibraryFile {
         let updatedCollections: CachedCollections?
         let waiting: Int
         let packages: [ScannedPackageEntry]
-    }
-
-    private enum DiskFileStatus: Equatable {
-        case missing
-        case pendingCloud
-        case local(modified: Date, size: Int)
-    }
-
-    private nonisolated static func inspectFile(
-        at url: URL,
-        placeholderName: String,
-        in folderURL: URL,
-        statBuffer: inout stat
-    ) -> DiskFileStatus {
-        if lstat(url.path, &statBuffer) != 0 {
-            let placeholderURL = folderURL.appending(path: placeholderName)
-            return FileManager.default.fileExists(atPath: placeholderURL.path) ? .pendingCloud : .missing
-        }
-        if (statBuffer.st_flags & UInt32(SF_DATALESS)) != 0 {
-            return .pendingCloud
-        }
-        let modified = Date(
-            timeIntervalSince1970: Double(statBuffer.st_mtimespec.tv_sec)
-                + Double(statBuffer.st_mtimespec.tv_nsec) / 1_000_000_000
-        )
-        return .local(modified: modified, size: Int(statBuffer.st_size))
     }
 
     public nonisolated let root: URL
@@ -337,26 +311,11 @@ public actor LibraryFile {
             throw LibraryError.cloudFolderMissing
         }
         let destinationURL = try requireCloudFolder().appending(path: "originals").appending(path: originalFilename)
-        try Self.placeInCloud(file, at: destinationURL)
+        try CoordinatedFileIO.placeInCloud(file, at: destinationURL)
     }
 
     public func removeOriginal(_ file: URL) throws {
-        var coordinationError: NSError?
-        var deletionError: Error?
-        NSFileCoordinator().coordinate(
-            writingItemAt: file,
-            options: .forDeleting,
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                try FileManager.default.removeItem(at: coordinatedURL)
-            } catch {
-                deletionError = error
-            }
-        }
-        if let error = coordinationError ?? deletionError {
-            throw error
-        }
+        try CoordinatedFileIO.remove(at: file)
     }
 
     public func removeDelivery(of entry: ArticleEntry) throws {
@@ -430,7 +389,7 @@ public actor LibraryFile {
                 throw LibraryError.cloudFolderMissing
             }
             let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
-            try placeInCloud(original.file, at: destination)
+            try CoordinatedFileIO.placeInCloud(original.file, at: destination)
         }
         try FileManager.default.createDirectory(at: itemFolderURL, withIntermediateDirectories: true)
         let stagedFiles = (try? FileManager.default.subpathsOfDirectory(atPath: stagingFolder.path)) ?? []
@@ -441,7 +400,7 @@ public actor LibraryFile {
             }
             let targetURL = itemFolderURL.appending(path: relativePath)
             try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try placeInCloud(sourceURL, at: targetURL)
+            try CoordinatedFileIO.placeInCloud(sourceURL, at: targetURL)
         }
         let packageURL = itemFolderURL.appending(path: PerArticleStateStore.packageFileName)
         let packageData = try JSONEncoder().encode(package)
@@ -462,10 +421,10 @@ public actor LibraryFile {
                 throw LibraryError.cloudFolderMissing
             }
             let destination = cloudFolder.appending(path: "originals").appending(component: originalName)
-            try placeInCloud(original.file, at: destination)
+            try CoordinatedFileIO.placeInCloud(original.file, at: destination)
         }
         let destination = cloudFolder.appending(path: "deliveries").appending(path: name)
-        try placeInCloud(archive, at: destination)
+        try CoordinatedFileIO.placeInCloud(archive, at: destination)
         return destination
     }
 
@@ -538,7 +497,7 @@ public actor LibraryFile {
         }
 
         if hasCover {
-            try writeThumbnail(of: temporaryCoverURL, to: Self.coverFile(root: root, materialID: package.material.id))
+            try ImageThumbnailer.writeThumbnail(of: temporaryCoverURL, to: Self.coverFile(root: root, materialID: package.material.id))
         }
         try writeSearchBody(package)
 
@@ -740,14 +699,7 @@ public actor LibraryFile {
     }
 
     private static func changeDate(of file: URL) -> Date? {
-        var fileStat = stat()
-        guard lstat(file.path, &fileStat) == 0 else {
-            return nil
-        }
-        return Date(
-            timeIntervalSince1970: Double(fileStat.st_mtimespec.tv_sec)
-                + Double(fileStat.st_mtimespec.tv_nsec) / 1_000_000_000
-        )
+        PosixStatScanner.modificationDate(of: file)
     }
 
     public func moveIntoCloud(_ snapshot: LibrarySnapshot) throws -> LibrarySnapshot {
@@ -777,7 +729,7 @@ public actor LibraryFile {
             let deliveryDestinationURL = cloudRoot
                 .appending(path: "deliveries")
                 .appending(path: Self.deliveryName(materialID))
-            try Self.placeInCloud(temporaryArchiveURL, at: deliveryDestinationURL)
+            try CoordinatedFileIO.placeInCloud(temporaryArchiveURL, at: deliveryDestinationURL)
             updatedSnapshot = try addCloudDelivery(deliveryDestinationURL, into: updatedSnapshot)
         }
 
@@ -835,7 +787,7 @@ public actor LibraryFile {
         if case let .articleFile(_, coverPath)? = package.cover {
             let coverSourceURL = itemFolderURL.appending(path: coverPath)
             if CloudFolder.isLocal(coverSourceURL) {
-                try? writeThumbnail(of: coverSourceURL, to: Self.coverFile(root: root, materialID: package.material.id))
+                try? ImageThumbnailer.writeThumbnail(of: coverSourceURL, to: Self.coverFile(root: root, materialID: package.material.id))
             }
         }
         try writeSearchBody(package)
@@ -861,15 +813,13 @@ public actor LibraryFile {
                 return ([], [], [])
             }
             let folderNames = try FileManager.default.contentsOfDirectory(atPath: store.itemsDirectory.path)
-            var statBuffer = stat()
             packages = folderNames.compactMap { folderName in
                 let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
                 let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
-                switch Self.inspectFile(
+                switch PosixStatScanner.inspectFile(
                     at: packageURL,
                     placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
-                    in: folderURL,
-                    statBuffer: &statBuffer
+                    in: folderURL
                 ) {
                 case .missing:
                     return nil
@@ -1376,17 +1326,15 @@ public actor LibraryFile {
         let folderNames = (try? FileManager.default.contentsOfDirectory(atPath: itemsPath)) ?? []
         let conflictKeys: Set<URLResourceKey> = [.ubiquitousItemHasUnresolvedConflictsKey]
         let stateDecoder = JSONDecoder()
-        let uncachedConflictURLs = await Self.unresolvedConflictURLs(in: cloudRoot)
-        var fileStat = stat()
+        let uncachedConflictURLs = await CloudConflictQuery.unresolvedConflictURLs(in: cloudRoot)
 
         for folderName in folderNames {
             let folderURL = store.itemsDirectory.appending(path: folderName, directoryHint: .isDirectory)
             let packageURL = folderURL.appending(path: PerArticleStateStore.packageFileName)
-            switch Self.inspectFile(
+            switch PosixStatScanner.inspectFile(
                 at: packageURL,
                 placeholderName: ".\(PerArticleStateStore.packageFileName).icloud",
-                in: folderURL,
-                statBuffer: &fileStat
+                in: folderURL
             ) {
             case .missing:
                 break
@@ -1397,11 +1345,10 @@ public actor LibraryFile {
             }
 
             let stateURL = folderURL.appending(path: "state.json")
-            let stateStatus = Self.inspectFile(
+            let stateStatus = PosixStatScanner.inspectFile(
                 at: stateURL,
                 placeholderName: ".state.json.icloud",
-                in: folderURL,
-                statBuffer: &fileStat
+                in: folderURL
             )
             let modified: Date
             let size: Int
@@ -1498,96 +1445,6 @@ public actor LibraryFile {
         )
     }
 
-    private enum ConflictScope: Sendable {
-        case ubiquityDocuments
-        case folder(URL)
-
-        var value: Any {
-            switch self {
-            case .ubiquityDocuments:
-                NSMetadataQueryUbiquitousDocumentsScope
-            case let .folder(url):
-                url
-            }
-        }
-    }
-
-    private nonisolated static func unresolvedConflictURLs(in cloudRoot: URL) async -> Set<URL>? {
-        let isUbiquitous = (try? cloudRoot.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
-        guard isUbiquitous else {
-            return []
-        }
-
-        let scope: ConflictScope
-        if let containerURL = FileManager.default.url(forUbiquityContainerIdentifier: nil),
-           cloudRoot.standardizedFileURL.path.hasPrefix(containerURL.standardizedFileURL.path) {
-            scope = .ubiquityDocuments
-        } else {
-            scope = .folder(cloudRoot)
-        }
-
-        return await queryUnresolvedConflicts(scope: scope)
-    }
-
-    @MainActor
-    private final class ConflictQueryBox {
-        private let query = NSMetadataQuery()
-        private var token: NSObjectProtocol?
-        private var continuation: CheckedContinuation<Set<URL>?, Never>?
-
-        func run(scope: Any) async -> Set<URL>? {
-            await withCheckedContinuation { continuation in
-                self.continuation = continuation
-                query.searchScopes = [scope]
-                query.predicate = NSPredicate(
-                    format: "%K == TRUE",
-                    NSMetadataUbiquitousItemHasUnresolvedConflictsKey
-                )
-                token = NotificationCenter.default.addObserver(
-                    forName: .NSMetadataQueryDidFinishGathering,
-                    object: query,
-                    queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        guard let self else {
-                            return
-                        }
-                        var conflicted = Set<URL>()
-                        for index in 0..<self.query.resultCount {
-                            if let item = self.query.result(at: index) as? NSMetadataItem,
-                               let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL {
-                                conflicted.insert(url.standardizedFileURL)
-                            }
-                        }
-                        self.finish(with: conflicted)
-                    }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    self?.finish(with: nil)
-                }
-                query.start()
-            }
-        }
-
-        private func finish(with urls: Set<URL>?) {
-            guard let continuation else {
-                return
-            }
-            self.continuation = nil
-            if let token {
-                NotificationCenter.default.removeObserver(token)
-                self.token = nil
-            }
-            query.stop()
-            continuation.resume(returning: urls)
-        }
-    }
-
-    @MainActor
-    private static func queryUnresolvedConflicts(scope: ConflictScope) async -> Set<URL>? {
-        await ConflictQueryBox().run(scope: scope.value)
-    }
-
     public func runPassiveJournalAudit(
         states: [String: PerArticleState]
     ) async -> [JournalContradiction] {
@@ -1644,7 +1501,7 @@ public actor LibraryFile {
         try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true)
 
         let journalFileURL = await ownJournal(of: device, in: journalDirectory)
-        try coordinatedWrite(at: journalFileURL, options: .forMerging) { coordinatedURL in
+        try CoordinatedFileIO.write(at: journalFileURL, options: .forMerging) { coordinatedURL in
             try JSONLines.append(Data(try self.lines(of: events).utf8), to: coordinatedURL)
         }
 
@@ -1655,10 +1512,10 @@ public actor LibraryFile {
 
         let compactedFileURL = journalDirectory.appending(path: "\(device).\(Int(Date().timeIntervalSince1970 * 1000)).jsonl")
         let compactedLines = try lines(of: compacted(existingEvents))
-        try coordinatedWrite(at: compactedFileURL, options: .forReplacing) { coordinatedURL in
+        try CoordinatedFileIO.write(at: compactedFileURL, options: .forReplacing) { coordinatedURL in
             try Data(compactedLines.utf8).write(to: coordinatedURL)
         }
-        try coordinatedWrite(at: journalFileURL, options: .forDeleting) { coordinatedURL in
+        try CoordinatedFileIO.write(at: journalFileURL, options: .forDeleting) { coordinatedURL in
             try FileManager.default.removeItem(at: coordinatedURL)
         }
     }
@@ -1691,38 +1548,10 @@ public actor LibraryFile {
 
     private func readJournal(_ file: URL) throws -> [JournalEvent] {
         var rawText = ""
-        try coordinatedRead(at: file) { coordinatedURL in
+        try CoordinatedFileIO.read(at: file) { coordinatedURL in
             rawText = (try? String(contentsOf: coordinatedURL, encoding: .utf8)) ?? ""
         }
         return rawText.split(separator: "\n").compactMap { try? decoder.decode(JournalEvent.self, from: Data($0.utf8)) }
-    }
-
-    private func coordinatedWrite(at file: URL, options: NSFileCoordinator.WritingOptions, _ write: (URL) throws -> Void) throws {
-        var coordinationError: NSError?
-        var writeError: Error?
-        NSFileCoordinator().coordinate(writingItemAt: file, options: options, error: &coordinationError) { coordinatedURL in
-            do {
-                try write(coordinatedURL)
-            } catch {
-                writeError = error
-            }
-        }
-        if let error = coordinationError ?? writeError {
-            throw error
-        }
-    }
-
-    private func coordinatedRead(at file: URL, _ read: (URL) -> Void) throws {
-        var coordinationError: NSError?
-        NSFileCoordinator().coordinate(
-            readingItemAt: file,
-            options: [],
-            error: &coordinationError,
-            byAccessor: read
-        )
-        if let coordinationError {
-            throw coordinationError
-        }
     }
 
     public func unreadJournalEvents(
@@ -1753,7 +1582,7 @@ public actor LibraryFile {
 
             var rawText = ""
             do {
-                try coordinatedRead(at: journalFileURL) { coordinatedURL in
+                try CoordinatedFileIO.read(at: journalFileURL) { coordinatedURL in
                     rawText = (try? String(contentsOf: coordinatedURL, encoding: .utf8)) ?? ""
                 }
             } catch {
@@ -1777,64 +1606,6 @@ public actor LibraryFile {
 
     public static func coverFile(root: URL, materialID: String) -> URL {
         root.appending(path: "covers").appending(path: articleDirectory(root: root, materialID: materialID).lastPathComponent)
-    }
-
-    private static func placeInCloud(_ item: URL, at destination: URL) throws {
-        let stagingFileURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.copyItem(at: item, to: stagingFileURL)
-        defer { try? FileManager.default.removeItem(at: stagingFileURL) }
-
-        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        var coordinationError: NSError?
-        var coordinationFailure: Error?
-        NSFileCoordinator().coordinate(
-            writingItemAt: destination,
-            options: .forReplacing,
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                if FileManager.default.fileExists(atPath: coordinatedURL.path) {
-                    _ = try FileManager.default.replaceItemAt(coordinatedURL, withItemAt: stagingFileURL)
-                } else {
-                    try FileManager.default.moveItem(at: stagingFileURL, to: coordinatedURL)
-                }
-            } catch {
-                coordinationFailure = error
-            }
-        }
-        if let error = coordinationError ?? coordinationFailure {
-            throw error
-        }
-    }
-
-    private func writeThumbnail(of picture: URL, to destination: URL) throws {
-        let thumbnailOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 800,
-        ]
-        guard let imageSource = CGImageSourceCreateWithURL(picture as CFURL, nil),
-              let thumbnailImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, thumbnailOptions as CFDictionary) else {
-            return
-        }
-
-        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(thumbnailImage.alphaInfo)
-        let imageTypeIdentifier = (isOpaque ? UTType.jpeg : UTType.png).identifier as CFString
-        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        guard let imageDestination = CGImageDestinationCreateWithURL(
-            destination as CFURL,
-            imageTypeIdentifier,
-            1,
-            nil
-        ) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
-        }
-        CGImageDestinationAddImage(imageDestination, thumbnailImage, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-        guard CGImageDestinationFinalize(imageDestination) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
-        }
     }
 
     public func article(_ materialID: String, revision: String?) throws -> ImportPackage {

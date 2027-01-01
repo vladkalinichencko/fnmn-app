@@ -858,17 +858,7 @@ struct YouTubeEmbedView: UIViewRepresentable {
     }
 
     static func fetchAspectRatio(videoID: String) async -> CGFloat? {
-        guard var components = URLComponents(string: "https://www.youtube.com/oembed") else {
-            return nil
-        }
-        components.queryItems = [
-            URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoID)"),
-            URLQueryItem(name: "format", value: "json")
-        ]
-        guard let url = components.url,
-              let (data, response) = try? await URLSession.shared.data(from: url),
-              let httpResponse = response as? HTTPURLResponse,
-              (200..<300).contains(httpResponse.statusCode) else {
+        guard let data = await YouTubeOEmbedClient.fetchData(videoID: videoID) else {
             return nil
         }
         return aspectRatio(fromOEmbedData: data)

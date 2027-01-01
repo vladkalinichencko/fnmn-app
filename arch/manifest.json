@@ -96,12 +96,12 @@
   },
   "strict_adapter_targets": {
     "posix_fs": ["PosixStatScanner.swift", "StorageEntryScanner.swift", "LibraryStoragePort.swift"],
-    "file_coordination": ["CloudConflictQuery.swift", "PerArticleState.swift", "CloudFolder.swift"],
+    "file_coordination": ["CloudConflictQuery.swift", "CoordinatedFileIO.swift", "PerArticleState.swift", "CloudFolder.swift"],
     "network": ["ServerClient.swift", "ImageFiles.swift", "LiveServerControlAdapter.swift"],
     "keychain": ["ServerConnection.swift", "LiveServerControlAdapter.swift"],
     "webview": ["LiveCropView.swift", "VideoReaderView.swift"],
     "background_task": ["ImportActivity.swift"],
-    "image_io": ["ImageFiles.swift"]
+    "image_io": ["ImageFiles.swift", "ImageThumbnailer.swift"]
   },
   "pure_leaf_indicators": {
     "reducer_funcs": ["Reduce", "applying"],

@@ -494,55 +494,6 @@ public struct CollectionsIndex: Codable, Equatable, Sendable {
     }
 }
 
-public enum CoordinatedFileIO {
-    public static func readData(at url: URL) throws -> Data {
-        var coordinationError: NSError?
-        var readError: Error?
-        var payload = Data()
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
-            do {
-                payload = try Data(contentsOf: coordinatedURL)
-            } catch {
-                readError = error
-            }
-        }
-        if let error = coordinationError ?? readError {
-            throw error
-        }
-        return payload
-    }
-
-    public static func writeAtomically(_ data: Data, to destination: URL) throws {
-        let parentDirectory = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
-        let tempName = ".\(destination.lastPathComponent).\(UUID().uuidString).tmp"
-        let siblingTempURL = parentDirectory.appending(path: tempName)
-
-        var coordinationError: NSError?
-        var writeError: Error?
-        NSFileCoordinator().coordinate(
-            writingItemAt: destination,
-            options: .forReplacing,
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                try data.write(to: siblingTempURL, options: [])
-                if FileManager.default.fileExists(atPath: coordinatedURL.path) {
-                    _ = try FileManager.default.replaceItemAt(coordinatedURL, withItemAt: siblingTempURL)
-                } else {
-                    try FileManager.default.moveItem(at: siblingTempURL, to: coordinatedURL)
-                }
-            } catch {
-                try? FileManager.default.removeItem(at: siblingTempURL)
-                writeError = error
-            }
-        }
-        if let error = coordinationError ?? writeError {
-            throw error
-        }
-    }
-}
-
 public struct PerArticleStateStore: Sendable {
     public let cloudRoot: URL
 

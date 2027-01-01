@@ -543,3 +543,22 @@ enum ServerError: Error, LocalizedError, Equatable {
         }
     }
 }
+
+enum YouTubeOEmbedClient {
+    static func fetchData(videoID: String) async -> Data? {
+        guard var components = URLComponents(string: "https://www.youtube.com/oembed") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoID)"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              let httpResponse = response as? HTTPURLResponse,
+              (200..<300).contains(httpResponse.statusCode) else {
+            return nil
+        }
+        return data
+    }
+}

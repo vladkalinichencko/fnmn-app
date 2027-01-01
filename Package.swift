@@ -6,13 +6,23 @@ let package = Package(
     platforms: [.iOS(.v27), .macOS(.v15)],
     products: [
         .library(name: "CorePrimitives", targets: ["CorePrimitives"]),
+        .library(name: "FolderSync", targets: ["FolderSync"]),
+        .library(name: "MediaPipeline", targets: ["MediaPipeline"]),
         .library(name: "REEDCore", targets: ["REEDCore"]),
     ],
     targets: [
         .target(name: "CorePrimitives"),
         .target(
-            name: "REEDCore",
+            name: "FolderSync",
             dependencies: ["CorePrimitives"]
+        ),
+        .target(
+            name: "MediaPipeline",
+            dependencies: ["CorePrimitives"]
+        ),
+        .target(
+            name: "REEDCore",
+            dependencies: ["CorePrimitives", "FolderSync", "MediaPipeline"]
         ),
         .testTarget(
             name: "CorePrimitivesTests",
@@ -20,7 +30,7 @@ let package = Package(
         ),
         .testTarget(
             name: "REEDCoreTests",
-            dependencies: ["REEDCore", "CorePrimitives"],
+            dependencies: ["REEDCore", "CorePrimitives", "FolderSync", "MediaPipeline"],
             resources: [.copy("Fixtures")]
         ),
     ]
