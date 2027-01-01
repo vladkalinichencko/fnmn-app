@@ -46,7 +46,14 @@ MANUAL_EPOCH_RE = re.compile(
 IS_LOADING_PROP_RE = re.compile(
     r"\b(?:var|@State\s+(?:private\s+)?var)\s+(?:isLoading|isSaving|isFetching|isRefreshing)\s*(?::\s*Bool|\s*=\s*(?:true|false))\b"
 )
+MANUAL_TASK_REPLACE_RE = re.compile(r"(\w+(?:\[\w+\])?)\?\.cancel\(\)\s*\n\s*\1\s*=\s*Task")
 FOREACH_ENUMERATED_RE = re.compile(r"ForEach\([^)]*\.enumerated\(\)")
+RAW_APP_STORAGE_RE = re.compile(r'@AppStorage\s*\(\s*"')
+VIEW_TASK_RE = re.compile(r"\bTask\s*(?:\([^)]*\))?\s*\{")
+TRIPLE_STR_RE = re.compile(r'""".*?"""', re.DOTALL)
+SINGLE_STR_RE = re.compile(r'#+"(?:[^"]|"(?!#))*"#+|"(?:[^"\\]|\\.)*"')
+COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+VIEW_BASES = {"View", "ViewModifier", "Scene"}
 
 
 def _build_swift_graph(files: list[SwiftFileIR]) -> tuple[dict[tuple[str, str], set[str]], dict[str, str]]:
@@ -392,6 +399,22 @@ def _check_unified_primitives(files: list[SwiftFileIR]) -> list[Violation]:
                     )
                 )
 
+        if file_ir.module != "CorePrimitives" and file_ir.raw_lines:
+            joined = "\n".join(file_ir.raw_lines)
+            for match in MANUAL_TASK_REPLACE_RE.finditer(joined):
+                line_no = joined[: match.start()].count("\n") + 1
+                violations.append(
+                    Violation(
+                        rule="state_primitives",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol=match.group(1),
+                        message="Manual cancel-and-replace Task pattern; reuse CorePrimitives.LatestTask or SwiftUI .task(id:)",
+                    )
+                )
+
     return violations
 
 
@@ -440,8 +463,37 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
                         message="GeometryReader inside scroll row triggers repeated layout passes during scroll",
                     )
                 )
+            if RAW_APP_STORAGE_RE.search(raw_line):
+                violations.append(
+                    Violation(
+                        rule="render_value",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=line_no,
+                        symbol="@AppStorage",
+                        message="Raw @AppStorage string literal; define a typed static storageKey constant",
+                    )
+                )
 
         for tdecl in file_ir.types:
+            is_view = bool(set(tdecl.inherits) & VIEW_BASES)
+            if is_view and file_ir.raw_lines:
+                end = min(tdecl.end_line, len(file_ir.raw_lines))
+                for idx in range(max(tdecl.line - 1, 0), end):
+                    line_text = file_ir.raw_lines[idx]
+                    if ".sorted" in line_text or "Dictionary(grouping:" in line_text:
+                        violations.append(
+                            Violation(
+                                rule="render_value",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=idx + 1,
+                                symbol=tdecl.name,
+                                message=f"Sorting or grouping inside SwiftUI View {tdecl.name}; move projection into a pure Selector",
+                            )
+                        )
             if tdecl.role != "View":
                 continue
             if is_scroll_item and tdecl.kind == "struct":
@@ -612,6 +664,105 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
     return violations
 
 
+def _check_node_contracts(files: list[SwiftFileIR]) -> list[Violation]:
+    violations: list[Violation] = []
+
+    for file_ir in files:
+        for tdecl in file_ir.types:
+            if (set(tdecl.inherits) & VIEW_BASES) and file_ir.raw_lines:
+                end = min(tdecl.end_line, len(file_ir.raw_lines))
+                for idx in range(max(tdecl.line - 1, 0), end):
+                    if VIEW_TASK_RE.search(file_ir.raw_lines[idx]):
+                        violations.append(
+                            Violation(
+                                rule="node_contract",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=idx + 1,
+                                symbol=tdecl.name,
+                                message=f"Imperative Task {{ }} inside SwiftUI View {tdecl.name}; dispatch via coordinator send/apply or .task(id:)/LatestTask",
+                            )
+                        )
+
+            if "Observable" in tdecl.attributes and len(tdecl.methods) >= 6:
+                method_bases = {m.name.split("(")[0] for m in tdecl.methods}
+                if not (method_bases & {"send", "apply"}):
+                    violations.append(
+                        Violation(
+                            rule="node_contract",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=tdecl.line,
+                            symbol=tdecl.name,
+                            message=f"Multi-method @Observable coordinator {tdecl.name} lacks a unified send/apply entry point",
+                        )
+                    )
+
+    return violations
+
+
+def _max_brace_depth(lines: list[str]) -> int:
+    text = "\n".join(lines)
+    text = TRIPLE_STR_RE.sub('""', text)
+    text = COMMENT_RE.sub("", text)
+    text = SINGLE_STR_RE.sub('""', text)
+    depth = 0
+    peak = 0
+    for ch in text:
+        if ch == "{":
+            depth += 1
+            if depth > peak:
+                peak = depth
+        elif ch == "}":
+            depth = max(0, depth - 1)
+    return peak
+
+
+def _check_function_grammar(files: list[SwiftFileIR], max_depth: int = 5) -> list[Violation]:
+    violations: list[Violation] = []
+
+    for file_ir in files:
+        if not file_ir.raw_lines:
+            continue
+        for tdecl in file_ir.types:
+            for method in tdecl.methods:
+                if method.end_line >= method.line:
+                    slice_lines = file_ir.raw_lines[method.line - 1 : method.end_line]
+                    depth = _max_brace_depth(slice_lines)
+                    if depth > max_depth:
+                        violations.append(
+                            Violation(
+                                rule="function_grammar",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"{tdecl.name}.{method.name}",
+                                message=f"Function {tdecl.name}.{method.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
+                            )
+                        )
+        for fn in file_ir.free_funcs:
+            if fn.end_line >= fn.line:
+                slice_lines = file_ir.raw_lines[fn.line - 1 : fn.end_line]
+                depth = _max_brace_depth(slice_lines)
+                if depth > max_depth:
+                    violations.append(
+                        Violation(
+                            rule="function_grammar",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=fn.line,
+                            symbol=fn.name,
+                            message=f"Function {fn.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
+                        )
+                    )
+
+    return violations
+
+
 def run_audit(
     swift_files: list[SwiftFileIR],
     python_files: list[PythonFileIR],
@@ -622,16 +773,18 @@ def run_audit(
     v_py, py_edges = _check_python_graph(python_files, manifest)
     v_purity = _check_engine_purity(swift_files, manifest)
     v_bounds = _check_boundaries_and_levels(swift_files, manifest)
+    v_nodes = _check_node_contracts(swift_files)
     v_unify = _check_unified_primitives(swift_files)
     v_hot = _check_swiftui_hot_paths(swift_files, manifest)
     v_cohesion = _check_file_role_cohesion(swift_files, manifest)
+    v_grammar = _check_function_grammar(swift_files)
 
     module_roles: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for file_ir in swift_files:
         for tdecl in file_ir.types:
             module_roles[file_ir.module][tdecl.role] += 1
 
-    all_violations = v_graph + v_py + v_purity + v_bounds + v_unify + v_hot + v_cohesion
+    all_violations = v_graph + v_py + v_purity + v_bounds + v_nodes + v_unify + v_hot + v_cohesion + v_grammar
     all_violations.sort(key=lambda v: (0 if v.severity == "error" else 1, v.rule, v.file_path, v.line))
 
     return AuditResult(

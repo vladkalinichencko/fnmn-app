@@ -24,8 +24,10 @@ def format_terminal_report(result: AuditResult) -> str:
     all_rules = [
         "topology",
         "role_boundary",
+        "node_contract",
         "state_primitives",
         "render_value",
+        "function_grammar",
     ]
     for rule in all_rules:
         e_count = by_rule.get(rule, 0)

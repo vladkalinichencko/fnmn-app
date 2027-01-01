@@ -1,4 +1,4 @@
-"""Self-tests proving all four orthogonal architectural axioms in arch/ catch planted violations."""
+"""Self-tests proving all six orthogonal architectural axioms in arch/ catch planted violations."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ class ArchRulesTests(unittest.TestCase):
             mixed_hits = [v for v in mixed_res.violations if v.rule == "role_boundary"]
             self.assertEqual(len(mixed_hits), 2)
 
-    def test_state_primitives_catches_manual_epochs_is_loading_and_reusable_prefix(self):
+    def test_state_primitives_catches_manual_epochs_is_loading_task_replace_and_reusable_prefix(self):
         bad_type = TypeDecl(
             kind="struct", name="ReusableCardGrid", file_path="App/REED/Library/Grid.swift",
             module="Library", line=1, end_line=20, role="View",
@@ -87,16 +87,23 @@ class ArchRulesTests(unittest.TestCase):
         file_ir = SwiftFileIR(
             path="App/REED/Library/Grid.swift", module="Library",
             types=[bad_type],
-            raw_lines=["struct ReusableCardGrid: View {", "    var isLoading = false", "    requestID += 1", "}"],
+            raw_lines=[
+                "struct ReusableCardGrid: View {",
+                "    var isLoading = false",
+                "    requestID += 1",
+                "    loadTask?.cancel()",
+                "    loadTask = Task { }",
+                "}",
+            ],
         )
         res = run_audit([file_ir], [], _manifest())
         hits = [v for v in res.violations if v.rule == "state_primitives"]
-        self.assertEqual(len(hits), 3)
+        self.assertEqual(len(hits), 4)
 
-    def test_render_value_catches_scroll_hot_paths_as_errors(self):
+    def test_render_value_catches_scroll_hot_paths_view_sorting_and_raw_storage(self):
         row = TypeDecl(
             kind="struct", name="ItemTile", file_path="App/REED/Library/ItemTile.swift",
-            module="Library", line=1, end_line=40, role="View",
+            module="Library", line=1, end_line=10, inherits=["View"], role="View",
             properties=[
                 PropertyDecl(name="onTap", line=5, type_text="let onTap: () -> Void", is_stored=True, is_closure=True)
             ],
@@ -106,8 +113,10 @@ class ArchRulesTests(unittest.TestCase):
             types=[row],
             raw_lines=[
                 "struct ItemTile: View {",
+                "    @AppStorage(\"libraryLayout\") var layout = 0",
                 "    let onTap: () -> Void",
                 "    var body: some View {",
+                "        let _ = [1, 2].sorted()",
                 "        GeometryReader { _ in AnyView(EmptyView()) }",
                 "    }",
                 "}",
@@ -115,7 +124,69 @@ class ArchRulesTests(unittest.TestCase):
         )
         res = run_audit([file_ir], [], _manifest())
         hot_hits = [v for v in res.violations if v.rule == "render_value" and v.severity == "error"]
-        self.assertEqual(len(hot_hits), 3)
+        self.assertEqual(len(hot_hits), 5)
+
+    def test_node_contract_catches_view_task_and_coordinator_without_send(self):
+        view_type = TypeDecl(
+            kind="struct", name="BadView", file_path="App/REED/Library/BadView.swift",
+            module="Library", line=1, end_line=6, inherits=["View"], role="View",
+        )
+        coord_type = TypeDecl(
+            kind="class", name="AdHocCoordinator", file_path="App/REED/Store/AdHocCoordinator.swift",
+            module="Store", line=1, end_line=20, attributes=["Observable"], role="Orchestrator",
+            methods=[FuncDecl(name=f"doThing{i}()", line=i + 2, end_line=i + 2) for i in range(6)],
+        )
+        f_view = SwiftFileIR(
+            path="App/REED/Library/BadView.swift", module="Library",
+            types=[view_type],
+            raw_lines=[
+                "struct BadView: View {",
+                "    var body: some View {",
+                "        Button(\"Go\") { Task { } }",
+                "    }",
+                "}",
+            ],
+        )
+        f_coord = SwiftFileIR(
+            path="App/REED/Store/AdHocCoordinator.swift", module="Store",
+            types=[coord_type],
+        )
+        res = run_audit([f_view, f_coord], [], _manifest())
+        node_hits = [v for v in res.violations if v.rule == "node_contract"]
+        self.assertEqual(len(node_hits), 2)
+
+    def test_function_grammar_catches_deep_nesting_and_ignores_string_braces(self):
+        deep_fn = FuncDecl(name="deep()", line=1, end_line=8)
+        template_fn = FuncDecl(name="template()", line=9, end_line=15)
+        file_ir = SwiftFileIR(
+            path="Sources/REEDCore/Deep.swift", module="REEDCore",
+            free_funcs=[deep_fn, template_fn],
+            raw_lines=[
+                "func deep() {",
+                "    if a {",
+                "        if b {",
+                "            if c {",
+                "                if d {",
+                "                    if e { }",
+                "                }",
+                "            }",
+                "        }",
+                "    }",
+                "}",
+                "func template() -> String {",
+                '    return """',
+                "    function f() { if (a) { if (b) { if (c) { if (d) { if (e) {} } } } } }",
+                '    """',
+                "}",
+            ],
+        )
+        deep_fn.end_line = 11
+        template_fn.line = 12
+        template_fn.end_line = 16
+        res = run_audit([file_ir], [], _manifest())
+        grammar_hits = [v for v in res.violations if v.rule == "function_grammar"]
+        self.assertEqual(len(grammar_hits), 1)
+        self.assertEqual(grammar_hits[0].symbol, "deep()")
 
     def test_swift_parser_preserves_top_level_access_and_ignores_nested_shadowing(self):
         with TemporaryDirectory() as folder:
