@@ -1,3 +1,4 @@
+import CardSurface
 import CorePrimitives
 import REEDCore
 import REEDDesignSystem
@@ -27,6 +28,15 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     var configureHeaderAccessory: ((String, UIViewController?) -> UIViewController?)?
     var makeTopConfig: (() -> UIContentConfiguration)?
     var makeBottomConfig: (() -> UIContentConfiguration)?
+    var layoutPolicy: GridLayoutPolicy = .standard
+    var prefetchPolicy: GridPrefetchPolicy = .standard {
+        didSet {
+            if prefetchPolicy != oldValue {
+                prefetchDriver.cancel()
+                prefetchDriver = GridPrefetchDriver(policy: prefetchPolicy)
+            }
+        }
+    }
     var verticalPadding: CGFloat = 0
     var usesCanvasBackground = true {
         didSet {
@@ -45,7 +55,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     private var lastAppliedSections: [GridSectionModel] = []
     private var lastHasTop = false
     private var lastHasBottom = false
-    private let prefetchJob = LatestTask()
+    private var prefetchDriver = GridPrefetchDriver<URL>(policy: .standard)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -193,9 +203,9 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
                 return nil
             }
             let containerWidth = environment.container.effectiveContentSize.width
-            let leading = REEDPageWidth.grid.leadingInset(for: containerWidth)
-            let trailing = REEDPageWidth.grid.trailingInset(for: containerWidth)
-            let innerWidth = max(containerWidth - leading - trailing, 1)
+            let geometry = self.layoutPolicy.geometry(forContainerWidth: containerWidth)
+            let leading = geometry.leadingInset
+            let trailing = geometry.trailingInset
 
             if sectionID == Self.topSectionID || sectionID == Self.bottomSectionID {
                 let itemSize = NSCollectionLayoutSize(
@@ -216,18 +226,10 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
                 return section
             }
 
-            let spacing = REEDSpacing.gap
-            let columns = REEDCardColumns<GridCard, EmptyView>.columns(
-                forWidth: innerWidth,
-                idealWidth: REEDMetrics.cardIdealWidth,
-                spacing: spacing
-            )
-            let cardWidth = REEDCardColumns<GridCard, EmptyView>.itemWidth(
-                forWidth: innerWidth,
-                idealWidth: REEDMetrics.cardIdealWidth,
-                spacing: spacing
-            )
-            let cardHeight = cardWidth / REEDMetrics.cardAspect
+            let spacing = geometry.spacing
+            let columns = geometry.columns
+            let cardWidth = geometry.cardWidth
+            let cardHeight = geometry.cardHeight
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .absolute(cardWidth),
                 heightDimension: .absolute(cardHeight)
@@ -326,9 +328,27 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
         guard let library else {
             return
         }
-        let urls = indexPaths.compactMap { indexPath -> URL? in
-            guard case let .card(cardID) = dataSource.itemIdentifier(for: indexPath),
-                  let cover = cardsByID[cardID]?.cover else {
+        let orderedCards = lastAppliedSections.flatMap(\.cards)
+        guard !orderedCards.isEmpty else {
+            return
+        }
+        let indexByID = Dictionary(
+            orderedCards.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let requestedIndices = indexPaths.compactMap { indexPath -> Int? in
+            guard case let .card(cardID) = dataSource.itemIdentifier(for: indexPath) else {
+                return nil
+            }
+            return indexByID[cardID]
+        }
+        let plannedIndices = GridPrefetchPlanner.plan(
+            requested: requestedIndices,
+            totalCount: orderedCards.count,
+            policy: prefetchPolicy
+        )
+        let urls = plannedIndices.compactMap { index -> URL? in
+            guard let cover = orderedCards[index].cover else {
                 return nil
             }
             switch cover {
@@ -338,12 +358,9 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
                 return nil
             }
         }
-        guard !urls.isEmpty else {
-            return
-        }
         let scale = collectionView.traitCollection.displayScale > 0 ? collectionView.traitCollection.displayScale : 2
-        prefetchJob.replace(priority: .utility) {
-            await ImageFiles.preloadCovers(urls: urls, displayScale: scale)
+        prefetchDriver.schedule(items: urls) { batch in
+            await ImageFiles.preloadCovers(urls: batch, displayScale: scale)
         }
     }
 }

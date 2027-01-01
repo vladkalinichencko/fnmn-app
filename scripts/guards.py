@@ -620,6 +620,7 @@ def run_fast(runner: Runner, base: str) -> None:
 
 def run_core(runner: Runner) -> None:
     runner.command("swift test", ["swift", "test"])
+    runner.command("REEDSurface tests", ["swift", "test", "--package-path", "Packages/REEDSurface"])
     runner.command("REED Server tests", ["swift", "test", "--package-path", "App/REEDServer"])
 
 
@@ -662,6 +663,7 @@ def run_changed(runner: Runner, base: str) -> None:
     has_swift = any(path.endswith(".swift") or path == ".swiftlint.yml" or path.endswith("Package.swift") for path in files)
     has_core = any(path.startswith(("Sources/", "Tests/")) or path in ("Package.swift", "Package.resolved") for path in files)
     has_design_system = any(path.startswith("Packages/REEDDesignSystem/") for path in files)
+    has_surface = any(path.startswith("Packages/REEDSurface/") for path in files)
     has_reed_server = any(path.startswith("App/REEDServer/") for path in files)
     has_app = any(path.startswith(("App/REED/", "App/REEDTests/", "App/REED.xcodeproj/")) for path in files)
     has_device_script = "App/run-device.sh" in files
@@ -701,6 +703,8 @@ def run_changed(runner: Runner, base: str) -> None:
             runner.check("lint self-test", lint_self_test)
     if has_core:
         runner.command("swift test", ["swift", "test"])
+    if has_surface:
+        runner.command("REEDSurface tests", ["swift", "test", "--package-path", "Packages/REEDSurface"])
     if has_reed_server:
         runner.command("REED Server tests", ["swift", "test", "--package-path", "App/REEDServer"])
     if has_design_system:

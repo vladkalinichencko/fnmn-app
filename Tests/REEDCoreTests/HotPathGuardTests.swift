@@ -276,7 +276,7 @@ final class HotPathGuardTests: XCTestCase {
             "ReadingSession.body must not attach .textual.onTextLinesChange outside PlateScrollList"
         )
         XCTAssertTrue(
-            sessionBody.contains("tracksTextLines: reader.tracksLineLayout"),
+            sessionBody.contains("TextLinesListModifier(isActive: reader.tracksLineLayout"),
             "ReadingSession must gate text line tracking on reader.tracksLineLayout"
         )
         let coordinatorSource = try String(contentsOf: AppSources.file(named: "ReaderCoordinator.swift"), encoding: .utf8)
@@ -286,11 +286,15 @@ final class HotPathGuardTests: XCTestCase {
             "ReaderCoordinator.tracksLineLayout must gate on state.showsLine or isNarrationActive"
         )
         XCTAssertTrue(
-            listSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
-            "PlateScrollList must pass isActive to onTextLinesChange so toggling preserves ScrollView identity"
+            sessionSource.contains(".textual.onTextLinesChange(isActive: isActive)"),
+            "TextLinesListModifier must pass isActive to onTextLinesChange so toggling preserves ScrollView identity"
+        )
+        XCTAssertTrue(
+            listSource.contains(".modifier(contentModifier)"),
+            "PlateScrollList must attach contentModifier inside the scroll content coordinate space"
         )
         XCTAssertFalse(
-            listSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
+            sessionSource.contains("if let onChange {\n            content.textual.onTextLinesChange"),
             "TextLinesListModifier must keep onTextLinesChange always attached instead of branching on optional closure"
         )
         let contentsSource = try String(contentsOf: AppSources.file(named: "MaterialReader.swift"), encoding: .utf8)

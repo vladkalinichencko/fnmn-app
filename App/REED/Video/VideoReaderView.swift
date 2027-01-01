@@ -1,3 +1,4 @@
+import PlateViewer
 import REEDCore
 import REEDDesignSystem
 import SwiftUI

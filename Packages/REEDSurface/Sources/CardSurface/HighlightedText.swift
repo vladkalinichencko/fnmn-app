@@ -2,8 +2,8 @@ import REEDDesignSystem
 import SearchEngine
 import SwiftUI
 
-enum DisplayTitle {
-    static func breakable(_ text: String) -> String {
+public enum DisplayTitle {
+    public static func breakable(_ text: String) -> String {
         guard text.contains(".") || text.contains("/") else {
             return text
         }
@@ -18,7 +18,7 @@ enum DisplayTitle {
         return result
     }
 
-    static func breakIndices(in text: String) -> [String.Index] {
+    public static func breakIndices(in text: String) -> [String.Index] {
         var result: [String.Index] = []
         var tokenStart = text.startIndex
         while tokenStart < text.endIndex {
@@ -83,7 +83,7 @@ enum DisplayTitle {
     }
 }
 
-extension AttributedString {
+public extension AttributedString {
     static func highlighted(
         _ text: String,
         spans: [TextSpan],

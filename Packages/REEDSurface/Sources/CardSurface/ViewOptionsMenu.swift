@@ -1,12 +1,17 @@
 import REEDDesignSystem
 import SwiftUI
 
-struct ViewOptionsGroupSection<Grouping: Hashable & CaseIterable>: View
+public struct ViewOptionsGroupSection<Grouping: Hashable & CaseIterable>: View
 where Grouping.AllCases: RandomAccessCollection {
-    let selection: Binding<Grouping>
-    let title: (Grouping) -> String
+    public let selection: Binding<Grouping>
+    public let title: (Grouping) -> String
 
-    var body: some View {
+    public init(selection: Binding<Grouping>, title: @escaping (Grouping) -> String) {
+        self.selection = selection
+        self.title = title
+    }
+
+    public var body: some View {
         Section("Group By") {
             Picker("Group By", selection: selection) {
                 ForEach(Grouping.allCases, id: \.self) { groupingOption in
@@ -18,20 +23,20 @@ where Grouping.AllCases: RandomAccessCollection {
     }
 }
 
-struct ViewOptionsMenu<GroupSection: View, Sort: Hashable & CaseIterable>: View
+public struct ViewOptionsMenu<GroupSection: View, Sort: Hashable & CaseIterable>: View
 where Sort.AllCases: RandomAccessCollection {
-    enum Placement {
+    public enum Placement {
         case inline
         case toolbar
     }
 
-    let title: String
-    let placement: Placement
-    let sort: Binding<Sort>
-    let sortTitle: (Sort) -> String
-    let groupSection: GroupSection
+    public let title: String
+    public let placement: Placement
+    public let sort: Binding<Sort>
+    public let sortTitle: (Sort) -> String
+    public let groupSection: GroupSection
 
-    init(
+    public init(
         title: String = "View Options",
         placement: Placement = .inline,
         sort: Binding<Sort>,
@@ -44,7 +49,7 @@ where Sort.AllCases: RandomAccessCollection {
         self.groupSection = EmptyView()
     }
 
-    init<Grouping: Hashable & CaseIterable>(
+    public init<Grouping: Hashable & CaseIterable>(
         title: String = "View Options",
         placement: Placement = .inline,
         grouping: Binding<Grouping>,
@@ -59,7 +64,7 @@ where Sort.AllCases: RandomAccessCollection {
         self.groupSection = ViewOptionsGroupSection(selection: grouping, title: groupingTitle)
     }
 
-    var body: some View {
+    public var body: some View {
         let menu = Menu {
             groupSection
             Section("Sort By") {

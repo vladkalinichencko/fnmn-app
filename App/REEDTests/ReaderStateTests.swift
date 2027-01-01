@@ -1,3 +1,4 @@
+import PlateViewer
 import REEDCore
 import REEDDesignSystem
 import SwiftUI
@@ -918,7 +919,7 @@ final class ReaderStateTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let readerDir = repoRoot.appending(path: "App/REED/Reader")
-        let plateViewerDir = repoRoot.appending(path: "App/REED/PlateViewer")
+        let plateViewerDir = repoRoot.appending(path: "Packages/REEDSurface/Sources/PlateViewer")
         let plateScrollSource = try String(contentsOf: plateViewerDir.appending(path: "PlateScrollList.swift"), encoding: .utf8)
         let lineViewSource = try String(contentsOf: readerDir.appending(path: "ReadingLineHost.swift"), encoding: .utf8)
         let sessionSource = try String(contentsOf: readerDir.appending(path: "ReadingSession.swift"), encoding: .utf8)

@@ -1,23 +1,34 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
-struct ScrollToTopDisabler: UIViewRepresentable {
-    let disablesScrollToTop: Bool
-    let onScrollViewReady: ((UIScrollView) -> Void)?
-    let onBottomOverscrollChange: ((CGFloat) -> Void)?
+public struct ScrollToTopDisabler: UIViewRepresentable {
+    public let disablesScrollToTop: Bool
+    public let onScrollViewReady: ((UIScrollView) -> Void)?
+    public let onBottomOverscrollChange: ((CGFloat) -> Void)?
 
-    func makeUIView(context: Context) -> DisablerView {
+    public init(
+        disablesScrollToTop: Bool,
+        onScrollViewReady: ((UIScrollView) -> Void)?,
+        onBottomOverscrollChange: ((CGFloat) -> Void)?
+    ) {
+        self.disablesScrollToTop = disablesScrollToTop
+        self.onScrollViewReady = onScrollViewReady
+        self.onBottomOverscrollChange = onBottomOverscrollChange
+    }
+
+    public func makeUIView(context: Context) -> DisablerView {
         DisablerView()
     }
 
-    func updateUIView(_ uiView: DisablerView, context: Context) {
+    public func updateUIView(_ uiView: DisablerView, context: Context) {
         uiView.disablesScrollToTop = disablesScrollToTop
         uiView.onScrollViewReady = onScrollViewReady
         uiView.onBottomOverscrollChange = onBottomOverscrollChange
         uiView.configureScrollView()
     }
 
-    final class DisablerView: UIView {
+    public final class DisablerView: UIView {
         var disablesScrollToTop = false
         var onScrollViewReady: ((UIScrollView) -> Void)?
         var onBottomOverscrollChange: ((CGFloat) -> Void)? {
@@ -29,17 +40,17 @@ struct ScrollToTopDisabler: UIViewRepresentable {
         private var offsetObservation: NSKeyValueObservation?
         private var lastOverscroll: CGFloat = 0
 
-        override func didMoveToWindow() {
+        public override func didMoveToWindow() {
             super.didMoveToWindow()
             configureScrollView()
         }
 
-        override func didMoveToSuperview() {
+        public override func didMoveToSuperview() {
             super.didMoveToSuperview()
             configureScrollView()
         }
 
-        override func layoutSubviews() {
+        public override func layoutSubviews() {
             super.layoutSubviews()
             configureScrollView()
         }
@@ -93,3 +104,4 @@ struct ScrollToTopDisabler: UIViewRepresentable {
         }
     }
 }
+#endif

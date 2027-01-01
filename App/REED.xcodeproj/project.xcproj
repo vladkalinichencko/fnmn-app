@@ -20,6 +20,9 @@
     }, {
       "kind": "local",
       "path": "../Packages/REEDDesignSystem",
+    }, {
+      "kind": "local",
+      "path": "../Packages/REEDSurface",
     },
   ],
   "files": [
@@ -132,6 +135,14 @@
         }, {
           "package": "REEDDesignSystem",
           "product-name": "REEDDesignSystem",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "REEDSurface",
+          "product-name": "CardSurface",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "REEDSurface",
+          "product-name": "PlateViewer",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "Textual",
@@ -296,6 +307,14 @@
         }, {
           "package": "REEDDesignSystem",
           "product-name": "REEDDesignSystem",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "REEDSurface",
+          "product-name": "CardSurface",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "REEDSurface",
+          "product-name": "PlateViewer",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

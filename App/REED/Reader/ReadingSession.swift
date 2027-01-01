@@ -1,4 +1,5 @@
 import CorePrimitives
+import PlateViewer
 import REEDCore
 import SwiftUI
 import Textual
@@ -185,7 +186,6 @@ struct ReadingSession: View {
             maxContentWidth: containerWidth > 0 ? width.maxContentWidth(in: containerWidth) : nil,
             coordinateSpaceName: Self.column,
             tracksScrollTargets: true,
-            tracksTextLines: reader.tracksLineLayout,
             disablesScrollToTop: true,
             onScrollViewReady: { resolvedScrollView in
                 scrollViewRef = resolvedScrollView
@@ -275,11 +275,11 @@ struct ReadingSession: View {
             onContentWidthChange: { width in
                 columnWidth = width
             },
-            onTextLinesChange: { lines in
-                reader.textLinesChanged(lines)
-            },
             onProxyReady: { proxy in
                 reader.scroll = { proxy.scrollTo($0, anchor: $1) }
+            },
+            contentModifier: TextLinesListModifier(isActive: reader.tracksLineLayout) { lines in
+                reader.textLinesChanged(lines)
             }
         ) {
             articleHeader(document: document)
@@ -801,5 +801,16 @@ private struct Reveal: ViewModifier {
                     isRevealed = true
                 }
             }
+    }
+}
+
+private struct TextLinesListModifier: ViewModifier {
+    let isActive: Bool
+    let onChange: ([ClosedRange<CGFloat>]) -> Void
+
+    func body(content: Content) -> some View {
+        content.textual.onTextLinesChange(isActive: isActive) { lines in
+            onChange(lines)
+        }
     }
 }

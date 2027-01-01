@@ -1,32 +1,45 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
-struct HorizontalPan: UIGestureRecognizerRepresentable {
-    var starts: (_ translation: CGFloat) -> Bool = { _ in
-        true
-    }
-    var allowed: (_ point: CGPoint) -> Bool = { _ in
-        true
-    }
-    var changed: (CGFloat) -> Void
-    var ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+public struct HorizontalPan: UIGestureRecognizerRepresentable {
+    public var starts: (_ translation: CGFloat) -> Bool
+    public var allowed: (_ point: CGPoint) -> Bool
+    public var changed: (CGFloat) -> Void
+    public var ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+    public init(
+        starts: @escaping (_ translation: CGFloat) -> Bool = { _ in
+            true
+        },
+        allowed: @escaping (_ point: CGPoint) -> Bool = { _ in
+            true
+        },
+        changed: @escaping (CGFloat) -> Void,
+        ended: @escaping (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+    ) {
+        self.starts = starts
+        self.allowed = allowed
+        self.changed = changed
+        self.ended = ended
+    }
+
+    public func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
         Coordinator()
     }
 
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+    public func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let panRecognizer = UIPanGestureRecognizer()
         panRecognizer.delegate = context.coordinator
         return panRecognizer
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    public func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.starts = starts
         context.coordinator.allowed = allowed
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    public func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         let horizontalTranslation = recognizer.translation(in: recognizer.view).x
 
         switch recognizer.state {
@@ -41,7 +54,7 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    public final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var starts: (CGFloat) -> Bool = { _ in
             true
         }
@@ -50,7 +63,7 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
         }
         private static let backEdge: CGFloat = 24
 
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let panRecognizer = recognizer as? UIPanGestureRecognizer,
                   let hostView = panRecognizer.view else {
                 return false
@@ -81,14 +94,14 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
             return true
         }
 
-        func gestureRecognizer(
+        public func gestureRecognizer(
             _ recognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             !(otherGestureRecognizer.view is UIScrollView)
         }
 
-        func gestureRecognizer(
+        public func gestureRecognizer(
             _ recognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
@@ -102,3 +115,4 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
         }
     }
 }
+#endif

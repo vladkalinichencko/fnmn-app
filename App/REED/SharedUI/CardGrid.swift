@@ -1,3 +1,4 @@
+import CardSurface
 import REEDCore
 import REEDDesignSystem
 import SwiftUI
@@ -23,6 +24,8 @@ struct CardGrid<TopContent: View, BottomContent: View, HeaderAccessory: View>: U
     var headerAccessory: ((String) -> HeaderAccessory?)?
     var topContent: TopContent?
     var bottomContent: BottomContent?
+    var layoutPolicy: GridLayoutPolicy = .standard
+    var prefetchPolicy: GridPrefetchPolicy = .standard
     var verticalPadding: CGFloat = 0
     var usesCanvasBackground = true
 
@@ -77,6 +80,8 @@ struct CardGrid<TopContent: View, BottomContent: View, HeaderAccessory: View>: U
         } else {
             controller.makeBottomConfig = nil
         }
+        controller.layoutPolicy = layoutPolicy
+        controller.prefetchPolicy = prefetchPolicy
         controller.verticalPadding = verticalPadding
         controller.usesCanvasBackground = usesCanvasBackground
         controller.apply(sections: sections)

@@ -1,9 +1,13 @@
 import REEDDesignSystem
 import SwiftUI
 
-extension View {
+public extension View {
     func screenSearch(_ query: Binding<String>) -> some View {
+        #if os(iOS)
         searchable(text: query, placement: .navigationBarDrawer(displayMode: .automatic))
+        #else
+        searchable(text: query, placement: .automatic)
+        #endif
     }
 
     func debouncedSearch(_ query: String, into debouncedQuery: Binding<String>) -> some View {
@@ -67,17 +71,17 @@ private struct SearchResultsOverlay<Results: View>: ViewModifier {
     }
 }
 
-struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
-    let query: String
-    let searching: Bool
-    let empty: Bool
-    var summary: String?
-    var incomplete = false
+public struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
+    public let query: String
+    public let searching: Bool
+    public let empty: Bool
+    public var summary: String?
+    public var incomplete: Bool
     @AppStorage(ItemLayout.storageKey) private var layout = ItemLayout.grid
-    @ViewBuilder let headerAccessory: () -> HeaderAccessory
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder public let headerAccessory: () -> HeaderAccessory
+    @ViewBuilder public let content: () -> Content
 
-    init(
+    public init(
         query: String,
         searching: Bool,
         empty: Bool,
@@ -95,7 +99,7 @@ struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
         self.content = content
     }
 
-    var body: some View {
+    public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: REEDSpacing.section) {
                 content()
@@ -155,7 +159,7 @@ struct SearchResultsList<Content: View, HeaderAccessory: View>: View {
     }
 }
 
-extension SearchResultsList where HeaderAccessory == EmptyView {
+public extension SearchResultsList where HeaderAccessory == EmptyView {
     init(
         query: String,
         searching: Bool,

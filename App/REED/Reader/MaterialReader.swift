@@ -1,4 +1,5 @@
 import CorePrimitives
+import PlateViewer
 import REEDCore
 import SwiftUI
 import Textual

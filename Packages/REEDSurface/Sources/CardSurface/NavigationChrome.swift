@@ -1,7 +1,7 @@
 import REEDDesignSystem
 import SwiftUI
 
-extension View {
+public extension View {
     func leadingNavigationTitle(_ title: String) -> some View {
         modifier(
             LeadingNavigationTitle(title: title) {
@@ -11,11 +11,16 @@ extension View {
     }
 }
 
-struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
-    let title: String
-    @ViewBuilder let accessory: () -> Accessory
+public struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
+    public let title: String
+    @ViewBuilder public let accessory: () -> Accessory
 
-    func body(content: Content) -> some View {
+    public init(title: String, @ViewBuilder accessory: @escaping () -> Accessory) {
+        self.title = title
+        self.accessory = accessory
+    }
+
+    public func body(content: Content) -> some View {
         content
             .navigationTitle(title)
             #if targetEnvironment(macCatalyst)
@@ -33,7 +38,7 @@ struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
                         accessory()
                     }
                 }
-                #else
+                #elseif os(iOS)
                 ToolbarItem(placement: .largeTitle) {
                     HStack(spacing: 10) {
                         Text(title)
@@ -43,15 +48,28 @@ struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                #else
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.headline.weight(.semibold))
+                            .lineLimit(1)
+                        accessory()
+                    }
+                }
                 #endif
             }
     }
 }
 
-struct SettingsToolbarButton: View {
-    let action: () -> Void
+public struct SettingsToolbarButton: View {
+    public let action: () -> Void
 
-    var body: some View {
+    public init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             Label("Settings", systemImage: "gearshape")
                 .foregroundStyle(.primary)
@@ -60,11 +78,16 @@ struct SettingsToolbarButton: View {
     }
 }
 
-struct CloudStatusIcon: View {
-    let label: String
-    var failed = false
+public struct CloudStatusIcon: View {
+    public let label: String
+    public var failed: Bool
 
-    var body: some View {
+    public init(label: String, failed: Bool = false) {
+        self.label = label
+        self.failed = failed
+    }
+
+    public var body: some View {
         Image(systemName: failed ? "exclamationmark.icloud" : "icloud.and.arrow.down")
             .font(.title3)
             .foregroundStyle(.orange)

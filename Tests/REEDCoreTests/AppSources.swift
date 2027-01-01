@@ -7,12 +7,17 @@ enum AppSources {
         let root = sequence(first: url.deletingLastPathComponent(), next: { $0.deletingLastPathComponent() })
             .first(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent("App").path) })
         let app = try XCTUnwrap(root?.appending(path: "App/REED"), "The test needs the repository root: App/ beside Package.swift.")
-        let files = FileManager.default
-            .enumerator(at: app, includingPropertiesForKeys: nil)?
-            .allObjects
-            .compactMap { $0 as? URL }
-            .filter { $0.pathExtension == "swift" }
-        return try XCTUnwrap(files, "The test needs the app's sources under App/REED.")
+        let surface = try XCTUnwrap(root?.appending(path: "Packages/REEDSurface/Sources"), "The test needs Packages/REEDSurface/Sources.")
+        var collected: [URL] = []
+        for directory in [app, surface] {
+            let files = FileManager.default
+                .enumerator(at: directory, includingPropertiesForKeys: nil)?
+                .allObjects
+                .compactMap { $0 as? URL }
+                .filter { $0.pathExtension == "swift" } ?? []
+            collected.append(contentsOf: files)
+        }
+        return collected
     }
 
     static func file(named name: String) throws -> URL {
