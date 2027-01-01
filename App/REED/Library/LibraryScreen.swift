@@ -7,7 +7,7 @@ struct LibraryScreen: View {
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @Environment(LibraryDialogs.self) private var dialogs
-    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+    @Environment(AppSyncPort.self) private var lifecycle
     @Environment(\.openURL) private var openURL
     @AppStorage("collectionGrouping") private var grouping = LibraryGrouping.albums
     @AppStorage("collectionSort") private var sort = GroupSort.standard
@@ -15,57 +15,52 @@ struct LibraryScreen: View {
     @State private var query = ""
 
     var body: some View {
-        @Bindable var navigation = navigation
-        RouteStack(path: $navigation.library) {
-            Group {
-                if layout == .grid {
-                    LibraryCardGrid(
-                        grouping: $grouping,
-                        sort: $sort,
-                        handleSelect: handleGridSelect
-                    )
-                } else {
-                    ScrollView {
-                        sections
-                    }
-                    .reedCanvasBackground()
-                }
-            }
-            .searchResults(query: $query) { searchQuery in
-                SearchResults(
-                    query: searchQuery,
-                    groups: self.librarySearchGroups
+        Group {
+            if layout == .grid {
+                LibraryCardGrid(
+                    grouping: $grouping,
+                    sort: $sort,
+                    handleSelect: handleGridSelect
                 )
-            }
-            .screenSearch($query)
-            .itemSelection()
-            .navigationTitle("Library")
-            .appRefresh(title: "Library")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    SettingsToolbarButton {
-                        dialogs.send(.openSettings)
-                    }
+            } else {
+                ScrollView {
+                    sections
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Link", systemImage: "link") {
-                            dialogs.send(.addLink(""))
-                        }
-                        Button("File", systemImage: "doc") {
-                            dialogs.send(.pickFile)
-                        }
-                        Button("New Collection", systemImage: "rectangle.stack.badge.plus") {
-                            dialogs.send(.nameAlbum(adding: nil))
-                        }
-                    } label: {
-                        Label("Add", systemImage: "plus")
-                            .foregroundStyle(.primary)
-                    }
+                .reedCanvasBackground()
+            }
+        }
+        .searchResults(query: $query) { searchQuery in
+            SearchResults(
+                query: searchQuery,
+                groups: self.librarySearchGroups
+            )
+        }
+        .screenSearch($query)
+        .itemSelection()
+        .navigationTitle("Library")
+        .appRefresh(title: "Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                SettingsToolbarButton {
+                    dialogs.send(.openSettings)
                 }
             }
-        } destination: { route in
-            RouteScreen(route: route)
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Link", systemImage: "link") {
+                        dialogs.send(.addLink(""))
+                    }
+                    Button("File", systemImage: "doc") {
+                        dialogs.send(.pickFile)
+                    }
+                    Button("New Collection", systemImage: "rectangle.stack.badge.plus") {
+                        dialogs.send(.nameAlbum(adding: nil))
+                    }
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .foregroundStyle(.primary)
+                }
+            }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -93,7 +88,7 @@ struct LibraryScreen: View {
         @Environment(LibraryModel.self) private var library
         @Environment(ImportJobs.self) private var imports
         @Environment(LibraryDialogs.self) private var dialogs
-        @Environment(AppLifecycleCoordinator.self) private var lifecycle
+        @Environment(AppSyncPort.self) private var lifecycle
         @Environment(\.itemSelection) private var selection
 
         var body: some View {

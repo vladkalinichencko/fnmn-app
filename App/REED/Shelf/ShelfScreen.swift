@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ShelfScreen: View {
     @Environment(LibraryModel.self) private var library
-    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+    @Environment(AppSyncPort.self) private var lifecycle
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
     @AppStorage("libraryLayout") private var layout = ItemLayout.grid
@@ -13,23 +13,18 @@ struct ShelfScreen: View {
     @State private var contentWidth: CGFloat = 0
 
     var body: some View {
-        @Bindable var navigation = navigation
-        RouteStack(path: $navigation.shelf) {
-            shelfContent
-                .searchResults(query: $query) { searchQuery in
-                    SearchResults(
-                        query: searchQuery,
-                        include: self.shelfHit,
-                        groups: self.shelfGroups
-                    )
-                }
-                .screenSearch($query)
-                .itemSelection()
-                .navigationTitle("Shelf")
-                .appRefresh(title: "Shelf")
-        } destination: { route in
-            RouteScreen(route: route)
-        }
+        shelfContent
+            .searchResults(query: $query) { searchQuery in
+                SearchResults(
+                    query: searchQuery,
+                    include: self.shelfHit,
+                    groups: self.shelfGroups
+                )
+            }
+            .screenSearch($query)
+            .itemSelection()
+            .navigationTitle("Shelf")
+            .appRefresh(title: "Shelf")
     }
 
     @ViewBuilder

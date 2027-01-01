@@ -1,5 +1,17 @@
 import Foundation
 
+public struct ImportStep: Equatable, Sendable {
+    public let text: String
+    public let fraction: Double?
+    public let symbol: String
+
+    public init(text: String, fraction: Double?, symbol: String) {
+        self.text = text
+        self.fraction = fraction
+        self.symbol = symbol
+    }
+}
+
 public struct ServerWarning: Decodable, Equatable, Sendable {
     public let userFacingIssue: UserFacingIssue
 

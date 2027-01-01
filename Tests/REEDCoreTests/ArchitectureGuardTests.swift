@@ -388,11 +388,7 @@ final class ArchitectureGuardTests: XCTestCase {
     }
 
     func testImportActivityDoesNotSwallowTaskSubmissionFailure() throws {
-        let activityURL = try AppSources.file(named: "LibraryModel.swift")
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "Activity/ImportActivity.swift")
+        let activityURL = try AppSources.file(named: "ImportActivity.swift")
         let source = try String(contentsOf: activityURL, encoding: .utf8)
         XCTAssertFalse(
             source.contains("try? await BGTaskScheduler.shared.submitTaskRequest"),

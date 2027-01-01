@@ -66,24 +66,9 @@
       "name": "Sources",
       "children": [
         { "path": "Share/ShareViewController.swift", "index": true, "target-membership": [ "Share/compile-sources" ] },
-        {
-          "path": "Activity/ImportActivityAttributes.swift",
-          "index": true,
-          "target-membership": [
-            "REED/compile-sources",
-            "Activity/compile-sources",
-          ],
-        },
-        { "path": "Activity/ImportActivity.swift", "index": true, "target-membership": [ "REED/compile-sources" ] },
+        { "path": "REED/Import/ImportActivityAttributes.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         { "path": "Activity/ImportActivityWidget.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
-        {
-          "path": "Activity/WidgetSnapshot.swift",
-          "index": true,
-          "target-membership": [
-            "REED/compile-sources",
-            "Activity/compile-sources",
-          ],
-        },
+        { "path": "REED/Widget/WidgetSnapshot.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         { "path": "Activity/ContinueWidget.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         {
           "path": "Activity/WidgetLayout.swift",

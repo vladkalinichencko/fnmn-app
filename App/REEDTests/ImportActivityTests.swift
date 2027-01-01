@@ -1,3 +1,4 @@
+import REEDCore
 import XCTest
 @testable import REED
 

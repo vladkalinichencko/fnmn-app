@@ -24,38 +24,44 @@ Every derived screen projection (Continue, Unsorted, Collections, Sources, Autho
 
 | Module | Contents | Dependencies |
 |---|---|---|
-| `REEDCore` (root Swift package) | Document and library models, `LibraryChange` and `ProgressChange` reducers, `LibraryQueries`, Markdown and LaTeX block parsing, folding, RSVP `SpeedText`, `NarrationState`, `AIHandoff`, `UserFacingIssue`, `LibraryStoragePort`, `PerArticleState`, `LocalCatalogCache`, `JournalAudit`, `DeliveryArchive`, `SearchIndex`. Pure Swift with zero SwiftUI or UIKit imports, tested via `swift test`. | Foundation, SQLite3, CryptoKit |
-| `REED` (`App/REED`) | `LibraryModel`, `LibraryImporter`, `ImportJobs`, `DeliverySync`, `LibrarySync`, `ServerClient`, `ImageFiles`, two-tab shell (`Library` and `Shelf`), reader, video, audio narration, settings, and App Intents. | REEDCore, Textual |
+| `CorePrimitives` (root Swift package, Layer 0) | Reusable 4L effectors and contracts: `EpochFence`, `SerialPass`, `DebouncedTask`, `SingleFlight`, `TimelineSync`, `SyncableRecord`, `FeatureReducer`. Zero domain or UI dependencies, tested via `swift test`. | Foundation, Observation |
+| `FolderSync` (root Swift package, Layer 1) | Reusable 4L folder and iCloud sync adapters: `PosixStatScanner` (`lstat` + `SF_DATALESS`), `CloudConflictQuery` and `UbiquityMetadataWatcher` (`NSMetadataQuery`), `CoordinatedFileIO` (`NSFileCoordinator`). Zero REED domain references. | CorePrimitives, Foundation |
+| `MediaPipeline` (root Swift package, Layer 1) | Reusable 4L ImageIO thumbnail generator (`ImageThumbnailer`). Zero REED domain references. | CorePrimitives, Foundation, ImageIO |
+| `REEDCore` (root Swift package, Layer 2) | Document and library models, `LibraryChange` and `ProgressChange` reducers, `LibraryQueries`, Markdown and LaTeX block parsing, folding, RSVP `SpeedText`, `NarrationState`, `AIHandoff`, `UserFacingIssue`, `LibraryStoragePort`, `PerArticleState`, `LocalCatalogCache`, `JournalAudit`, `DeliveryArchive`, `SearchIndex`, `DeviceIdentity`, `ImportStep`. Pure Swift with zero SwiftUI or UIKit imports, tested via `swift test`. | CorePrimitives, FolderSync, MediaPipeline, Foundation, SQLite3, CryptoKit |
+| `REED` (`App/REED`) | Layered app modules (`PlateViewer` -> `Store`/`Sync`/`Server`/`Import`/`SharedUI` -> `Library`/`Shelf`/`Reader`/`Video`/`Settings`/`Intents`/`Widget` -> `App` shell) verified acyclic and strictly downward by `arch/check.py`. | CorePrimitives, FolderSync, MediaPipeline, REEDCore, REEDDesignSystem, Textual |
 | `REEDServer` (`App/REEDServer`) | Native SwiftUI macOS menu-bar companion app (`REED Server.app`, `LSUIElement = true`) managing the local Python service, Tailscale Funnel, URL and file submission, and active jobs via `REEDServerCore` (`ServerState`, `ServerReducer`, `ServerCoordinator`, `ServerControlPort`). | Foundation, SwiftUI, AppKit |
 | `Textual` (`Vendor/Textual`) | SwiftUI Markdown, formula, Prism code highlighting, and table rendering. Vendored copy of Guille Gonzalez's library (MIT) extended with `textualSelectionMenu` for reader plate actions. | SwiftUIMath, swift-concurrency-extras |
 | `SwiftUIMath` (`Vendor/SwiftUIMath`) | Native LaTeX formula typesetting (MIT) extended with `\underbrace{...}`, additional delimiter and matrix environments, and OCR command-join support using Latin Modern math fonts. | None |
 | `Share` (`App/Share`) | Headless Share Extension accepting URLs (`public.url`), PDFs (`com.adobe.pdf`), EPUBs (`org.idpf.epub-container`), and images (`public.image`), storing captures in `CaptureInbox` inside the shared app group and launching `reed://inbox`. | REEDCore |
-| `Activity` (`App/Activity`) | Import Live Activity (`BGContinuedProcessingTask`) and `ContinueWidget` reading `WidgetSnapshot` from `group.local.reed.reader`. | REEDCore, WidgetKit |
+| `Activity` (`App/Activity`) | Import Live Activity (`BGContinuedProcessingTask`) and `ContinueWidget` reading `WidgetSnapshot` from `group.local.reed.reader`. | REEDDesignSystem, WidgetKit |
 
-The app links `REEDCore` as a local Swift package so `public` marks a compiler-checked module boundary shared identically between `swift test` and the Xcode targets.
+The app links `CorePrimitives`, `FolderSync`, `MediaPipeline`, and `REEDCore` as local Swift package targets so `public` marks a compiler-checked module boundary shared identically between `swift test` and the Xcode targets. Architectural grammar, cycle freedom, layer direction, boundary isolation, and SwiftUI hot-path rules are verified by `python3 arch/check.py`.
 
 ## App file layout
 
 ```text
 App/REED/
-  App/        REEDApp, Shell (2-tab Library + Shelf, WindowNavigation), AppRefresh, CardColumns,
-              DisclosureChevron, Features, Tokens
-  Store/      LibraryModel, LoadState, ImageFiles (bounded single-flight image pipeline)
-  Sync/       JournalSync, DeliverySync, LibrarySync, CloudFolder
-  Import/     ImportJobs, LibraryImporter
-  Server/     ServerLink, ServerPort, ServerClient, ServerConnection + Keychain
-  Library/    LibraryScreen, ArrangedItems, Collections (AlbumFan, AlbumPicker), ItemTile, ItemList,
-              ItemSelection, LibraryDialogs, OpenOriginal, ScreenSearch, SearchResults, HighlightedText
-  Reader/     ItemScreen, ReaderCoordinator, MaterialReader, ReadingSession, BlockView, ReadingLineView,
-              AudioNarrationPlayer, AudioNarrationView, SpeedReader, PlatePager, FindBar, LiveCropView,
-              MediaViewer, MarkedMarkdown, MarkdownStyles, ReaderSettings, HorizontalPan, ChatGPTHandoff
-  Video/      VideoCoordinator, VideoReaderView
-  Shelf/      ShelfScreen, AnnotationList
-  Settings/   SettingsScreen, LibraryFolderScreen
-  Intents/    ReadingIntents
+  PlateViewer/ PlateScrollList, HorizontalPan (Layer 1 reusable plate primitives)
+  Store/       LibraryModel, LoadState, ImageFiles, NavigationState, AppSyncPort, LibraryDialogs, AppToast, Features
+  Sync/        JournalSync, DeliverySync, LibrarySync, LibraryImporter, Original
+  Import/      ImportJobs, ImportActivity, ImportActivityAttributes
+  Server/      ServerLink, ServerPort, ServerClient (incl. YouTubeOEmbedClient), ServerConnection + Keychain, ChatGPTHandoff
+  SharedUI/    AppRefresh, PlateView, ReaderAppearance, ItemTile, ItemList, CardGrid, CardCollectionCell,
+               ItemSelection, OpenOriginal, ScreenSearch, SearchResults, HighlightedText
+  Library/     LibraryScreen, ArrangedItems, Collections (AlbumFan, AlbumPicker)
+  Reader/      ReaderCoordinator, MaterialReader, ReadingSession, BlockView, ReadingLineView,
+               AudioNarrationPlayer, AudioNarrationView, SpeedReader, FindBar, LiveCropView,
+               MediaViewer, MarkedMarkdown, MarkdownStyles, ReaderSettings
+  Video/       VideoCoordinator, VideoReaderView
+  Shelf/       ShelfScreen
+  Settings/    SettingsScreen, LibraryFolderScreen
+  Intents/     ReadingIntents
+  Widget/      WidgetSnapshot, WidgetSnapshotBuilder
+  App/         REEDApp, Shell (AppShell, RouteStack, RouteScreen), ItemScreen (item router),
+               LibraryDialogsView, ScrollBench
 
 App/REEDServer/
-  Sources/REEDServer/       REEDServerApp, ServerMenuView, ServerTheme
+  Sources/REEDServer/       REEDServerApp, ServerMenuView
   Sources/REEDServerCore/   ServerState, ServerReducer, ServerCoordinator, ServerControlPort,
                             ServerModels, LiveServerControlAdapter
 ```

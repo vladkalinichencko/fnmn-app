@@ -138,12 +138,6 @@ extension ServerJob {
     }
 }
 
-struct ImportStep: Equatable, Sendable {
-    let text: String
-    let fraction: Double?
-    let symbol: String
-}
-
 struct ServerClient: ServerPort {
     static let defaultSession: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -381,7 +375,7 @@ struct ServerClient: ServerPort {
     private func authorizedRequest(path: String, connection: ServerConnection) -> URLRequest {
         var urlRequest = URLRequest(url: connection.endpoint.appending(path: path))
         urlRequest.timeoutInterval = 15
-        urlRequest.setValue(JournalSync.deviceID, forHTTPHeaderField: "X-REED-Device")
+        urlRequest.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-REED-Device")
         urlRequest.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         return urlRequest
     }

@@ -117,16 +117,29 @@ struct REEDApp: App {
     @State private var server: ServerLink
     @State private var imports: ImportJobs
     @State private var lifecycle: AppLifecycleCoordinator
+    @State private var syncPort: AppSyncPort
 
     init() {
         let library = LibraryModel()
         let server = ServerLink()
         let imports = ImportJobs(library: library, server: server)
         let lifecycle = AppLifecycleCoordinator(library: library, imports: imports)
+        let syncPort = AppSyncPort(
+            isCheckingImports: {
+                lifecycle.isCheckingImports
+            },
+            requestSync: {
+                lifecycle.requestSync()
+            },
+            sync: {
+                await lifecycle.sync()
+            }
+        )
         _library = State(initialValue: library)
         _server = State(initialValue: server)
         _imports = State(initialValue: imports)
         _lifecycle = State(initialValue: lifecycle)
+        _syncPort = State(initialValue: syncPort)
     }
 
     var body: some Scene {
@@ -136,6 +149,7 @@ struct REEDApp: App {
                 .environment(server)
                 .environment(imports)
                 .environment(lifecycle)
+                .environment(syncPort)
                 .tint(REEDColor.accent)
         }
     }

@@ -8,11 +8,6 @@ enum Signposts {
     static let library = OSSignposter(subsystem: "local.reed.reader", category: .pointsOfInterest)
 }
 
-enum Original: Equatable {
-    case web(URL)
-    case file(URL)
-}
-
 enum LibraryPhase: Equatable {
     case loading
     case needsFolder

@@ -319,7 +319,8 @@ def parse_swift_files(root: Path, rel_paths: list[str]) -> list[SwiftFileIR]:
     current_path: str | None = None
     current_lines: list[str] = []
 
-    for line in res.stderr.splitlines():
+    combined = res.stderr if res.stderr.strip() else res.stdout
+    for line in combined.splitlines():
         if line.startswith('(source_file "'):
             if current_path is not None:
                 chunks.append((current_path, current_lines))

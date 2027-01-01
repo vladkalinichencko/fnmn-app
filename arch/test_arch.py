@@ -12,7 +12,8 @@ if str(ARCH_DIR) not in sys.path:
     sys.path.insert(0, str(ARCH_DIR))
 
 from rules import run_audit
-from swift_ast import FuncDecl, PropertyDecl, SwiftFileIR, TypeDecl
+from swift_ast import FuncDecl, PropertyDecl, SwiftFileIR, TypeDecl, parse_swift_files
+from tempfile import TemporaryDirectory
 
 
 def _manifest() -> dict:
@@ -102,6 +103,27 @@ class ArchRulesTests(unittest.TestCase):
         res = run_audit([file_ir], [], _manifest())
         hot_hits = [v for v in res.violations if v.rule == "swiftui_hot_path"]
         self.assertEqual(len(hot_hits), 3)
+
+    def test_swift_parser_preserves_top_level_access_and_ignores_nested_shadowing(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Library" / "Sample.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "struct SampleScreen {\n"
+                "    private var hidden = 0\n"
+                "    enum State {\n"
+                "        case idle\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/Library/Sample.swift"])
+            self.assertEqual(len(parsed), 1)
+            by_name = {t.name: t for t in parsed[0].types}
+            self.assertEqual(by_name["SampleScreen"].access, "internal")
+            self.assertTrue(by_name["SampleScreen"].is_top_level)
+            self.assertFalse(by_name["State"].is_top_level)
 
 
 if __name__ == "__main__":

@@ -2,32 +2,6 @@ import REEDCore
 import SwiftUI
 import REEDDesignSystem
 
-enum CollectionMembership: Equatable {
-    case none
-    case partial
-    case all
-
-    static func state(
-        of itemIDs: [String],
-        in collectionName: String,
-        albumsOf: (String) -> [String]
-    ) -> CollectionMembership {
-        guard !itemIDs.isEmpty else {
-            return .none
-        }
-        let matchingCount = itemIDs.filter { itemID in
-            albumsOf(itemID).contains(collectionName)
-        }.count
-        if matchingCount == 0 {
-            return .none
-        }
-        if matchingCount == itemIDs.count {
-            return .all
-        }
-        return .partial
-    }
-}
-
 struct AlbumTile: View {
     let album: AlbumSummary
     var membership: CollectionMembership?

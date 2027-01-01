@@ -918,7 +918,8 @@ final class ReaderStateTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let readerDir = repoRoot.appending(path: "App/REED/Reader")
-        let plateScrollSource = try String(contentsOf: readerDir.appending(path: "PlateScrollList.swift"), encoding: .utf8)
+        let plateViewerDir = repoRoot.appending(path: "App/REED/PlateViewer")
+        let plateScrollSource = try String(contentsOf: plateViewerDir.appending(path: "PlateScrollList.swift"), encoding: .utf8)
         let lineViewSource = try String(contentsOf: readerDir.appending(path: "ReadingLineView.swift"), encoding: .utf8)
         let sessionSource = try String(contentsOf: readerDir.appending(path: "ReadingSession.swift"), encoding: .utf8)
 

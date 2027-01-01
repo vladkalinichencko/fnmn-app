@@ -1,6 +1,11 @@
 import REEDCore
 import Foundation
 
+enum Original: Equatable {
+    case web(URL)
+    case file(URL)
+}
+
 @MainActor
 final class LibraryImporter {
     typealias Write = (

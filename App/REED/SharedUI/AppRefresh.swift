@@ -54,7 +54,7 @@ private struct LeadingNavigationTitle<Accessory: View>: ViewModifier {
 
 private struct AppRefresh: ViewModifier {
     @Environment(LibraryModel.self) private var library
-    @Environment(AppLifecycleCoordinator.self) private var lifecycle
+    @Environment(AppSyncPort.self) private var lifecycle
     let title: String
 
     func body(content: Content) -> some View {

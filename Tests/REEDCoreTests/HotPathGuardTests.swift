@@ -48,8 +48,7 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testLibraryImporterDoesNotHashFolderNamesInsideWriteClosure() throws {
-        let importerURL = try repoRoot()
-            .appending(path: "App/REED/Import/LibraryImporter.swift")
+        let importerURL = try AppSources.file(named: "LibraryImporter.swift")
         let source = try String(contentsOf: importerURL, encoding: .utf8)
         let pruneBody = try XCTUnwrap(declarationBody("private func pruneMissingItems(", in: source))
         let writeBody = try XCTUnwrap(declarationBody("try await write(true)", in: pruneBody))

@@ -12,13 +12,7 @@ final class JournalSync {
     }
 
     static var deviceID: String {
-        if let storedDeviceID = UserDefaults.standard.string(forKey: "deviceID") {
-            return storedDeviceID
-        }
-
-        let generatedDeviceID = UUID().uuidString
-        UserDefaults.standard.set(generatedDeviceID, forKey: "deviceID")
-        return generatedDeviceID
+        DeviceIdentity.current
     }
 
     func record(_ change: JournalEvent.Change) {

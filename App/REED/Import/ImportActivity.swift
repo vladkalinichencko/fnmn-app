@@ -2,6 +2,7 @@
 import BackgroundTasks
 #endif
 import Foundation
+import REEDCore
 
 @MainActor
 protocol ImportActivityTask: AnyObject {
