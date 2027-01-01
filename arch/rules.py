@@ -112,7 +112,7 @@ def _check_swift_graph(
                 preview_b = ", ".join(rev_syms[:4])
                 violations.append(
                     Violation(
-                        rule="graph_cycles",
+                        rule="topology",
                         severity="error",
                         module=src,
                         file_path=f"{src} <-> {dst}",
@@ -126,7 +126,7 @@ def _check_swift_graph(
             preview = ", ".join(sym_list[:5])
             violations.append(
                 Violation(
-                    rule="layer_direction",
+                    rule="topology",
                     severity="error",
                     module=src,
                     file_path=f"{src} -> {dst}",
@@ -139,7 +139,7 @@ def _check_swift_graph(
             preview = ", ".join(sym_list[:5])
             violations.append(
                 Violation(
-                    rule="layer_direction",
+                    rule="topology",
                     severity="error",
                     module=src,
                     file_path=f"{src} -> {dst}",
@@ -164,7 +164,7 @@ def _check_python_graph(
         for line in py_file.has_blind_except:
             violations.append(
                 Violation(
-                    rule="python_hygiene",
+                    rule="role_boundary",
                     severity="error",
                     module=f"server/{py_file.module}",
                     file_path=py_file.path,
@@ -193,7 +193,7 @@ def _check_python_graph(
         if is_upward:
             violations.append(
                 Violation(
-                    rule="layer_direction",
+                    rule="topology",
                     severity="error",
                     module=f"server/{src}",
                     file_path=f"server/{src} -> server/{dst}",
@@ -218,7 +218,7 @@ def _check_engine_purity(files: list[SwiftFileIR], manifest: dict) -> list[Viola
         for sym in leaks:
             violations.append(
                 Violation(
-                    rule="engine_purity",
+                    rule="topology",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
@@ -250,7 +250,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
             if hits:
                 violations.append(
                     Violation(
-                        rule="boundary_isolation",
+                        rule="role_boundary",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -271,7 +271,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
             if len(touched_categories) >= 2 and tdecl.role != "Adapter":
                 violations.append(
                     Violation(
-                        rule="level_separation",
+                        rule="role_boundary",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -287,7 +287,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                     if hits:
                         violations.append(
                             Violation(
-                                rule="level_separation",
+                                rule="role_boundary",
                                 severity="error",
                                 module=file_ir.module,
                                 file_path=file_ir.path,
@@ -302,7 +302,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                 if bad:
                     violations.append(
                         Violation(
-                            rule="level_separation",
+                            rule="role_boundary",
                             severity="error",
                             module=file_ir.module,
                             file_path=file_ir.path,
@@ -319,7 +319,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                     if bad:
                         violations.append(
                             Violation(
-                                rule="level_separation",
+                                rule="role_boundary",
                                 severity="error",
                                 module=file_ir.module,
                                 file_path=file_ir.path,
@@ -335,7 +335,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                 if bad:
                     violations.append(
                         Violation(
-                            rule="level_separation",
+                            rule="role_boundary",
                             severity="error",
                             module=file_ir.module,
                             file_path=file_ir.path,
@@ -356,7 +356,7 @@ def _check_unified_primitives(files: list[SwiftFileIR]) -> list[Violation]:
             if tdecl.name.startswith("Reusable"):
                 violations.append(
                     Violation(
-                        rule="unified_primitives",
+                        rule="state_primitives",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -370,7 +370,7 @@ def _check_unified_primitives(files: list[SwiftFileIR]) -> list[Violation]:
             if file_ir.module != "CorePrimitives" and MANUAL_EPOCH_RE.search(raw_line):
                 violations.append(
                     Violation(
-                        rule="unified_primitives",
+                        rule="state_primitives",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -382,7 +382,7 @@ def _check_unified_primitives(files: list[SwiftFileIR]) -> list[Violation]:
             if IS_LOADING_PROP_RE.search(raw_line):
                 violations.append(
                     Violation(
-                        rule="unified_primitives",
+                        rule="state_primitives",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -407,7 +407,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
             if "AnyView(" in raw_line or ": AnyView" in raw_line:
                 violations.append(
                     Violation(
-                        rule="swiftui_hot_path",
+                        rule="render_value",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -419,7 +419,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
             if FOREACH_ENUMERATED_RE.search(raw_line):
                 violations.append(
                     Violation(
-                        rule="swiftui_hot_path",
+                        rule="render_value",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -431,7 +431,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
             if is_scroll_item and "GeometryReader" in raw_line:
                 violations.append(
                     Violation(
-                        rule="swiftui_hot_path",
+                        rule="render_value",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -449,7 +449,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
                     if prop.is_stored and prop.is_closure and not prop.name.startswith("content"):
                         violations.append(
                             Violation(
-                                rule="swiftui_hot_path",
+                                rule="render_value",
                                 severity="error",
                                 module=file_ir.module,
                                 file_path=file_ir.path,
@@ -462,7 +462,7 @@ def _check_swiftui_hot_paths(files: list[SwiftFileIR], manifest: dict) -> list[V
             if "AsyncImage" in t_tokens:
                 violations.append(
                     Violation(
-                        rule="swiftui_hot_path",
+                        rule="render_value",
                         severity="error",
                         module=file_ir.module,
                         file_path=file_ir.path,
@@ -520,11 +520,16 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             if any(f.name.split("(")[0].endswith(s) for s in reducer_suffixes)
         ]
 
+        pure_types = [
+            t for t in top_types
+            if t.role in ("Reducer", "Selector")
+        ]
+
         if swiftui_views and observable_types:
             names = ", ".join(t.name for t in observable_types)
             violations.append(
                 Violation(
-                    rule="file_role_cohesion",
+                    rule="role_boundary",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
@@ -538,7 +543,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             names = ", ".join(t.name for t in uikit_bridges)
             violations.append(
                 Violation(
-                    rule="file_role_cohesion",
+                    rule="role_boundary",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
@@ -552,7 +557,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             names = ", ".join(t.name for t in driver_classes)
             violations.append(
                 Violation(
-                    rule="file_role_cohesion",
+                    rule="role_boundary",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
@@ -566,7 +571,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             names = ", ".join(f.name.split("(")[0] for f in reducers)
             violations.append(
                 Violation(
-                    rule="file_role_cohesion",
+                    rule="role_boundary",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
@@ -580,13 +585,27 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
             names = ", ".join(t.name for t in adapters)
             violations.append(
                 Violation(
-                    rule="file_role_cohesion",
+                    rule="role_boundary",
                     severity="error",
                     module=file_ir.module,
                     file_path=file_ir.path,
                     line=adapters[0].line,
                     symbol=adapters[0].name,
                     message=f"File mixes SwiftUI View with IO Adapter ({names}); isolate adapter from UI",
+                )
+            )
+
+        if (pure_types or reducers) and adapters:
+            names = ", ".join(t.name for t in adapters)
+            violations.append(
+                Violation(
+                    rule="role_boundary",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=adapters[0].line,
+                    symbol=adapters[0].name,
+                    message=f"File mixes pure Reducer/Selector with IO Adapter ({names}); keep pure logic separate from IO",
                 )
             )
 

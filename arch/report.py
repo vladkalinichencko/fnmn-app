@@ -22,15 +22,10 @@ def format_terminal_report(result: AuditResult) -> str:
         "-" * 72,
     ]
     all_rules = [
-        "graph_cycles",
-        "layer_direction",
-        "engine_purity",
-        "boundary_isolation",
-        "level_separation",
-        "unified_primitives",
-        "swiftui_hot_path",
-        "file_role_cohesion",
-        "python_hygiene",
+        "topology",
+        "role_boundary",
+        "state_primitives",
+        "render_value",
     ]
     for rule in all_rules:
         e_count = by_rule.get(rule, 0)

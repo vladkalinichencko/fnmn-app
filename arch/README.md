@@ -1,16 +1,13 @@
 # REED Architecture Verifier (`arch/`)
 
-Compiler-backed architectural grammar verifier and visualizer for REED and the 4L module ecosystem.
+Compiler-backed architectural verifier for REED and the 4L module ecosystem.
 
-Parses all Swift sources with `xcrun swiftc -swift-version 6 -parse-as-library -dump-parse` and Python server sources with `ast`, checking structural and grammatical invariants rather than arbitrary line-count ceilings:
+Parses all Swift sources with `xcrun swiftc -swift-version 6 -parse-as-library -dump-parse` and Python server sources with `ast`, collapsing structural constraints into four orthogonal axioms designed so there is one obvious place and shape for every piece of code:
 
-- `graph_cycles` — zero mutual dependencies between modules or app areas.
-- `layer_direction` — dependencies point strictly downward (`Layer 4 -> 3 -> 2 -> 1 -> 0`) with zero sideways feature coupling.
-- `engine_purity` — reusable 4L engine modules never reference REED domain types.
-- `boundary_isolation` — raw OS/IO APIs (`lstat`, `NSMetadataQuery`, `URLSession`, `SecItem*`, `WKWebView`, `CGImageSource*`, `BGTaskScheduler`) live strictly inside declared adapter files.
-- `level_separation` — orchestrators do not mix multiple raw OS channels, views do not call raw IO, and pure leaves (`Reducer`, `Selector`) remain side-effect free.
-- `unified_primitives` — replaces ad-hoc generation counters with `CorePrimitives` effectors, bans `isLoading` booleans, and bans redundant `Reusable*` prefixes.
-- `swiftui_hot_path` — prevents SwiftUI scroll re-evaluation traps (`AnyView`, `GeometryReader` in scroll rows, `ForEach(.enumerated())`, stored closure properties on scroll-item views, `AsyncImage`).
+1. **`topology` (One place).** Acyclic, strictly downward layers (`4 -> 3 -> 2 -> 1 -> 0`) across Swift and Python, zero sideways feature coupling, and zero REED domain types inside reusable Layer 0–1 engines.
+2. **`role_boundary` (One role per file, one adapter per channel).** Every file owns one role (pure logic, `@Observable` orchestrator, SwiftUI `View`, or OS/UIKit/WebKit/AVKit adapter). Raw system IO stays inside declared adapters, pure leaves never touch side effects, and the Python server never swallows errors with blind `except Exception`.
+3. **`state_primitives` (One state model, one timing primitive).** Waiting states are explicit phase enums (no `isLoading` booleans), concurrency races reuse `CorePrimitives` effectors (no ad-hoc `+= 1` epoch counters), and primitives are named by what they do (no `Reusable*` prefixes).
+4. **`render_value` (Predictable frame cost).** Scroll-item views remain value-comparable without stored closures, `AnyView`, `ForEach(.enumerated())`, `GeometryReader`, or `AsyncImage` bypassing the bitmap pipeline.
 
 ## Usage
 
