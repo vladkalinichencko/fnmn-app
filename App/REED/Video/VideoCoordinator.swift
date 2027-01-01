@@ -467,3 +467,16 @@ final class VideoCoordinator {
         )
     }
 }
+
+extension VideoCoordinator: PlateHost {
+    func plateTarget(for blockIndex: Int) -> AnnotationTarget {
+        if cues.indices.contains(blockIndex) {
+            return cues[blockIndex].target(in: package.material.id)
+        }
+        return AnnotationTarget(materialID: package.material.id, piece: blockIndex, text: "")
+    }
+
+    func sendPlate(_ action: PlateAction) {
+        send(.plate(action))
+    }
+}

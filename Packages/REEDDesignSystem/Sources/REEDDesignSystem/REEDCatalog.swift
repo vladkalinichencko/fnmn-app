@@ -120,8 +120,7 @@ public enum REEDCatalog {
                 statusText: "3/8",
                 tone: .active,
                 progress: .determinate(done: 3, total: 8),
-                isExpanded: true,
-                onToggleExpand: {}
+                isExpanded: .constant(true)
             ) {
                 HStack(spacing: REEDSpacing.sm) {
                     Button("Cancel", role: .destructive) {}

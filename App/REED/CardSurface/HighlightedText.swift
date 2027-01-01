@@ -1,4 +1,5 @@
-import REEDCore
+import REEDDesignSystem
+import SearchEngine
 import SwiftUI
 
 enum DisplayTitle {
@@ -79,7 +80,7 @@ extension AttributedString {
     static func highlighted(
         _ text: String,
         spans: [TextSpan],
-        color: Color = .find,
+        color: Color = REEDColor.accent.opacity(0.18),
         breakDomains: Bool = false
     ) -> AttributedString {
         var highlightedText = AttributedString(text)

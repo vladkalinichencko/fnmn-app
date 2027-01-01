@@ -32,7 +32,6 @@ struct ItemTile: View {
     var collectionLabel: String?
     var matchedExcerpt: String?
     var matchedSpans: [TextSpan] = []
-    var onOpen: (() -> Void)?
     @Environment(LibraryModel.self) private var library
     @Environment(ImportJobs.self) private var imports
     @Environment(WindowNavigation.self) private var navigation
@@ -146,10 +145,6 @@ struct ItemTile: View {
     }
 
     private func open() {
-        if let onOpen {
-            onOpen()
-            return
-        }
         ItemOpener(library: library, imports: imports, navigation: navigation, openURL: openURL).open(item)
     }
 

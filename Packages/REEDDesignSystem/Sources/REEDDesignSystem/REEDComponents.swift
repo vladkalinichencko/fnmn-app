@@ -379,8 +379,7 @@ public struct REEDJobRow<ExpandedContent: View>: View {
     public let statusText: String
     public let tone: REEDJobTone
     public let progress: REEDJobProgress
-    public let isExpanded: Bool
-    public let onToggleExpand: () -> Void
+    @Binding public var isExpanded: Bool
     private let expandedContent: ExpandedContent
 
     public init(
@@ -389,8 +388,7 @@ public struct REEDJobRow<ExpandedContent: View>: View {
         statusText: String,
         tone: REEDJobTone,
         progress: REEDJobProgress = .none,
-        isExpanded: Bool = false,
-        onToggleExpand: @escaping () -> Void,
+        isExpanded: Binding<Bool> = .constant(false),
         @ViewBuilder expandedContent: () -> ExpandedContent
     ) {
         self.title = title
@@ -398,8 +396,7 @@ public struct REEDJobRow<ExpandedContent: View>: View {
         self.statusText = statusText
         self.tone = tone
         self.progress = progress
-        self.isExpanded = isExpanded
-        self.onToggleExpand = onToggleExpand
+        self._isExpanded = isExpanded
         self.expandedContent = expandedContent()
     }
 
@@ -409,7 +406,9 @@ public struct REEDJobRow<ExpandedContent: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: REEDMetrics.listRowSpacing) {
-            Button(action: onToggleExpand) {
+            Button {
+                isExpanded.toggle()
+            } label: {
                 REEDRow(alignment: .center, spacing: REEDSpacing.sm, horizontalPadding: 0, verticalPadding: 0) {
                     Image(systemName: symbolName)
                         .font(.body)
@@ -466,8 +465,7 @@ public extension REEDJobRow where ExpandedContent == EmptyView {
         symbolName: String,
         statusText: String,
         tone: REEDJobTone,
-        progress: REEDJobProgress = .none,
-        onToggleExpand: @escaping () -> Void = {}
+        progress: REEDJobProgress = .none
     ) {
         self.init(
             title: title,
@@ -475,8 +473,7 @@ public extension REEDJobRow where ExpandedContent == EmptyView {
             statusText: statusText,
             tone: tone,
             progress: progress,
-            isExpanded: false,
-            onToggleExpand: onToggleExpand,
+            isExpanded: .constant(false),
             expandedContent: {
                 EmptyView()
             }

@@ -5,7 +5,6 @@ import REEDDesignSystem
 struct AlbumTile: View {
     let album: AlbumSummary
     var membership: CollectionMembership?
-    var pick: (() -> Void)?
     @Environment(WindowNavigation.self) private var navigation
 
     var body: some View {
@@ -14,7 +13,7 @@ struct AlbumTile: View {
         }
         .buttonStyle(.plain)
         .modifier(AlbumTileBehavior(album: album))
-        .modifier(AlbumZoomSource(route: pick == nil ? route : nil))
+        .modifier(AlbumZoomSource(route: route))
     }
 
     private var route: Route {
@@ -22,10 +21,6 @@ struct AlbumTile: View {
     }
 
     private func open() {
-        if let pick {
-            pick()
-            return
-        }
         navigation.open(route)
     }
 
@@ -80,15 +75,13 @@ extension AlbumSummary {
 
 struct AlbumList: View {
     let albums: [AlbumSummary]
-    var membership: ((AlbumSummary) -> CollectionMembership)?
-    var pick: ((AlbumSummary) -> Void)?
+    var pickerItemIDs: [String]?
 
     var body: some View {
         CardList(items: albums) { album in
             AlbumRow(
                 album: album,
-                membership: membership?(album),
-                pick: pick
+                pickerItemIDs: pickerItemIDs
             )
         }
     }
@@ -96,9 +89,22 @@ struct AlbumList: View {
 
 private struct AlbumRow: View {
     let album: AlbumSummary
-    var membership: CollectionMembership?
-    var pick: ((AlbumSummary) -> Void)?
+    var pickerItemIDs: [String]?
+    @Environment(LibraryModel.self) private var library
+    @Environment(LibraryDialogs.self) private var dialogs
     @Environment(WindowNavigation.self) private var navigation
+
+    private var membership: CollectionMembership? {
+        guard let pickerItemIDs else {
+            return nil
+        }
+        return CollectionMembership.state(
+            of: pickerItemIDs,
+            in: album.name
+        ) { itemID in
+            library.snapshot.albums(of: itemID)
+        }
+    }
 
     var body: some View {
         Button(action: open) {
@@ -123,15 +129,27 @@ private struct AlbumRow: View {
         }
         .buttonStyle(.plain)
         .modifier(AlbumTileBehavior(album: album))
-        .modifier(AlbumZoomSource(route: pick == nil ? album.route : nil))
+        .modifier(AlbumZoomSource(route: pickerItemIDs == nil ? album.route : nil))
     }
 
     private func open() {
-        if let pick {
-            pick(album)
+        guard let pickerItemIDs else {
+            navigation.open(album.route)
             return
         }
-        navigation.open(album.route)
+        let currentState = membership ?? .none
+        dialogs.send(.dismiss)
+        Task {
+            if currentState == .all {
+                for itemID in pickerItemIDs {
+                    await library.apply(.removeFromCollection(album.name, itemID: itemID))
+                }
+            } else {
+                for itemID in pickerItemIDs {
+                    await library.apply(.addToCollection(album.name, itemID: itemID))
+                }
+            }
+        }
     }
 }
 
@@ -417,8 +435,7 @@ struct AlbumPicker: View {
                     ScrollView {
                         AlbumList(
                             albums: allAlbums,
-                            membership: membership(of:),
-                            pick: toggle
+                            pickerItemIDs: itemIDs
                         )
                         .reedPageColumn(layout.pageWidth)
                         .padding(.vertical, REEDSpacing.gap)

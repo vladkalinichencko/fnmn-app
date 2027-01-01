@@ -1,6 +1,5 @@
-import REEDCore
-import SwiftUI
 import REEDDesignSystem
+import SwiftUI
 
 extension View {
     func screenSearch(_ query: Binding<String>) -> some View {

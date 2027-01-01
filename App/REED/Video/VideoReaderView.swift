@@ -476,8 +476,7 @@ private struct CuePlateBody: View {
             blockIndex: cue.index,
             isNoting: isNoting,
             annotations: annotations,
-            target: { cue.target(in: itemID) },
-            send: { video.send(.plate($0)) },
+            host: video,
             readShare: isPast ? 1 : 0
         ) {
             Button {

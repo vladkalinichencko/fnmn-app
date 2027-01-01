@@ -226,21 +226,13 @@ private struct ArticleParagraph: View {
             blockIndex: blockIndex,
             isNoting: isNoting,
             annotations: blockAnnotations,
-            target: { reader.target(blockIndex, text: MarkedMarkdown.plainText(blockMarkdown, baseURL: articleFolderURL)) },
-            send: { reader.send(.plate($0)) },
+            host: reader,
             readShare: readShare,
             markedReadThrough: markedReadThrough,
-            readThrough: { reader.send(.readThrough($0)) },
+            allowsReadThrough: true,
             panGestures: panGestures,
             narrationOpacity: narration.containerOpacity,
-            onNarrationTap: allowsNarrationTap && !isNoting
-                ? { fraction in
-                    guard reader.canSeekOnNarrationTap() else {
-                        return
-                    }
-                    reader.seekNarration(toPiece: blockIndex, fraction: fraction)
-                }
-                : nil
+            allowsNarrationTap: allowsNarrationTap && !isNoting
         ) {
             StructuredText(
                 blockMarkdown,

@@ -54,18 +54,33 @@ extension View {
     }
 }
 
+@MainActor
+protocol PlateHost: AnyObject {
+    func plateTarget(for blockIndex: Int) -> AnnotationTarget
+    func sendPlate(_ action: PlateAction)
+    func sendReadThrough(_ blockIndex: Int?)
+    func seekNarration(at blockIndex: Int, fraction: Double)
+}
+
+extension PlateHost {
+    func sendReadThrough(_ blockIndex: Int?) {
+    }
+
+    func seekNarration(at blockIndex: Int, fraction: Double) {
+    }
+}
+
 struct PlateView<Content: View>: View {
     let blockIndex: Int
     let isNoting: Bool
     let annotations: [Annotation]
-    let target: () -> AnnotationTarget
-    let send: (PlateAction) -> Void
+    let host: any PlateHost
     var readShare: Double = 0
     var markedReadThrough = false
-    var readThrough: ((Int?) -> Void)?
+    var allowsReadThrough = false
     var panGestures = true
     var narrationOpacity: Double?
-    var onNarrationTap: ((Double) -> Void)?
+    var allowsNarrationTap = false
     @ViewBuilder let content: () -> Content
     @Environment(LibraryModel.self) private var library
     @State private var drag: CGFloat = 0
@@ -104,7 +119,7 @@ struct PlateView<Content: View>: View {
                     saved: paragraphNote,
                     active: noting && drag == 0,
                     save: { text in
-                        let change = LibraryChange.note(text, target())
+                        let change = LibraryChange.note(text, host.plateTarget(for: blockIndex))
                         Task {
                             await library.apply(change)
                         }
@@ -120,7 +135,7 @@ struct PlateView<Content: View>: View {
                 .offset(x: offset)
                 .gesture(
                     HorizontalPan(
-                        starts: { panGestures && (open ? $0 > 0 : $0 < 0 || readThrough != nil) },
+                        starts: { panGestures && (open ? $0 > 0 : $0 < 0 || allowsReadThrough) },
                         changed: dragged,
                         ended: released
                     )
@@ -172,12 +187,12 @@ struct PlateView<Content: View>: View {
             drag = 0
             if open, thrown > noteWidth / 2 {
                 side = false
-                send(.done)
+                host.sendPlate(.done)
             } else if !open, thrown < -noteWidth / 2 {
                 side = true
-                send(.note(blockIndex))
-            } else if !open, thrown > commit {
-                readThrough?(markedReadThrough ? nil : blockIndex)
+                host.sendPlate(.note(blockIndex))
+            } else if !open, thrown > commit, allowsReadThrough {
+                host.sendReadThrough(markedReadThrough ? nil : blockIndex)
             }
         }
     }
@@ -195,7 +210,7 @@ struct PlateView<Content: View>: View {
             .highPriorityGesture(
                 TapGesture().onEnded {
                     side = false
-                    send(.done)
+                    host.sendPlate(.done)
                 },
                 isEnabled: open
             )
@@ -203,9 +218,9 @@ struct PlateView<Content: View>: View {
                 SpatialTapGesture().onEnded { tapValue in
                     let height = max(size.height, 1)
                     let fraction = min(max(Double(tapValue.location.y / height), 0), 1)
-                    onNarrationTap?(fraction)
+                    host.seekNarration(at: blockIndex, fraction: fraction)
                 },
-                isEnabled: !open && onNarrationTap != nil
+                isEnabled: !open && allowsNarrationTap
             )
             .sensoryFeedback(.selection, trigger: markedReadThrough)
     }

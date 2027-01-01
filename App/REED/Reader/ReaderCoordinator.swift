@@ -1224,3 +1224,31 @@ final class ReaderCoordinator {
         library.apply(.savePosition(position, itemID: materialID, progress: progress))
     }
 }
+
+extension ReaderCoordinator: PlateHost {
+    func plateTarget(for blockIndex: Int) -> AnnotationTarget {
+        let blockText: String
+        if document.blocks.indices.contains(blockIndex),
+           case let .text(markdown) = document.blocks[blockIndex] {
+            blockText = plainText(markdown)
+        } else {
+            blockText = ""
+        }
+        return target(blockIndex, text: blockText)
+    }
+
+    func sendPlate(_ action: PlateAction) {
+        send(.plate(action))
+    }
+
+    func sendReadThrough(_ blockIndex: Int?) {
+        send(.readThrough(blockIndex))
+    }
+
+    func seekNarration(at blockIndex: Int, fraction: Double) {
+        guard canSeekOnNarrationTap() else {
+            return
+        }
+        seekNarration(toPiece: blockIndex, fraction: fraction)
+    }
+}
