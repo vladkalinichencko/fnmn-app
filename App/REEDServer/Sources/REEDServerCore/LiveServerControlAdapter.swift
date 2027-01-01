@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import os
 import REEDCore
 import ServiceManagement
 
@@ -44,10 +43,8 @@ public struct LiveServerControlConfig: Sendable {
         let fileManager = FileManager.default
         if let infoPath = Bundle.main.object(forInfoDictionaryKey: "REEDServerScriptPath") as? String {
             let trimmed = infoPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                if fileManager.isExecutableFile(atPath: trimmed) {
-                    return URL(fileURLWithPath: trimmed)
-                }
+            if !trimmed.isEmpty, fileManager.isExecutableFile(atPath: trimmed) {
+                return URL(fileURLWithPath: trimmed)
             }
         }
         var searchRoots: [URL] = [
@@ -80,31 +77,29 @@ public struct LiveServerControlConfig: Sendable {
 }
 
 public final class LiveServerControlAdapter: ServerControlPort, @unchecked Sendable {
-    private static let maxUploadBytes = 500 * 1024 * 1024
-
     private let config: LiveServerControlConfig
-    private let session: URLSession
-    private let healthSession: URLSession
-    private let cachedToken = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let keychain: ServerKeychainStore
+    private let http: ServerHTTPTransport
 
     public init(config: LiveServerControlConfig = LiveServerControlConfig()) {
         self.config = config
-        let sessionConfig = URLSessionConfiguration.ephemeral
-        sessionConfig.timeoutIntervalForRequest = 15
-        sessionConfig.timeoutIntervalForResource = 120
-        self.session = URLSession(configuration: sessionConfig)
-
-        let healthConfig = URLSessionConfiguration.ephemeral
-        healthConfig.timeoutIntervalForRequest = 2.5
-        healthConfig.timeoutIntervalForResource = 5
-        self.healthSession = URLSession(configuration: healthConfig)
+        let keychainStore = ServerKeychainStore(
+            service: config.keychainService,
+            account: config.keychainAccount
+        )
+        self.keychain = keychainStore
+        self.http = ServerHTTPTransport(
+            baseURL: config.localBaseURL,
+            jobsStateDirectory: config.jobsStateDirectory,
+            keychain: keychainStore
+        )
     }
 
     public func fetchSnapshot() async throws -> ServerSnapshot {
         let token = try await ensureToken()
         let disk = queryDiskStatus()
         async let tailscaleTask = queryTailscaleStatus()
-        let healthResult = try await checkLocalHealth(token: token)
+        let healthResult = try await http.checkLocalHealth(token: token)
         let tailscale = await tailscaleTask
 
         if !healthResult.healthy {
@@ -136,7 +131,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 )
             }
         } else {
-            narration = await queryNarrationStatus(token: token)
+            narration = await http.queryNarrationStatus(token: token)
         }
 
         return ServerSnapshot(
@@ -160,7 +155,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             throw ServerControlError(
                 summary: "Could not start the REED server.",
                 code: "start_failed",
-                technicalDetail: processFailureDetail(
+                technicalDetail: ServerProcessDiagnostics.failureDetail(
                     command: "\(script.path) on",
                     result: result
                 )
@@ -178,7 +173,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             throw ServerControlError(
                 summary: "Could not stop the REED server.",
                 code: "stop_failed",
-                technicalDetail: processFailureDetail(
+                technicalDetail: ServerProcessDiagnostics.failureDetail(
                     command: "\(script.path) off",
                     result: result
                 )
@@ -204,7 +199,7 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
             throw ServerControlError(
                 summary: summary,
                 code: "restart_failed",
-                technicalDetail: processFailureDetail(
+                technicalDetail: ServerProcessDiagnostics.failureDetail(
                     command: "launchctl kickstart -k \(target)",
                     result: result
                 )
@@ -213,95 +208,15 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func readToken() async throws -> String {
-        if let existing = cachedToken.withLock({ $0 }) {
-            return existing
-        }
-        let result = try await runProcess(
-            executable: "/usr/bin/security",
-            arguments: [
-                "find-generic-password",
-                "-s", config.keychainService,
-                "-a", config.keychainAccount,
-                "-w",
-            ]
-        )
-        if result.exitCode != 0 {
-            let lowerStderr = result.stderr.lowercased()
-            let isMissing = result.exitCode == 44 || lowerStderr.contains("could not be found")
-            throw ServerControlError(
-                summary: isMissing
-                    ? "Server token was not found in Keychain."
-                    : "Could not read server token from Keychain.",
-                code: isMissing ? "keychain_missing" : "keychain_error",
-                technicalDetail: processFailureDetail(
-                    command: "security find-generic-password -s \(config.keychainService) -a \(config.keychainAccount) -w",
-                    result: result
-                )
-            )
-        }
-        let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        if token.isEmpty {
-            throw ServerControlError(
-                summary: "Server token in Keychain is empty.",
-                code: "keychain_empty",
-                technicalDetail: "Keychain entry \(config.keychainService)/\(config.keychainAccount) returned empty output."
-            )
-        }
-        cachedToken.withLock { $0 = token }
-        return token
+        try await keychain.readToken()
     }
 
     public func ensureToken() async throws -> String {
-        do {
-            return try await readToken()
-        } catch let error as ServerControlError {
-            guard error.diagnostic.code == "keychain_missing" else {
-                throw error
-            }
-            let generated = TokenGenerator.generate()
-            try await writeToken(generated)
-            return generated
-        }
+        try await keychain.ensureToken()
     }
 
     public func rotateToken() async throws -> String {
-        let generated = TokenGenerator.generate()
-        try await writeToken(generated)
-        return generated
-    }
-
-    private func writeToken(_ token: String) async throws {
-        let service = quoteForSecurityCLI(config.keychainService)
-        let account = quoteForSecurityCLI(config.keychainAccount)
-        let secret = quoteForSecurityCLI(token)
-        let script = "add-generic-password -U -s \(service) -a \(account) -w \(secret)\n"
-        let result = try await runProcess(
-            executable: "/usr/bin/security",
-            arguments: ["-i"],
-            stdin: script
-        )
-        let stderrText = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.exitCode != 0 || !stderrText.isEmpty {
-            throw ServerControlError(
-                summary: "Could not save server token to Keychain.",
-                code: "keychain_write_failed",
-                technicalDetail: "security -i add-generic-password failed with exit code \(result.exitCode)."
-            )
-        }
-        cachedToken.withLock { $0 = nil }
-        let persisted = try await readToken()
-        guard persisted == token else {
-            throw ServerControlError(
-                summary: "Could not verify saved server token in Keychain.",
-                code: "keychain_write_failed",
-                technicalDetail: "Keychain verification mismatch after writing \(config.keychainService)/\(config.keychainAccount)."
-            )
-        }
-    }
-
-    private func quoteForSecurityCLI(_ value: String) -> String {
-        let escaped = value.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(escaped)'"
+        try await keychain.rotateToken()
     }
 
     public func launchAtLoginStatus() async -> LaunchAtLoginStatus {
@@ -348,105 +263,16 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         return await launchAtLoginStatus()
     }
 
-    public func submitWebsite(
-        url: URL,
-        folders: [String]
-    ) async throws -> ServerJob {
-        let token = try await readToken()
-        let endpoint = config.localBaseURL.appendingPathComponent("jobs").appending(queryItems: [URLQueryItem(name: "companion", value: "true")])
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body = SubmitWebsitePayload(url: url.absoluteString, folders: folders)
-        request.httpBody = try JSONEncoder().encode(body)
-
-        let data = try await performAuthorizedRequest(
-            request,
-            failureSummary: "Could not submit website to REED server."
-        )
-        do {
-            return try ServerWireDecoder.decodeJob(
-                from: data,
-                overrideSource: .website(url: url.absoluteString, folders: folders)
-            )
-        } catch {
-            throw ServerControlError(
-                summary: "REED server returned an unexpected response.",
-                code: "invalid_response",
-                technicalDetail: "POST /jobs decode failed: \(error)"
-            )
-        }
+    public func submitWebsite(url: URL, folders: [String]) async throws -> ServerJob {
+        try await http.submitWebsite(url: url, folders: folders)
     }
 
     public func importFile(at fileURL: URL) async throws -> ServerJob {
-        let fileSize: Int
-        do {
-            fileSize = try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        } catch {
-            throw ServerControlError(
-                summary: "Could not read '\(fileURL.lastPathComponent)'.",
-                code: "file_unreadable",
-                technicalDetail: "Reading \(fileURL.path) failed: \(error)"
-            )
-        }
-        if fileSize > LiveServerControlAdapter.maxUploadBytes {
-            throw ServerControlError(
-                summary: "File is larger than the 500 MB upload limit.",
-                code: "file_too_large",
-                technicalDetail: "\(fileURL.lastPathComponent) is \(fileSize) bytes."
-            )
-        }
-
-        let token = try await readToken()
-        guard var components = URLComponents(
-            url: config.localBaseURL.appendingPathComponent("files"),
-            resolvingAgainstBaseURL: false
-        ) else {
-            throw ServerControlError(
-                summary: "Could not prepare upload address.",
-                code: "invalid_endpoint",
-                technicalDetail: "Failed to create URLComponents for /files."
-            )
-        }
-        components.queryItems = [
-            URLQueryItem(name: "name", value: fileURL.lastPathComponent),
-            URLQueryItem(name: "companion", value: "true")
-        ]
-        guard let endpoint = components.url else {
-            throw ServerControlError(
-                summary: "Could not prepare upload address.",
-                code: "invalid_endpoint",
-                technicalDetail: "URLComponents.url was nil for file \(fileURL.lastPathComponent)."
-            )
-        }
-
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-
-        let data = try await performAuthorizedRequest(
-            request,
-            upload: fileURL,
-            failureSummary: "Could not upload '\(fileURL.lastPathComponent)' to REED server."
-        )
-        do {
-            return try ServerWireDecoder.decodeJob(
-                from: data,
-                overrideSource: .localFile(fileURL: fileURL)
-            )
-        } catch {
-            throw ServerControlError(
-                summary: "REED server returned an unexpected response.",
-                code: "invalid_response",
-                technicalDetail: "POST /files decode failed: \(error)"
-            )
-        }
+        try await http.importFile(at: fileURL)
     }
 
     public func listDiskJobs() async -> [ServerJob]? {
-        if let liveJobs = await fetchLiveJobs() {
+        if let liveJobs = await http.fetchLiveJobs() {
             return liveJobs
         }
         let directory = config.jobsStateDirectory
@@ -474,51 +300,8 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         return loaded
     }
 
-    private func fetchLiveJobs() async -> [ServerJob]? {
-        guard let token = try? await readToken() else {
-            return nil
-        }
-        let endpoint = config.localBaseURL.appendingPathComponent("jobs")
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        guard let data = try? await performAuthorizedRequest(
-            request,
-            using: healthSession,
-            failureSummary: "Could not list server jobs."
-        ) else {
-            return nil
-        }
-        guard let decoded = try? ServerWireDecoder.decodeJobs(from: data, updatedAt: Date()) else {
-            return nil
-        }
-        return decoded.map { job in
-            let stateFile = config.jobsStateDirectory.appendingPathComponent("\(job.id).json", isDirectory: false)
-            let values = try? stateFile.resourceValues(forKeys: [.contentModificationDateKey])
-            if let modifiedAt = values?.contentModificationDate {
-                return ServerJob(
-                    id: job.id,
-                    source: job.source,
-                    phase: job.phase,
-                    updatedAt: modifiedAt
-                )
-            }
-            return job
-        }
-    }
-
     public func cancelJob(id: String) async throws {
-        let token = try await readToken()
-        let endpoint = config.localBaseURL
-            .appendingPathComponent("jobs")
-            .appendingPathComponent(id)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "DELETE"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try await performAuthorizedRequest(
-            request,
-            failureSummary: "Could not cancel job on REED server."
-        )
+        try await http.cancelJob(id: id)
     }
 
     public func installNarration() async throws {
@@ -595,80 +378,6 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 code: "open_failed",
                 technicalDetail: "NSWorkspace.open returned false for \(target.path)"
             )
-        }
-    }
-
-    private func checkLocalHealth(token: String) async throws -> (healthy: Bool, modules: [ServerModuleStatus]) {
-        let endpoint = config.localBaseURL.appendingPathComponent("health")
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        do {
-            let (data, response) = try await healthSession.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                throw ServerControlError(
-                    summary: "Received an invalid response from the local server.",
-                    code: "invalid_response",
-                    technicalDetail: "GET \(endpoint.absoluteString) did not return an HTTPURLResponse."
-                )
-            }
-            if http.statusCode == 200 {
-                return (true, ServerWireDecoder.decodeHealthModules(from: data))
-            }
-            if http.statusCode == 401 {
-                cachedToken.withLock { $0 = nil }
-                throw ServerControlError(
-                    summary: "Server rejected the Keychain token.",
-                    code: "unauthorized",
-                    technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
-                )
-            }
-            throw ServerControlError(
-                summary: "Local server returned HTTP \(http.statusCode).",
-                code: "http_\(http.statusCode)",
-                technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
-            )
-        } catch let error as ServerControlError {
-            throw error
-        } catch let urlError as URLError {
-            if isServerOfflineError(urlError) {
-                return (false, [])
-            }
-            throw ServerControlError(
-                summary: "Could not reach the local REED server.",
-                code: "network_error",
-                technicalDetail: "GET \(endpoint.absoluteString): \(urlError)"
-            )
-        } catch {
-            throw ServerControlError(
-                summary: "Could not reach the local REED server.",
-                code: "network_error",
-                technicalDetail: "GET \(endpoint.absoluteString): \(error)"
-            )
-        }
-    }
-
-    private func queryNarrationStatus(token: String) async -> NarrationBackendStatus {
-        let endpoint = config.localBaseURL
-            .appendingPathComponent("narration")
-            .appendingPathComponent("status")
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        do {
-            let data = try await performAuthorizedRequest(
-                request,
-                failureSummary: "Could not read audio narration status."
-            )
-            return try ServerWireDecoder.decodeNarrationStatus(from: data)
-        } catch {
-            let diagnostic = ServerControlError.from(
-                error,
-                fallbackSummary: "Could not read audio narration status."
-            )
-            return .unknown(diagnostic)
         }
     }
 
@@ -758,126 +467,4 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
         }
         return script
     }
-
-    private func performAuthorizedRequest(
-        _ request: URLRequest,
-        upload: URL? = nil,
-        using activeSession: URLSession? = nil,
-        failureSummary: String
-    ) async throws -> Data {
-        let transport = activeSession ?? session
-        do {
-            let (data, response) = if let upload {
-                try await transport.upload(for: request, fromFile: upload)
-            } else {
-                try await transport.data(for: request)
-            }
-            guard let http = response as? HTTPURLResponse else {
-                throw ServerControlError(
-                    summary: failureSummary,
-                    code: "invalid_response",
-                    technicalDetail: "Non-HTTP response for \(request.url?.absoluteString ?? "unknown")"
-                )
-            }
-            if (200..<300).contains(http.statusCode) {
-                return data
-            }
-            let summary: String
-            let code: String
-            switch http.statusCode {
-            case 401:
-                cachedToken.withLock { $0 = nil }
-                summary = "Server rejected the Keychain token."
-                code = "unauthorized"
-            case 404:
-                summary = "Requested server item was not found."
-                code = "not_found"
-            case 413:
-                summary = "File is larger than the server upload limit."
-                code = "file_too_large"
-            case 503:
-                summary = "Server token is not configured on the running daemon."
-                code = "service_unavailable"
-            default:
-                summary = "\(failureSummary) (HTTP \(http.statusCode))"
-                code = "http_\(http.statusCode)"
-            }
-            throw ServerControlError(
-                summary: summary,
-                code: code,
-                technicalDetail: httpDetail(request: request, status: http.statusCode, data: data)
-            )
-        } catch let error as ServerControlError {
-            throw error
-        } catch let urlError as URLError {
-            let summary = isServerOfflineError(urlError)
-                ? "REED server is offline. Start the server first."
-                : failureSummary
-            throw ServerControlError(
-                summary: summary,
-                code: isServerOfflineError(urlError) ? "server_offline" : "network_error",
-                technicalDetail: "\(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? ""): \(urlError)"
-            )
-        } catch {
-            throw ServerControlError(
-                summary: failureSummary,
-                code: "network_error",
-                technicalDetail: "\(request.httpMethod ?? "GET") \(request.url?.absoluteString ?? ""): \(error)"
-            )
-        }
-    }
-
-    private func isServerOfflineError(_ error: URLError) -> Bool {
-        switch error.code {
-        case .cannotConnectToHost:
-            return true
-        case .networkConnectionLost:
-            return true
-        case .notConnectedToInternet:
-            return true
-        case .timedOut:
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func httpDetail(
-        request: URLRequest,
-        status: Int,
-        data: Data
-    ) -> String {
-        let method = request.httpMethod ?? "GET"
-        let urlString = request.url?.absoluteString ?? "unknown"
-        let bodyText = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if bodyText.isEmpty {
-            return "\(method) \(urlString) returned HTTP \(status)"
-        }
-        return "\(method) \(urlString) returned HTTP \(status): \(bodyText)"
-    }
-
-    private func processFailureDetail(
-        command: String,
-        result: ProcessResult
-    ) -> String {
-        let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stdout = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        var parts = [
-            "Command: \(command)",
-            "Exit code: \(result.exitCode)",
-        ]
-        if !stderr.isEmpty {
-            parts.append("stderr: \(stderr)")
-        }
-        if !stdout.isEmpty {
-            parts.append("stdout: \(stdout)")
-        }
-        return parts.joined(separator: " | ")
-    }
-}
-
-private struct SubmitWebsitePayload: Encodable {
-    let url: String
-    let folders: [String]
 }
