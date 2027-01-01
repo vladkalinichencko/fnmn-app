@@ -94,6 +94,24 @@ final class CorePrimitivesTests: XCTestCase {
         XCTAssertEqual(TimelineSync.activeIndex(in: segments, at: 120.0), 3)
         XCTAssertEqual(TimelineSync.activeIndex(in: [], at: 5.0), 0)
     }
+
+    @MainActor
+    func testLatestTaskCancelsPriorWorkAndRunsLatest() async {
+        let latest = LatestTask()
+        var completed: [Int] = []
+
+        latest.schedule(after: .milliseconds(80)) {
+            completed.append(1)
+        }
+        latest.schedule(after: .milliseconds(15)) {
+            completed.append(2)
+        }
+
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(completed, [2])
+        latest.cancel()
+        XCTAssertFalse(latest.isRunning)
+    }
 }
 
 private actor CallCounter {

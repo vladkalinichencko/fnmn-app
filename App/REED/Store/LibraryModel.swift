@@ -72,16 +72,16 @@ final class LibraryModel {
     private let sync: LibrarySync
     private var lastWrite: Task<Void, Never>?
     @ObservationIgnored private var places: [ProgressChange] = []
-    @ObservationIgnored private var progressWrite: Task<Void, Never>?
+    @ObservationIgnored private let progressWrite = LatestTask()
     @ObservationIgnored private var progressUnsaved = false
     @ObservationIgnored private var pendingProgressRevision = 0
     @ObservationIgnored private var dirtyProgressChanges: [String: [(ProgressChange, Date)]] = [:]
-    @ObservationIgnored private var reindex: Task<Void, Never>?
-    @ObservationIgnored private var coverPreloadTask: Task<Void, Never>?
-    @ObservationIgnored private var previewGeneration = 0
+    @ObservationIgnored private let reindex = LatestTask()
+    @ObservationIgnored private let coverPreloadTask = LatestTask()
+    @ObservationIgnored private var previewFence = EpochFence()
     private let folderSync = SerialPass()
     @ObservationIgnored private var folderObservation: StorageObservation?
-    @ObservationIgnored private var folderChangeTask: Task<Void, Never>?
+    @ObservationIgnored private let folderChangeTask = LatestTask()
 
     init(
         storageURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "REED"),
@@ -241,7 +241,7 @@ final class LibraryModel {
     }
 
     func saveProgress() async {
-        progressWrite?.cancel()
+        progressWrite.cancel()
         guard progressUnsaved else {
             return
         }
@@ -358,21 +358,15 @@ final class LibraryModel {
         }
 
         logLocalState()
-        reindex?.cancel()
-        reindex = Task {
-            await reindexSearch()
+        reindex.replace { [weak self] in
+            await self?.reindexSearch()
         }
         return latestOutcome
     }
 
     func handleObservedFolderChange() {
-        folderChangeTask?.cancel()
-        folderChangeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let self else {
-                return
-            }
-            await self.syncWithOtherDevices()
+        folderChangeTask.schedule(after: .milliseconds(300)) { [weak self] in
+            await self?.syncWithOtherDevices()
         }
     }
 
@@ -427,13 +421,8 @@ final class LibraryModel {
 
     private func scheduleSave() {
         progressUnsaved = true
-        progressWrite?.cancel()
-        progressWrite = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else {
-                return
-            }
-            await saveProgress()
+        progressWrite.schedule(after: .seconds(2)) { [weak self] in
+            await self?.saveProgress()
         }
     }
 
@@ -535,16 +524,15 @@ final class LibraryModel {
     }
 
     func preview(_ original: URL) async {
-        previewGeneration += 1
-        let requestGeneration = previewGeneration
+        let requestToken = previewFence.next()
         do {
             try await CloudFolder.download(original, timeout: .seconds(300))
-            guard requestGeneration == previewGeneration else {
+            guard previewFence.accepts(requestToken) else {
                 return
             }
             previewedOriginal = original
         } catch CloudFolderError.notDownloaded(_, _) {
-            guard requestGeneration == previewGeneration else {
+            guard previewFence.accepts(requestToken) else {
                 return
             }
             reportFailure(
@@ -552,7 +540,7 @@ final class LibraryModel {
                 message: CloudFolderError.notDownloaded(count: 1, name: original.lastPathComponent).localizedDescription
             )
         } catch {
-            guard requestGeneration == previewGeneration else {
+            guard previewFence.accepts(requestToken) else {
                 return
             }
             reportFailure(title: "Couldn’t download", message: error.localizedDescription)
@@ -782,8 +770,7 @@ final class LibraryModel {
         guard !coverURLs.isEmpty else {
             return
         }
-        coverPreloadTask?.cancel()
-        coverPreloadTask = Task(priority: .utility) {
+        coverPreloadTask.replace(priority: .utility) {
             await ImageFiles.preloadCovers(urls: coverURLs, displayScale: displayScale)
         }
     }

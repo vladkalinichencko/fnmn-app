@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 import REEDDesignSystem
@@ -61,7 +62,7 @@ final class ReaderCoordinator {
     @ObservationIgnored private var lastSavedNarrationPiece: Int?
     @ObservationIgnored private var lastNarratedFraction: Double = 0
     @ObservationIgnored private let library: LibraryModel
-    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private let searchJob = LatestTask()
     @ObservationIgnored private lazy var searchableText = Task.detached(priority: .userInitiated) { [document, plainText] in
         var texts: [Int: String] = [:]
         for (piece, block) in document.blocks.enumerated() {
@@ -856,11 +857,11 @@ final class ReaderCoordinator {
             break
 
         case .find, .findQuery:
-            searchTask?.cancel()
+            searchJob.cancel()
             guard let find = nextState.find, find.result == .searching else {
                 return
             }
-            searchTask = Task { [weak self, searchableText] in
+            searchJob.replace { [weak self, searchableText] in
                 let matches = await ReadingSearch.matches(of: find.query, in: searchableText.value)
                 if !Task.isCancelled {
                     self?.send(.found(matches, query: find.query))

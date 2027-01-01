@@ -35,7 +35,7 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
     let root: Root
     let destination: (Path) -> Destination
     @State private var isInteractionLocked = false
-    @State private var unlockTask: Task<Void, Never>?
+    @State private var hasMounted = false
 
     init(
         path: Binding<[Path]>,
@@ -58,16 +58,17 @@ struct RouteStack<Path: Hashable, Root: View, Destination: View>: View {
         .environment(\.stackTop, path.last.map { AnyHashable($0) })
         .toolbarVisibility(path.isEmpty ? .automatic : .hidden, for: .tabBar)
         .allowsHitTesting(!isInteractionLocked)
-        .onChange(of: path) {
-            isInteractionLocked = true
-            unlockTask?.cancel()
-            unlockTask = Task {
-                try? await Task.sleep(for: .milliseconds(450))
-                guard !Task.isCancelled else {
-                    return
-                }
-                isInteractionLocked = false
+        .task(id: path) {
+            guard hasMounted else {
+                hasMounted = true
+                return
             }
+            isInteractionLocked = true
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else {
+                return
+            }
+            isInteractionLocked = false
         }
     }
 }

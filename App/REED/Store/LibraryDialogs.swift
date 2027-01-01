@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import SwiftUI
 
@@ -89,22 +90,16 @@ func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDia
 final class LibraryDialogs {
     private(set) var dialog = LibraryDialog.none
 
-    @ObservationIgnored private var afterMenu: Task<Void, Never>?
+    @ObservationIgnored private let afterMenu = LatestTask()
 
     func send(_ action: DialogAction) {
-        afterMenu?.cancel()
-        afterMenu = nil
+        afterMenu.cancel()
         dialog = dialogReduce(dialog, action)
     }
 
     func sendAfterMenu(_ action: DialogAction) {
-        afterMenu?.cancel()
-        afterMenu = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else {
-                return
-            }
-            send(action)
+        afterMenu.schedule(after: .milliseconds(350)) { [weak self] in
+            self?.send(action)
         }
     }
 

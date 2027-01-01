@@ -77,7 +77,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
         private var presentationSizeObserver: NSKeyValueObservation?
-        private var aspectRatioTask: Task<Void, Never>?
+        private let aspectRatioJob = LatestTask()
 
         func observe(
             _ player: AVPlayer,
@@ -114,8 +114,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
                     aspectRatio(ratio)
                 }
             }
-            aspectRatioTask?.cancel()
-            aspectRatioTask = Task {
+            aspectRatioJob.replace {
                 guard let asset = player.currentItem?.asset,
                       let videoTracks = try? await asset.loadTracks(withMediaType: .video),
                       let videoTrack = videoTracks.first,
@@ -141,8 +140,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
         }
 
         func stop(_ player: AVPlayer?) {
-            aspectRatioTask?.cancel()
-            aspectRatioTask = nil
+            aspectRatioJob.cancel()
             presentationSizeObserver = nil
             if let timeObserver {
                 player?.removeTimeObserver(timeObserver)

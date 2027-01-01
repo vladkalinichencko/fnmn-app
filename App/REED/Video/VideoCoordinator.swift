@@ -346,7 +346,7 @@ final class VideoCoordinator {
     @ObservationIgnored private var currentSeconds: Double
     @ObservationIgnored private var savedSeconds: Double
     @ObservationIgnored private var savedAt = Date.distantPast
-    @ObservationIgnored private var resumeFollowingTask: Task<Void, Never>?
+    @ObservationIgnored private let resumeFollowing = LatestTask()
 
     init(package: ImportPackage, library: LibraryModel, startSeconds: Double) {
         self.package = package
@@ -420,23 +420,18 @@ final class VideoCoordinator {
         case .paused:
             save(force: true)
         case .plate(.note):
-            resumeFollowingTask?.cancel()
+            resumeFollowing.cancel()
         case .jumped:
-            resumeFollowingTask?.cancel()
+            resumeFollowing.cancel()
         case .scrolledByHand:
             guard case .browsing = state.transcript else {
                 return
             }
-            resumeFollowingTask?.cancel()
-            resumeFollowingTask = Task {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else {
-                    return
-                }
-                send(.resumeFollowing)
+            resumeFollowing.schedule(after: .seconds(5)) { [weak self] in
+                self?.send(.resumeFollowing)
             }
         case .left:
-            resumeFollowingTask?.cancel()
+            resumeFollowing.cancel()
             save(force: true)
             Task {
                 await library.saveProgress()

@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import REEDDesignSystem
 import SwiftUI
@@ -86,8 +87,8 @@ struct SpeedReader: View {
     let player: SpeedPlayer
     let start: ReadingLine
     @State private var press = SpeedPress()
-    @State private var holdTask: Task<Void, Never>?
-    @State private var bubbleDecayTask: Task<Void, Never>?
+    @State private var holdJob = LatestTask()
+    @State private var bubbleDecayJob = LatestTask()
     @State private var bubbleAnchor = CGPoint.zero
     @State private var bubbleStretch: CGFloat = 0
     @State private var bubbleDecayID = 0
@@ -431,8 +432,8 @@ struct SpeedReader: View {
             }
         }
         bubbleDecayID &+= 1
-        if bubbleDecayTask == nil {
-            bubbleDecayTask = Task { @MainActor in
+        if !bubbleDecayJob.isRunning {
+            bubbleDecayJob.replace {
                 var observedID = bubbleDecayID
                 while !Task.isCancelled, press.isHolding {
                     try? await Task.sleep(for: .milliseconds(75))
@@ -447,14 +448,13 @@ struct SpeedReader: View {
                     }
                     observedID = bubbleDecayID
                 }
-                bubbleDecayTask = nil
+                bubbleDecayJob.cancel()
             }
         }
     }
 
     private func resetBubblePhysics() {
-        bubbleDecayTask?.cancel()
-        bubbleDecayTask = nil
+        bubbleDecayJob.cancel()
         withAnimation(SpeedBubblePhysics.morphSpring) {
             bubbleStretch = 0
         }
@@ -462,16 +462,10 @@ struct SpeedReader: View {
 
     private func apply(_ update: SpeedPress.Update) {
         if update.cancelsHoldTimer {
-            holdTask?.cancel()
-            holdTask = nil
+            holdJob.cancel()
         }
         if update.startsHoldTimer {
-            holdTask?.cancel()
-            holdTask = Task { @MainActor in
-                try? await Task.sleep(for: SpeedPress.holdDelay)
-                guard !Task.isCancelled else {
-                    return
-                }
+            holdJob.schedule(after: SpeedPress.holdDelay) {
                 let holdUpdate = press.hold(baseWordsPerMinute: wordsPerMinute)
                 apply(holdUpdate)
             }

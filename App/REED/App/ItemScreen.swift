@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import REEDDesignSystem
 import SwiftUI
@@ -45,12 +46,11 @@ struct ItemScreen: View {
     @AppStorage(ReaderAppearance.lineKey) private var showsLine = false
     @State private var activeLayer: TransitionLayer
     @State private var preloadedNext: (id: String, content: ArticleText, resumePiece: Int?)?
-    @State private var preloadTask: Task<Void, Never>?
+    @State private var preloadTask = LatestTask()
     @State private var upcomingContent: ArticleText?
     @State private var upcomingItemID: String?
     @State private var upcomingResumePiece: Int?
-    @State private var transitionGeneration = 0
-    @State private var transitionTask: Task<Void, Never>?
+    @State private var transitionTask = LatestTask()
 
     init(itemID: String, target: ReadingPosition?) {
         self.itemID = itemID
@@ -85,8 +85,8 @@ struct ItemScreen: View {
                 preload(nextID)
             }
             .onChange(of: itemID) { _, nextID in
-                transitionTask?.cancel()
-                preloadTask?.cancel()
+                transitionTask.cancel()
+                preloadTask.cancel()
                 preloadedNext = nil
                 upcomingContent = nil
                 upcomingItemID = nil
@@ -107,8 +107,8 @@ struct ItemScreen: View {
                 )
             }
             .onDisappear {
-                transitionTask?.cancel()
-                preloadTask?.cancel()
+                transitionTask.cancel()
+                preloadTask.cancel()
                 preloadedNext = nil
                 upcomingContent = nil
                 upcomingItemID = nil
@@ -157,8 +157,7 @@ struct ItemScreen: View {
         guard nextID != activeItemID, preloadedNext?.id != nextID else {
             return
         }
-        preloadTask?.cancel()
-        preloadTask = Task { @MainActor in
+        preloadTask.replace {
             let loaded = await ArticleOpener.loadWithResume(
                 itemID: nextID,
                 target: nil,
@@ -174,13 +173,13 @@ struct ItemScreen: View {
     }
 
     private func advance(to nextID: String) {
-        transitionTask?.cancel()
+        transitionTask.cancel()
         if let cached = preloadedNext, cached.id == nextID {
             preloadedNext = nil
             presentUpcoming(id: nextID, content: cached.content, resumePiece: cached.resumePiece)
             return
         }
-        transitionTask = Task { @MainActor in
+        transitionTask.replace {
             let loaded = await ArticleOpener.loadWithResume(
                 itemID: nextID,
                 target: nil,
@@ -196,7 +195,6 @@ struct ItemScreen: View {
     }
 
     private func presentUpcoming(id nextID: String, content nextContent: ArticleText, resumePiece: Int?) {
-        transitionGeneration &+= 1
         if case .article = nextContent {
             upcomingItemID = nextID
             upcomingContent = nextContent

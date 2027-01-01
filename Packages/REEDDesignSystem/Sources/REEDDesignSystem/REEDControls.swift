@@ -142,7 +142,7 @@ public struct REEDCopyIconButton: View {
     public let action: () -> Void
 
     @State private var didCopy = false
-    @State private var resetTask: Task<Void, Never>?
+    @State private var copyTick = 0
 
     public init(
         _ title: String,
@@ -172,15 +172,18 @@ public struct REEDCopyIconButton: View {
             withAnimation(REEDMotion.snappy) {
                 didCopy = true
             }
-            resetTask?.cancel()
-            resetTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(1500))
-                guard !Task.isCancelled else {
-                    return
-                }
-                withAnimation(REEDMotion.snappy) {
-                    didCopy = false
-                }
+            copyTick &+= 1
+        }
+        .task(id: copyTick) {
+            guard didCopy else {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else {
+                return
+            }
+            withAnimation(REEDMotion.snappy) {
+                didCopy = false
             }
         }
         .contentTransition(.symbolEffect(.replace))

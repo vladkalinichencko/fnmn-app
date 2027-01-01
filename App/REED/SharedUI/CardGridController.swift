@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import REEDDesignSystem
 import SwiftUI
@@ -44,7 +45,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
     private var lastAppliedSections: [GridSectionModel] = []
     private var lastHasTop = false
     private var lastHasBottom = false
-    private var prefetchTask: Task<Void, Never>?
+    private let prefetchJob = LatestTask()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -341,8 +342,7 @@ final class CardGridViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         let scale = collectionView.traitCollection.displayScale > 0 ? collectionView.traitCollection.displayScale : 2
-        prefetchTask?.cancel()
-        prefetchTask = Task(priority: .utility) {
+        prefetchJob.replace(priority: .utility) {
             await ImageFiles.preloadCovers(urls: urls, displayScale: scale)
         }
     }

@@ -21,7 +21,10 @@ let package = Package(
     targets: [
         .target(
             name: "REEDServerCore",
-            dependencies: [.product(name: "REEDCore", package: "REEDCore")]
+            dependencies: [
+                .product(name: "CorePrimitives", package: "REEDCore"),
+                .product(name: "REEDCore", package: "REEDCore"),
+            ]
         ),
         .executableTarget(
             name: "REEDServer",

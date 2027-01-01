@@ -1,3 +1,4 @@
+import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 import Observation
@@ -16,17 +17,17 @@ public final class ServerCoordinator {
     @ObservationIgnored private let lifecyclePollAttempts: Int
     @ObservationIgnored private let makeID: @Sendable () -> UUID
 
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var lifecycleTask: Task<Void, Never>?
-    @ObservationIgnored private var submitWebsiteTask: Task<Void, Never>?
-    @ObservationIgnored private var importFileTask: Task<Void, Never>?
-    @ObservationIgnored private var retryJobTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let refreshTask = LatestTask()
+    @ObservationIgnored private let lifecycleTask = LatestTask()
+    @ObservationIgnored private let submitWebsiteTask = LatestTask()
+    @ObservationIgnored private let importFileTask = LatestTask()
+    @ObservationIgnored private var retryJobTasks: [String: LatestTask] = [:]
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var latestJobRequest: UUID?
-    @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
-    @ObservationIgnored private var revealTokenTask: Task<Void, Never>?
-    @ObservationIgnored private var rotateTokenTask: Task<Void, Never>?
-    @ObservationIgnored private var launchAtLoginTask: Task<Void, Never>?
+    @ObservationIgnored private let noticeDismissTask = LatestTask()
+    @ObservationIgnored private let revealTokenTask = LatestTask()
+    @ObservationIgnored private let rotateTokenTask = LatestTask()
+    @ObservationIgnored private let launchAtLoginTask = LatestTask()
     @ObservationIgnored private var isPopoverOpen = false
 
     public init(
@@ -64,8 +65,7 @@ public final class ServerCoordinator {
     public func refresh() {
         let requestID = makeID()
         apply(.refreshRequested(requestID: requestID))
-        refreshTask?.cancel()
-        refreshTask = Task { [weak self] in
+        refreshTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -120,8 +120,7 @@ public final class ServerCoordinator {
             return
         }
 
-        submitWebsiteTask?.cancel()
-        submitWebsiteTask = Task { [weak self] in
+        submitWebsiteTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -151,8 +150,7 @@ public final class ServerCoordinator {
     public func importFile(at fileURL: URL) {
         let requestID = makeID()
         apply(.importFileRequested(requestID: requestID, fileURL: fileURL))
-        importFileTask?.cancel()
-        importFileTask = Task { [weak self] in
+        importFileTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -187,13 +185,16 @@ public final class ServerCoordinator {
         }
         let requestID = makeID()
         apply(.retryJobRequested(jobID: id, requestID: requestID))
-        retryJobTasks[id]?.cancel()
-        retryJobTasks[id] = Task { [weak self] in
+        let retrySlot = retryJobTasks[id] ?? LatestTask()
+        retryJobTasks[id] = retrySlot
+        retrySlot.replace { [weak self] in
             guard let self else {
                 return
             }
             defer {
-                self.retryJobTasks[id] = nil
+                if self.retryJobTasks[id] === retrySlot && !Task.isCancelled {
+                    self.retryJobTasks[id] = nil
+                }
             }
             do {
                 let replacement: ServerJob
@@ -274,8 +275,7 @@ public final class ServerCoordinator {
         guard case let .loadingReveal(activeID) = state.credentialPhase, activeID == requestID else {
             return
         }
-        revealTokenTask?.cancel()
-        revealTokenTask = Task { [weak self] in
+        revealTokenTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -298,8 +298,7 @@ public final class ServerCoordinator {
     }
 
     public func hideToken() {
-        revealTokenTask?.cancel()
-        revealTokenTask = nil
+        revealTokenTask.cancel()
         apply(.tokenHidden)
     }
 
@@ -312,8 +311,7 @@ public final class ServerCoordinator {
     }
 
     public func requestTokenRotation() {
-        revealTokenTask?.cancel()
-        revealTokenTask = nil
+        revealTokenTask.cancel()
         apply(.tokenRotationRequested)
     }
 
@@ -336,8 +334,7 @@ public final class ServerCoordinator {
         guard case let .rotating(activeID, _) = state.credentialPhase, activeID == requestID else {
             return
         }
-        rotateTokenTask?.cancel()
-        rotateTokenTask = Task { [weak self] in
+        rotateTokenTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -362,8 +359,7 @@ public final class ServerCoordinator {
     }
 
     public func refreshLaunchAtLogin() {
-        launchAtLoginTask?.cancel()
-        launchAtLoginTask = Task { [weak self] in
+        launchAtLoginTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -376,8 +372,7 @@ public final class ServerCoordinator {
     }
 
     public func setLaunchAtLogin(enabled: Bool) {
-        launchAtLoginTask?.cancel()
-        launchAtLoginTask = Task { [weak self] in
+        launchAtLoginTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -471,8 +466,7 @@ public final class ServerCoordinator {
     }
 
     public func dismissNotice() {
-        noticeDismissTask?.cancel()
-        noticeDismissTask = nil
+        noticeDismissTask.cancel()
         apply(.noticeDismissed(id: nil))
     }
 
@@ -605,36 +599,27 @@ public final class ServerCoordinator {
 
     public func stopAllTasks() {
         isPopoverOpen = false
-        refreshTask?.cancel()
-        refreshTask = nil
-        lifecycleTask?.cancel()
-        lifecycleTask = nil
-        submitWebsiteTask?.cancel()
-        submitWebsiteTask = nil
-        importFileTask?.cancel()
-        importFileTask = nil
+        refreshTask.cancel()
+        lifecycleTask.cancel()
+        submitWebsiteTask.cancel()
+        importFileTask.cancel()
         for (_, task) in retryJobTasks {
             task.cancel()
         }
         retryJobTasks.removeAll()
         pollingTask?.cancel()
         pollingTask = nil
-        noticeDismissTask?.cancel()
-        noticeDismissTask = nil
-        revealTokenTask?.cancel()
-        revealTokenTask = nil
-        rotateTokenTask?.cancel()
-        rotateTokenTask = nil
-        launchAtLoginTask?.cancel()
-        launchAtLoginTask = nil
+        noticeDismissTask.cancel()
+        revealTokenTask.cancel()
+        rotateTokenTask.cancel()
+        launchAtLoginTask.cancel()
     }
 
     private func runLifecycle(_ lifecycle: ServerLifecycleAction) {
         let requestID = makeID()
         apply(.lifecycleRequested(lifecycle, requestID: requestID))
-        refreshTask?.cancel()
-        lifecycleTask?.cancel()
-        lifecycleTask = Task { [weak self] in
+        refreshTask.cancel()
+        lifecycleTask.replace { [weak self] in
             guard let self else {
                 return
             }
@@ -793,17 +778,8 @@ public final class ServerCoordinator {
     private func showInfoNotice(_ message: String) {
         let noticeID = makeID()
         apply(.noticeShown(id: noticeID, message: message))
-        noticeDismissTask?.cancel()
-        noticeDismissTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-            do {
-                try await Task.sleep(for: self.noticeDuration)
-            } catch {
-                return
-            }
-            self.apply(.noticeDismissed(id: noticeID))
+        noticeDismissTask.schedule(after: noticeDuration) { [weak self] in
+            self?.apply(.noticeDismissed(id: noticeID))
         }
     }
 }
