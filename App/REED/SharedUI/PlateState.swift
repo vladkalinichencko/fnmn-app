@@ -1,9 +1,19 @@
+import CorePrimitives
 import Foundation
 import REEDCore
 
-enum PlateMode: Equatable {
+enum PlateMode: Equatable, FeatureReducer {
     case reading
     case noting(Int)
+
+    static func reduce(_ state: inout PlateMode, action: PlateAction) {
+        switch action {
+        case let .note(index):
+            state = .noting(index)
+        case .done:
+            state = .reading
+        }
+    }
 }
 
 enum PlateAction {
@@ -12,12 +22,9 @@ enum PlateAction {
 }
 
 func plateReduce(_ mode: PlateMode, _ action: PlateAction) -> PlateMode {
-    switch action {
-    case let .note(index):
-        .noting(index)
-    case .done:
-        .reading
-    }
+    var next = mode
+    PlateMode.reduce(&next, action: action)
+    return next
 }
 
 

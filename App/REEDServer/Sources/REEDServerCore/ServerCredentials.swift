@@ -2,7 +2,7 @@ import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerCredentialsNode: FeatureReducer {
+public enum ServerCredentials: FeatureReducer {
     public enum Action: Equatable, Sendable {
         case revealRequested(requestID: UUID)
         case revealSucceeded(requestID: UUID, token: String)

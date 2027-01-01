@@ -7,51 +7,51 @@ public func serverReduce(
     var next = state
 
     if let healthAction = action.healthAction {
-        ServerHealthNode.reduce(&next.serverPhase, action: healthAction)
+        ServerHealth.reduce(&next.serverPhase, action: healthAction)
         return next
     }
 
     if let submissionAction = action.submissionAction {
-        var submission = ServerSubmissionNode.State(
+        var submission = ServerSubmission.State(
             websiteDraft: next.websiteDraft,
             collectionDraft: next.collectionDraft,
             websiteSubmitPhase: next.websiteSubmitPhase,
             fileImportPhase: next.fileImportPhase
         )
-        let acceptedJob = ServerSubmissionNode.reduceWithOutput(&submission, action: submissionAction)
+        let acceptedJob = ServerSubmission.reduceWithOutput(&submission, action: submissionAction)
         next.websiteDraft = submission.websiteDraft
         next.collectionDraft = submission.collectionDraft
         next.websiteSubmitPhase = submission.websiteSubmitPhase
         next.fileImportPhase = submission.fileImportPhase
         if let acceptedJob {
-            ServerJobsNode.reduce(&next.jobs, action: .upserted(acceptedJob))
+            ServerJobs.reduce(&next.jobs, action: .upserted(acceptedJob))
         }
         return next
     }
 
     if let jobsAction = action.jobsAction {
-        ServerJobsNode.reduce(&next.jobs, action: jobsAction)
+        ServerJobs.reduce(&next.jobs, action: jobsAction)
         return next
     }
 
     if let credentialAction = action.credentialAction {
-        if let signal = ServerCredentialsNode.reduceWithSignal(&next.credentialPhase, action: credentialAction) {
-            var notice = ServerNoticeNode.State(
+        if let signal = ServerCredentials.reduceWithSignal(&next.credentialPhase, action: credentialAction) {
+            var notice = ServerNotice.State(
                 noticePhase: next.noticePhase,
                 launchAtLogin: next.launchAtLogin
             )
-            ServerNoticeNode.reduce(&notice, action: .failed(error: signal.error, retryAction: signal.retryAction))
+            ServerNotice.reduce(&notice, action: .failed(error: signal.error, retryAction: signal.retryAction))
             next.noticePhase = notice.noticePhase
         }
         return next
     }
 
     if let noticeAction = action.noticeAction {
-        var notice = ServerNoticeNode.State(
+        var notice = ServerNotice.State(
             noticePhase: next.noticePhase,
             launchAtLogin: next.launchAtLogin
         )
-        ServerNoticeNode.reduce(&notice, action: noticeAction)
+        ServerNotice.reduce(&notice, action: noticeAction)
         next.noticePhase = notice.noticePhase
         next.launchAtLogin = notice.launchAtLogin
     }
@@ -60,7 +60,7 @@ public func serverReduce(
 }
 
 private extension ServerAction {
-    var healthAction: ServerHealthNode.Action? {
+    var healthAction: ServerHealth.Action? {
         switch self {
         case let .refreshRequested(requestID):
             return .refreshRequested(requestID: requestID)
@@ -81,7 +81,7 @@ private extension ServerAction {
         }
     }
 
-    var submissionAction: ServerSubmissionNode.Action? {
+    var submissionAction: ServerSubmission.Action? {
         switch self {
         case let .websiteDraftChanged(draft):
             return .websiteDraftChanged(draft)
@@ -104,7 +104,7 @@ private extension ServerAction {
         }
     }
 
-    var jobsAction: ServerJobsNode.Action? {
+    var jobsAction: ServerJobs.Action? {
         switch self {
         case let .diskJobsLoaded(loaded):
             return .diskJobsLoaded(loaded)
@@ -121,7 +121,7 @@ private extension ServerAction {
         }
     }
 
-    var credentialAction: ServerCredentialsNode.Action? {
+    var credentialAction: ServerCredentials.Action? {
         switch self {
         case let .revealTokenRequested(requestID):
             return .revealRequested(requestID: requestID)
@@ -146,7 +146,7 @@ private extension ServerAction {
         }
     }
 
-    var noticeAction: ServerNoticeNode.Action? {
+    var noticeAction: ServerNotice.Action? {
         switch self {
         case let .launchAtLoginUpdated(status):
             return .launchAtLoginUpdated(status)

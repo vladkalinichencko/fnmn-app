@@ -13,3 +13,10 @@ public protocol FeatureReducer {
 
     static func reduce(_ state: inout State, action: Action)
 }
+
+public protocol ThrowingFeatureReducer {
+    associatedtype State: Equatable
+    associatedtype Action
+
+    static func reduce(_ state: inout State, action: Action) throws
+}

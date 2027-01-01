@@ -2,7 +2,7 @@ import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerHealthNode: FeatureReducer {
+public enum ServerHealth: FeatureReducer {
     public enum Action: Equatable, Sendable {
         case refreshRequested(requestID: UUID)
         case refreshSucceeded(requestID: UUID, snapshot: ServerSnapshot)

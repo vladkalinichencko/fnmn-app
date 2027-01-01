@@ -1,9 +1,10 @@
+import CorePrimitives
 import REEDCore
 import Foundation
 import Observation
 import os
 
-struct ImportJob: Identifiable, Equatable {
+struct ImportJob: Identifiable, Equatable, FeatureReducer {
     enum Input: Equatable {
         case link(URL)
         case file(URL)
@@ -131,129 +132,7 @@ enum ImportAction {
 
 func importReduce(_ jobs: [ImportJob], _ action: ImportAction) -> [ImportJob] {
     var updatedJobs = jobs
-
-    func update(_ jobID: UUID, _ mutateJob: (inout ImportJob) -> Void) {
-        guard let jobIndex = updatedJobs.firstIndex(where: { $0.id == jobID }) else {
-            return
-        }
-        mutateJob(&updatedJobs[jobIndex])
-    }
-
-    switch action {
-    case let .submit(input, jobID):
-        let initialJob = ImportJob(
-            id: jobID,
-            input: input,
-            phase: .preparing(input.firstStep, on: input.place, serverJobID: nil)
-        )
-        updatedJobs.insert(initialJob, at: 0)
-    case let .attach(serverJob, itemID, jobID):
-        let place = ImportJob.Place.card(itemID)
-        let attachedPhase: ImportJob.Phase
-        if serverJob.phase == .failed || serverJob.error != nil {
-            let summary = serverJob.error ?? "Companion could not complete this import."
-            let issue = UserFacingIssue.from(
-                code: serverJob.errorCode,
-                message: summary,
-                detail: serverJob.errorDetail ?? summary,
-                retryAction: serverJob.kind == "captions" ? .captions : .importJob
-            )
-            attachedPhase = .failed(issue, on: place, serverJobID: serverJob.id)
-        } else {
-            attachedPhase = .preparing(serverJob.step, on: place, serverJobID: serverJob.id)
-        }
-        let attachedJob = ImportJob(
-            id: jobID,
-            input: .serverJob(serverJob, itemID: itemID),
-            phase: attachedPhase
-        )
-        updatedJobs.insert(attachedJob, at: 0)
-    case let .placed(jobID, itemID):
-        update(jobID) { job in
-            guard case let .preparing(currentStep, _, serverJobID) = job.phase else {
-                return
-            }
-            job.phase = .preparing(currentStep, on: .card(itemID), serverJobID: serverJobID)
-        }
-    case let .assignedServerJob(jobID, serverJobID):
-        update(jobID) { job in
-            switch job.phase {
-            case let .preparing(currentStep, place, _):
-                job.phase = .preparing(currentStep, on: place, serverJobID: serverJobID)
-            case let .failed(issue, place, _):
-                job.phase = .failed(issue, on: place, serverJobID: serverJobID)
-            case let .stopped(place, _):
-                job.phase = .stopped(on: place, serverJobID: serverJobID)
-            case .duplicate:
-                break
-            }
-        }
-    case let .progressed(jobID, nextStep):
-        update(jobID) { job in
-            guard case let .preparing(_, place, serverJobID) = job.phase else {
-                return
-            }
-            job.phase = .preparing(nextStep, on: place, serverJobID: serverJobID)
-        }
-    case let .duplicated(jobID, itemID):
-        update(jobID) { job in
-            guard job.isPreparing else {
-                return
-            }
-            job.phase = .duplicate(itemID: itemID)
-        }
-        updatedJobs.removeAll { $0.id != jobID && $0.duplicateItemID == itemID }
-    case let .finished(jobID):
-        updatedJobs.removeAll { job in
-            job.id == jobID && job.isPreparing
-        }
-    case let .failed(jobID, issue):
-        update(jobID) { job in
-            guard case let .preparing(_, place, serverJobID) = job.phase else {
-                return
-            }
-            job.phase = .failed(issue, on: place, serverJobID: serverJobID)
-        }
-    case let .stopWaiting(jobID):
-        update(jobID) { job in
-            guard case let .preparing(_, place, serverJobID) = job.phase else {
-                return
-            }
-            job.phase = .stopped(on: place, serverJobID: serverJobID)
-        }
-    case let .cancelOnServer(jobID):
-        updatedJobs.removeAll { job in
-            job.id == jobID
-        }
-    case let .retry(jobID):
-        update(jobID) { job in
-            switch job.phase {
-            case let .failed(_, place, serverJobID), let .stopped(place, serverJobID):
-                let nextStep: ImportStep = serverJobID != nil ? .resuming : job.input.firstStep
-                job.phase = .preparing(nextStep, on: place, serverJobID: serverJobID)
-                if case let .serverJob(remote, itemID) = job.input,
-                   remote.kind == "import" || remote.kind == "captions",
-                   let address = remote.url, let url = URL(string: address),
-                   CaptureRoute.source(for: url) != nil {
-                    let input: ImportJob.Input = remote.kind == "captions"
-                        ? .retryCaptions(itemID: itemID, url: url)
-                        : .refresh(itemID: itemID, url: url)
-                    job = ImportJob(id: job.id, input: input, phase: job.phase)
-                }
-            case .preparing, .duplicate:
-                break
-            }
-        }
-    case let .dismiss(jobID):
-        updatedJobs.removeAll { job in
-            job.id == jobID
-        }
-    case let .deleted(itemID):
-        updatedJobs.removeAll { job in
-            job.itemID == itemID
-        }
-    }
-
+    ImportQueue.reduce(&updatedJobs, action: action)
     return updatedJobs
 }
 

@@ -223,6 +223,11 @@ class ArchRulesTests(unittest.TestCase):
                 "    enum State {\n"
                 "        case idle\n"
                 "    }\n"
+                "}\n"
+                "extension SampleScreen {\n"
+                "    enum Action {\n"
+                "        case tap\n"
+                "    }\n"
                 "}\n",
                 encoding="utf-8",
             )
@@ -232,6 +237,29 @@ class ArchRulesTests(unittest.TestCase):
             self.assertEqual(by_name["SampleScreen"].access, "internal")
             self.assertTrue(by_name["SampleScreen"].is_top_level)
             self.assertFalse(by_name["State"].is_top_level)
+            self.assertFalse(by_name["Action"].is_top_level)
+
+    def test_feature_reducer_protocol_classifies_without_suffix_and_enforces_purity(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Reader" / "SampleFind.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "import Foundation\n"
+                "enum SampleFind: FeatureReducer {\n"
+                "    static func reduce(_ state: inout Int, action: Int) {\n"
+                "        let _ = FileManager.default\n"
+                "        state = action\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/Reader/SampleFind.swift"])
+            by_name = {t.name: t for t in parsed[0].types}
+            self.assertEqual(by_name["SampleFind"].role, "Reducer")
+            res = run_audit(parsed, [], _manifest())
+            role_hits = [v for v in res.violations if v.rule == "role_boundary"]
+            self.assertTrue(any("Pure Reducer SampleFind" in v.message for v in role_hits))
 
 
 if __name__ == "__main__":

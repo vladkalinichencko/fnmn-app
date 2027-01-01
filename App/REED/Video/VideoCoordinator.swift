@@ -223,90 +223,99 @@ enum VideoAction {
 func videoReduce(_ state: VideoState, _ action: VideoAction, cues: [VideoCue]) -> VideoState {
     var nextState = state
 
+    func applyTranscript(_ transcriptAction: VideoTranscript.Action) {
+        var transcriptState = VideoTranscript.State(
+            activeIndex: nextState.activeIndex,
+            transcript: nextState.transcript,
+            showsCaptions: nextState.showsCaptions
+        )
+        VideoTranscript.reduce(&transcriptState, action: transcriptAction)
+        nextState.activeIndex = transcriptState.activeIndex
+        nextState.transcript = transcriptState.transcript
+        nextState.showsCaptions = transcriptState.showsCaptions
+    }
+
+    @discardableResult
+    func applySeek(_ seekAction: VideoSeeking.Action) -> Double? {
+        var seekState = VideoSeeking.State(
+            pendingSeek: nextState.pendingSeek,
+            seekFence: nextState.seekFence,
+            seekError: nextState.seekError
+        )
+        let reachedSeconds = VideoSeeking.reduceWithCompletedSeconds(&seekState, action: seekAction)
+        nextState.pendingSeek = seekState.pendingSeek
+        nextState.seekFence = seekState.seekFence
+        nextState.seekError = seekState.seekError
+        return reachedSeconds
+    }
+
+    func applyEmbed(_ embedAction: VideoEmbed.Action) {
+        var embedState = VideoEmbed.State(
+            embed: nextState.embed,
+            embedRetryToken: nextState.embedRetryToken,
+            aspectRatio: nextState.aspectRatio
+        )
+        VideoEmbed.reduce(&embedState, action: embedAction)
+        nextState.embed = embedState.embed
+        nextState.embedRetryToken = embedState.embedRetryToken
+        nextState.aspectRatio = embedState.aspectRatio
+    }
+
     switch action {
     case let .played(playbackSeconds):
         guard nextState.pendingSeek == nil else {
             return nextState
         }
-        let cueIndex = activeCue(in: cues, at: playbackSeconds)
-        guard cueIndex != nextState.activeIndex else {
-            return nextState
-        }
-        nextState.activeIndex = cueIndex
-    case let .plate(action):
-        switch action {
-        case let .note(cueIndex):
-            guard cues.indices.contains(cueIndex) else {
-                return state
-            }
-            nextState.transcript = .noting(cueIndex)
-        case .done:
-            if case .noting = nextState.transcript {
-                nextState.transcript = .synced
-            }
-        }
+        applyTranscript(.followPlayback(seconds: playbackSeconds, cues: cues))
+
+    case let .plate(plateAction):
+        applyTranscript(.plate(plateAction, cueCount: cues.count))
+
     case let .jumped(cueIndex):
         guard cues.indices.contains(cueIndex) else {
             return state
         }
-        nextState.activeIndex = cueIndex
-        nextState.transcript = .synced
-        nextState.pendingSeek = VideoSeek(id: nextState.seekFence.next(), seconds: cues[cueIndex].startSeconds)
-        nextState.seekError = nil
+        applyTranscript(.syncTo(cueIndex: cueIndex))
+        applySeek(.start(seconds: cues[cueIndex].startSeconds))
+
     case let .seekCompleted(seekID):
-        if let seek = state.pendingSeek, seek.id == seekID {
-            nextState.pendingSeek = nil
-            nextState.activeIndex = activeCue(in: cues, at: seek.seconds)
-            nextState.transcript = .synced
+        if let reachedSeconds = applySeek(.completed(id: seekID)) {
+            applyTranscript(.syncTo(cueIndex: activeCue(in: cues, at: reachedSeconds)))
         }
+
     case let .seekFailed(seekID, message):
-        if nextState.pendingSeek?.id == seekID {
-            nextState.pendingSeek = nil
-            nextState.seekError = UserFacingIssue.from(
-                code: "video_seek_failed",
-                message: "Could not jump to that timestamp.",
-                detail: message,
-                retryAction: .videoLoad
-            )
-        }
+        applySeek(.failed(id: seekID, message: message))
+
     case .scrolledByHand:
-        if case .noting = nextState.transcript {
-            return nextState
-        }
-        nextState.transcript = .browsing(state.pinnedCue(in: cues))
+        applyTranscript(.scrolledByHand(pinnedCue: state.pinnedCue(in: cues)))
+
     case .resumeFollowing:
-        if case .browsing = nextState.transcript {
-            nextState.transcript = .synced
-        }
+        applyTranscript(.resumeFollowing)
+
     case let .pinned(cueID):
-        if case .browsing = nextState.transcript {
-            nextState.transcript = .browsing(cueID)
-        }
+        applyTranscript(.pinned(cueID))
+
     case let .embed(phase):
-        nextState.embed = phase
+        applyEmbed(.phase(phase))
         if case .failed = phase {
-            nextState.pendingSeek = nil
+            applySeek(.cancel(clearError: false))
         }
+
     case .retryEmbed:
-        nextState.pendingSeek = nil
-        nextState.embed = .loading
-        nextState.seekError = nil
-        nextState.embedRetryToken += 1
+        applyEmbed(.retry)
+        applySeek(.cancel(clearError: true))
+
     case let .showCaptions(shows):
-        nextState.transcript = .synced
-        nextState.showsCaptions = shows
+        applyTranscript(.showCaptions(shows))
+
     case let .aspectRatio(rawRatio):
-        guard rawRatio.isFinite, rawRatio > 0 else {
-            return nextState
-        }
-        if let currentRatio = nextState.aspectRatio, abs(currentRatio - rawRatio) <= 0.005 {
-            return nextState
-        }
-        nextState.aspectRatio = rawRatio
+        applyEmbed(.aspectRatio(rawRatio))
+
     case .paused:
         break
+
     case .left:
-        nextState.pendingSeek = nil
+        applySeek(.cancel(clearError: false))
     }
 
     return nextState

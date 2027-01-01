@@ -96,36 +96,41 @@ enum ReaderAction {
 func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: ReaderDocument) -> ReaderState {
     var nextState = state
 
+    func applyNavigation(_ navAction: ReaderNavigation.Action) {
+        var nav = ReaderNavigation.State(
+            place: nextState.place,
+            furthestPlace: nextState.furthestPlace,
+            scrollID: nextState.scrollID,
+            column: nextState.column,
+            keepsPlace: nextState.keepsPlace
+        )
+        ReaderNavigation.reduce(&nav, action: navAction)
+        nextState.place = nav.place
+        nextState.furthestPlace = nav.furthestPlace
+        nextState.scrollID = nav.scrollID
+        nextState.column = nav.column
+        nextState.keepsPlace = nav.keepsPlace
+    }
+
+    func applyLine(_ lineAction: ReaderLine.Action) {
+        var lineState = ReaderLine.State(showsLine: nextState.showsLine, line: nextState.line)
+        ReaderLine.reduce(&lineState, action: lineAction)
+        nextState.showsLine = lineState.showsLine
+        nextState.line = lineState.line
+    }
+
     switch action {
     case .opened:
-        guard case let .jumping(targetPiece, _) = nextState.column else {
-            return nextState
-        }
-        nextState.column = .laidOut
-        nextState.scrollID = targetPiece
+        applyNavigation(.opened)
 
     case let .scrolled(pieceIndex):
-        guard nextState.column == .laidOut else {
-            return nextState
-        }
-        nextState.scrollID = pieceIndex
-        if nextState.keepsPlace {
-            nextState.keepsPlace = false
-        } else if document.blocks.indices.contains(pieceIndex) {
-            nextState.place = pieceIndex
-            nextState.furthestPlace = max(nextState.furthestPlace ?? pieceIndex, pieceIndex)
-        }
+        applyNavigation(.scrolled(pieceIndex, validBlockIndices: document.blocks.indices))
 
     case let .plate(plateAction):
-        nextState.mode = plateReduce(nextState.mode, plateAction)
+        PlateMode.reduce(&nextState.mode, action: plateAction)
 
     case let .toggleSection(sectionIndex):
-        guard document.holdsBlocks(sectionIndex) else {
-            return nextState
-        }
-        if nextState.folded.remove(sectionIndex) == nil {
-            nextState.folded.insert(sectionIndex)
-        }
+        ReaderFold.reduce(&nextState.folded, action: .toggle(sectionIndex, document: document))
 
     case let .jumpToHeading(piece):
         guard document.blocks.indices.contains(piece),
@@ -133,143 +138,89 @@ func readerReduce(_ state: ReaderState, _ action: ReaderAction, document: Reader
               case .heading = document.blocks[piece] else {
             return nextState
         }
-        nextState.folded.subtract(document.headings(holding: piece))
-        nextState.folded.remove(piece)
-        nextState.column = .jumping(to: piece, hiding: false)
+        ReaderFold.reduce(&nextState.folded, action: .reveal(piece, document: document, removeSelf: true))
+        applyNavigation(.jumpTo(piece, hiding: false))
 
     case let .foldAll(closed):
-        nextState.folded = closed ? document.collapsibleHeadings : []
+        ReaderFold.reduce(&nextState.folded, action: .foldAll(closed, document: document))
 
     case let .readThrough(piece):
-        guard nextState.showsLine, let activeLine = nextState.line else {
-            return nextState
-        }
         let visibleBlocks = document.visibleBlocks(folded: nextState.folded)
-        let nextUnreadPiece = if let piece {
-            visibleBlocks.first { $0 > piece }
-        } else {
-            visibleBlocks.last { $0 < activeLine.piece }
-        }
-        if let nextUnreadPiece {
-            nextState.line = ReadingLine(piece: nextUnreadPiece, fraction: 0)
-        } else if let piece {
-            nextState.line = ReadingLine(piece: piece, fraction: 1)
-        }
+        applyLine(.readThrough(piece, visibleBlocks: visibleBlocks))
 
     case let .showLine(showsLine):
-        nextState.showsLine = showsLine
-        if showsLine,
-           let fallbackPiece = nextState.place ?? document.visibleBlocks(folded: nextState.folded).first,
-           nextState.line.map({ $0.piece < fallbackPiece }) ?? true {
-            nextState.line = ReadingLine(piece: fallbackPiece, fraction: 0)
-        }
+        let fallback = nextState.place ?? document.visibleBlocks(folded: nextState.folded).first
+        applyLine(.show(showsLine, fallbackPiece: fallback))
 
     case let .moveLine(movedLine):
         let visibleBeforeMove = document.visibleBlocks(folded: nextState.folded)
         let previousPiece = nextState.line?.piece
-        nextState.line = movedLine
-        if let previousPiece, movedLine.piece > previousPiece {
-            for blockIndex in visibleBeforeMove where blockIndex >= previousPiece && blockIndex <= movedLine.piece {
-                if nextState.folded.contains(blockIndex) {
-                    nextState.folded.remove(blockIndex)
-                }
-            }
-        }
-        if nextState.folded.contains(movedLine.piece) {
-            nextState.folded.remove(movedLine.piece)
-        }
+        applyLine(.move(movedLine))
+        ReaderFold.reduce(
+            &nextState.folded,
+            action: .unfoldRange(previous: previousPiece, target: movedLine.piece, visibleBeforeMove: visibleBeforeMove)
+        )
 
     case .settleLine:
-        if let activeLine = nextState.line, nextState.folded.contains(activeLine.piece) {
-            nextState.folded.remove(activeLine.piece)
+        if let activeLine = nextState.line {
+            ReaderFold.reduce(&nextState.folded, action: .unfoldIfFolded(activeLine.piece))
         }
 
-    case .advanceLine:
+    case .advanceLine, .mark, .ask, .copyPrompt:
         break
 
     case .speedReading(true):
         guard nextState.speedStart == nil else {
             return nextState
         }
-        nextState.speedStart = if nextState.showsLine, let activeLine = nextState.line {
+        let startLine: ReadingLine = if nextState.showsLine, let activeLine = nextState.line {
             activeLine
         } else {
             ReadingLine(piece: nextState.scrollID ?? nextState.place ?? 0, fraction: 0)
         }
-        nextState.mode = .reading
+        ReaderSpeed.reduce(&nextState.speedStart, action: .enter(startLine: startLine))
+        PlateMode.reduce(&nextState.mode, action: .done)
 
     case .speedReading(false):
-        nextState.speedStart = nil
+        ReaderSpeed.reduce(&nextState.speedStart, action: .exit)
 
     case let .speedRead(shownLine):
-        let nextPlatePiece = shownLine.fraction >= 1
-            ? document.plates.first { $0 > shownLine.piece }
-            : nil
-        let targetLine = nextPlatePiece.map { ReadingLine(piece: $0, fraction: 0) } ?? shownLine
-        nextState.keepsPlace = false
-        nextState.place = targetLine.piece
-        nextState.furthestPlace = max(nextState.furthestPlace ?? targetLine.piece, targetLine.piece)
-        if nextState.showsLine {
-            nextState.line = targetLine
-        }
-        nextState.folded.subtract(document.headings(holding: targetLine.piece))
-        nextState.column = .jumping(to: targetLine.piece, hiding: false)
+        let targetLine = ReaderSpeed.resolvedLine(from: shownLine, in: document)
+        applyNavigation(.advanceTo(targetLine.piece))
+        applyLine(.syncIfVisible(targetLine))
+        ReaderFold.reduce(&nextState.folded, action: .reveal(targetLine.piece, document: document, removeSelf: false))
+        applyNavigation(.jumpTo(targetLine.piece, hiding: false))
 
     case let .narratedPiece(piece):
         guard document.blocks.indices.contains(piece) else {
             return nextState
         }
-        nextState.folded.subtract(document.headings(holding: piece))
-        nextState.folded.remove(piece)
-        nextState.keepsPlace = false
-        nextState.place = piece
-        nextState.furthestPlace = max(nextState.furthestPlace ?? piece, piece)
-        if nextState.showsLine {
-            nextState.line = ReadingLine(piece: piece, fraction: 0)
-        }
+        ReaderFold.reduce(&nextState.folded, action: .reveal(piece, document: document, removeSelf: true))
+        applyNavigation(.advanceTo(piece))
+        applyLine(.syncIfVisible(ReadingLine(piece: piece, fraction: 0)))
 
     case let .narratedCursor(cursor):
         guard document.blocks.indices.contains(cursor.piece) else {
             return nextState
         }
-        nextState.folded.subtract(document.headings(holding: cursor.piece))
-        nextState.folded.remove(cursor.piece)
-        nextState.keepsPlace = false
-        nextState.place = cursor.piece
-        nextState.furthestPlace = max(nextState.furthestPlace ?? cursor.piece, cursor.piece)
-        if nextState.showsLine {
-            nextState.line = ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction)
-        }
-
-    case .mark, .ask, .copyPrompt:
-        break
+        ReaderFold.reduce(&nextState.folded, action: .reveal(cursor.piece, document: document, removeSelf: true))
+        applyNavigation(.advanceTo(cursor.piece))
+        applyLine(.syncIfVisible(ReadingLine(piece: cursor.piece, fraction: cursor.segmentFraction)))
 
     case .find(true):
-        nextState.find = FindState()
+        ReaderFind.reduce(&nextState.find, action: .open)
 
     case .find(false):
-        nextState.find = nil
+        ReaderFind.reduce(&nextState.find, action: .close)
 
     case let .findQuery(query):
-        guard nextState.find != nil else {
-            return nextState
-        }
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        nextState.find = FindState(query: query, result: trimmedQuery.isEmpty ? .idle : .searching)
+        ReaderFind.reduce(&nextState.find, action: .query(query))
 
     case let .findStep(step):
-        guard case let .matches(matches, currentIndex)? = nextState.find?.result,
-              !matches.isEmpty else {
-            return nextState
-        }
-        let wrappedIndex = (currentIndex + step + matches.count) % matches.count
-        nextState.find?.result = .matches(matches, current: wrappedIndex)
+        ReaderFind.reduce(&nextState.find, action: .step(step))
 
     case let .found(matches, query):
-        guard nextState.find?.query == query else {
-            return nextState
-        }
-        nextState.find?.result = .matches(matches, current: 0)
+        ReaderFind.reduce(&nextState.find, action: .found(matches, query: query))
     }
 
     return nextState

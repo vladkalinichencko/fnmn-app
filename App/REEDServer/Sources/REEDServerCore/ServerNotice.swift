@@ -2,7 +2,7 @@ import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerNoticeNode: FeatureReducer {
+public enum ServerNotice: FeatureReducer {
     public struct State: Equatable, Sendable {
         public var noticePhase: NoticePhase
         public var launchAtLogin: LaunchAtLoginStatus

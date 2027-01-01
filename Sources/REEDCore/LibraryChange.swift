@@ -34,57 +34,42 @@ extension LibrarySnapshot {
         var updatedSnapshot = self
         switch change {
         case let .createCollection(name):
-            updatedSnapshot.albums.append(try updatedSnapshot.freshAlbumName(name))
-
+            try applyCollection(&updatedSnapshot, action: .create(name))
         case let .renameCollection(name, newName):
-            let validatedName = try updatedSnapshot.freshAlbumName(newName, replacing: name)
-            updatedSnapshot.albums = updatedSnapshot.albums.map { $0 == name ? validatedName : $0 }
-            updatedSnapshot.placements = updatedSnapshot.placements.mapValues { collectionNames in
-                LibrarySnapshot.ordered(collectionNames.map { $0 == name ? validatedName : $0 })
-            }
-
+            try applyCollection(&updatedSnapshot, action: .rename(name, to: newName))
         case let .deleteCollection(name):
-            updatedSnapshot.albums.removeAll { $0 == name }
-            updatedSnapshot.placements = updatedSnapshot.placements.mapValues { collectionNames in
-                LibrarySnapshot.ordered(collectionNames.filter { $0 != name })
-            }
-
+            try applyCollection(&updatedSnapshot, action: .delete(name))
         case let .addToCollection(name, itemIDs):
-            for itemID in itemIDs {
-                updatedSnapshot.place(itemID, in: [name])
-            }
-
+            try applyCollection(&updatedSnapshot, action: .add(name, itemIDs: itemIDs))
         case let .removeFromCollection(name, itemID):
-            updatedSnapshot.placements[itemID] = LibrarySnapshot.ordered(
-                updatedSnapshot.albums(of: itemID).filter { $0 != name }
-            )
-
+            try applyCollection(&updatedSnapshot, action: .remove(name, itemID: itemID))
         case let .mark(mark, target):
-            updatedSnapshot.annotations = updatedSnapshot.annotations.marking(mark, at: target, date: date)
-
+            LibraryAnnotations.reduce(&updatedSnapshot.annotations, action: .mark(mark, target, date: date))
         case let .unmark(mark, target):
-            updatedSnapshot.annotations = updatedSnapshot.annotations.unmarking(mark, at: target, date: date)
-
+            LibraryAnnotations.reduce(&updatedSnapshot.annotations, action: .unmark(mark, target, date: date))
         case let .note(text, target):
-            updatedSnapshot.annotations = updatedSnapshot.annotations.noting(text, at: target, date: date)
-
+            LibraryAnnotations.reduce(&updatedSnapshot.annotations, action: .note(text, target, date: date))
         case let .removeAnnotation(id):
-            updatedSnapshot.annotations.removeAll { $0.id == id }
-
+            LibraryAnnotations.reduce(&updatedSnapshot.annotations, action: .remove(id))
         case let .renameMaterial(itemID, title):
-            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedTitle.isEmpty else {
-                throw LibraryError.emptyMaterialTitle
-            }
-            updatedSnapshot.titles[itemID] = trimmedTitle
-            if let articleIndex = updatedSnapshot.articles.firstIndex(where: { $0.material.id == itemID }) {
-                updatedSnapshot.articles[articleIndex] = updatedSnapshot.articles[articleIndex].renamed(to: trimmedTitle)
-            }
-
+            try LibraryMaterials.reduce(&updatedSnapshot, action: .rename(itemID: itemID, title: title))
         case let .delete(itemID):
-            updatedSnapshot.delete(itemID, at: date)
+            try LibraryMaterials.reduce(&updatedSnapshot, action: .delete(itemID: itemID, date: date))
         }
         return updatedSnapshot
+    }
+
+    private func applyCollection(
+        _ snapshot: inout LibrarySnapshot,
+        action: LibraryCollections.Action
+    ) throws {
+        var collectionState = LibraryCollections.State(
+            albums: snapshot.albums,
+            placements: snapshot.placements
+        )
+        try LibraryCollections.reduce(&collectionState, action: action)
+        snapshot.albums = collectionState.albums
+        snapshot.placements = collectionState.placements
     }
 
     mutating func delete(_ itemID: String, at date: Date) {
@@ -102,16 +87,5 @@ extension LibrarySnapshot {
         if let sourcePageKey, !itemID.hasPrefix("link:") {
             deletedAt["page:\(sourcePageKey)"] = date
         }
-    }
-
-    private func freshAlbumName(_ name: String, replacing current: String? = nil) throws -> String {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            throw LibraryError.emptyAlbumName
-        }
-        guard trimmedName == current || !albums.contains(trimmedName) else {
-            throw LibraryError.albumNameTaken(trimmedName)
-        }
-        return trimmedName
     }
 }

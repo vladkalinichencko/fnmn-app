@@ -1,3 +1,4 @@
+import CorePrimitives
 import REEDCore
 import Foundation
 
@@ -21,11 +22,33 @@ enum SyncStep: Equatable {
     }
 }
 
-enum SyncState: Equatable {
+enum SyncState: Equatable, FeatureReducer {
     case idle
     case syncing(step: SyncStep, pending: Int)
     case finished(pending: Int)
     case failed(String)
+
+    static func reduce(_ state: inout SyncState, action event: SyncEvent) {
+        switch (state, event) {
+        case (.idle, .begin), (.finished, .begin), (.failed, .begin):
+            state = .syncing(step: .flush, pending: 0)
+        case let (.syncing(step, pending), .stageSucceeded(foundPendingCount)):
+            switch step {
+            case .flush:
+                state = .syncing(step: .articleStates, pending: pending + foundPendingCount)
+            case .articleStates:
+                state = .syncing(step: .catalog, pending: pending + foundPendingCount)
+            case .catalog:
+                state = .syncing(step: .items, pending: pending + foundPendingCount)
+            case .items:
+                state = .finished(pending: pending + foundPendingCount)
+            }
+        case let (.syncing(_, _), .failed(errorMessage)):
+            state = .failed(errorMessage)
+        default:
+            break
+        }
+    }
 }
 
 enum SyncEvent: Equatable {
@@ -35,25 +58,9 @@ enum SyncEvent: Equatable {
 }
 
 func librarySyncReduce(_ state: SyncState, _ event: SyncEvent) -> SyncState {
-    switch (state, event) {
-    case (.idle, .begin), (.finished, .begin), (.failed, .begin):
-        .syncing(step: .flush, pending: 0)
-    case let (.syncing(step, pending), .stageSucceeded(foundPendingCount)):
-        switch step {
-        case .flush:
-            .syncing(step: .articleStates, pending: pending + foundPendingCount)
-        case .articleStates:
-            .syncing(step: .catalog, pending: pending + foundPendingCount)
-        case .catalog:
-            .syncing(step: .items, pending: pending + foundPendingCount)
-        case .items:
-            .finished(pending: pending + foundPendingCount)
-        }
-    case let (.syncing(_, _), .failed(errorMessage)):
-        .failed(errorMessage)
-    default:
-        state
-    }
+    var next = state
+    SyncState.reduce(&next, action: event)
+    return next
 }
 
 @MainActor

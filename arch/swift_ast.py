@@ -173,6 +173,9 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
             if mod_match:
                 file_ir.imports.append(mod_match.group(1))
 
+        elif tag == "extension_decl":
+            stack.append((node_depth, "extension", None))
+
         elif tag in TYPE_DECL_KINDS:
             start_line, end_line = _line_range(stripped)
             name = _decl_name(stripped)
@@ -192,6 +195,7 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
                         cleaned = item.strip().lstrip("@preconcurrency ").strip()
                         if cleaned:
                             inherits.append(cleaned)
+            in_extension = any(kind == "extension" for _, kind, _ in stack)
             tdecl = TypeDecl(
                 kind=TYPE_DECL_KINDS[tag],
                 name=name,
@@ -200,7 +204,7 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
                 line=start_line,
                 end_line=end_line,
                 inherits=inherits,
-                is_top_level=(active_type is None),
+                is_top_level=(active_type is None and not in_extension),
             )
             if start_line > 0 and start_line <= len(raw_lines):
                 header_window = "\n".join(raw_lines[max(0, start_line - 3):start_line])
@@ -292,6 +296,8 @@ def classify_type_role(tdecl: TypeDecl) -> str:
     name = tdecl.name
     if tdecl.kind == "protocol":
         return "Contract"
+    if "FeatureReducer" in inherits_set or "ThrowingFeatureReducer" in inherits_set:
+        return "Reducer"
     if "View" in inherits_set or "ViewModifier" in inherits_set or "Layout" in inherits_set or "UIViewRepresentable" in inherits_set or "UIViewControllerRepresentable" in inherits_set or "Widget" in inherits_set or "App" in inherits_set:
         return "View"
     if any(name.endswith(suffix) for suffix in ("View", "Screen", "Bar", "Button", "Tile", "Row", "List", "Cell", "Overlay", "Controls", "Picker", "Popover", "Header", "Card", "Badge", "Stack", "Grid")):

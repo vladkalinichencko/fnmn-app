@@ -2,7 +2,7 @@ import CorePrimitives
 import REEDCore
 import SwiftUI
 
-enum LibraryDialog: Equatable {
+enum LibraryDialog: Equatable, FeatureReducer {
     case none
     case addingLink(String)
     case pickingFile
@@ -25,6 +25,49 @@ enum LibraryDialog: Equatable {
             nil
         }
     }
+
+    static func reduce(_ dialog: inout LibraryDialog, action: DialogAction) {
+        switch action {
+        case let .addLink(draft):
+            dialog = .addingLink(draft)
+        case .pickFile:
+            dialog = .pickingFile
+        case let .nameAlbum(itemIDs):
+            dialog = .namingAlbum(adding: itemIDs, draft: "")
+        case let .renameAlbum(name):
+            dialog = .renamingAlbum(name: name, draft: name)
+        case let .typeAlbumName(text):
+            switch dialog {
+            case let .namingAlbum(adding, _):
+                dialog = .namingAlbum(adding: adding, draft: text)
+            case let .renamingAlbum(name, _):
+                dialog = .renamingAlbum(name: name, draft: text)
+            default:
+                break
+            }
+        case let .renameMaterial(itemID, title):
+            dialog = .renamingMaterial(itemID: itemID, title: title, draft: title)
+        case let .typeMaterialTitle(text):
+            switch dialog {
+            case let .renamingMaterial(itemID, title, _):
+                dialog = .renamingMaterial(itemID: itemID, title: title, draft: text)
+            default:
+                break
+            }
+        case let .pickAlbum(itemIDs):
+            dialog = .pickingAlbum(itemIDs: itemIDs)
+        case let .confirmDelete(itemIDs):
+            dialog = .confirmingDelete(itemIDs: itemIDs)
+        case let .confirmAlbumDelete(name):
+            dialog = .confirmingAlbumDelete(name)
+        case let .confirmAnnotationDelete(id):
+            dialog = .confirmingAnnotationDelete(id)
+        case .openSettings:
+            dialog = .settings
+        case .dismiss:
+            dialog = .none
+        }
+    }
 }
 
 enum DialogAction {
@@ -44,46 +87,9 @@ enum DialogAction {
 }
 
 func dialogReduce(_ dialog: LibraryDialog, _ action: DialogAction) -> LibraryDialog {
-    switch action {
-    case let .addLink(draft):
-        .addingLink(draft)
-    case .pickFile:
-        .pickingFile
-    case let .nameAlbum(itemIDs):
-        .namingAlbum(adding: itemIDs, draft: "")
-    case let .renameAlbum(name):
-        .renamingAlbum(name: name, draft: name)
-    case let .typeAlbumName(text):
-        switch dialog {
-        case let .namingAlbum(adding, _):
-            .namingAlbum(adding: adding, draft: text)
-        case let .renamingAlbum(name, _):
-            .renamingAlbum(name: name, draft: text)
-        default:
-            dialog
-        }
-    case let .renameMaterial(itemID, title):
-        .renamingMaterial(itemID: itemID, title: title, draft: title)
-    case let .typeMaterialTitle(text):
-        switch dialog {
-        case let .renamingMaterial(itemID, title, _):
-            .renamingMaterial(itemID: itemID, title: title, draft: text)
-        default:
-            dialog
-        }
-    case let .pickAlbum(itemIDs):
-        .pickingAlbum(itemIDs: itemIDs)
-    case let .confirmDelete(itemIDs):
-        .confirmingDelete(itemIDs: itemIDs)
-    case let .confirmAlbumDelete(name):
-        .confirmingAlbumDelete(name)
-    case let .confirmAnnotationDelete(id):
-        .confirmingAnnotationDelete(id)
-    case .openSettings:
-        .settings
-    case .dismiss:
-        .none
-    }
+    var next = dialog
+    LibraryDialog.reduce(&next, action: action)
+    return next
 }
 
 @MainActor @Observable

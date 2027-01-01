@@ -2,7 +2,7 @@ import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerJobsNode: FeatureReducer {
+public enum ServerJobs: FeatureReducer {
     public enum Action: Equatable, Sendable {
         case upserted(ServerJob)
         case diskJobsLoaded([ServerJob])

@@ -95,144 +95,38 @@ public enum NarrationAction: Equatable, Sendable {
 
 public func narrationReduce(_ state: NarrationState, _ action: NarrationAction) -> NarrationState {
     var nextState = state
-
     switch action {
     case let .start(requestID):
-        nextState.requestFence.adopt(requestID)
-        nextState.phase = .preparing(stage: "Starting narration", done: nil, total: nil, jobID: nil)
-
+        NarrationLoad.reduce(&nextState, action: .start(requestID: requestID))
     case let .progress(requestID, stage, done, total, jobID):
-        guard nextState.requestFence.accepts(requestID), case .preparing = nextState.phase else {
-            return nextState
-        }
-        nextState.phase = .preparing(stage: stage, done: done, total: total, jobID: jobID)
-
+        NarrationLoad.reduce(
+            &nextState,
+            action: .progress(requestID: requestID, stage: stage, done: done, total: total, jobID: jobID)
+        )
     case let .downloading(requestID):
-        guard nextState.requestFence.accepts(requestID) else {
-            return nextState
-        }
-        switch nextState.phase {
-        case .preparing, .downloading:
-            nextState.phase = .downloading
-        case .idle, .playing, .paused, .failed:
-            return nextState
-        }
-
+        NarrationLoad.reduce(&nextState, action: .downloading(requestID: requestID))
     case let .ready(requestID, piece, currentTime, duration):
-        guard nextState.requestFence.accepts(requestID) else {
-            return nextState
-        }
-        let clampedDuration = max(duration, 0)
-        let clampedTime = min(max(currentTime, 0), clampedDuration)
-        nextState.phase = .playing(
-            piece: piece,
-            currentTime: clampedTime,
-            duration: clampedDuration,
-            rate: nextState.rate
+        NarrationLoad.reduce(
+            &nextState,
+            action: .ready(requestID: requestID, piece: piece, currentTime: currentTime, duration: duration)
         )
-
-    case let .tick(piece, currentTime, duration):
-        guard case let .playing(_, _, _, activeRate) = nextState.phase else {
-            return nextState
-        }
-        let clampedDuration = max(duration, 0)
-        let clampedTime = min(max(currentTime, 0), clampedDuration)
-        nextState.phase = .playing(
-            piece: piece,
-            currentTime: clampedTime,
-            duration: clampedDuration,
-            rate: activeRate
-        )
-
-    case .pause:
-        guard case let .playing(piece, currentTime, duration, activeRate) = nextState.phase else {
-            return nextState
-        }
-        nextState.phase = .paused(
-            piece: piece,
-            currentTime: currentTime,
-            duration: duration,
-            rate: activeRate
-        )
-
-    case .resume:
-        guard case let .paused(piece, currentTime, duration, activeRate) = nextState.phase else {
-            return nextState
-        }
-        nextState.phase = .playing(
-            piece: piece,
-            currentTime: currentTime,
-            duration: duration,
-            rate: activeRate
-        )
-
-    case let .seek(piece, time, duration):
-        let clampedDuration = max(duration, 0)
-        let clampedTime = min(max(time, 0), clampedDuration)
-        switch nextState.phase {
-        case let .playing(_, _, _, activeRate):
-            nextState.phase = .playing(
-                piece: piece,
-                currentTime: clampedTime,
-                duration: clampedDuration,
-                rate: activeRate
-            )
-        case let .paused(_, _, _, activeRate):
-            nextState.phase = .paused(
-                piece: piece,
-                currentTime: clampedTime,
-                duration: clampedDuration,
-                rate: activeRate
-            )
-        case .idle, .preparing, .downloading, .failed:
-            return nextState
-        }
-
-    case let .setRate(newRate):
-        let clampedRate = min(max(newRate, 0.5), 3.0)
-        nextState.rate = clampedRate
-        switch nextState.phase {
-        case let .playing(piece, currentTime, duration, _):
-            nextState.phase = .playing(
-                piece: piece,
-                currentTime: currentTime,
-                duration: duration,
-                rate: clampedRate
-            )
-        case let .paused(piece, currentTime, duration, _):
-            nextState.phase = .paused(
-                piece: piece,
-                currentTime: currentTime,
-                duration: duration,
-                rate: clampedRate
-            )
-        case .idle, .preparing, .downloading, .failed:
-            break
-        }
-
-    case let .finished(duration):
-        guard let piece = nextState.phase.activePiece else {
-            return nextState
-        }
-        let clampedDuration = max(duration, 0)
-        nextState.phase = .paused(
-            piece: piece,
-            currentTime: clampedDuration,
-            duration: clampedDuration,
-            rate: nextState.rate
-        )
-
     case let .failed(requestID, issue):
-        if let requestID, !nextState.requestFence.accepts(requestID) {
-            return nextState
-        }
-        nextState.phase = .failed(issue)
-
+        NarrationLoad.reduce(&nextState, action: .failed(requestID: requestID, issue))
     case .stop:
-        nextState.requestFence.invalidate()
-        nextState.phase = .idle
+        NarrationLoad.reduce(&nextState, action: .stop)
+    case let .tick(piece, currentTime, duration):
+        NarrationPlayback.reduce(&nextState, action: .tick(piece: piece, currentTime: currentTime, duration: duration))
+    case .pause:
+        NarrationPlayback.reduce(&nextState, action: .pause)
+    case .resume:
+        NarrationPlayback.reduce(&nextState, action: .resume)
+    case let .seek(piece, time, duration):
+        NarrationPlayback.reduce(&nextState, action: .seek(piece: piece, time: time, duration: duration))
+    case let .setRate(newRate):
+        NarrationPlayback.reduce(&nextState, action: .setRate(newRate))
+    case let .finished(duration):
+        NarrationPlayback.reduce(&nextState, action: .finished(duration: duration))
     }
-
     return nextState
 }
 

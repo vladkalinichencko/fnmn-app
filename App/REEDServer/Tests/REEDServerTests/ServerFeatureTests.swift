@@ -3,14 +3,14 @@ import struct REEDCore.UserFacingIssue
 import REEDServerCore
 import XCTest
 
-final class ServerNodeTests: XCTestCase {
-    func testHealthNodeRejectsStaleRefreshIndependently() {
+final class ServerFeatureTests: XCTestCase {
+    func testHealthRejectsStaleRefreshIndependently() {
         var phase = ServerPhase.idle
         let firstID = UUID()
         let secondID = UUID()
 
-        ServerHealthNode.reduce(&phase, action: .refreshRequested(requestID: firstID))
-        ServerHealthNode.reduce(&phase, action: .refreshRequested(requestID: secondID))
+        ServerHealth.reduce(&phase, action: .refreshRequested(requestID: firstID))
+        ServerHealth.reduce(&phase, action: .refreshRequested(requestID: secondID))
         let snapshot = ServerSnapshot(
             localAddress: "http://127.0.0.1:7777",
             isLocalHealthy: true,
@@ -18,7 +18,7 @@ final class ServerNodeTests: XCTestCase {
             narration: .ready(model: "default", backend: "local"),
             checkedAt: .now
         )
-        ServerHealthNode.reduce(&phase, action: .refreshSucceeded(requestID: firstID, snapshot: snapshot))
+        ServerHealth.reduce(&phase, action: .refreshSucceeded(requestID: firstID, snapshot: snapshot))
         if case let .refreshing(activeID, _) = phase {
             XCTAssertEqual(activeID, secondID)
         } else {
@@ -26,23 +26,23 @@ final class ServerNodeTests: XCTestCase {
         }
     }
 
-    func testCredentialsNodeEmitsExplicitNoticeSignalOnFailure() {
+    func testCredentialsEmitsExplicitNoticeSignalOnFailure() {
         var phase = CredentialPhase.masked
         let requestID = UUID()
         let issue = UserFacingIssue(code: "keychain", summary: "Denied", detail: "Denied")
 
-        _ = ServerCredentialsNode.reduceWithSignal(&phase, action: .revealRequested(requestID: requestID))
-        let signal = ServerCredentialsNode.reduceWithSignal(
+        _ = ServerCredentials.reduceWithSignal(&phase, action: .revealRequested(requestID: requestID))
+        let signal = ServerCredentials.reduceWithSignal(
             &phase,
             action: .revealFailed(requestID: requestID, error: issue)
         )
 
         XCTAssertEqual(phase, .masked)
-        XCTAssertEqual(signal, ServerCredentialsNode.NoticeSignal(error: issue, retryAction: .copyToken))
+        XCTAssertEqual(signal, ServerCredentials.NoticeSignal(error: issue, retryAction: .copyToken))
     }
 
-    func testSubmissionNodeOutputsAcceptedJobWithoutTouchingJobsArray() {
-        var submission = ServerSubmissionNode.State(websiteDraft: "https://example.com")
+    func testSubmissionOutputsAcceptedJobWithoutTouchingJobsArray() {
+        var submission = ServerSubmission.State(websiteDraft: "https://example.com")
         let requestID = UUID()
         let job = ServerJob(
             id: "job-1",
@@ -51,13 +51,13 @@ final class ServerNodeTests: XCTestCase {
             updatedAt: .now
         )
 
-        let pendingOutput = ServerSubmissionNode.reduceWithOutput(
+        let pendingOutput = ServerSubmission.reduceWithOutput(
             &submission,
             action: .submitWebsiteRequested(requestID: requestID)
         )
         XCTAssertNil(pendingOutput)
 
-        let accepted = ServerSubmissionNode.reduceWithOutput(
+        let accepted = ServerSubmission.reduceWithOutput(
             &submission,
             action: .submitWebsiteSucceeded(requestID: requestID, job: job)
         )

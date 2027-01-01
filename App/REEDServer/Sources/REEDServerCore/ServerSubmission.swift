@@ -2,7 +2,7 @@ import CorePrimitives
 import Foundation
 import struct REEDCore.UserFacingIssue
 
-public enum ServerSubmissionNode: FeatureReducer {
+public enum ServerSubmission: FeatureReducer {
     public struct State: Equatable, Sendable {
         public var websiteDraft: String
         public var collectionDraft: String
