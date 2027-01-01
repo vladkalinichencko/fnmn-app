@@ -637,20 +637,24 @@ final class ArchitectureGuardTests: XCTestCase {
             readerSource.contains("Text(\"Contents\")"),
             "ContentsOverlay must not duplicate a Contents header beneath the navigation title"
         )
-        let componentsSource = try String(
-            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+        let statusSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStatus.swift"),
+            encoding: .utf8
+        )
+        let tileSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDTile.swift"),
             encoding: .utf8
         )
         XCTAssertTrue(
-            componentsSource.contains("\\u{00A0}\\u{00A0}\\(count.formatted(.number))"),
+            statusSource.contains("\\u{00A0}\\u{00A0}\\(count.formatted(.number))"),
             "REEDCountTitle must render counts inline immediately after the last line of wrapped titles"
         )
-        if let pillRange = componentsSource.range(of: "func reedCaptionPill(") {
-            let pillEnd = componentsSource.index(
+        if let pillRange = tileSource.range(of: "func reedCaptionPill(") {
+            let pillEnd = tileSource.index(
                 pillRange.lowerBound,
-                offsetBy: min(900, componentsSource.distance(from: pillRange.lowerBound, to: componentsSource.endIndex))
+                offsetBy: min(900, tileSource.distance(from: pillRange.lowerBound, to: tileSource.endIndex))
             )
-            let pillSlice = componentsSource[pillRange.lowerBound ..< pillEnd]
+            let pillSlice = tileSource[pillRange.lowerBound ..< pillEnd]
             XCTAssertTrue(
                 pillSlice.contains(".glassEffect("),
                 "reedCaptionPill must keep its Liquid Glass effect for readability over card covers and excerpts"
@@ -664,7 +668,7 @@ final class ArchitectureGuardTests: XCTestCase {
                 )
             }
         } else {
-            XCTFail("Missing reedCaptionPill definition in REEDComponents.swift")
+            XCTFail("Missing reedCaptionPill definition in REEDTile.swift")
         }
         XCTAssertEqual(
             violations,
@@ -1181,7 +1185,7 @@ final class ArchitectureGuardTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+        let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStateMessage.swift")
         let componentsSource = try String(contentsOf: componentsURL, encoding: .utf8)
         let stateMessageBody = try XCTUnwrap(body(of: "public struct REEDStateMessage<", in: componentsSource))
         XCTAssertTrue(stateMessageBody.contains("alignment: .leading"))
@@ -1368,7 +1372,7 @@ final class ArchitectureGuardTests: XCTestCase {
             encoding: .utf8
         )
         let componentsSource = try String(
-            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStatus.swift"),
             encoding: .utf8
         )
         let coordinatorSource = try String(
@@ -1496,7 +1500,7 @@ final class ArchitectureGuardTests: XCTestCase {
                 .first(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent("App").path) })
         )
         let componentsURL = repoRoot
-            .appendingPathComponent("Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
+            .appendingPathComponent("Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStateMessage.swift")
         let controlsURL = repoRoot
             .appendingPathComponent("Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDControls.swift")
         let components = try String(contentsOf: componentsURL, encoding: .utf8)

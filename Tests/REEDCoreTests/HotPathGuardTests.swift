@@ -68,15 +68,18 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testCollectionCaptionReadsDesignSystemWidthAndInsetTokens() throws {
-        let componentsURL = try repoRoot()
-            .appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
-        let source = try String(contentsOf: componentsURL, encoding: .utf8)
-        let captionLayout = try XCTUnwrap(declarationBody("private struct CollectionCaptionWidthLayout:", in: source))
+        let thumbnailURL = try repoRoot()
+            .appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCardThumbnail.swift")
+        let tileURL = try repoRoot()
+            .appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDTile.swift")
+        let thumbnailSource = try String(contentsOf: thumbnailURL, encoding: .utf8)
+        let tileSource = try String(contentsOf: tileURL, encoding: .utf8)
+        let captionLayout = try XCTUnwrap(declarationBody("private struct CollectionCaptionWidthLayout:", in: thumbnailSource))
         XCTAssertTrue(
             captionLayout.contains("REEDMetrics.captionWidth(in:"),
             "REEDCollectionCaption must derive its width from REEDMetrics.captionWidth(in:)"
         )
-        let pillModifier = try XCTUnwrap(declarationBody("func reedCaptionPill(", in: source))
+        let pillModifier = try XCTUnwrap(declarationBody("func reedCaptionPill(", in: tileSource))
         XCTAssertTrue(
             pillModifier.contains("REEDMetrics.captionInset"),
             "reedCaptionPill must derive its inset from REEDMetrics.captionInset"
@@ -346,7 +349,15 @@ final class HotPathGuardTests: XCTestCase {
             try AppSources.file(named: "ItemTile.swift"),
             try AppSources.file(named: "ItemList.swift"),
             try AppSources.file(named: "Collections.swift"),
-            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDTile.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCardThumbnail.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCollectionStack.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDRow.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDJobRow.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDProgress.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStatus.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStateMessage.swift"),
+            root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCardVignette.swift"),
         ]
         var hits: [String] = []
         for file in scrollItemFiles {
@@ -421,12 +432,26 @@ final class HotPathGuardTests: XCTestCase {
 
     func testCardsShareFlatShellAndSameSlotGeometry() throws {
         let root = try repoRoot()
-        let componentsURL = root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDComponents.swift")
-        let source = try String(contentsOf: componentsURL, encoding: .utf8)
-        let tile = try XCTUnwrap(declarationBody("public struct REEDTile<", in: source))
-        let tileCard = try XCTUnwrap(declarationBody("public struct REEDTileCard<", in: source))
-        let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: source))
-        let statusLine = try XCTUnwrap(declarationBody("public struct REEDStatusLine:", in: source))
+        let tileSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDTile.swift"),
+            encoding: .utf8
+        )
+        let thumbnailSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCardThumbnail.swift"),
+            encoding: .utf8
+        )
+        let stackSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDCollectionStack.swift"),
+            encoding: .utf8
+        )
+        let statusSource = try String(
+            contentsOf: root.appending(path: "Packages/REEDDesignSystem/Sources/REEDDesignSystem/REEDStatus.swift"),
+            encoding: .utf8
+        )
+        let tile = try XCTUnwrap(declarationBody("public struct REEDTile<", in: tileSource))
+        let tileCard = try XCTUnwrap(declarationBody("public struct REEDTileCard<", in: thumbnailSource))
+        let stack = try XCTUnwrap(declarationBody("public struct REEDCollectionStack<", in: stackSource))
+        let statusLine = try XCTUnwrap(declarationBody("public struct REEDStatusLine:", in: statusSource))
 
         XCTAssertTrue(tile.contains("SingleCardInSlotLayout("))
         XCTAssertTrue(tile.contains(".reedCardShell(in:"))

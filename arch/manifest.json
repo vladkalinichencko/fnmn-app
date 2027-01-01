@@ -137,7 +137,15 @@
     "ItemList.swift",
     "Collections.swift",
     "CardCollectionCell.swift",
-    "REEDComponents.swift"
+    "REEDProgress.swift",
+    "REEDRow.swift",
+    "REEDJobRow.swift",
+    "REEDTile.swift",
+    "REEDCardThumbnail.swift",
+    "REEDCollectionStack.swift",
+    "REEDCardVignette.swift",
+    "REEDStatus.swift",
+    "REEDStateMessage.swift"
   ],
   "python_layers": {
     "net": 0,
