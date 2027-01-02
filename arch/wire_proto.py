@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from swift_ast import classify_type_role, parse_swift_files
 from wire_render import render_html
 
 ARCH_DIR = Path(__file__).resolve().parent
@@ -22,6 +23,7 @@ SWIFT_FILES: list[Path] = [
     ROOT / "App" / "REED" / "Server" / "ServerClient.swift",
     ROOT / "App" / "REED" / "Server" / "PollSchedule.swift",
     ROOT / "App" / "REED" / "Server" / "ServerConnection.swift",
+    ROOT / "App" / "REED" / "Video" / "VideoReaderView.swift",
 ]
 
 PYTHON_FILES: list[tuple[str, Path]] = [
@@ -42,6 +44,9 @@ TYPE_COLORS: dict[str, str] = {
     "Double": "#2563eb",
     "ServerJob": "#0d9488",
     "ImportJob": "#0d9488",
+    "ImportJob.Phase": "#0284c7",
+    "ImportJob.Place": "#14b8a6",
+    "ImportJob.Input": "#6366f1",
     "ImportAction": "#4f46e5",
     "ImportStep": "#0891b2",
     "ServerConnection": "#0284c7",
@@ -470,6 +475,32 @@ def _build_prec(items: list[SExpr], env: dict[str, str], line: int) -> dict[str,
     return root
 
 
+def _collect_pattern_names(node: SExpr) -> list[str]:
+    names: list[str] = []
+    if node.tag == "pattern_named" and node.tokens:
+        tok = node.tokens[0]
+        if tok and tok != "_":
+            names.append(tok)
+    for ch in node.children:
+        names.extend(_collect_pattern_names(ch))
+    return names
+
+
+def _extract_pattern_case_name(node: SExpr) -> str:
+    if node.tag == "pattern_enum_element":
+        return node.attrs.get("name", "") or (node.tokens[0] if node.tokens else "")
+    if node.tag == "unresolved_member_expr":
+        return node.attrs.get("name", "")
+    if node.tag == "call_expr" and node.children:
+        c0 = node.children[0]
+        return c0.attrs.get("name") or c0.attrs.get("field") or ""
+    for ch in node.children:
+        found = _extract_pattern_case_name(ch)
+        if found:
+            return found
+    return ""
+
+
 def _build_swift_expr(node: SExpr, env: dict[str, str], default_line: int) -> dict[str, Any]:
     line = node.line_start or default_line
     tag = node.tag
@@ -564,15 +595,33 @@ def _build_swift_expr(node: SExpr, env: dict[str, str], default_line: int) -> di
     if tag in ("optional_binding_condition", "pattern"):
         pb = node.child("pattern_binding")
         if pb:
-            nm = pb.child("pattern_named")
+            bindings = _collect_pattern_names(pb)
+            case_name = _extract_pattern_case_name(pb)
             val = _build_swift_expr(node.children[1], env, line) if len(node.children) > 1 else {"kind": "ref", "name": "error", "type": "Error", "line": line}
-            return {"kind": "match", "binding": nm.tokens[0] if (nm and nm.tokens) else "v", "pattern": "some", "value": val, "type": "Bool", "line": line}
+            return {
+                "kind": "match",
+                "binding": ", ".join(bindings),
+                "bindings": bindings,
+                "pattern": case_name or "some",
+                "value": val,
+                "type": "Bool",
+                "line": line,
+            }
         pe = node.child("pattern_expr")
         if pe and pe.children:
             p = _build_swift_expr(pe.children[0], env, line)
+            bindings = _collect_pattern_names(pe)
             val = _build_swift_expr(node.children[1], env, line) if len(node.children) > 1 else {"kind": "ref", "name": "error", "type": "Error", "line": line}
             pat_name = p.get("field") or p.get("name") or (p.get("callee", {}).get("name") if p.get("kind") == "call" else "case")
-            return {"kind": "match", "binding": "", "pattern": str(pat_name), "value": val, "type": "Bool", "line": line}
+            return {
+                "kind": "match",
+                "binding": ", ".join(bindings),
+                "bindings": bindings,
+                "pattern": str(pat_name),
+                "value": val,
+                "type": "Bool",
+                "line": line,
+            }
     if tag == "switch_expr":
         return {"kind": "literal", "litKind": "string", "value": "switch", "type": "Bool", "line": line}
     return {"kind": "raw", "name": node.attrs.get("name", tag.replace("_expr", "")), "type": "Unknown", "line": line}
@@ -595,14 +644,67 @@ def _unwrap_call(expr: dict[str, Any] | None) -> dict[str, Any] | None:
     return cur if (cur and cur.get("kind") == "call") else None
 
 
-def _resolve_swift_callee(call_expr: dict[str, Any] | None, known_fns: dict[str, str], current_owner: str) -> str | None:
+CONFORMANCES: dict[str, str] = {
+    "ServerPort": "ServerClient",
+    "ServerClient": "ServerPort",
+}
+
+FIELD_TYPES: dict[str, str] = {
+    "port": "ServerPort",
+    "schedule": "PollSchedule",
+}
+
+
+def _resolve_swift_callee(
+    call_expr: dict[str, Any] | None,
+    known_fns: dict[str, str],
+    current_owner: str,
+    local_env: dict[str, str] | None = None,
+) -> str | None:
     if not call_expr:
         return None
     c = call_expr.get("callee") or {}
+    if c.get("kind") == "member":
+        return None
     name = c.get("name") or c.get("field") or ""
+    if not name:
+        return None
     base = c.get("base") or {}
     bname = base.get("name") or base.get("field") or ""
-    for candidate in (f"{bname}.{name}", f"{current_owner}.{name}", name):
+    env = local_env or {}
+
+    if bname == "self":
+        candidates = [f"{current_owner}.{name}"]
+        alt = CONFORMANCES.get(current_owner)
+        if alt:
+            candidates.append(f"{alt}.{name}")
+        for candidate in candidates:
+            if candidate in known_fns:
+                return known_fns[candidate]
+        return None
+
+    if bname:
+        candidates = [f"{bname}.{name}"]
+        btype = env.get(bname) or FIELD_TYPES.get(bname) or ""
+        if btype and btype != "Unknown":
+            candidates.append(f"{btype}.{name}")
+            alt = CONFORMANCES.get(btype)
+            if alt:
+                candidates.append(f"{alt}.{name}")
+        for candidate in candidates:
+            if candidate in known_fns:
+                return known_fns[candidate]
+        return None
+
+    if name in env:
+        return None
+
+    candidates = [f"{current_owner}.{name}"]
+    alt = CONFORMANCES.get(current_owner)
+    if alt:
+        candidates.append(f"{alt}.{name}")
+    candidates.append(f"global.{name}")
+    for candidate in candidates:
         if candidate in known_fns:
             return known_fns[candidate]
     return None
@@ -697,7 +799,11 @@ def _parse_swift_block(
 ) -> list[dict[str, Any]]:
     stmts: list[dict[str, Any]] = []
     local_env = dict(env)
-    cursor = brace.line_start + 1 if brace.line_start else 1
+    if brace.line_start and 1 <= brace.line_start <= len(raw_lines):
+        starts_with_open = raw_lines[brace.line_start - 1].rstrip().endswith("{")
+        cursor = brace.line_start + 1 if starts_with_open else brace.line_start
+    else:
+        cursor = 1
     max_ln = brace.line_end - 1 if brace.line_end else len(raw_lines)
 
     for c in brace.children:
@@ -720,7 +826,7 @@ def _parse_swift_block(
                     "name": vname,
                     "type": vt,
                     "value": init_e,
-                    "calleeId": _resolve_swift_callee(_unwrap_call(init_e), known_fns, current_owner),
+                    "calleeId": _resolve_swift_callee(_unwrap_call(init_e), known_fns, current_owner, local_env),
                     "line": ls,
                 })
                 cursor = max(cursor, (le or ls) + 1)
@@ -763,11 +869,19 @@ def _parse_swift_block(
                 cs, ce = cn.line_range()
                 covered[cs] = 1
                 lbl = _parse_swift_case_label(cn)
+                case_bindings: list[str] = []
+                for li in cn.children_of("case_label_item"):
+                    for bn in _collect_pattern_names(li):
+                        if bn not in case_bindings:
+                            case_bindings.append(bn)
+                case_env = dict(local_env)
+                for bn in case_bindings:
+                    case_env.setdefault(bn, "Unknown")
                 cb = cn.child("brace_stmt")
-                cbody = _parse_swift_block(cb, local_env, covered, raw_lines, known_fns, current_owner, f"{scope_id}:sw{ls}_{idx}") if cb else []
+                cbody = _parse_swift_block(cb, case_env, covered, raw_lines, known_fns, current_owner, f"{scope_id}:sw{ls}_{idx}") if cb else []
                 if ce:
                     covered[ce] = 1
-                cases.append({"label": lbl, "body": cbody, "line": cs})
+                cases.append({"label": lbl, "bindings": case_bindings, "body": cbody, "line": cs})
             if le:
                 covered[le] = 1
                 cursor = max(cursor, le + 1)
@@ -879,7 +993,7 @@ def _parse_swift_block(
                 catches.append({
                     "id": f"{scope_id}:c{cs}_{idx}",
                     "where": we,
-                    "calleeId": _resolve_swift_callee(_unwrap_call(we), known_fns, current_owner),
+                    "calleeId": _resolve_swift_callee(_unwrap_call(we), known_fns, current_owner, local_env),
                     "body": cbody,
                     "line": cs,
                 })
@@ -915,7 +1029,7 @@ def _parse_swift_block(
                     "name": tname,
                     "type": local_env.get(tname, _infer_swift_type(expr["value"], local_env)),
                     "value": expr["value"],
-                    "calleeId": _resolve_swift_callee(_unwrap_call(expr["value"]), known_fns, current_owner),
+                    "calleeId": _resolve_swift_callee(_unwrap_call(expr["value"]), known_fns, current_owner, local_env),
                     "closureBody": closure_body,
                     "line": line,
                 })
@@ -927,7 +1041,7 @@ def _parse_swift_block(
                     "kind": "call",
                     "value": expr,
                     "type": _infer_swift_type(expr, local_env),
-                    "calleeId": _resolve_swift_callee(call, known_fns, current_owner),
+                    "calleeId": _resolve_swift_callee(call, known_fns, current_owner, local_env),
                     "closureBody": closure_body,
                     "line": line,
                 })
@@ -980,7 +1094,7 @@ def _parse_swift_block(
                 "kind": "return",
                 "type": _infer_swift_type(ve, local_env) if ve else "Void",
                 "value": ve,
-                "calleeId": _resolve_swift_callee(_unwrap_call(ve), known_fns, current_owner),
+                "calleeId": _resolve_swift_callee(_unwrap_call(ve), known_fns, current_owner, local_env),
                 "line": ls,
             })
             continue
@@ -1004,7 +1118,7 @@ def _parse_swift_block(
 def _iter_swift_members(root: SExpr) -> list[tuple[str, SExpr]]:
     out: list[tuple[str, SExpr]] = []
     for node in root.children:
-        if node.tag in ("struct_decl", "class_decl", "actor_decl", "extension_decl"):
+        if node.tag in ("struct_decl", "class_decl", "actor_decl", "enum_decl", "extension_decl"):
             toks = [t for t in node.tokens if t != "unbound"]
             tname = toks[0] if toks else node.tag
             out.extend((tname, ch) for ch in node.children if ch.tag in ("constructor_decl", "func_decl"))
@@ -1061,6 +1175,10 @@ def _py_expr(node: ast.AST | None, line: int) -> dict[str, Any]:
         return {"kind": "call", "callee": {"kind": "ref", "name": "at", "type": "Unknown", "line": ln}, "args": [{"label": "", "value": _py_expr(node.value, ln)}, {"label": "", "value": _py_expr(node.slice, ln)}], "type": "Unknown", "line": ln}
     if isinstance(node, ast.IfExp):
         return {"kind": "ternary", "cond": _py_expr(node.test, ln), "then": _py_expr(node.body, ln), "else": _py_expr(node.orelse, ln), "type": "Unknown", "line": ln}
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return {"kind": "literal", "litKind": "string", "value": "[…]", "type": "Unknown", "line": ln}
+    if isinstance(node, ast.DictComp):
+        return {"kind": "literal", "litKind": "string", "value": "{…}", "type": "Unknown", "line": ln}
     return {"kind": "raw", "name": type(node).__name__, "type": "Unknown", "line": ln}
 
 
@@ -1143,9 +1261,19 @@ def _parse_py_block(stmts_ast: list[ast.stmt], covered: dict[int, int], known_py
             for idx, h in enumerate(stmt.handlers):
                 hl = getattr(h, "lineno", ls)
                 covered[hl] = 1
+                if isinstance(h.type, ast.Tuple):
+                    where_e: dict[str, Any] | None = {
+                        "kind": "literal",
+                        "litKind": "raw",
+                        "value": " | ".join(getattr(x, "id", getattr(x, "attr", "err")) for x in h.type.elts),
+                        "type": "Error",
+                        "line": hl,
+                    }
+                else:
+                    where_e = _py_expr(h.type, hl) if h.type else None
                 catches.append({
                     "id": f"{scope_id}:c{hl}_{idx}",
-                    "where": _py_expr(h.type, hl) if h.type else None,
+                    "where": where_e,
                     "calleeId": None,
                     "body": _parse_py_block(h.body, covered, known_py, mod, f"{scope_id}:c{hl}"),
                     "line": hl,
@@ -1195,6 +1323,11 @@ def _parse_py_block(stmts_ast: list[ast.stmt], covered: dict[int, int], known_py
 def build_model() -> dict[str, Any]:
     swift_trees: list[tuple[Path, list[str], SExpr]] = []
     known_swift: dict[str, str] = {}
+    type_roles: dict[str, str] = {}
+    rel_paths = [str(p.relative_to(ROOT)) for p in SWIFT_FILES]
+    for file_ir in parse_swift_files(ROOT, rel_paths):
+        for td in file_ir.types:
+            type_roles[td.name] = classify_type_role(td)
     for path in SWIFT_FILES:
         raw_lines = path.read_text(encoding="utf-8").splitlines()
         root = _parse_swift_dump(path)
@@ -1205,7 +1338,6 @@ def build_model() -> dict[str, Any]:
                 continue
             fid = f"{owner}.{short}"
             known_swift[fid] = fid
-            known_swift.setdefault(short, fid)
 
     py_trees: list[tuple[str, Path, list[str], ast.Module]] = []
     known_py: dict[str, str] = {}
@@ -1279,10 +1411,14 @@ def build_model() -> dict[str, Any]:
                 http_label = f"{method} {norm_p}"
                 http_target = http_routes.get((method, norm_p))
 
+            src_map = {str(ln): raw_lines[ln - 1] for ln in range(max(1, ch.line_start), min(len(raw_lines), ch.line_end) + 1)}
+            role = type_roles.get(owner, "Reducer" if short == "importReduce" else "Algorithm")
             functions[fid] = {
                 "id": fid,
                 "name": short,
                 "owner": owner,
+                "role": role,
+                "file": path.name,
                 "lang": "swift",
                 "params": params,
                 "returnType": ret_type,
@@ -1290,6 +1426,8 @@ def build_model() -> dict[str, Any]:
                 "httpTarget": http_target,
                 "body": body,
                 "line": ch.line_start,
+                "endLine": ch.line_end,
+                "src": src_map,
             }
 
         for s, e in ranges:
@@ -1316,10 +1454,13 @@ def build_model() -> dict[str, Any]:
             covered[ls] = 1
             body = _parse_py_block(node.body, covered, known_py, mod, fid)
             params = [{"name": a.arg, "type": "Job" if a.arg == "job" else "Unknown"} for a in node.args.args[:6]]
+            src_map = {str(ln): raw_lines[ln - 1] for ln in range(max(1, ls), min(len(raw_lines), le) + 1)}
             functions[fid] = {
                 "id": fid,
                 "name": node.name,
                 "owner": mod,
+                "role": "Endpoint" if mod == "service" else "Worker",
+                "file": path.name,
                 "lang": "python",
                 "params": params,
                 "returnType": "Job" if node.name in ("submit", "_job") else "Void",
@@ -1327,6 +1468,8 @@ def build_model() -> dict[str, Any]:
                 "httpTarget": None,
                 "body": body,
                 "line": ls,
+                "endLine": le,
+                "src": src_map,
             }
         for s, e in ranges:
             for ln in range(s, e + 1):
@@ -1339,13 +1482,59 @@ def build_model() -> dict[str, Any]:
                     if len(missed_samples) < 12:
                         missed_samples.append(f"{path.name}:{ln} :: {st}")
 
+    entry_callers = _collect_entry_callers()
     return {
         "entry": "ImportJobs.send",
+        "entryCallers": entry_callers,
         "typeColors": TYPE_COLORS,
         "stateFields": state_fields,
         "functions": functions,
         "coverage": {"mapped": total - missed, "total": total, "missed": missed_samples},
     }
+
+
+ENTRY_HEAD_RE = re.compile(r"\b(?:imports|importJobs)\.send\s*\(")
+
+
+def _extract_balanced_call_arg(line: str, open_paren_idx: int) -> str:
+    depth = 0
+    for idx in range(open_paren_idx, len(line)):
+        ch = line[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return line[open_paren_idx + 1 : idx].strip()
+    return line[open_paren_idx + 1 :].strip()
+
+
+def _collect_entry_callers() -> list[dict[str, Any]]:
+    callers: list[dict[str, Any]] = []
+    app_dir = ROOT / "App" / "REED"
+    for path in sorted(app_dir.rglob("*.swift")):
+        if path.name == "ImportJobs.swift":
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines, start=1):
+            m = ENTRY_HEAD_RE.search(line)
+            if not m:
+                continue
+            call_arg = _extract_balanced_call_arg(line, m.end() - 1)
+            case_name = call_arg.lstrip(".").split("(", 1)[0]
+            callers.append({
+                "id": f"entry:{path.stem}:{idx}",
+                "name": path.stem,
+                "file": path.name,
+                "line": idx,
+                "caseName": case_name,
+                "callArg": call_arg,
+                "calls": [call_arg],
+                "lines": [idx],
+                "code": [f"L{idx}: {line.strip()}"],
+                "role": "View",
+            })
+    return callers
 
 
 def main() -> int:
