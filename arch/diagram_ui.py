@@ -26,18 +26,19 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
     --bg: light-dark(#f4f5f7, #0f1117);
     --dot: light-dark(#dcdfe6, #1f2430);
     --surface: light-dark(#ffffff, #181c26);
-    --cluster-bg: light-dark(rgba(255,255,255,0.68), rgba(24,28,38,0.52));
+    --cluster-bg: light-dark(rgba(255,255,255,0.72), rgba(24,28,38,0.56));
     --text: light-dark(#181b20, #e6e8ee);
     --muted: light-dark(#646b78, #8c95a6);
-    --border: light-dark(#c6cbd4, #363e52);
+    --border: light-dark(#cbd0d9, #363e52);
     --edge: light-dark(#647084, #7e8aa0);
     --accent: light-dark(#2563eb, #60a5fa);
+    --down: light-dark(#0f766e, #2dd4bf);
     --io: light-dark(#0f766e, #2dd4bf);
     --branch: light-dark(#b45309, #fbbf24);
     --loop: light-dark(#6d28d9, #a78bfa);
     --err: light-dark(#dc2626, #f87171);
     --http: light-dark(#ea580c, #fb923c);
-    --label-bg: light-dark(rgba(244,245,247,0.92), rgba(15,17,23,0.92));
+    --label-bg: light-dark(rgba(244,245,247,0.94), rgba(15,17,23,0.94));
     --code-bg: light-dark(#f8f9fb, #11141c);
   }}
   * {{ box-sizing: border-box; }}
@@ -58,9 +59,12 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
     transform-origin: 0 0;
   }}
   svg#edges {{
-    position: absolute; top: 0; left: 0;
+    position: absolute; top: 0; left: 0; z-index: 2;
     overflow: visible; pointer-events: none;
   }}
+  #clusters {{ position: relative; z-index: 1; }}
+  #nodes {{ position: relative; z-index: 3; }}
+  #edgeLabels {{ position: relative; z-index: 4; }}
   .hud {{
     position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20;
     display: flex; align-items: center; gap: 8px; pointer-events: none;
@@ -73,9 +77,7 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
     font-size: 12px; color: var(--text);
     box-shadow: 0 1px 3px rgba(0,0,0,0.06);
   }}
-  select.pill, button.pill {{
-    cursor: pointer; font-family: inherit;
-  }}
+  select.pill, button.pill {{ cursor: pointer; font-family: inherit; }}
   button.pill:hover {{ border-color: var(--accent); }}
   input.search {{
     background: var(--surface); border: 1px solid var(--border);
@@ -121,11 +123,15 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
     border-style: dashed;
     border-color: var(--http);
   }}
+  .cluster.server-band {{
+    border-color: light-dark(#fed7aa, #7c2d12);
+    background: light-dark(rgba(255,247,237,0.75), rgba(67,20,7,0.22));
+  }}
   .cluster-head {{
     position: absolute; top: 8px; left: 12px; right: 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     font-size: 11px; font-weight: 700; color: var(--muted);
-    letter-spacing: 0.01em; white-space: nowrap; overflow: hidden;
+    letter-spacing: 0.02em; white-space: nowrap; overflow: hidden;
   }}
   .cluster-head span:first-child {{ overflow: hidden; text-overflow: ellipsis; }}
   .cluster-head.clickable {{ cursor: pointer; color: var(--accent); }}
@@ -143,10 +149,12 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
   }}
   .node:hover {{
     border-color: var(--accent);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    box-shadow: 0 2px 10px rgba(37,99,235,0.12);
   }}
-  .node.dim, .cluster.dim {{ opacity: 0.22; }}
-  .node.kind-module {{ text-align: center; }}
+  .node.dim {{ opacity: 0.22; }}
+  .node.hi-up {{ border-color: var(--accent); }}
+  .node.hi-down {{ border-color: var(--down); }}
+  .node.kind-module {{ text-align: center; padding: 8px 12px; }}
   .node.kind-call {{ border-left: 3px solid var(--accent); }}
   .node.kind-branch {{ border-left: 3px solid var(--branch); border-radius: 4px; }}
   .node.kind-loop {{ border-left: 3px solid var(--loop); }}
@@ -191,18 +199,19 @@ def render_diagram_html(model: dict[str, Any], *, local_elk: bool = True) -> str
     stroke-linecap: round; stroke-linejoin: round;
     transition: opacity 0.14s, stroke-width 0.12s;
   }}
-  body.mode-system .edge-path.kind-flow {{ opacity: 0.08; }}
-  body.mode-system .edge-path.kind-flow.hi {{ opacity: 1; }}
   .edge-path.kind-error {{ stroke: var(--err); stroke-dasharray: 5 3; }}
   .edge-path.kind-loop {{ stroke: var(--loop); stroke-dasharray: 4 3; }}
   .edge-path.kind-async {{ stroke-dasharray: 5 3; }}
   .edge-path.kind-http {{ stroke: var(--http); stroke-width: 2; stroke-dasharray: 6 3; }}
-  .edge-path.dim {{ opacity: 0.14; }}
+  body.mode-system .edge-path.kind-flow {{ opacity: 0; }}
+  body.mode-system .edge-path.kind-flow.hi-up {{ opacity: 0.9; stroke: var(--accent); stroke-width: 1.8; }}
+  body.mode-system .edge-path.kind-flow.hi-down {{ opacity: 0.9; stroke: var(--down); stroke-width: 1.8; }}
+  .edge-path.dim {{ opacity: 0.12; }}
   .edge-path.hi {{ stroke: var(--accent); stroke-width: 2.2; opacity: 1; }}
   .edge-label {{
     position: absolute; font-size: 10px; font-weight: 600;
     color: var(--muted); background: var(--label-bg);
-    padding: 1px 4px; border-radius: 3px;
+    padding: 1px 5px; border-radius: 3px;
     pointer-events: none; transform: translate(-50%, -50%);
     white-space: nowrap;
   }}
@@ -235,13 +244,12 @@ const MODEL = JSON.parse(document.getElementById("model-data").textContent);
 const elk = new ELK();
 
 const state = {{
-  mode: "system",          // "system" | "module" | "flow"
-  targetId: "system",      // module name or flow id
-  history: [],             // breadcrumb stack
-  expandedCalls: new Set(),// expanded node instance ids inside a flow
-  openSnippets: new Set(), // node ids with source snippet visible
+  mode: "system",
+  targetId: "system",
+  expandedCalls: new Set(),
+  openSnippets: new Set(),
   pan: {{ x: 40, y: 64, k: 1 }},
-  lastLayout: null,
+  bounds: {{ x: 0, y: 0, w: 900, h: 600 }},
 }};
 
 const stage = document.getElementById("stage");
@@ -273,7 +281,7 @@ function populatePicker() {{
     if (!f) continue;
     const o = document.createElement("option");
     o.value = `flow::${{fid}}`;
-    o.textContent = `${{fid}} (${{f.nodes.length}})`;
+    o.textContent = `${{fid.replace(/^py:/, "")}} (${{f.nodes.length}})`;
     grpFlows.appendChild(o);
   }}
   picker.appendChild(grpFlows);
@@ -318,7 +326,7 @@ function renderCrumbs() {{
 
 function measureBox(node) {{
   const titleLen = (node.label || "").length;
-  const extra = (node.expandable ? 44 : 0) + (node.io ? 38 : 0);
+  const extra = (node.expandable ? 46 : 0) + (node.io ? 40 : 0);
   const openSnip = state.openSnippets.has(node.id) && node.snippet;
   if (openSnip) {{
     const lines = node.snippet.split("\\n").slice(0, 14);
@@ -329,10 +337,7 @@ function measureBox(node) {{
     }};
   }}
   if (node.kind === "module") {{
-    return {{
-      width: Math.max(124, titleLen * 8.2 + 28),
-      height: 48,
-    }};
+    return {{ width: Math.max(114, titleLen * 8.4 + 28), height: 48 }};
   }}
   return {{
     width: Math.min(310, Math.max(132, titleLen * 7.2 + 30 + extra)),
@@ -340,12 +345,172 @@ function measureBox(node) {{
   }};
 }}
 
+function svgDefs() {{
+  return `
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--edge)" />
+      </marker>
+      <marker id="arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--err)" />
+      </marker>
+      <marker id="arr-http" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--http)" />
+      </marker>
+      <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--accent)" />
+      </marker>
+      <marker id="arr-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--down)" />
+      </marker>
+    </defs>`;
+}}
+
+// Clean fixed-band System layout: fits 100% on one screen at readable size, zero wire spaghetti.
+function renderSystemView(shouldFit) {{
+  elClusters.innerHTML = "";
+  elNodes.innerHTML = "";
+  elLabels.innerHTML = "";
+  svgEdges.innerHTML = svgDefs();
+
+  const bandOrder = ["layer:4", "layer:3", "layer:2", "layer:1", "layer:0", "layer:server"];
+  const bandMeta = Object.fromEntries(MODEL.system.nodes.filter((n) => n.kind === "cluster").map((n) => [n.id, n]));
+  const modsByBand = new Map();
+  for (const bid of bandOrder) modsByBand.set(bid, []);
+  for (const n of MODEL.system.nodes) {{
+    if (n.kind === "module" && modsByBand.has(n.parent)) {{
+      modsByBand.get(n.parent).push(n);
+    }}
+  }}
+
+  const GAP_X = 14;
+  const PAD_X = 18;
+  const BAND_H = 88;
+  const BAND_GAP = 22;
+  const SERVER_EXTRA_GAP = 34;
+
+  // Measure each band width
+  const rowWidths = bandOrder.map((bid) => {{
+    const mods = modsByBand.get(bid) || [];
+    const totalW = mods.reduce((acc, m) => acc + measureBox(m).width, 0) + Math.max(0, mods.length - 1) * GAP_X;
+    return totalW + PAD_X * 2;
+  }});
+  const maxBandW = Math.max(...rowWidths, 760);
+
+  const pos = {{}};
+  let curY = 0;
+
+  for (const bid of bandOrder) {{
+    const mods = modsByBand.get(bid) || [];
+    if (!mods.length) continue;
+    if (bid === "layer:server") curY += SERVER_EXTRA_GAP;
+
+    const bandDiv = document.createElement("div");
+    bandDiv.className = "cluster" + (bid === "layer:server" ? " server-band" : "");
+    bandDiv.style.left = "0px";
+    bandDiv.style.top = curY + "px";
+    bandDiv.style.width = maxBandW + "px";
+    bandDiv.style.height = BAND_H + "px";
+    bandDiv.innerHTML = `<div class="cluster-head"><span>${{esc(bandMeta[bid]?.label || bid)}}</span></div>`;
+    elClusters.appendChild(bandDiv);
+
+    const rowW = mods.reduce((acc, m) => acc + measureBox(m).width, 0) + Math.max(0, mods.length - 1) * GAP_X;
+    let curX = (maxBandW - rowW) / 2;
+
+    for (const m of mods) {{
+      const box = measureBox(m);
+      const y = curY + 28;
+      pos[m.id] = {{ x: curX, y, w: box.width, h: box.height }};
+      const div = document.createElement("div");
+      div.className = "node kind-module";
+      div.dataset.id = m.id;
+      div.style.left = curX + "px";
+      div.style.top = y + "px";
+      div.style.width = box.width + "px";
+      div.style.height = box.height + "px";
+      div.innerHTML = `<div class="node-row"><span class="node-title">${{esc(m.label)}}</span></div><div class="node-sub">${{m.entries.length}} flows</div>`;
+      div.onclick = (ev) => {{ ev.stopPropagation(); navigate("module", m.module); }};
+      elNodes.appendChild(div);
+      curX += box.width + GAP_X;
+    }}
+
+    curY += BAND_H + BAND_GAP;
+  }}
+
+  const outMap = new Map();
+  const inMap = new Map();
+  for (const e of MODEL.system.edges) {{
+    const a = pos[e.from];
+    const b = pos[e.to];
+    if (!a || !b) continue;
+    if (!outMap.has(e.from)) outMap.set(e.from, new Set());
+    if (!inMap.has(e.to)) inMap.set(e.to, new Set());
+    outMap.get(e.from).add(e.to);
+    inMap.get(e.to).add(e.from);
+
+    const sx = a.x + a.w / 2;
+    const sy = a.y < b.y ? a.y + a.h : a.y;
+    const tx = b.x + b.w / 2;
+    const ty = a.y < b.y ? b.y : b.y + b.h;
+    const dy = Math.max(24, Math.abs(ty - sy) * 0.45);
+    const c1y = a.y < b.y ? sy + dy : sy - dy;
+    const c2y = a.y < b.y ? ty - dy : ty + dy;
+    const d = `M ${{sx.toFixed(1)}} ${{sy.toFixed(1)}} C ${{sx.toFixed(1)}} ${{c1y.toFixed(1)}}, ${{tx.toFixed(1)}} ${{c2y.toFixed(1)}}, ${{tx.toFixed(1)}} ${{ty.toFixed(1)}}`;
+
+    const kind = e.kind || "flow";
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", `edge-path kind-${{kind}}`);
+    path.dataset.from = e.from;
+    path.dataset.to = e.to;
+    const marker = kind === "error" ? "url(#arr-err)" : kind === "http" ? "url(#arr-http)" : "url(#arr)";
+    path.setAttribute("marker-end", marker);
+    svgEdges.appendChild(path);
+
+    if (e.label) {{
+      const lbl = document.createElement("div");
+      lbl.className = `edge-label kind-${{kind}}`;
+      lbl.style.left = ((sx + tx) / 2) + "px";
+      lbl.style.top = ((sy + ty) / 2) + "px";
+      lbl.textContent = e.label;
+      elLabels.appendChild(lbl);
+    }}
+  }}
+
+  for (const el of elNodes.children) {{
+    const id = el.dataset.id;
+    el.onmouseenter = () => {{
+      const downs = outMap.get(id) || new Set();
+      const ups = inMap.get(id) || new Set();
+      for (const nodeEl of elNodes.children) {{
+        const nid = nodeEl.dataset.id;
+        const rel = nid === id || downs.has(nid) || ups.has(nid);
+        nodeEl.classList.toggle("dim", !rel);
+        nodeEl.classList.toggle("hi-up", ups.has(nid));
+        nodeEl.classList.toggle("hi-down", downs.has(nid));
+      }}
+      for (const path of svgEdges.querySelectorAll("path.edge-path")) {{
+        const isOut = path.dataset.from === id;
+        const isIn = path.dataset.to === id;
+        path.classList.toggle("hi-down", isOut);
+        path.classList.toggle("hi-up", isIn);
+        path.classList.toggle("dim", !isOut && !isIn);
+        if (isOut) path.setAttribute("marker-end", "url(#arr-down)");
+        else if (isIn) path.setAttribute("marker-end", "url(#arr-hi)");
+      }}
+    }};
+    el.onmouseleave = () => clearHighlight();
+  }}
+
+  state.bounds = {{ x: 0, y: 0, w: maxBandW, h: curY - BAND_GAP }};
+  if (shouldFit) fitView();
+}}
+
 function buildFlowGraph(rootFlowId) {{
   const rootFlow = MODEL.flows[rootFlowId];
   if (!rootFlow) return {{ children: [], edges: [], meta: {{}} }};
 
   const meta = {{}};
-  const topEdges = [];
 
   function instantiate(flowId, prefix, ancestors) {{
     const flow = MODEL.flows[flowId];
@@ -382,7 +547,7 @@ function buildFlowGraph(rootFlowId) {{
             "elk.direction": "DOWN",
             "elk.padding": "[top=36,left=18,bottom=18,right=18]",
             "elk.nodeSize.constraints": "MINIMUM_SIZE",
-            "elk.nodeSize.minimum": `(${{Math.max(160, lbl.length * 7.4 + 44)}}, 64)`,
+            "elk.nodeSize.minimum": `(${{Math.max(170, lbl.length * 7.6 + 44)}}, 64)`,
             "elk.spacing.nodeNode": "22",
             "elk.layered.spacing.nodeNodeBetweenLayers": "32",
             "elk.edgeRouting": "ORTHOGONAL",
@@ -391,13 +556,9 @@ function buildFlowGraph(rootFlowId) {{
           edges: sub.edges,
         }});
       }} else {{
-        const box = measureBox({{ ...n, id: uid, expandable: canExpand }});
-        meta[uid] = {{
-          ...n,
-          id: uid,
-          expandable: canExpand,
-          sub: n.target && MODEL.flows[n.target]?.http ? MODEL.flows[n.target].http : "",
-        }};
+        const subLbl = n.target && MODEL.flows[n.target]?.http ? MODEL.flows[n.target].http : "";
+        const box = measureBox({{ ...n, id: uid, expandable: canExpand, sub: subLbl }});
+        meta[uid] = {{ ...n, id: uid, expandable: canExpand, sub: subLbl }};
         children.push({{ id: uid, width: box.width, height: box.height }});
       }}
     }}
@@ -406,9 +567,8 @@ function buildFlowGraph(rootFlowId) {{
       const fr = idMap[e.from];
       const to = idMap[e.to];
       if (!fr || !to) return;
-      const eid = `${{prefix}}e${{idx}}`;
       edges.push({{
-        id: eid,
+        id: `${{prefix}}e${{idx}}`,
         sources: [fr],
         targets: [to],
         _kind: e.kind || "flow",
@@ -424,14 +584,19 @@ function buildFlowGraph(rootFlowId) {{
 }}
 
 function buildModuleGraph(modName) {{
-  const modFlows = Object.values(MODEL.flows).filter((f) => f.module === modName);
+  // Keep only real multi-step flows (or HTTP routes), hiding 1-line logistic helpers!
+  const allModFlows = Object.values(MODEL.flows).filter((f) => f.module === modName);
+  let modFlows = allModFlows.filter((f) => f.nodes.length >= 2 || f.http);
+  if (!modFlows.length) modFlows = allModFlows;
+  modFlows.sort((a, b) => b.nodes.length - a.nodes.length);
+  if (modFlows.length > 36) modFlows = modFlows.slice(0, 36);
+
   const byId = new Set(modFlows.map((f) => f.id));
   const meta = {{}};
   const children = [];
   const edges = [];
   const seenEdges = new Set();
 
-  // Group by owner type inside module
   const byOwner = new Map();
   for (const f of modFlows) {{
     if (!byOwner.has(f.owner)) byOwner.set(f.owner, []);
@@ -475,83 +640,56 @@ function buildModuleGraph(modName) {{
         }}
       }}
     }}
+    const ownIds = new Set(kids.map((k) => k.id));
+    const localEdges = [];
+    for (let i = edges.length - 1; i >= 0; i--) {{
+      if (ownIds.has(edges[i].sources[0]) && ownIds.has(edges[i].targets[0])) {{
+        localEdges.push(edges.splice(i, 1)[0]);
+      }}
+    }}
     children.push({{
       id: cid,
       layoutOptions: {{
         "elk.algorithm": "layered",
         "elk.direction": "DOWN",
-        "elk.padding": "[top=30,left=16,bottom=16,right=16]",
-        "elk.spacing.nodeNode": "18",
-        "elk.layered.spacing.nodeNodeBetweenLayers": "26",
+        "elk.separateConnectedComponents": "true",
+        "elk.aspectRatio": "1.5",
+        "elk.spacing.componentComponent": "16",
+        "elk.padding": "[top=32,left=16,bottom=16,right=16]",
+        "elk.nodeSize.constraints": "MINIMUM_SIZE",
+        "elk.nodeSize.minimum": `(${{Math.max(150, owner.length * 8 + 32)}}, 64)`,
+        "elk.spacing.nodeNode": "16",
+        "elk.layered.spacing.nodeNodeBetweenLayers": "24",
         "elk.edgeRouting": "ORTHOGONAL",
       }},
       children: kids,
-      edges: [],
+      edges: localEdges,
     }});
   }}
   return {{ children, edges, meta }};
 }}
 
-function buildSystemGraph() {{
-  const meta = {{}};
-  const clusters = new Map();
-  for (const n of MODEL.system.nodes) {{
-    if (n.kind === "cluster") {{
-      meta[n.id] = n;
-      clusters.set(n.id, {{
-        id: n.id,
-        layoutOptions: {{
-          "elk.algorithm": "layered",
-          "elk.direction": "DOWN",
-          "elk.padding": "[top=30,left=16,bottom=16,right=16]",
-          "elk.spacing.nodeNode": "18",
-          "elk.layered.spacing.nodeNodeBetweenLayers": "28",
-          "elk.edgeRouting": "ORTHOGONAL",
-        }},
-        children: [],
-        edges: [],
-      }});
-    }}
-  }}
-  for (const n of MODEL.system.nodes) {{
-    if (n.kind !== "module") continue;
-    const node = {{ ...n, sub: `${{n.fn_count}} fn` }};
-    const box = measureBox(node);
-    meta[n.id] = node;
-    const parent = clusters.get(n.parent);
-    if (parent) parent.children.push({{ id: n.id, width: box.width, height: box.height }});
-  }}
-
-  const edges = MODEL.system.edges.map((e, i) => ({{
-    id: `se${{i}}`,
-    sources: [e.from],
-    targets: [e.to],
-    _kind: e.kind || "flow",
-    _label: e.label || "",
-  }}));
-
-  return {{ children: [...clusters.values()], edges, meta }};
-}}
-
 async function renderDiagram(shouldFit = false) {{
   document.body.className = `mode-${{state.mode}}`;
   renderCrumbs();
-  let built;
-  let direction = "DOWN";
+
   if (state.mode === "system") {{
-    built = buildSystemGraph();
-  }} else if (state.mode === "module") {{
-    built = buildModuleGraph(state.targetId);
-  }} else {{
-    built = buildFlowGraph(state.targetId);
+    renderSystemView(shouldFit);
+    return;
   }}
+
+  const built = state.mode === "module"
+    ? buildModuleGraph(state.targetId)
+    : buildFlowGraph(state.targetId);
 
   const elkGraph = {{
     id: "root",
     layoutOptions: {{
       "elk.algorithm": "layered",
-      "elk.direction": direction,
-      "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+      "elk.direction": "DOWN",
+      "elk.hierarchyHandling": state.mode === "module" ? "SEPARATE_CHILDREN" : "INCLUDE_CHILDREN",
+      "elk.separateConnectedComponents": "true",
+      "elk.aspectRatio": "1.6",
       "elk.edgeRouting": "ORTHOGONAL",
       "elk.spacing.nodeNode": "28",
       "elk.layered.spacing.nodeNodeBetweenLayers": "44",
@@ -568,8 +706,7 @@ async function renderDiagram(shouldFit = false) {{
 
   try {{
     const laid = await elk.layout(elkGraph);
-    state.lastLayout = laid;
-    paint(laid, built.meta);
+    paintElk(laid, built.meta);
     if (shouldFit) fitView();
   }} catch (err) {{
     console.error("ELK layout error:", err);
@@ -593,29 +730,26 @@ function collectAbs(node, ox, oy, outBoxes, outEdges) {{
   }}
 }}
 
-function paint(laid, meta) {{
+function paintElk(laid, meta) {{
   elClusters.innerHTML = "";
   elNodes.innerHTML = "";
   elLabels.innerHTML = "";
-  svgEdges.innerHTML = `
-    <defs>
-      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--edge)" />
-      </marker>
-      <marker id="arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--err)" />
-      </marker>
-      <marker id="arr-http" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--http)" />
-      </marker>
-      <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--accent)" />
-      </marker>
-    </defs>`;
+  svgEdges.innerHTML = svgDefs();
 
   const boxes = [];
   const edgeEntries = [];
   collectAbs(laid, 0, 0, boxes, edgeEntries);
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const b of boxes) {{
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }}
+  if (isFinite(minX)) {{
+    state.bounds = {{ x: minX, y: minY, w: Math.max(120, maxX - minX), h: Math.max(80, maxY - minY) }};
+  }}
 
   const adj = new Map();
   for (const {{ edge }} of edgeEntries) {{
@@ -677,15 +811,11 @@ function paint(laid, meta) {{
     }}
     div.innerHTML = html;
 
-    div.onmouseenter = () => highlight(b.id, adj);
+    div.onmouseenter = () => highlightFlow(b.id, adj);
     div.onmouseleave = () => clearHighlight();
 
     div.onclick = (ev) => {{
       ev.stopPropagation();
-      if (m.kind === "module") {{
-        navigate("module", m.module);
-        return;
-      }}
       if (m.openFlow) {{
         navigate("flow", m.openFlow);
         return;
@@ -751,7 +881,7 @@ function toggleSnippet(id) {{
   renderDiagram(false);
 }}
 
-function highlight(focusId, adj) {{
+function highlightFlow(focusId, adj) {{
   const related = new Set([focusId, ...(adj.get(focusId) || [])]);
   for (const el of elNodes.children) {{
     el.classList.toggle("dim", !related.has(el.dataset.id));
@@ -765,9 +895,11 @@ function highlight(focusId, adj) {{
 }}
 
 function clearHighlight() {{
-  for (const el of elNodes.children) el.classList.remove("dim");
+  for (const el of elNodes.children) {{
+    el.classList.remove("dim", "hi-up", "hi-down");
+  }}
   for (const path of svgEdges.querySelectorAll("path.edge-path")) {{
-    path.classList.remove("dim", "hi");
+    path.classList.remove("dim", "hi", "hi-up", "hi-down");
     const kind = [...path.classList].find((c) => c.startsWith("kind-")) || "";
     const marker = kind === "kind-error" ? "url(#arr-err)" : kind === "kind-http" ? "url(#arr-http)" : "url(#arr)";
     path.setAttribute("marker-end", marker);
@@ -775,15 +907,16 @@ function clearHighlight() {{
 }}
 
 function fitView() {{
-  if (!state.lastLayout) return;
-  const gw = Math.max(200, state.lastLayout.width || 800);
-  const gh = Math.max(200, state.lastLayout.height || 600);
-  const vw = window.innerWidth - 48;
-  const vh = window.innerHeight - 96;
-  const k = Math.min(1.15, Math.max(0.25, Math.min(vw / gw, vh / gh)));
+  const b = state.bounds;
+  const padX = 36;
+  const topOffset = 60;
+  const padBottom = 28;
+  const vw = Math.max(200, window.innerWidth - padX * 2);
+  const vh = Math.max(200, window.innerHeight - topOffset - padBottom);
+  const k = Math.min(1.05, Math.max(0.08, Math.min(vw / b.w, vh / b.h)));
   state.pan = {{
-    x: (window.innerWidth - gw * k) / 2,
-    y: 58 + (vh - gh * k) / 2,
+    x: padX + (vw - b.w * k) / 2 - b.x * k,
+    y: topOffset + Math.max(0, (vh - b.h * k) / 2) - b.y * k,
     k,
   }};
   applyTransform();
@@ -803,7 +936,6 @@ function esc(s) {{
   return String(s ?? "").replace(/[&<>"]/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
 }}
 
-// Pan & zoom
 let dragging = false, sx = 0, sy = 0;
 stage.onmousedown = (e) => {{
   if (e.target.closest(".node") || e.target.closest(".cluster-head.clickable")) return;
@@ -823,7 +955,7 @@ stage.addEventListener("wheel", (e) => {{
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {{
     const factor = Math.exp(-e.deltaY * 0.008);
-    const nk = Math.min(2.4, Math.max(0.2, state.pan.k * factor));
+    const nk = Math.min(2.4, Math.max(0.15, state.pan.k * factor));
     const ratio = nk / state.pan.k;
     state.pan.x = e.clientX - (e.clientX - state.pan.x) * ratio;
     state.pan.y = e.clientY - (e.clientY - state.pan.y) * ratio;
@@ -845,8 +977,8 @@ document.getElementById("btnCollapse").onclick = () => {{
   state.openSnippets.clear();
   renderDiagram(true);
 }};
+window.addEventListener("resize", () => fitView());
 
-// Search
 const allFlowIds = Object.keys(MODEL.flows).sort();
 searchInput.oninput = () => {{
   const q = searchInput.value.trim().toLowerCase();
@@ -889,7 +1021,6 @@ window.addEventListener("keydown", (e) => {{
 }});
 
 populatePicker();
-// Start on a real flow if ?flow= is passed, else ImportJobs.run or System
 const params = new URLSearchParams(location.search);
 const initFlow = params.get("flow");
 const initMod = params.get("module");
