@@ -196,7 +196,11 @@ function fmtExpr(e) {{
       return bList ? `.${{e.pattern}}(${{bList}}) = ${{v}}` : `.${{e.pattern}} = ${{v}}`;
     }}
     if (e.pattern === "some") {{
-      return bList ? `${{bList}} = ${{v}}?` : `has ${{v}}`;
+      const normB = String(bList || "").replace(/[\\s_,]+/g, "").toLowerCase();
+      const normV = String(v || "").replace(/[\\s_]+/g, "").toLowerCase();
+      if (!bList) return `has ${{v}}`;
+      if (normB === normV) return `${{bList}} exists`;
+      return `${{bList}} from ${{v}}`;
     }}
     if (e.pattern === "type") return `${{v}} is type`;
     return `${{v}} matches ${{e.pattern}}`;
@@ -478,7 +482,7 @@ function buildGraph() {{
     return null;
   }}
 
-  function buildFnBox(fid, onStack, isInlined, boxKey) {{
+  function buildFnBox(fid, onStack, isInlined, boxKey, parentBoxKey = null) {{
     const fn = MODEL.functions[fid];
     const role = fn.role || (fn.lang === "python" ? "Worker" : "Algorithm");
     const lNodes = [];
@@ -502,15 +506,26 @@ function buildGraph() {{
         const pid = `ent_p_${{idx}}`;
         const col = ec.caseName === "submit" ? "#4f46e5" : ec.caseName === "deleted" || ec.caseName === "cancelOnServer" ? "#dc2626" : ec.caseName === "retry" ? "#059669" : "#64748b";
         lPorts.push(mkPort(pid, "NORTH", col, "", idx));
-        portMeta[pid] = {{ color: col, title: `action: ImportAction = ${{ec.callArg}}`, sub: `${{ec.name}}:${{ec.line}} → ImportJobs.send` }};
+        portMeta[pid] = {{ color: col, portal: true, title: `action: ImportAction = ${{ec.callArg}}`, sub: `${{ec.name}}:${{ec.line}} → send` }};
         entryPorts.push(pid);
         sendEntryPorts.push({{ pid, ec, col }});
       }});
       lPorts.push(mkPort(inPortId, "NORTH", "#2563eb", "", entryPorts.length));
-      portMeta[inPortId] = {{ color: "#2563eb", title: inVarText, sub: "internal call → ImportJobs.send" }};
+      portMeta[inPortId] = {{ color: "#2563eb", portal: true, title: inVarText, sub: "event portal → ImportJobs.send" }};
     }} else {{
       lPorts.push(mkPort(inPortId, "NORTH", inColor, "", 0));
-      portMeta[inPortId] = {{ color: inColor, title: inVarText, sub: `in → ${{title}}` }};
+      portMeta[inPortId] = {{ color: inColor, portal: isHttp || fid === "ImportJobs.send", title: inVarText, sub: `in → ${{title}}` }};
+    }}
+
+    const paramPortIds = {{}};
+    if (!isEntry) {{
+      (fn.params || []).forEach((p, idx) => {{
+        const pid = `${{boxKey}}::param_${{p.name}}`;
+        const pCol = varColor(p.name, p.type);
+        lPorts.push(mkPort(pid, "NORTH", pCol, "", idx + 1));
+        portMeta[pid] = {{ color: pCol, portal: false, title: `${{p.name}}${{p.type && p.type !== "Unknown" ? ": " + p.type : ""}}`, sub: `parameter → ${{title}}` }};
+        paramPortIds[p.name] = pid;
+      }});
     }}
 
     const outPortId = isInlined ? `${{boxKey}}::out` : null;
@@ -592,12 +607,14 @@ function buildGraph() {{
     const varType = {{}};
     const paramSourcePort = isEntry ? entryPorts[0] || inPortId : inPortId;
     for (const p of fn.params || []) {{
-      varDef[p.name] = paramSourcePort;
+      varDef[p.name] = paramPortIds[p.name] || paramSourcePort;
       varType[p.name] = p.type || "";
     }}
+    const paramPortSet = new Set(Object.values(paramPortIds));
 
     function wireDataInputs(toId, refs) {{
       const wiredFrom = new Set();
+      let hasParam = false;
       for (const r of refs) {{
         const defId = varDef[r];
         if (!defId || defId === toId || defId.startsWith(`${{toId}}::`)) continue;
@@ -607,7 +624,9 @@ function buildGraph() {{
         const dstP = nodeObjs[toId] ? ensureNodePort(toId, "NORTH", r, col, vLabel, "variable read") : toId;
         link(lEdges, srcP, dstP, "data", splitWords(r), vLabel, `data wire: ${{r}}`, col);
         wiredFrom.add(defId);
+        if (paramPortSet.has(defId)) hasParam = true;
       }}
+      wiredFrom._hasParam = hasParam;
       return wiredFrom;
     }}
 
@@ -619,7 +638,7 @@ function buildGraph() {{
       const reqId = makeNode(nid("http"), "http", fn.http, `${{title}} → ${{fn.httpTarget}}`, `${{fn.file}}:${{fn.line}}`, fullSnippet(fn));
       link(lEdges, inPortId, reqId, "flow", "", inVarText, `HTTP request → ${{fn.http}}`);
       registerOutCall(reqId, fn.httpTarget, "http", fn.http, fn.line, fn.http);
-      fnMeta[boxKey] = {{ id: boxKey, fid, title, role, isPy, isHttp, isEntry, isInlined, depth: onStack.size, code: fullSnippet(fn), file: fn.file }};
+      fnMeta[boxKey] = {{ id: boxKey, parentKey: parentBoxKey, fid, title, role, isPy, isHttp, isEntry, isInlined, depth: onStack.size, code: fullSnippet(fn), file: fn.file }};
       return {{
         id: boxKey,
         layoutOptions: {{
@@ -647,7 +666,8 @@ function buildGraph() {{
 
         const joinUnified = (toId, dataWiredFrom, k = "flow", lbl = "") => {{
           for (const t of tails) {{
-            if (dataWiredFrom && dataWiredFrom.has(t.id) && k === "flow" && !t.label && t.kind === "flow") continue;
+            if (dataWiredFrom && dataWiredFrom.has(t.id) && (k === "flow" || t.kind === "yes")) continue;
+            if (dataWiredFrom && dataWiredFrom._hasParam && t.id === inPortId && t.kind === "flow") continue;
             const vTip = t.varTip || lbl || inVarText;
             const dst = nodeObjs[toId] ? ensureNodePort(toId, "NORTH", `__ord_${{t.kind || k}}`, t.kind === "yes" ? "#059669" : t.kind === "no" ? "#94a3b8" : "#64748b", vTip, "order") : toId;
             link(lEdges, t.id, dst, t.kind || k, t.label || lbl, vTip, t.kind === "yes" ? "branch: true" : t.kind === "no" ? "branch: false" : t.kind === "err" ? "thrown error" : "order");
@@ -680,9 +700,21 @@ function buildGraph() {{
 
         if ((s.kind === "bind" || s.kind === "assign") && s.calleeId && shouldInline(s.calleeId, onStack)) {{
           const subKey = `${{boxKey}}::in_${{++seq}}`;
+          const isOpen = openAtParent.get(boxKey) === subKey;
+          if (!isOpen) {{
+            const subFn = MODEL.functions[s.calleeId];
+            const subSig = `${{subFn.owner && subFn.owner !== "global" ? subFn.owner + "." : ""}}${{subFn.name}}(${{(subFn.params || []).map((p) => p.name).join(", ")}})`;
+            const cid = makeNode(subKey, "collapsed", subSig, subSig, "click to expand (closes siblings)", fullSnippet(subFn), {{ parentKey: boxKey, targetKey: subKey, accentColor: ROLE_STYLE[subFn.role]?.stroke || "#0d9488" }});
+            const dw = wireDataInputs(cid, [...collectRefs(s.value)]);
+            joinUnified(cid, dw, "flow");
+            varDef[s.name] = cid;
+            varType[s.name] = s.type && s.type !== "Unknown" ? s.type : (subFn.returnType || "");
+            tails = [{{ id: cid, kind: "flow", label: splitWords(s.name), varTip: `${{s.name}}${{varType[s.name] ? ": " + varType[s.name] : ""}}` }}];
+            continue;
+          }}
           const subStack = new Set(onStack);
           subStack.add(s.calleeId);
-          const subBox = buildFnBox(s.calleeId, subStack, true, subKey);
+          const subBox = buildFnBox(s.calleeId, subStack, true, subKey, boxKey);
           lNodes.push(subBox);
           const dw = wireDataInputs(`${{subKey}}::in`, [...collectRefs(s.value)]);
           joinUnified(`${{subKey}}::in`, dw, "flow");
@@ -694,9 +726,19 @@ function buildGraph() {{
 
         if (s.kind === "call" && s.calleeId && shouldInline(s.calleeId, onStack) && !s.closureBody?.length) {{
           const subKey = `${{boxKey}}::in_${{++seq}}`;
+          const isOpen = openAtParent.get(boxKey) === subKey;
+          if (!isOpen) {{
+            const subFn = MODEL.functions[s.calleeId];
+            const subSig = `${{subFn.owner && subFn.owner !== "global" ? subFn.owner + "." : ""}}${{subFn.name}}(${{(subFn.params || []).map((p) => p.name).join(", ")}})`;
+            const cid = makeNode(subKey, "collapsed", subSig, subSig, "click to expand (closes siblings)", fullSnippet(subFn), {{ parentKey: boxKey, targetKey: subKey, accentColor: ROLE_STYLE[subFn.role]?.stroke || "#0d9488" }});
+            const dw = wireDataInputs(cid, [...collectRefs(s.value)]);
+            joinUnified(cid, dw, "flow");
+            tails = [{{ id: cid, kind: "flow", varTip: subFn.returnType || "void" }}];
+            continue;
+          }}
           const subStack = new Set(onStack);
           subStack.add(s.calleeId);
-          const subBox = buildFnBox(s.calleeId, subStack, true, subKey);
+          const subBox = buildFnBox(s.calleeId, subStack, true, subKey, boxKey);
           lNodes.push(subBox);
           const dw = wireDataInputs(`${{subKey}}::in`, [...collectRefs(s.value)]);
           joinUnified(`${{subKey}}::in`, dw, "flow");
@@ -889,7 +931,7 @@ function buildGraph() {{
       }}
     }}
 
-    fnMeta[boxKey] = {{ id: boxKey, fid, title, role, isPy, isHttp, isEntry, isInlined, depth: onStack.size, code: fullSnippet(fn), file: fn.file }};
+    fnMeta[boxKey] = {{ id: boxKey, parentKey: parentBoxKey, fid, title, role, isPy, isHttp, isEntry, isInlined, depth: onStack.size, code: fullSnippet(fn), file: fn.file }};
     return {{
       id: boxKey,
       layoutOptions: {{
@@ -1044,7 +1086,7 @@ function verifyAndPaint(laid, built) {{
       "stroke-dasharray": rs.dash,
       class: "grp-rect",
     }}, gGroup);
-    const labelTxt = `${{m.isEntry ? "START · " : ""}}${{rs.tag}} · ${{m.title}}`;
+    const labelTxt = `${{m.isEntry ? "START · " : ""}}${{m.title}}`;
     const titleEl = el("text", {{
       x: b.x + 12, y: b.y + 20, "font-size": 11, "font-weight": 700,
       "font-family": "ui-monospace, Menlo, monospace",
@@ -1052,8 +1094,16 @@ function verifyAndPaint(laid, built) {{
       fill: rs.text,
     }}, gGroup);
     titleEl.textContent = labelTxt;
-    titleEl.onmouseenter = (ev) => showTip(ev, m.title, `${{rs.tag}} · ${{m.file || ""}}${{m.isInlined ? " · inlined" : ""}}`, m.code);
+    titleEl.onmouseenter = (ev) => showTip(ev, m.title, `${{m.role}} · ${{m.file || ""}}${{m.isInlined ? " · click title to collapse" : ""}}`, m.code);
     titleEl.onmouseleave = hideTip;
+    if (m.isInlined && m.parentKey) {{
+      titleEl.onclick = (ev) => {{
+        ev.stopPropagation();
+        if (openAtParent.get(m.parentKey) === m.id) openAtParent.delete(m.parentKey);
+        else openAtParent.set(m.parentKey, m.id);
+        rebuildLayout();
+      }};
+    }}
   }}
 
   const clearHi = () => {{
@@ -1105,7 +1155,13 @@ function verifyAndPaint(laid, built) {{
     let stroke = "#94a3b8";
     let textCol = "#0f172a";
     let rx = 8;
-    if (m.kind === "mutate") {{
+    if (m.kind === "collapsed") {{
+      const ac = m.accentColor || "#0d9488";
+      fill = lightenHex(ac);
+      stroke = ac;
+      textCol = "#0f172a";
+      rx = 9;
+    }} else if (m.kind === "mutate") {{
       const ac = m.accentColor || "#0d9488";
       fill = lightenHex(ac);
       stroke = ac;
@@ -1146,17 +1202,33 @@ function verifyAndPaint(laid, built) {{
       showTip(ev, m.tipTitle, m.tipSub, m.code);
     }};
     g.onmouseleave = clearHi;
+    if (m.kind === "collapsed" && m.parentKey) {{
+      g.onclick = (ev) => {{
+        ev.stopPropagation();
+        openAtParent.set(m.parentKey, m.targetKey);
+        rebuildLayout();
+      }};
+    }}
   }}
 
   for (const p of ports) {{
-    const pm = portMeta[p.id] || {{ color: "#475569", title: p.id, sub: "" }};
-    const dot = el("circle", {{
-      cx: p.x + p.w / 2, cy: p.y + p.h / 2, r: 4.3,
-      fill: pm.color, stroke: "#ffffff", "stroke-width": 1.5,
-      style: "cursor:pointer",
-    }}, gPorts);
-    dot.onmouseenter = (ev) => showTip(ev, pm.title, pm.sub, "");
-    dot.onmouseleave = hideTip;
+    const pm = portMeta[p.id] || {{ color: "#475569", title: p.id, sub: "", portal: false }};
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    let target;
+    if (pm.portal) {{
+      target = el("g", {{ style: "cursor:pointer" }}, gPorts);
+      el("circle", {{ cx, cy, r: 7.2, fill: "#ffffff", stroke: pm.color, "stroke-width": 2.0 }}, target);
+      el("circle", {{ cx, cy, r: 3.6, fill: pm.color }}, target);
+    }} else {{
+      target = el("circle", {{
+        cx, cy, r: 3.8,
+        fill: pm.color, stroke: "#ffffff", "stroke-width": 1.4,
+        style: "cursor:pointer",
+      }}, gPorts);
+    }}
+    target.onmouseenter = (ev) => showTip(ev, pm.title, pm.sub, "");
+    target.onmouseleave = hideTip;
   }}
 
   const stats = {{ functions: Object.keys(fnMeta).length, inlined: inlinedCount, nodes: boxes.filter((b) => !b.isGroup).length, ports: ports.length, edges: edges.length, dataEdges: edges.filter((x) => x.e._kind === "data").length, dangling, bounds }};
@@ -1207,12 +1279,18 @@ document.getElementById("btnFit").onclick = fit;
 document.getElementById("btnStart").onclick = () => focusBox(startBox, 0.9);
 document.getElementById("btnVideo").onclick = () => focusBox(videoBox, 0.95);
 
-(async () => {{
+const openAtParent = new Map();
+let hasInitialFit = false;
+async function rebuildLayout() {{
   const built = buildGraph();
   const laid = await elk.layout(built.graph);
   verifyAndPaint(laid, built);
-  fit();
-}})();
+  if (!hasInitialFit) {{
+    hasInitialFit = true;
+    fit();
+  }}
+}}
+rebuildLayout();
 </script>
 </body>
 </html>
