@@ -78,7 +78,6 @@ final class LibraryModel {
     let storageURL: URL
     let file: LibraryFile
     let importer: LibraryImporter
-    let journal: JournalSync
     let sync: LibrarySync
     let searchRunner: LibrarySearchRunner
     let originalsRunner: LibraryOriginalsRunner
@@ -106,14 +105,13 @@ final class LibraryModel {
             storagePort: storagePort ?? LibraryStorageFactory.defaultPort()
         )
         importer = libraryImporter
-        journal = JournalSync(file: libraryFile)
         sync = LibrarySync(importer: libraryImporter, file: libraryFile)
         searchRunner = LibrarySearchRunner(file: libraryFile)
         originalsRunner = LibraryOriginalsRunner(file: libraryFile, importer: libraryImporter)
     }
 
     var deviceID: String {
-        journal.device
+        DeviceIdentity.current
     }
 
     func reportFailure(title: String, message: String, issue: UserFacingIssue? = nil) {

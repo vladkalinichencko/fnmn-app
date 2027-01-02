@@ -30,6 +30,7 @@ def format_terminal_report(result: AuditResult) -> str:
         "state_primitives",
         "render_value",
         "function_grammar",
+        "reachability",
     ]
     for rule in all_rules:
         e_count = by_rule.get(rule, 0)
@@ -43,11 +44,10 @@ def format_terminal_report(result: AuditResult) -> str:
         lines.append("-" * 72)
         lines.append(
             "  AST COVERAGE: "
-            f"{cov.get('top_level_types', 0)} types · "
+            f"{cov.get('top_level_types', 0)} types ({cov.get('reachable_types', 0)} live) · "
             f"{cov.get('extensions_resolved', 0)} resolved extensions · "
             f"{cov.get('methods_checked', 0)} methods · "
-            f"{cov.get('free_funcs_checked', 0)} free funcs · "
-            f"{cov.get('properties_checked', 0)} properties · "
+            f"{cov.get('statements_classified', 0)} statements · "
             f"{cov.get('unclassified_types', 0)} unclassified"
         )
 
@@ -188,7 +188,7 @@ def render_html_map(result: AuditResult, manifest: dict) -> str:
     <div class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="font-semibold">Closed Capability Matrix (9 Roles × 13 Constructs)</span>
-        <span class="font-mono text-[var(--muted-foreground)]">Budgets: file ≤{BUDGETS.max_file_lines}L · type ≤{BUDGETS.max_type_lines}L · func ≤{BUDGETS.max_func_lines}L · depth ≤{BUDGETS.max_brace_depth} · types/file ≤{BUDGETS.max_top_level_types} · IO families/adapter ≤{BUDGETS.max_io_families_per_adapter}</span>
+        <span class="font-mono text-[var(--muted-foreground)]">Semantic guards: depth ≤{BUDGETS.max_brace_depth} · catch mechanics &lt;{BUDGETS.max_catch_mechanics_lines} · IO families/adapter ≤{BUDGETS.max_io_families_per_adapter} · live reachability 100%</span>
       </div>
       {_render_capability_matrix_html()}
     </div>

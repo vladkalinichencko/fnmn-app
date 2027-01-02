@@ -23,30 +23,6 @@ final class LibraryUITests: XCTestCase {
         XCTAssertEqual(CollectionMembership.state(of: ["a", "c"], in: "AI", albumsOf: lookup), .partial)
     }
 
-    func testSearchGridEntriesCollapseRepeatedHitsPerItemAndPreferExcerptHit() {
-        let materialHit = SearchHit(itemID: "a1", source: .material, text: "Summary")
-        let textHit = SearchHit(
-            itemID: "a1",
-            source: .text,
-            piece: 4,
-            text: "Matched paragraph",
-            span: TextSpan(start: 0, length: 7)
-        )
-        let secondItemHit = SearchHit(itemID: "a2", source: .material, text: "Other")
-
-        let entries = SearchGridEntry.grouped(
-            [materialHit, textHit, secondItemHit],
-            sectionPrefix: "0:AI"
-        )
-
-        XCTAssertEqual(entries.count, 2)
-        XCTAssertEqual(entries[0].itemID, "a1")
-        XCTAssertEqual(entries[0].primaryHit, textHit)
-        XCTAssertEqual(entries[0].matchCount, 2)
-        XCTAssertEqual(entries[1].itemID, "a2")
-        XCTAssertEqual(entries[1].matchCount, 1)
-    }
-
     func testInProgressKeepsActiveJobsVisibleAlongsideMaterialCards() {
         let folderPreparing = ImportJob(
             id: UUID(),

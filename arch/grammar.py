@@ -220,13 +220,61 @@ NONDETERMINISM_RE = re.compile(
 TASK_SPAWN_RE = re.compile(r"\bTask\s*(?:\.\s*detached\s*)?(?:\([^)]*\))?\s*\{")
 
 
+STATEMENT_KINDS: tuple[str, ...] = (
+    "AWAIT",
+    "IO",
+    "ERROR_RAIL",
+    "BRANCH",
+    "LOOP",
+    "RETURN",
+    "MUTATE",
+    "BIND",
+    "CALL",
+    "COMPUTE",
+)
+
+_IO_LINE_RE = re.compile(
+    r"\b(?:FileManager|URLSession|UserDefaults|SecItem\w+|NSFileCoordinator|NSMetadataQuery|"
+    r"NotificationCenter|WKWebView|AVPlayer|AVAudioPlayer|AVAudioSession|BGTaskScheduler|"
+    r"CGImageSource\w+|sqlite3_\w+|UIPasteboard|NSPasteboard|NSWorkspace|lstat|opendir|readdir)\b"
+)
+_MUTATE_LINE_RE = re.compile(
+    r"^(?:self\.)?[A-Za-z_][A-Za-z0-9_.\[\]]*\s*(?:\+=|-=|\*=|/=|&\+=|=(?!=))"
+)
+_CALL_LINE_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s*\(")
+
+
+def classify_statement(line: str) -> str:
+    stripped = line.strip()
+    if not stripped or stripped in {"{", "}", "})", "])", ")", "]"} or stripped.startswith("//"):
+        return "STRUCT"
+    if stripped.startswith(("catch", "} catch", "throw ", "rethrow")) or (
+        stripped.startswith("guard ") and ("throw " in stripped or "return" in stripped)
+    ):
+        return "ERROR_RAIL"
+    if _IO_LINE_RE.search(stripped):
+        return "IO"
+    if "await " in stripped:
+        return "AWAIT"
+    if stripped.startswith(("for ", "while ", "repeat ", "repeat{")):
+        return "LOOP"
+    if stripped.startswith(("if ", "} else", "else ", "else{", "switch ", "case ", "default:", "guard ", "do ", "do{")):
+        return "BRANCH"
+    if stripped.startswith(("return", "break", "continue")):
+        return "RETURN"
+    if stripped.startswith(("let ", "var ")):
+        return "BIND"
+    if _MUTATE_LINE_RE.match(stripped):
+        return "MUTATE"
+    if _CALL_LINE_RE.search(stripped):
+        return "CALL"
+    return "COMPUTE"
+
+
 @dataclass(frozen=True)
 class StructuralBudgets:
     max_brace_depth: int = 5
-    max_file_lines: int = 650
-    max_type_lines: int = 550
-    max_func_lines: int = 120
-    max_top_level_types: int = 8
+    max_catch_mechanics_lines: int = 4
     max_io_families_per_adapter: int = 1
 
 

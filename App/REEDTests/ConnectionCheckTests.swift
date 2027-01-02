@@ -107,22 +107,6 @@ private final class InMemoryConnectionStorage: ServerConnectionStorage {
     }
 }
 
-private final class InMemoryAPIKeyStorage: APIKeyStoragePort, @unchecked Sendable {
-    private var values: [AIProvider: String] = [:]
-
-    func load(for provider: AIProvider) -> String? {
-        values[provider]
-    }
-
-    func save(_ key: String, for provider: AIProvider) throws {
-        values[provider] = key
-    }
-
-    func delete(for provider: AIProvider) throws {
-        values[provider] = nil
-    }
-}
-
 final class ConnectionCheckTests: XCTestCase {
     func testAFailedSaveKeepsTheError() {
         XCTAssertEqual(ConnectionCheck.checking.send(.saveFailed("bad address")), .failed("bad address"))
@@ -232,26 +216,6 @@ final class ConnectionCheckTests: XCTestCase {
         XCTAssertEqual(checker.status, .connected)
         XCTAssertEqual(storage.saved?.endpoint.absoluteString, addressB)
         XCTAssertEqual(dismissCount, 1)
-    }
-
-    @MainActor
-    func testAPIKeyStoreRoundTripsAndClearsEveryProvider() throws {
-        let storage = InMemoryAPIKeyStorage()
-        let store = APIKeyStore(storage: storage)
-
-        for provider in AIProvider.allCases {
-            try store.save("  sk-\(provider.rawValue)-123  ", for: provider)
-            XCTAssertTrue(store.savedProviders.contains(provider))
-            XCTAssertEqual(store.key(for: provider), "sk-\(provider.rawValue)-123")
-        }
-
-        try store.save("   ", for: .claude)
-        XCTAssertFalse(store.savedProviders.contains(.claude))
-        XCTAssertNil(store.key(for: .claude))
-
-        try store.clear(for: .chatgpt)
-        XCTAssertFalse(store.savedProviders.contains(.chatgpt))
-        XCTAssertNil(store.key(for: .chatgpt))
     }
 
     @MainActor

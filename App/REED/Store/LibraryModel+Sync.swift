@@ -23,7 +23,6 @@ extension LibraryModel {
         await lastWrite?.value
         SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
         logLocalState()
-        journal.logState()
 
         let syncHost = LibrarySync.Host(
             cloudFolder: cloudFolder,
@@ -195,7 +194,7 @@ extension LibraryModel {
     }
 
     func recordReadingMode(_ event: ReadingModeEvent) async {
-        try? await file.appendReadingMode(event, device: journal.device)
+        try? await file.appendReadingMode(event, device: deviceID)
     }
 
     func scheduleCoverPreload(displayScale: CGFloat = LibraryModel.defaultDisplayScale) {

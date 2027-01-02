@@ -37,60 +37,32 @@ extension ServerPort {
         pollStep: Duration = .seconds(1),
         onStep: (ImportStep) -> Void
     ) async throws -> ServerJob {
-        var stallDeadline = ContinuousClock.now + maxWait
+        var schedule = PollSchedule(pollStep: pollStep, maxWait: maxWait)
         var currentJob = job
-        var backoffSteps = 1
-        var reconnectSteps = 1
 
         while currentJob.isWaiting {
-            if !currentJob.isQueuedForWork, ContinuousClock.now >= stallDeadline {
-                throw ServerError.timedOut
-            }
-
+            try schedule.ensureNotStalled(for: currentJob)
             onStep(currentJob.step)
-            let nextInterval = pollStep * backoffSteps
-            let stepDuration: Duration = if currentJob.isQueuedForWork {
-                nextInterval
-            } else {
-                min(nextInterval, max(.zero, stallDeadline - ContinuousClock.now))
-            }
-            if stepDuration > .zero {
-                try await Task.sleep(for: stepDuration)
-            }
+            try await sleepIfNeeded(schedule.pollDelay(for: currentJob))
 
             do {
                 let updatedJob = try await self.job(currentJob.id, connection: connection)
-                reconnectSteps = 1
-                let madeProgress = updatedJob.advanced(from: currentJob)
-                if madeProgress {
-                    stallDeadline = ContinuousClock.now + maxWait
-                    backoffSteps = 1
-                } else if updatedJob.isQueuedForWork {
-                    stallDeadline = ContinuousClock.now + maxWait
-                    backoffSteps = min(backoffSteps + 1, 5)
-                } else {
-                    backoffSteps = min(backoffSteps + 1, 5)
-                    if updatedJob.isWaiting, ContinuousClock.now >= stallDeadline {
-                        throw ServerError.timedOut
-                    }
-                }
+                try schedule.recordPoll(previous: currentJob, updated: updatedJob)
                 currentJob = updatedJob
             } catch let error where isTransientPollError(error) {
-                if ContinuousClock.now >= stallDeadline {
-                    throw error
-                }
                 onStep(.reconnecting(preserving: currentJob.step))
-                let reconnectDelay = min(pollStep * reconnectSteps, .seconds(30))
-                let remaining = max(.zero, stallDeadline - ContinuousClock.now)
-                let sleepDuration = min(reconnectDelay, remaining)
-                reconnectSteps = min(reconnectSteps * 2, 30)
-                if sleepDuration > .zero {
-                    try await Task.sleep(for: sleepDuration)
-                }
+                let reconnectDelay = try schedule.reconnectDelay(after: error)
+                try await sleepIfNeeded(reconnectDelay)
             }
         }
 
         return currentJob
+    }
+
+    private func sleepIfNeeded(_ duration: Duration) async throws {
+        if duration > .zero {
+            try await Task.sleep(for: duration)
+        }
     }
 
     private func isTransientPollError(_ error: any Error) -> Bool {

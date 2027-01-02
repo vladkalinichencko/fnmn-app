@@ -4,11 +4,6 @@ import REEDDesignSystem
 import SwiftUI
 import UIKit
 
-enum GridSectionContent: Hashable {
-    case cards([GridCard])
-    case custom(id: String)
-}
-
 struct GridSectionModel: Hashable, Identifiable {
     let id: String
     let title: String?

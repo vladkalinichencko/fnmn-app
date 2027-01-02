@@ -174,7 +174,6 @@ public actor LibraryFile {
     public private(set) var cloudFolder: URL?
     public private(set) var corruptPackageNames: [String] = []
     var legacyVideoFiles: [String: String] = [:]
-    var auditEvents: [URL: (modified: Date, size: Int, events: [JournalEvent])] = [:]
     var cachedArticleStates: [URL: CachedArticleState] = [:]
     var cachedCollections: CachedCollections?
     var stateCacheVersion = 0

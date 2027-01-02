@@ -402,34 +402,4 @@ extension LibraryFile {
             : nil
         return (collections, updated, 0)
     }
-
-    public func runPassiveJournalAudit(
-        states: [String: PerArticleState]
-    ) async -> [JournalContradiction] {
-        guard let journalDirectory = journalFolder(),
-              let journalFiles = try? await CloudFolder.files(in: journalDirectory, withExtension: "jsonl") else {
-            return []
-        }
-        var recentEvents: [JournalEvent] = []
-        let files = journalFiles.filter { !$0.lastPathComponent.hasSuffix(".reading.jsonl") && CloudFolder.isLocal($0) }
-        let existing = Set(files)
-        auditEvents = auditEvents.filter { existing.contains($0.key) }
-        for file in files {
-            guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-                  let modified = values.contentModificationDate,
-                  let size = values.fileSize else {
-                continue
-            }
-            if let cached = auditEvents[file], cached.modified == modified, cached.size == size {
-                recentEvents.append(contentsOf: cached.events)
-            } else if let events = try? readJournal(file) {
-                let reduced = compacted(events)
-                auditEvents[file] = (modified, size, reduced)
-                recentEvents.append(contentsOf: reduced)
-            }
-        }
-        let contradictions = JournalAudit.detectContradictions(events: recentEvents, states: states)
-        try? JournalAudit.writeLog(contradictions, to: root.appending(path: "contradictions.log"))
-        return contradictions
-    }
 }

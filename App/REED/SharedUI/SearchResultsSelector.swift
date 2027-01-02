@@ -2,43 +2,6 @@ import CardSurface
 import REEDCore
 import SwiftUI
 
-struct SearchGridEntry: Identifiable, Equatable {
-    let id: String
-    let itemID: String
-    let primaryHit: SearchHit
-    let matchCount: Int
-
-    static func grouped(_ hits: [SearchHit], sectionPrefix: String) -> [SearchGridEntry] {
-        var orderedItemIDs: [String] = []
-        var bestHitByItemID: [String: SearchHit] = [:]
-        var countByItemID: [String: Int] = [:]
-
-        for hit in hits {
-            if bestHitByItemID[hit.itemID] == nil {
-                orderedItemIDs.append(hit.itemID)
-                bestHitByItemID[hit.itemID] = hit
-            } else if let existing = bestHitByItemID[hit.itemID],
-                      existing.source == .material,
-                      hit.source != .material {
-                bestHitByItemID[hit.itemID] = hit
-            }
-            countByItemID[hit.itemID, default: 0] += 1
-        }
-
-        return orderedItemIDs.compactMap { itemID in
-            guard let primaryHit = bestHitByItemID[itemID] else {
-                return nil
-            }
-            return SearchGridEntry(
-                id: "\(sectionPrefix)#\(itemID)",
-                itemID: itemID,
-                primaryHit: primaryHit,
-                matchCount: countByItemID[itemID] ?? 1
-            )
-        }
-    }
-}
-
 struct PreparedMatchWell: Identifiable {
     let id: String
     let route: Route

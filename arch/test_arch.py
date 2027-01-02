@@ -290,6 +290,59 @@ class ArchRulesTests(unittest.TestCase):
             self.assertTrue(any("Nondeterministic call" in v.message for v in cap_hits))
             self.assertTrue(any("Free async func" in v.message for v in cap_hits))
 
+    def test_reachability_catches_dead_types_unreachable_from_entries(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            app_file = root / "App" / "REED" / "App" / "Entry.swift"
+            dead_file = root / "Sources" / "REEDCore" / "DeadCache.swift"
+            app_file.parent.mkdir(parents=True)
+            dead_file.parent.mkdir(parents=True)
+            app_file.write_text(
+                "import SwiftUI\n"
+                "@main\n"
+                "struct MiniApp: App {\n"
+                "    var body: some Scene { WindowGroup { EmptyView() } }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            dead_file.write_text(
+                "public struct DeadCache {\n"
+                "    public let value: Int\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/App/Entry.swift", "Sources/REEDCore/DeadCache.swift"])
+            res = run_audit(parsed, [], _manifest())
+            reach_hits = [v for v in res.violations if v.rule == "reachability"]
+            self.assertEqual(len(reach_hits), 1)
+            self.assertEqual(reach_hits[0].symbol, "DeadCache")
+
+    def test_function_grammar_catches_mixed_abstraction_in_catch_block(self):
+        fn = FuncDecl(name="poll()", line=1, end_line=15)
+        file_ir = SwiftFileIR(
+            path="App/REED/Server/Poller.swift",
+            module="Server",
+            free_funcs=[fn],
+            raw_lines=[
+                "func poll() async throws {",
+                "    do {",
+                "        try await fetch()",
+                "    } catch {",
+                "        let a = 1",
+                "        let b = 2",
+                "        let c = a + b",
+                "        steps = c * 2",
+                "        try await Task.sleep(for: .seconds(1))",
+                "    }",
+                "}",
+            ],
+        )
+        fn.end_line = 11
+        res = run_audit([file_ir], [], _manifest())
+        hits = [v for v in res.violations if v.rule == "function_grammar"]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("Error branch", hits[0].message)
+
 
 if __name__ == "__main__":
     unittest.main()

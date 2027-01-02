@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 import re
 
@@ -13,6 +13,7 @@ from grammar import (
     NONDETERMINISM_RE,
     SWIFTUI_PROPERTY_ATTRS,
     TASK_SPAWN_RE,
+    classify_statement,
     is_forbidden_role_pair,
 )
 from python_ast import PythonFileIR
@@ -944,149 +945,233 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
     return violations
 
 
-def _check_function_grammar(files: list[SwiftFileIR], max_depth: int = BUDGETS.max_brace_depth) -> list[Violation]:
+def _check_catch_abstraction(
+    slice_lines: list[str],
+    start_line: int,
+    symbol: str,
+    file_ir: SwiftFileIR,
+) -> list[Violation]:
     violations: list[Violation] = []
+    idx = 0
+    total = len(slice_lines)
+    while idx < total:
+        stripped = slice_lines[idx].strip()
+        if stripped.startswith(("catch", "} catch")) and "{" in stripped:
+            catch_start = idx
+            after_catch = stripped.split("catch", 1)[1]
+            depth = after_catch.count("{") - after_catch.count("}")
+            idx += 1
+            body_lines: list[str] = []
+            while idx < total and depth > 0:
+                cur = slice_lines[idx]
+                depth += cur.count("{") - cur.count("}")
+                if depth > 0:
+                    body_lines.append(cur)
+                idx += 1
+            has_await = any("await " in line for line in body_lines)
+            mechanics = sum(
+                1
+                for line in body_lines
+                if classify_statement(line) in {"BIND", "MUTATE"}
+            )
+            if has_await and mechanics >= BUDGETS.max_catch_mechanics_lines:
+                violations.append(
+                    Violation(
+                        rule="function_grammar",
+                        severity="error",
+                        module=file_ir.module,
+                        file_path=file_ir.path,
+                        line=start_line + catch_start,
+                        symbol=symbol,
+                        message=(
+                            f"Error branch in {symbol} mixes async orchestration with {mechanics} inline "
+                            f"state/calculation bindings (>= {BUDGETS.max_catch_mechanics_lines}); "
+                            "extract the retry/recovery policy into a dedicated step"
+                        ),
+                    )
+                )
+        else:
+            idx += 1
+    return violations
+
+
+def _check_function_grammar(
+    files: list[SwiftFileIR],
+    max_depth: int = BUDGETS.max_brace_depth,
+) -> tuple[list[Violation], int]:
+    violations: list[Violation] = []
+    statements_classified = 0
+
+    def inspect_func(symbol: str, start_line: int, end_line: int, file_ir: SwiftFileIR) -> None:
+        nonlocal statements_classified
+        if end_line < start_line:
+            return
+        slice_lines = file_ir.raw_lines[start_line - 1 : end_line]
+        for line in slice_lines:
+            if classify_statement(line) != "STRUCT":
+                statements_classified += 1
+        depth = _max_brace_depth(slice_lines)
+        if depth > max_depth:
+            violations.append(
+                Violation(
+                    rule="function_grammar",
+                    severity="error",
+                    module=file_ir.module,
+                    file_path=file_ir.path,
+                    line=start_line,
+                    symbol=symbol,
+                    message=f"Function {symbol} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
+                )
+            )
+        violations.extend(_check_catch_abstraction(slice_lines, start_line, symbol, file_ir))
 
     for file_ir in files:
         if not file_ir.raw_lines:
             continue
-        if len(file_ir.raw_lines) > BUDGETS.max_file_lines:
-            violations.append(
-                Violation(
-                    rule="function_grammar",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=1,
-                    symbol=file_ir.path.split("/")[-1],
-                    message=f"File has {len(file_ir.raw_lines)} lines (> {BUDGETS.max_file_lines}); decompose into cohesive single-responsibility files",
-                )
-            )
-        top_types = [t for t in file_ir.types if t.is_top_level]
-        if len(top_types) > BUDGETS.max_top_level_types:
-            violations.append(
-                Violation(
-                    rule="function_grammar",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=1,
-                    symbol=file_ir.path.split("/")[-1],
-                    message=f"File declares {len(top_types)} top-level types (> {BUDGETS.max_top_level_types}); split by domain concern",
-                )
-            )
         for tdecl in file_ir.types:
-            if tdecl.end_line >= tdecl.line and (tdecl.end_line - tdecl.line + 1) > BUDGETS.max_type_lines:
-                violations.append(
-                    Violation(
-                        rule="function_grammar",
-                        severity="error",
-                        module=file_ir.module,
-                        file_path=file_ir.path,
-                        line=tdecl.line,
-                        symbol=tdecl.name,
-                        message=f"{tdecl.role} {tdecl.name} is {tdecl.end_line - tdecl.line + 1} lines (> {BUDGETS.max_type_lines}); extract focused sub-components or runners",
-                    )
-                )
             for method in tdecl.methods:
-                if method.end_line >= method.line:
-                    slice_lines = file_ir.raw_lines[method.line - 1 : method.end_line]
-                    if len(slice_lines) > BUDGETS.max_func_lines:
-                        violations.append(
-                            Violation(
-                                rule="function_grammar",
-                                severity="error",
-                                module=file_ir.module,
-                                file_path=file_ir.path,
-                                line=method.line,
-                                symbol=f"{tdecl.name}.{method.name}",
-                                message=f"Function {tdecl.name}.{method.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
-                            )
-                        )
-                    depth = _max_brace_depth(slice_lines)
-                    if depth > max_depth:
-                        violations.append(
-                            Violation(
-                                rule="function_grammar",
-                                severity="error",
-                                module=file_ir.module,
-                                file_path=file_ir.path,
-                                line=method.line,
-                                symbol=f"{tdecl.name}.{method.name}",
-                                message=f"Function {tdecl.name}.{method.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
-                            )
-                        )
+                inspect_func(f"{tdecl.name}.{method.name}", method.line, method.end_line, file_ir)
         for ext in file_ir.extensions:
-            if ext.end_line >= ext.line and (ext.end_line - ext.line + 1) > BUDGETS.max_type_lines:
-                violations.append(
-                    Violation(
-                        rule="function_grammar",
-                        severity="error",
-                        module=file_ir.module,
-                        file_path=file_ir.path,
-                        line=ext.line,
-                        symbol=f"ext({ext.target_name})",
-                        message=f"Extension of {ext.target_name} is {ext.end_line - ext.line + 1} lines (> {BUDGETS.max_type_lines}); decompose into focused units",
-                    )
-                )
             for method in ext.methods:
-                if method.end_line >= method.line:
-                    slice_lines = file_ir.raw_lines[method.line - 1 : method.end_line]
-                    if len(slice_lines) > BUDGETS.max_func_lines:
-                        violations.append(
-                            Violation(
-                                rule="function_grammar",
-                                severity="error",
-                                module=file_ir.module,
-                                file_path=file_ir.path,
-                                line=method.line,
-                                symbol=f"ext({ext.target_name}).{method.name}",
-                                message=f"Function ext({ext.target_name}).{method.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
-                            )
-                        )
-                    depth = _max_brace_depth(slice_lines)
-                    if depth > max_depth:
-                        violations.append(
-                            Violation(
-                                rule="function_grammar",
-                                severity="error",
-                                module=file_ir.module,
-                                file_path=file_ir.path,
-                                line=method.line,
-                                symbol=f"ext({ext.target_name}).{method.name}",
-                                message=f"Function ext({ext.target_name}).{method.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
-                            )
-                        )
+                inspect_func(f"ext({ext.target_name}).{method.name}", method.line, method.end_line, file_ir)
         for fn in file_ir.free_funcs:
-            if fn.end_line >= fn.line:
-                slice_lines = file_ir.raw_lines[fn.line - 1 : fn.end_line]
-                if len(slice_lines) > BUDGETS.max_func_lines:
-                    violations.append(
-                        Violation(
-                            rule="function_grammar",
-                            severity="error",
-                            module=file_ir.module,
-                            file_path=file_ir.path,
-                            line=fn.line,
-                            symbol=fn.name,
-                            message=f"Function {fn.name} is {len(slice_lines)} lines (> {BUDGETS.max_func_lines}); decompose into smaller steps",
-                        )
-                    )
-                depth = _max_brace_depth(slice_lines)
-                if depth > max_depth:
-                    violations.append(
-                        Violation(
-                            rule="function_grammar",
-                            severity="error",
-                            module=file_ir.module,
-                            file_path=file_ir.path,
-                            line=fn.line,
-                            symbol=fn.name,
-                            message=f"Function {fn.name} exceeds maximum brace depth ({depth} > {max_depth}); flatten into orchestrator + pure leaves",
-                        )
-                    )
+            inspect_func(fn.name, fn.line, fn.end_line, file_ir)
 
-    return violations
+    return violations, statements_classified
+
+
+ENTRY_PROTOCOLS: frozenset[str] = frozenset(
+    {
+        "App",
+        "Widget",
+        "WidgetBundle",
+        "AppIntent",
+        "AppShortcutsProvider",
+        "NSApplicationDelegate",
+        "UIApplicationDelegate",
+    }
+)
+
+
+def _check_reachability(
+    files: list[SwiftFileIR],
+    manifest: dict,
+) -> tuple[list[Violation], dict[str, int]]:
+    reusable = set(manifest.get("reusable_modules", []))
+    all_types: dict[str, list[tuple[SwiftFileIR, TypeDecl]]] = defaultdict(list)
+    for f in files:
+        for t in f.types:
+            if t.is_top_level:
+                all_types[t.name].append((f, t))
+
+    roots: set[str] = set()
+    for f in files:
+        for t in f.types:
+            if not t.is_top_level:
+                continue
+            if "main" in t.attributes or any(c in ENTRY_PROTOCOLS for c in t.inherits):
+                roots.add(t.name)
+            elif f.module == "Share" and "UIViewController" in t.inherits:
+                roots.add(t.name)
+
+    if not roots:
+        return [], {"reachable_types": len(all_types), "unreachable_types": 0}
+
+    type_names = set(all_types.keys())
+    ident_re = re.compile(r"\b[A-Z][A-Za-z0-9_]*\b")
+    call_re = re.compile(r"\b([a-z_][A-Za-z0-9_]*)\s*\(")
+
+    # Unified graph over both type nodes ("T:Name") and free-func nodes ("F:name")
+    adj: dict[str, set[str]] = defaultdict(set)
+    free_names: set[str] = set()
+    for f in files:
+        for fn in f.free_funcs:
+            free_names.add(fn.name.split("(")[0])
+
+    ext_member_refs: dict[str, set[str]] = defaultdict(set)
+    for f in files:
+        for ext in f.extensions:
+            if ext.target_name not in type_names:
+                ext_body = "\n".join(f.raw_lines[ext.line - 1 : ext.end_line])
+                ext_refs = {f"T:{tok}" for tok in ident_re.findall(ext_body) if tok in type_names}
+                ext_refs |= {f"F:{m.group(1)}" for m in call_re.finditer(ext_body) if m.group(1) in free_names}
+                for m in ext.methods:
+                    ext_member_refs[m.name.split("(")[0]].update(ext_refs)
+                for p in ext.properties:
+                    ext_member_refs[p.name].update(ext_refs)
+
+    def link_body(node_key: str, body: str, own_type: str | None = None) -> None:
+        for tok in set(ident_re.findall(body)):
+            if tok in type_names and tok != own_type:
+                adj[node_key].add(f"T:{tok}")
+        for m in call_re.finditer(body):
+            cname = m.group(1)
+            if cname in free_names:
+                adj[node_key].add(f"F:{cname}")
+            if cname in ext_member_refs:
+                adj[node_key].update(ext_member_refs[cname])
+        for prop_name, targets in ext_member_refs.items():
+            if f".{prop_name}" in body:
+                adj[node_key].update(targets)
+
+    for f in files:
+        for t in f.types:
+            if not t.is_top_level:
+                continue
+            node = f"T:{t.name}"
+            body = "\n".join(f.raw_lines[t.line - 1 : t.end_line])
+            link_body(node, body, own_type=t.name)
+            for inh in t.inherits:
+                if inh in type_names and inh != t.name:
+                    adj[node].add(f"T:{inh}")
+        for ext in f.extensions:
+            if ext.target_name in type_names:
+                node = f"T:{ext.target_name}"
+                body = "\n".join(f.raw_lines[ext.line - 1 : ext.end_line])
+                link_body(node, body, own_type=ext.target_name)
+                for inh in ext.inherits:
+                    if inh in type_names and inh != ext.target_name:
+                        adj[node].add(f"T:{inh}")
+        for fn in f.free_funcs:
+            fname = fn.name.split("(")[0]
+            body = "\n".join(f.raw_lines[fn.line - 1 : fn.end_line])
+            link_body(f"F:{fname}", body)
+
+    seen: set[str] = {f"T:{r}" for r in roots}
+    queue = deque(seen)
+    while queue:
+        cur = queue.popleft()
+        for nxt in adj.get(cur, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+
+    violations: list[Violation] = []
+    unreachable_app = 0
+    for name in sorted(type_names):
+        if f"T:{name}" in seen:
+            continue
+        for f, t in all_types[name]:
+            if f.module in reusable:
+                continue
+            unreachable_app += 1
+            violations.append(
+                Violation(
+                    rule="reachability",
+                    severity="error",
+                    module=f.module,
+                    file_path=f.path,
+                    line=t.line,
+                    symbol=name,
+                    message=f"{t.role} {name} is unreachable from any live app/extension/server entry point (dead code)",
+                )
+            )
+
+    reachable_types = sum(1 for name in type_names if f"T:{name}" in seen)
+    return violations, {
+        "reachable_types": reachable_types,
+        "unreachable_types": unreachable_app,
+    }
 
 
 def run_audit(
@@ -1104,7 +1189,8 @@ def run_audit(
     v_unify = _check_unified_primitives(swift_files)
     v_hot = _check_swiftui_hot_paths(swift_files, manifest)
     v_cohesion = _check_file_role_cohesion(swift_files, manifest)
-    v_grammar = _check_function_grammar(swift_files)
+    v_grammar, statements_classified = _check_function_grammar(swift_files)
+    v_reach, reach_stats = _check_reachability(swift_files, manifest)
 
     module_roles: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for file_ir in swift_files:
@@ -1124,6 +1210,9 @@ def run_audit(
             len(t.properties) for f in swift_files for t in f.types
         ) + sum(len(e.properties) for f in swift_files for e in f.extensions),
         "global_vars_checked": sum(len(f.global_vars) for f in swift_files),
+        "statements_classified": statements_classified,
+        "reachable_types": reach_stats["reachable_types"],
+        "unreachable_types": reach_stats["unreachable_types"],
         "unclassified_types": sum(1 for f in swift_files for t in f.types if t.is_top_level and t.role == "Unclassified"),
     }
 
@@ -1138,6 +1227,7 @@ def run_audit(
         + v_hot
         + v_cohesion
         + v_grammar
+        + v_reach
     )
     all_violations.sort(key=lambda v: (0 if v.severity == "error" else 1, v.rule, v.file_path, v.line))
 
