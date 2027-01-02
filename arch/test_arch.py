@@ -343,6 +343,57 @@ class ArchRulesTests(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertIn("Error branch", hits[0].message)
 
+    def test_diagram_hides_logistics_splits_catch_and_links_http_to_python(self):
+        from diagram import build_diagram_model
+        from diagram_ui import render_diagram_html
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            swift_path = root / "App" / "REED" / "Server" / "MiniClient.swift"
+            swift_path.parent.mkdir(parents=True)
+            swift_path.write_text(
+                "import Foundation\n"
+                "struct MiniClient {\n"
+                "    func startJob(url: URL) async throws {\n"
+                "        var req = authorizedRequest(path: \"jobs\", connection: conn)\n"
+                "        req.httpMethod = \"POST\"\n"
+                "    }\n"
+                "    func run(url: URL) async {\n"
+                "        let alias = url\n"
+                "        do {\n"
+                "            try await startJob(url: alias)\n"
+                "            send(.done)\n"
+                "        } catch {\n"
+                "            send(.failed)\n"
+                "        }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            py_path = root / "server" / "service.py"
+            py_path.parent.mkdir(parents=True)
+            py_path.write_text(
+                "@app.post('/jobs')\n"
+                "def start_job(req):\n"
+                "    return submit(req.url)\n"
+                "def submit(url):\n"
+                "    return url\n",
+                encoding="utf-8",
+            )
+            model = build_diagram_model(root, _manifest())
+            start_flow = model["flows"]["MiniClient.startJob"]
+            self.assertEqual(len(start_flow["nodes"]), 1)
+            self.assertEqual(start_flow["nodes"][0]["label"], "POST /jobs")
+            self.assertEqual(start_flow["nodes"][0]["target"], "py:service.start_job")
+
+            run_flow = model["flows"]["MiniClient.run"]
+            labels = [n["label"] for n in run_flow["nodes"]]
+            self.assertNotIn("let alias = url", " ".join(labels))
+            self.assertTrue(any(e["kind"] == "error" for e in run_flow["edges"]))
+
+            html = render_diagram_html(model, local_elk=False)
+            self.assertIn("MiniClient.startJob", html)
+
 
 if __name__ == "__main__":
     unittest.main()

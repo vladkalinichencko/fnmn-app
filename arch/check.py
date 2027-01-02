@@ -19,7 +19,7 @@ ROOT = ARCH_DIR.parent
 if str(ARCH_DIR) not in sys.path:
     sys.path.insert(0, str(ARCH_DIR))
 
-from explorer import build_explorer_model, render_explorer_html
+from diagram import write_diagram
 from python_ast import parse_python_server
 from report import format_terminal_report, render_html_map, write_json_report
 from rules import AuditResult, run_audit
@@ -37,7 +37,7 @@ def main() -> int:
     parser.add_argument("--html", action="store_true", help="Write interactive HTML map outside repo.")
     parser.add_argument("--html-out", help="Custom output path for HTML map.")
     parser.add_argument("--json", action="store_true", help="Write JSON audit outside repo.")
-    parser.add_argument("--explore", action="store_true", help="Write call-centric inline explorer HTML outside repo.")
+    parser.add_argument("--diagram", "--explore", dest="diagram", action="store_true", help="Write interactive ELK block diagram HTML outside repo.")
     args = parser.parse_args()
 
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
@@ -70,12 +70,9 @@ def main() -> int:
         write_json_report(result, json_path)
         print(f"JSON audit written to: {json_path}")
 
-    if args.explore:
-        explorer_path = default_output_dir() / "explorer.html"
-        explorer_path.parent.mkdir(parents=True, exist_ok=True)
-        model = build_explorer_model(swift_ir, manifest)
-        explorer_path.write_text(render_explorer_html(model), encoding="utf-8")
-        print(f"Call-Flow Explorer written to: {explorer_path}")
+    if args.diagram:
+        diagram_path = write_diagram(ROOT, manifest, default_output_dir())
+        print(f"Block diagram written to: {diagram_path}")
 
     error_count = sum(1 for v in result.violations if v.severity == "error")
     return 0 if error_count == 0 else 1
