@@ -620,7 +620,7 @@ function buildGraph() {{
         if (!defId || defId === toId || defId.startsWith(`${{toId}}::`)) continue;
         const col = varColor(r, varType[r]);
         const vLabel = `${{r}}${{varType[r] && varType[r] !== "Unknown" ? ": " + varType[r] : ""}}`;
-        const srcP = nodeObjs[defId] ? ensureNodePort(defId, "SOUTH", r, col, vLabel, "variable defined") : defId;
+        const srcP = nodeObjs[defId] ? ensureNodePort(defId, "SOUTH", `${{r}}__to_${{toId}}`, col, vLabel, "variable defined") : defId;
         const dstP = nodeObjs[toId] ? ensureNodePort(toId, "NORTH", r, col, vLabel, "variable read") : toId;
         link(lEdges, srcP, dstP, "data", splitWords(r), vLabel, `data wire: ${{r}}`, col);
         wiredFrom.add(defId);
@@ -939,7 +939,11 @@ function buildGraph() {{
         "elk.direction": "DOWN",
         "elk.padding": "[top=40,left=20,bottom=20,right=20]",
         "elk.spacing.nodeNode": "22",
-        "elk.layered.spacing.nodeNodeBetweenLayers": "32",
+        "elk.layered.spacing.nodeNodeBetweenLayers": "34",
+        "elk.spacing.edgeEdge": "12",
+        "elk.spacing.edgeNode": "16",
+        "elk.spacing.portPort": "10",
+        "elk.layered.mergeEdges": "false",
         "elk.edgeRouting": "ORTHOGONAL",
         "elk.portConstraints": "FIXED_ORDER",
         "elk.separateConnectedComponents": "false",
@@ -1001,6 +1005,7 @@ function buildGraph() {{
         "elk.layered.spacing.nodeNodeBetweenLayers": "54",
         "elk.spacing.edgeNode": "18",
         "elk.spacing.edgeEdge": "12",
+        "elk.layered.mergeEdges": "false",
         "elk.edgeRouting": "ORTHOGONAL",
       }},
       children: rootChildren,
