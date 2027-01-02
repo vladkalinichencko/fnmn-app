@@ -105,7 +105,7 @@ final class LibraryModel {
             storagePort: storagePort ?? LibraryStorageFactory.defaultPort()
         )
         importer = libraryImporter
-        sync = LibrarySync(importer: libraryImporter, file: libraryFile)
+        sync = LibrarySync(file: libraryFile)
         searchRunner = LibrarySearchRunner(file: libraryFile)
         originalsRunner = LibraryOriginalsRunner(file: libraryFile, importer: libraryImporter)
     }

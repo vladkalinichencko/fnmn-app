@@ -9,7 +9,6 @@ import re
 from grammar import (
     BUDGETS,
     CAPABILITY_MATRIX,
-    CHANNEL_FAMILIES,
     NONDETERMINISM_RE,
     SWIFTUI_PROPERTY_ATTRS,
     TASK_SPAWN_RE,
@@ -17,7 +16,7 @@ from grammar import (
     is_forbidden_role_pair,
 )
 from python_ast import PythonFileIR
-from swift_ast import SwiftFileIR, TypeDecl
+from swift_ast import SwiftFileIR, TypeDecl, is_pure_reducer_or_selector
 
 
 @dataclass(frozen=True)
@@ -363,7 +362,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                             )
                         )
 
-            if tdecl.role in ("Reducer", "Selector"):
+            if is_pure_reducer_or_selector(tdecl):
                 bad = sorted(t_tokens & forbidden_pure)
                 if bad:
                     violations.append(
@@ -374,7 +373,7 @@ def _check_boundaries_and_levels(files: list[SwiftFileIR], manifest: dict) -> li
                             file_path=file_ir.path,
                             line=tdecl.line,
                             symbol=tdecl.name,
-                            message=f"Pure {tdecl.role} {tdecl.name} calls non-pure system API ({', '.join(bad)})",
+                            message=f"Pure {tdecl.name} calls non-pure system API ({', '.join(bad)})",
                         )
                     )
 
@@ -641,7 +640,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
         driver_classes = [
             t for t in top_types
             if t.kind == "class"
-            and t.role == "Orchestrator"
+            and t.role == "Flow"
             and "UIViewController" not in t.inherits
             and "UICollectionViewCell" not in t.inherits
             and "UITableViewCell" not in t.inherits
@@ -658,7 +657,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
 
         pure_types = [
             t for t in top_types
-            if t.role in ("Reducer", "Selector")
+            if is_pure_reducer_or_selector(t)
         ]
 
         if swiftui_views and uikit_bridges:
@@ -689,7 +688,7 @@ def _check_file_role_cohesion(files: list[SwiftFileIR], manifest: dict) -> list[
                 )
             )
 
-        if reducers and adapters:
+        if (reducers or pure_types) and adapters:
             names = ", ".join(t.name for t in adapters)
             violations.append(
                 Violation(
@@ -764,7 +763,12 @@ def _max_brace_depth(lines: list[str]) -> int:
 
 def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[Violation]:
     violations: list[Violation] = []
-    boundary_apis: dict[str, list[str]] = manifest["boundary_apis"]
+    protocol_names: set[str] = {
+        tdecl.name
+        for f in files
+        for tdecl in f.types
+        if tdecl.is_top_level and tdecl.kind == "protocol"
+    }
 
     for file_ir in files:
         raw = file_ir.raw_lines
@@ -781,26 +785,6 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                         message=f"Global mutable var '{gvar.name}' is forbidden; move state into an explicit Store or Reducer",
                     )
                 )
-
-        file_tokens = file_ir.calls | file_ir.type_refs
-        io_families: set[str] = set()
-        for channel, apis in boundary_apis.items():
-            if set(apis) & file_tokens:
-                family = CHANNEL_FAMILIES.get(channel)
-                if family:
-                    io_families.add(family)
-        if len(io_families) > BUDGETS.max_io_families_per_adapter:
-            violations.append(
-                Violation(
-                    rule="role_boundary",
-                    severity="error",
-                    module=file_ir.module,
-                    file_path=file_ir.path,
-                    line=1,
-                    symbol=file_ir.path.split("/")[-1],
-                    message=f"File mixes {len(io_families)} OS IO channel families ({', '.join(sorted(io_families))}); isolate 1 IO family per adapter",
-                )
-            )
 
         roles_in_file: dict[str, int] = {}
         for tdecl in file_ir.types:
@@ -825,7 +809,17 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                         )
                     )
 
-        def check_owner(role: str, owner_name: str, line: int, attrs: list[str], props: list, methods: list) -> None:
+        def check_owner(
+            role: str,
+            owner_name: str,
+            line: int,
+            attrs: list[str],
+            props: list,
+            methods: list,
+            *,
+            is_protocol: bool = False,
+            forbid_nondeterminism: bool = False,
+        ) -> None:
             caps = CAPABILITY_MATRIX.get(role)
             if not caps:
                 return
@@ -838,7 +832,7 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                         file_path=file_ir.path,
                         line=line,
                         symbol=owner_name,
-                        message=f"@Observable is forbidden on {role} {owner_name} (Orchestrator-only)",
+                        message=f"@Observable is forbidden on {role} {owner_name} (Flow-only)",
                     )
                 )
             for prop in props:
@@ -867,7 +861,7 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                         )
                     )
             for method in methods:
-                if method.has_async and caps["async_func"] == "FORB":
+                if not is_protocol and method.has_async and caps["async_func"] == "FORB":
                     violations.append(
                         Violation(
                             rule="capability_matrix",
@@ -877,18 +871,6 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                             line=method.line,
                             symbol=f"{owner_name}.{method.name}",
                             message=f"async method {owner_name}.{method.name} is forbidden on {role}",
-                        )
-                    )
-                if method.is_mutating and caps["mutating_func"] == "FORB":
-                    violations.append(
-                        Violation(
-                            rule="capability_matrix",
-                            severity="error",
-                            module=file_ir.module,
-                            file_path=file_ir.path,
-                            line=method.line,
-                            symbol=f"{owner_name}.{method.name}",
-                            message=f"mutating method {owner_name}.{method.name} is forbidden on {role}",
                         )
                     )
                 if raw and method.line > 0 and method.end_line >= method.line:
@@ -907,7 +889,7 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                                 message=f"Task {{ }} inside {role} {owner_name}.{method.name} is forbidden",
                             )
                         )
-                    if caps["nondeterminism"] == "FORB":
+                    if forbid_nondeterminism:
                         nd_match = NONDETERMINISM_RE.search(body_text)
                         if nd_match:
                             violations.append(
@@ -918,15 +900,35 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                                     file_path=file_ir.path,
                                     line=method.line,
                                     symbol=f"{owner_name}.{method.name}",
-                                    message=f"Nondeterministic call '{nd_match.group(0)}' forbidden inside pure {role} {owner_name}.{method.name}",
+                                    message=f"Nondeterministic call '{nd_match.group(0)}' forbidden inside pure {owner_name}.{method.name}",
                                 )
                             )
 
         for tdecl in file_ir.types:
-            check_owner(tdecl.role, tdecl.name, tdecl.line, tdecl.attributes, tdecl.properties, tdecl.methods)
+            check_owner(
+                tdecl.role,
+                tdecl.name,
+                tdecl.line,
+                tdecl.attributes,
+                tdecl.properties,
+                tdecl.methods,
+                is_protocol=(tdecl.kind == "protocol"),
+                forbid_nondeterminism=is_pure_reducer_or_selector(tdecl),
+            )
         for ext in file_ir.extensions:
             if ext.resolved_role != "External":
-                check_owner(ext.resolved_role, f"ext({ext.target_name})", ext.line, [], ext.properties, ext.methods)
+                ext_is_reducer = "FeatureReducer" in ext.inherits or "ThrowingFeatureReducer" in ext.inherits
+                ext_is_protocol = ext.target_name.split(".")[0] in protocol_names
+                check_owner(
+                    ext.resolved_role,
+                    f"ext({ext.target_name})",
+                    ext.line,
+                    [],
+                    ext.properties,
+                    ext.methods,
+                    is_protocol=ext_is_protocol,
+                    forbid_nondeterminism=ext_is_reducer,
+                )
 
         for fn in file_ir.free_funcs:
             if fn.has_async:
@@ -938,10 +940,78 @@ def _check_capability_matrix(files: list[SwiftFileIR], manifest: dict) -> list[V
                         file_path=file_ir.path,
                         line=fn.line,
                         symbol=fn.name,
-                        message=f"Free async func {fn.name} is forbidden; place inside an Adapter or Orchestrator",
+                        message=f"Free async func {fn.name} is forbidden; place inside an Adapter or Flow",
                     )
                 )
 
+    return violations
+
+
+DELEGATE_BASES: frozenset[str] = frozenset(
+    {
+        "NSObject",
+        "WKScriptMessageHandler",
+        "WKNavigationDelegate",
+        "AVAudioPlayerDelegate",
+        "URLSessionTaskDelegate",
+        "UICollectionViewDelegate",
+        "UIScrollViewDelegate",
+    }
+)
+UPWARD_MUTATE_CLOSURE_RE = re.compile(
+    r":\s*(?:@escaping\s+)?(?:@MainActor\s+)?(?:@Sendable\s+)?"
+    r"(?:LibraryImporter\.Write|\bWrite\b|\(\s*(?:LibrarySnapshot|ReadingProgress)\s*\)\s*(?:async\s*)?(?:throws\s*)?->\s*(?:LibrarySnapshot|ReadingProgress))"
+)
+
+
+def _check_data_flow(files: list[SwiftFileIR]) -> list[Violation]:
+    violations: list[Violation] = []
+    for file_ir in files:
+        for tdecl in file_ir.types:
+            if tdecl.role != "View" and not (set(tdecl.inherits) & DELEGATE_BASES):
+                stored = [p for p in tdecl.properties if p.is_stored and not p.is_static]
+                closures = [p for p in stored if p.is_closure]
+                if tdecl.kind == "struct" and len(closures) >= 2:
+                    names = ", ".join(p.name for p in closures)
+                    violations.append(
+                        Violation(
+                            rule="data_flow",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=tdecl.line,
+                            symbol=tdecl.name,
+                            message=f"Callback bag struct {tdecl.name} stores {len(closures)} closures ({names}); pass plain data down and return results up",
+                        )
+                    )
+                elif tdecl.kind == "class" and len(closures) >= 2 and len(closures) * 2 >= len(stored):
+                    names = ", ".join(p.name for p in closures)
+                    violations.append(
+                        Violation(
+                            rule="data_flow",
+                            severity="error",
+                            module=file_ir.module,
+                            file_path=file_ir.path,
+                            line=tdecl.line,
+                            symbol=tdecl.name,
+                            message=f"Callback bag class {tdecl.name} stores {len(closures)}/{len(stored)} closure fields ({names}); replace closure indirection with direct data/protocol flow",
+                        )
+                    )
+
+            if file_ir.module in ("Sync", "REEDCore") or tdecl.role in ("Adapter", "Pure"):
+                for method in tdecl.methods:
+                    if UPWARD_MUTATE_CLOSURE_RE.search(method.signature_text):
+                        violations.append(
+                            Violation(
+                                rule="data_flow",
+                                severity="error",
+                                module=file_ir.module,
+                                file_path=file_ir.path,
+                                line=method.line,
+                                symbol=f"{tdecl.name}.{method.name}",
+                                message=f"Lower-layer {tdecl.name}.{method.name} accepts an upward state-mutating closure; return plain data and let the owning store apply it",
+                            )
+                        )
     return violations
 
 
@@ -1189,6 +1259,7 @@ def run_audit(
     v_unify = _check_unified_primitives(swift_files)
     v_hot = _check_swiftui_hot_paths(swift_files, manifest)
     v_cohesion = _check_file_role_cohesion(swift_files, manifest)
+    v_data_flow = _check_data_flow(swift_files)
     v_grammar, statements_classified = _check_function_grammar(swift_files)
     v_reach, reach_stats = _check_reachability(swift_files, manifest)
 
@@ -1226,6 +1297,7 @@ def run_audit(
         + v_unify
         + v_hot
         + v_cohesion
+        + v_data_flow
         + v_grammar
         + v_reach
     )

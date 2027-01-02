@@ -26,6 +26,7 @@ def format_terminal_report(result: AuditResult) -> str:
         "topology",
         "capability_matrix",
         "role_boundary",
+        "data_flow",
         "node_contract",
         "state_primitives",
         "render_value",
@@ -187,8 +188,8 @@ def render_html_map(result: AuditResult, manifest: dict) -> str:
 
     <div class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold">Closed Capability Matrix (9 Roles × 13 Constructs)</span>
-        <span class="font-mono text-[var(--muted-foreground)]">Semantic guards: depth ≤{BUDGETS.max_brace_depth} · catch mechanics &lt;{BUDGETS.max_catch_mechanics_lines} · IO families/adapter ≤{BUDGETS.max_io_families_per_adapter} · live reachability 100%</span>
+        <span class="font-semibold">Capability Matrix (4 Roles × 7 Constructs)</span>
+        <span class="font-mono text-[var(--muted-foreground)]">Semantic guards: depth ≤{BUDGETS.max_brace_depth} · catch mechanics &lt;{BUDGETS.max_catch_mechanics_lines} · top-down data flow · live reachability 100%</span>
       </div>
       {_render_capability_matrix_html()}
     </div>

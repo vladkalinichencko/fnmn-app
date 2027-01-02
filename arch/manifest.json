@@ -88,9 +88,9 @@
       "CloudConflictQuery.swift",
       "CloudFolder.swift",
       "CoordinatedFileIO.swift",
-      "FullTextFileStore.swift",
+      "FullTextDatabase.swift",
       "ImageFiles.swift",
-      "ImageThumbnailFileStore.swift",
+      "ImageThumbnailer.swift",
       "JSONLines.swift",
       "LibraryFile.swift",
       "LibraryFile+Deliveries.swift",
@@ -104,8 +104,8 @@
       "PerArticleStateStore.swift",
       "PosixStatScanner.swift",
       "ScrollBench.swift",
-      "ServerTempFileStore.swift",
-      "ShareTempFileAdapter.swift",
+      "ServerClient.swift",
+      "ShareDropOrchestrator.swift",
       "TarArchive.swift",
       "WidgetSnapshot.swift"
     ],
@@ -114,14 +114,14 @@
     "keychain": ["KeychainSecretStore.swift", "ServerKeychainStore.swift"],
     "defaults": ["DeviceIdentity.swift", "LibraryBookmarkStore.swift", "PreferenceStore.swift"],
     "dispatch_queue": ["FullTextDatabase.swift", "LibraryStoragePort.swift", "ServerProcess.swift"],
-    "notification_center": ["MetadataNotificationAdapter.swift", "ImageMemoryWatcher.swift"],
+    "notification_center": ["CloudConflictQuery.swift", "ImageFiles.swift"],
     "webview": ["LiveCropWebView.swift", "YouTubeEmbedPlayer.swift"],
     "audio_video": ["AVAudioPlayerEngine.swift", "InlineVideoPlayer.swift", "MediaViewer.swift", "NativeVideoPlayer.swift"],
     "background_task": ["ImportActivity.swift"],
     "image_io": ["ImagePipeline.swift", "ImageThumbnailer.swift"],
     "process": ["ServerProcess.swift"],
     "sqlite": ["FullTextDatabase.swift"],
-    "workspace_pasteboard": ["ClipboardAdapter.swift", "ServerDesktopAdapter.swift"]
+    "workspace_pasteboard": ["ClipboardAdapter.swift", "LiveServerControlAdapter.swift"]
   },
   "print_allowed_files": [
     "ScrollBench.swift"

@@ -50,7 +50,7 @@ class ArchRulesTests(unittest.TestCase):
     def test_role_boundary_catches_monoliths_impure_reducers_and_mixed_files(self):
         mono = TypeDecl(
             kind="actor", name="LibraryFile", file_path="Sources/REEDCore/LibraryFile.swift",
-            module="REEDCore", line=1, end_line=2000, role="Orchestrator",
+            module="REEDCore", line=1, end_line=2000, role="Flow",
             calls={"lstat", "NSMetadataQuery"},
         )
         bad_reduce = FuncDecl(name="sampleReduce(_:_:)", line=10, end_line=20, calls={"FileManager"})
@@ -77,7 +77,7 @@ class ArchRulesTests(unittest.TestCase):
             parsed = parse_swift_files(root, ["App/REED/Library/Mixed.swift"])
             mixed_res = run_audit(parsed, [], _manifest())
             mixed_hits = [v for v in mixed_res.violations if v.rule == "role_boundary"]
-            self.assertEqual(len(mixed_hits), 2)
+            self.assertEqual(len(mixed_hits), 1)
 
     def test_state_primitives_catches_manual_epochs_is_loading_task_replace_and_reusable_prefix(self):
         bad_type = TypeDecl(
@@ -133,7 +133,7 @@ class ArchRulesTests(unittest.TestCase):
         )
         coord_type = TypeDecl(
             kind="class", name="AdHocCoordinator", file_path="App/REED/Store/AdHocCoordinator.swift",
-            module="Store", line=1, end_line=20, attributes=["Observable"], role="Orchestrator",
+            module="Store", line=1, end_line=20, attributes=["Observable"], role="Flow",
             methods=[FuncDecl(name=f"doThing{i}()", line=i + 2, end_line=i + 2) for i in range(6)],
         )
         f_view = SwiftFileIR(
@@ -256,10 +256,10 @@ class ArchRulesTests(unittest.TestCase):
             )
             parsed = parse_swift_files(root, ["App/REED/Reader/SampleFind.swift"])
             by_name = {t.name: t for t in parsed[0].types}
-            self.assertEqual(by_name["SampleFind"].role, "Reducer")
+            self.assertEqual(by_name["SampleFind"].role, "Pure")
             res = run_audit(parsed, [], _manifest())
             role_hits = [v for v in res.violations if v.rule == "role_boundary"]
-            self.assertTrue(any("Pure Reducer SampleFind" in v.message for v in role_hits))
+            self.assertTrue(any("Pure SampleFind" in v.message for v in role_hits))
 
     def test_monolithic_capability_matrix_catches_view_async_static_var_nondeterminism_and_multi_channel(self):
         with TemporaryDirectory() as folder:
@@ -393,6 +393,63 @@ class ArchRulesTests(unittest.TestCase):
 
             html = render_diagram_html(model, local_elk=False)
             self.assertIn("MiniClient.startJob", html)
+
+    def test_data_flow_catches_callback_bags_and_upward_mutating_closures(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Sync" / "PingPong.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "import Foundation\n"
+                "struct SyncHost {\n"
+                "    let save: () async -> Void\n"
+                "    let merge: (Int) -> Void\n"
+                "}\n"
+                "final class SyncBag {\n"
+                "    let first: () -> Void\n"
+                "    let second: () -> Void\n"
+                "    init(first: @escaping () -> Void, second: @escaping () -> Void) {\n"
+                "        self.first = first\n"
+                "        self.second = second\n"
+                "    }\n"
+                "}\n"
+                "final class LowerSync {\n"
+                "    func run(write: @escaping (LibrarySnapshot) async throws -> LibrarySnapshot) async throws {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            parsed = parse_swift_files(root, ["App/REED/Sync/PingPong.swift"])
+            res = run_audit(parsed, [], _manifest())
+            flow_hits = [v for v in res.violations if v.rule == "data_flow"]
+            self.assertEqual(len(flow_hits), 3)
+            self.assertTrue(any("SyncHost" in v.message for v in flow_hits))
+            self.assertTrue(any("SyncBag" in v.message for v in flow_hits))
+            self.assertTrue(any("LowerSync.run" in v.symbol for v in flow_hits))
+
+    def test_capability_adapter_may_pair_related_os_apis_without_micro_split(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "App" / "REED" / "Server" / "ServerClient.swift"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "import Foundation\n"
+                "struct ServerClient {\n"
+                "    func fetch() async throws -> URL {\n"
+                "        let session = URLSession(configuration: .ephemeral)\n"
+                "        let (tmp, _) = try await session.download(from: URL(string: \"https://example.com\")!)\n"
+                "        let dst = FileManager.default.temporaryDirectory.appending(path: \"out.bin\")\n"
+                "        try FileManager.default.moveItem(at: tmp, to: dst)\n"
+                "        return dst\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            manifest = _manifest()
+            manifest["strict_adapter_targets"]["file_manager"].append("ServerClient.swift")
+            parsed = parse_swift_files(root, ["App/REED/Server/ServerClient.swift"])
+            res = run_audit(parsed, [], manifest)
+            role_hits = [v for v in res.violations if v.rule == "role_boundary"]
+            self.assertEqual(role_hits, [])
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ enum AppLifecycleEvent {
 }
 
 @MainActor @Observable
-final class AppLifecycleCoordinator {
+final class AppLifecycleCoordinator: AppSyncDriving {
     private let library: LibraryModel
     private let imports: ImportJobs
     private let importCheck = SerialPass()

@@ -38,6 +38,7 @@ class FuncDecl:
     has_throws: bool = False
     is_mutating: bool = False
     is_static: bool = False
+    signature_text: str = ""
 
 
 @dataclass
@@ -290,8 +291,9 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
             name = _decl_name(stripped)
             fdecl = FuncDecl(name=name, line=start_line, end_line=end_line)
             if start_line > 0 and start_line <= len(raw_lines):
-                sig_window = " ".join(raw_lines[start_line - 1 : min(len(raw_lines), start_line + 6)])
+                sig_window = " ".join(raw_lines[start_line - 1 : min(len(raw_lines), start_line + 8)])
                 sig_header = sig_window.split("{")[0]
+                fdecl.signature_text = sig_header
                 fdecl.has_async = re.search(r"\basync\b", sig_header) is not None
                 fdecl.has_throws = re.search(r"\bthrows\b", sig_header) is not None
                 fdecl.is_mutating = re.search(r"\bmutating\b", sig_header) is not None
@@ -346,13 +348,27 @@ def _parse_single_file_ast(path: str, ast_lines: list[str], raw_text: str) -> Sw
     return file_ir
 
 
+def is_pure_reducer_or_selector(tdecl: TypeDecl) -> bool:
+    inherits_set = set(tdecl.inherits)
+    name = tdecl.name
+    if "FeatureReducer" in inherits_set or "ThrowingFeatureReducer" in inherits_set:
+        return True
+    return (
+        name.endswith("Reducer")
+        or name.endswith("Queries")
+        or name.endswith("Selector")
+        or name.endswith("Selectors")
+        or name.endswith("Plan")
+    )
+
+
 def classify_type_role(tdecl: TypeDecl) -> str:
     inherits_set = set(tdecl.inherits)
     name = tdecl.name
     if tdecl.kind == "protocol":
-        return "Contract"
+        return "Pure"
     if "FeatureReducer" in inherits_set or "ThrowingFeatureReducer" in inherits_set:
-        return "Reducer"
+        return "Pure"
     view_protocols = {
         "View",
         "ViewModifier",
@@ -375,11 +391,11 @@ def classify_type_role(tdecl: TypeDecl) -> str:
     if (inherits_set & view_protocols) or any(inh.endswith("Style") or inh.endswith("ViewModifier") for inh in inherits_set):
         return "View"
     if "Observable" in tdecl.attributes or "AppIntent" in inherits_set or "LiveActivityIntent" in inherits_set:
-        return "Orchestrator"
+        return "Flow"
     if name.endswith("Reducer"):
-        return "Reducer"
+        return "Pure"
     if tdecl.kind in ("struct", "enum") and not tdecl.methods:
-        return "Data"
+        return "Pure"
     os_adapter_tokens = {
         "URLSession",
         "URLSessionConfiguration",
@@ -404,7 +420,7 @@ def classify_type_role(tdecl: TypeDecl) -> str:
     if (tdecl.calls | tdecl.type_refs) & os_adapter_tokens:
         return "Adapter"
     if name.endswith("Queries") or name.endswith("Selector") or name.endswith("Selectors") or name.endswith("Plan"):
-        return "Selector"
+        return "Pure"
     if (
         name.endswith("Fence")
         or name.endswith("Pass")
@@ -416,7 +432,7 @@ def classify_type_role(tdecl: TypeDecl) -> str:
         or name.endswith("LatestOnly")
         or name.endswith("LatestTask")
     ):
-        return "Effector"
+        return "Flow"
     if (
         name.endswith("Adapter")
         or name.endswith("Client")
@@ -456,7 +472,7 @@ def classify_type_role(tdecl: TypeDecl) -> str:
         or name.endswith("Index")
         or name.endswith("ContextMenus")
     ):
-        return "Orchestrator"
+        return "Flow"
     if (
         name.endswith("Action")
         or name.endswith("Event")
@@ -475,12 +491,10 @@ def classify_type_role(tdecl: TypeDecl) -> str:
         or name.endswith("Policy")
         or name.endswith("Metrics")
     ):
-        return "Data"
+        return "Pure"
     if tdecl.kind in ("struct", "enum"):
-        if not tdecl.methods:
-            return "Data"
-        return "Algorithm"
-    return "Orchestrator"
+        return "Pure"
+    return "Flow"
 
 
 def resolve_extensions(files: list[SwiftFileIR]) -> None:
@@ -494,7 +508,7 @@ def resolve_extensions(files: list[SwiftFileIR]) -> None:
         for ext in file_ir.extensions:
             base_target = ext.target_name.split(".")[0]
             if "FeatureReducer" in ext.inherits or "ThrowingFeatureReducer" in ext.inherits:
-                ext.resolved_role = "Reducer"
+                ext.resolved_role = "Pure"
             elif base_target in role_by_type:
                 ext.resolved_role = role_by_type[base_target]
             else:

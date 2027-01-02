@@ -25,7 +25,10 @@ public enum ImageThumbnailer {
 
         let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(thumbnailImage.alphaInfo)
         let imageTypeIdentifier = (isOpaque ? UTType.jpeg : UTType.png).identifier as CFString
-        try ImageThumbnailFileStore.ensureParentDirectory(for: destination)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
 
         guard let imageDestination = CGImageDestinationCreateWithURL(
             destination as CFURL,

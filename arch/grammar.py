@@ -1,8 +1,10 @@
-"""Closed monolithic architectural grammar and capability matrix for Swift code.
+"""Closed architectural grammar and capability matrix for Swift code.
 
-Every top-level declaration, extension, member property, method, statement effect,
-nondeterminism source, OS channel, and file composition is governed by ONE table
-using default-DENY semantics.
+Four orthogonal roles govern every type:
+  - Pure:    deterministic data, models, protocols, reducers, selectors, algorithms (zero IO, zero async)
+  - Flow:    async orchestration, coordinators, concurrency effectors (zero raw OS APIs)
+  - Adapter: capability boundaries over Apple/OS APIs (related OS APIs may cooperate freely)
+  - View:    passive SwiftUI/UIKit presentation (zero Task spawns, zero async, zero raw OS IO)
 """
 
 from __future__ import annotations
@@ -11,192 +13,61 @@ from dataclasses import dataclass
 import re
 
 ROLES: tuple[str, ...] = (
-    "Contract",
-    "Data",
-    "Reducer",
-    "Selector",
-    "Algorithm",
-    "Effector",
+    "Pure",
+    "Flow",
     "Adapter",
-    "Orchestrator",
     "View",
 )
 
 CONSTRUCTS: tuple[str, ...] = (
-    "protocol_decl",
-    "value_decl",
-    "reference_decl",
     "observable_attr",
-    "reducer_protocol",
     "swiftui_property",
     "static_mutable_var",
     "async_func",
-    "mutating_func",
     "unstructured_task",
-    "nondeterminism",
     "os_channel",
     "unsafe_escape",
 )
 
-# REQ  = required signature element for the role
 # OK   = permitted in this role
 # FORB = forbidden in this role (compile-time arch error)
 CAPABILITY_MATRIX: dict[str, dict[str, str]] = {
-    "Contract": {
-        "protocol_decl": "REQ",
-        "value_decl": "FORB",
-        "reference_decl": "FORB",
+    "Pure": {
         "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
-        "swiftui_property": "FORB",
-        "static_mutable_var": "FORB",
-        "async_func": "OK",
-        "mutating_func": "OK",
-        "unstructured_task": "FORB",
-        "nondeterminism": "FORB",
-        "os_channel": "FORB",
-        "unsafe_escape": "FORB",
-    },
-    "Data": {
-        "protocol_decl": "FORB",
-        "value_decl": "REQ",
-        "reference_decl": "FORB",
-        "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
         "swiftui_property": "FORB",
         "static_mutable_var": "FORB",
         "async_func": "FORB",
-        "mutating_func": "OK",
         "unstructured_task": "FORB",
-        "nondeterminism": "OK",
         "os_channel": "FORB",
         "unsafe_escape": "FORB",
     },
-    "Reducer": {
-        "protocol_decl": "FORB",
-        "value_decl": "REQ",
-        "reference_decl": "FORB",
-        "observable_attr": "FORB",
-        "reducer_protocol": "REQ",
-        "swiftui_property": "FORB",
-        "static_mutable_var": "FORB",
-        "async_func": "FORB",
-        "mutating_func": "OK",
-        "unstructured_task": "FORB",
-        "nondeterminism": "FORB",
-        "os_channel": "FORB",
-        "unsafe_escape": "FORB",
-    },
-    "Selector": {
-        "protocol_decl": "FORB",
-        "value_decl": "REQ",
-        "reference_decl": "FORB",
-        "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
-        "swiftui_property": "FORB",
-        "static_mutable_var": "FORB",
-        "async_func": "FORB",
-        "mutating_func": "FORB",
-        "unstructured_task": "FORB",
-        "nondeterminism": "FORB",
-        "os_channel": "FORB",
-        "unsafe_escape": "FORB",
-    },
-    "Algorithm": {
-        "protocol_decl": "FORB",
-        "value_decl": "OK",
-        "reference_decl": "OK",
-        "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
-        "swiftui_property": "FORB",
-        "static_mutable_var": "FORB",
-        "async_func": "FORB",
-        "mutating_func": "OK",
-        "unstructured_task": "FORB",
-        "nondeterminism": "FORB",
-        "os_channel": "FORB",
-        "unsafe_escape": "FORB",
-    },
-    "Effector": {
-        "protocol_decl": "FORB",
-        "value_decl": "OK",
-        "reference_decl": "OK",
+    "Flow": {
         "observable_attr": "OK",
-        "reducer_protocol": "FORB",
         "swiftui_property": "FORB",
         "static_mutable_var": "FORB",
         "async_func": "OK",
-        "mutating_func": "OK",
         "unstructured_task": "OK",
-        "nondeterminism": "OK",
         "os_channel": "FORB",
         "unsafe_escape": "FORB",
     },
     "Adapter": {
-        "protocol_decl": "FORB",
-        "value_decl": "OK",
-        "reference_decl": "OK",
         "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
         "swiftui_property": "FORB",
         "static_mutable_var": "FORB",
         "async_func": "OK",
-        "mutating_func": "OK",
         "unstructured_task": "OK",
-        "nondeterminism": "OK",
         "os_channel": "OK",
         "unsafe_escape": "FORB",
     },
-    "Orchestrator": {
-        "protocol_decl": "FORB",
-        "value_decl": "OK",
-        "reference_decl": "OK",
-        "observable_attr": "OK",
-        "reducer_protocol": "FORB",
-        "swiftui_property": "FORB",
-        "static_mutable_var": "FORB",
-        "async_func": "OK",
-        "mutating_func": "OK",
-        "unstructured_task": "OK",
-        "nondeterminism": "OK",
-        "os_channel": "FORB",
-        "unsafe_escape": "FORB",
-    },
     "View": {
-        "protocol_decl": "FORB",
-        "value_decl": "OK",
-        "reference_decl": "OK",
         "observable_attr": "FORB",
-        "reducer_protocol": "FORB",
         "swiftui_property": "OK",
         "static_mutable_var": "FORB",
         "async_func": "FORB",
-        "mutating_func": "FORB",
         "unstructured_task": "FORB",
-        "nondeterminism": "OK",
         "os_channel": "FORB",
         "unsafe_escape": "FORB",
     },
-}
-
-# IO Channel Families: an Adapter may touch at most ONE IO family.
-# `dispatch_queue` is an internal synchronization primitive allowed in adapters,
-# not an independent external IO family.
-CHANNEL_FAMILIES: dict[str, str] = {
-    "posix_fs": "filesystem",
-    "file_manager": "filesystem",
-    "file_coordination": "filesystem",
-    "network": "network",
-    "keychain": "keychain",
-    "defaults": "defaults",
-    "notification_center": "notifications",
-    "webview": "webview",
-    "audio_video": "media",
-    "background_task": "background",
-    "image_io": "imaging",
-    "process": "process",
-    "sqlite": "database",
-    "workspace_pasteboard": "desktop_ui",
 }
 
 SWIFTUI_PROPERTY_ATTRS: frozenset[str] = frozenset(
@@ -275,22 +146,15 @@ def classify_statement(line: str) -> str:
 class StructuralBudgets:
     max_brace_depth: int = 5
     max_catch_mechanics_lines: int = 4
-    max_io_families_per_adapter: int = 1
 
 
 BUDGETS = StructuralBudgets()
 
 
-# Forbidden role combinations inside a single file (symmetric).
+# Hard walls only: UI Views never live beside raw OS IO Adapters.
 FORBIDDEN_FILE_ROLE_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("View", "Adapter"),
-        ("View", "Orchestrator"),
-        ("View", "Reducer"),
-        ("Reducer", "Adapter"),
-        ("Selector", "Adapter"),
-        ("Orchestrator", "Adapter"),
-        ("Effector", "Adapter"),
     }
 )
 

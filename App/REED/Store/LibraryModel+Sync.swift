@@ -24,27 +24,23 @@ extension LibraryModel {
         SyncLog.library.log("Sync started for \(self.deviceID, privacy: .public); private library: \(self.storageURL.path, privacy: .public)")
         logLocalState()
 
-        let syncHost = LibrarySync.Host(
-            cloudFolder: cloudFolder,
-            write: self.write,
-            mergeProgress: { [weak self] transform in
-                self?.mergeSyncedProgress(transform)
-            },
-            saveProgress: { [weak self] in
-                await self?.saveProgress()
-            },
-            currentSnapshotAndProgress: { [weak self] in
-                guard let self else {
-                    return (LibrarySnapshot(), ReadingProgress())
-                }
-                return (self.snapshot, self.progress)
-            },
-            setTransferActive: { [weak self] active in
-                self?.setTransferActive(active)
-            },
-            onStep: onStep
-        )
-        let latestOutcome = await sync.run(host: syncHost)
+        var latestOutcome = librarySyncReduce(.idle, .begin)
+        var scannedPackages: [LibraryFile.ScannedPackageEntry]?
+        while case let .syncing(activeStep, _) = latestOutcome {
+            do {
+                let pendingCount = try await runSyncStep(
+                    activeStep,
+                    scannedPackages: &scannedPackages,
+                    onStep: onStep
+                )
+                latestOutcome = librarySyncReduce(latestOutcome, .stageSucceeded(pending: pendingCount))
+            } catch {
+                latestOutcome = librarySyncReduce(
+                    latestOutcome,
+                    .failed("\(activeStep.label): \(error.localizedDescription)")
+                )
+            }
+        }
         setTransferActive(false)
         await readOriginals()
 
@@ -65,6 +61,128 @@ extension LibraryModel {
             await self?.reindexSearch()
         }
         return latestOutcome
+    }
+
+    private func runSyncStep(
+        _ step: SyncStep,
+        scannedPackages: inout [LibraryFile.ScannedPackageEntry]?,
+        onStep: @escaping @MainActor (ImportStep) -> Void
+    ) async throws -> Int {
+        switch step {
+        case .flush:
+            await saveProgress()
+            return 0
+        case .articleStates:
+            return try await syncArticleStates(scannedPackages: &scannedPackages)
+        case .catalog:
+            return try await syncCatalog()
+        case .items:
+            return try await syncItemFolders(scannedPackages: scannedPackages, onStep: onStep)
+        }
+    }
+
+    private func syncArticleStates(
+        scannedPackages: inout [LibraryFile.ScannedPackageEntry]?
+    ) async throws -> Int {
+        guard let result = try await sync.readArticleStates(
+            cloudFolder: cloudFolder,
+            snapshot: snapshot,
+            progress: progress
+        ) else {
+            return 0
+        }
+        scannedPackages = result.packages
+        if result.hasTransfer {
+            setTransferActive(true)
+        }
+        var progressChanged = false
+        try await write(saving: true) { snapshot in
+            var updated = snapshot
+            self.mergeSyncedProgress { liveProgress in
+                let applied = PerArticleStateMigration.apply(
+                    states: result.states,
+                    collections: result.collections,
+                    to: snapshot,
+                    progress: liveProgress
+                )
+                updated = applied.snapshot
+                if applied.progress != liveProgress {
+                    progressChanged = true
+                }
+                return applied.progress
+            }
+            return updated
+        }
+        if progressChanged {
+            try await file.saveProgress(progress)
+        }
+        return result.waiting
+    }
+
+    private func syncCatalog() async throws -> Int {
+        do {
+            try await write(saving: true) { snapshot in
+                try await self.importer.refreshCatalog(in: self.cloudFolder, into: snapshot) ?? snapshot
+            }
+            return 0
+        } catch let cloudError as CloudFolderError {
+            guard case .notDownloaded = cloudError else {
+                throw cloudError
+            }
+            return 1
+        }
+    }
+
+    private func syncItemFolders(
+        scannedPackages: [LibraryFile.ScannedPackageEntry]?,
+        onStep: @escaping @MainActor (ImportStep) -> Void,
+        checkpointEvery: Int = 10
+    ) async throws -> Int {
+        let scan = try await importer.scanChangedItems(
+            in: cloudFolder,
+            snapshot: snapshot,
+            scannedPackages: scannedPackages
+        )
+        var batch: [PreparedDelivery] = []
+        var failureMessages: [String] = []
+        for (index, packageURL) in scan.changed.enumerated() {
+            if Task.isCancelled {
+                break
+            }
+            onStep(.reading(index, of: scan.changed.count))
+            do {
+                batch.append(try await importer.prepareItemFolder(packageURL))
+                if batch.count >= checkpointEvery {
+                    let readyBatch = batch
+                    try await write(saving: true) { snapshot in
+                        try await self.importer.applyPreparedBatch(readyBatch, into: snapshot)
+                    }
+                    batch = []
+                }
+            } catch {
+                failureMessages.append("\(packageURL.deletingLastPathComponent().lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        if !batch.isEmpty {
+            let remainingBatch = batch
+            try await write(saving: true) { snapshot in
+                try await self.importer.applyPreparedBatch(remainingBatch, into: snapshot)
+            }
+        }
+        if !scan.missingItemIDs.isEmpty {
+            let missingIDs = scan.missingItemIDs
+            try await write(saving: true) { snapshot in
+                var updated = snapshot
+                updated.articles.removeAll { entry in
+                    entry.delivery != nil && missingIDs.contains(entry.material.id)
+                }
+                return updated
+            }
+        }
+        guard failureMessages.isEmpty else {
+            throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
+        }
+        return scan.pending.count
     }
 
     func handleObservedFolderChange() {
@@ -93,7 +211,15 @@ extension LibraryModel {
 
     @discardableResult
     func store(archive: URL) async throws -> String {
-        let itemID = try await importer.store(archive: archive, write: self.write)
+        var itemID: String?
+        try await write(saving: false) { snapshot in
+            let result = try await self.importer.store(archive: archive, into: snapshot)
+            itemID = result.itemID
+            return result.snapshot
+        }
+        guard let itemID else {
+            throw CancellationError()
+        }
         ImageFiles.invalidate(url: coverFile(itemID))
         await awaitSearchWarm()
         return itemID
@@ -101,7 +227,17 @@ extension LibraryModel {
 
     @discardableResult
     func storePlaceholder(for source: Original) async throws -> String {
-        let itemID = try await importer.storePlaceholder(for: source, write: self.write)
+        let prepared = try await importer.preparePlaceholder(for: source)
+        var itemID = prepared.package.material.id
+        try await write(saving: false) { snapshot in
+            let result = try await self.importer.storePlaceholder(
+                prepared.package,
+                original: prepared.original,
+                into: snapshot
+            )
+            itemID = result.itemID
+            return result.snapshot
+        }
         if case .file = source {
             await readOriginals()
         }
@@ -113,7 +249,7 @@ extension LibraryModel {
         folderObservation = nil
         try await importer.adopt(folder)
         setCloudFolder(folder)
-        try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
+        try await moveLibraryIntoCloudIfNeeded()
         try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
         onStep(.readingLibraryFolder)
         var outcome: SyncState = .idle
@@ -281,11 +417,17 @@ extension LibraryModel {
     func finishCloudRelinkInBackground() {
         Task { @MainActor in
             do {
-                try await importer.moveIntoCloudIfNeeded(snapshot, write: self.write)
+                try await moveLibraryIntoCloudIfNeeded()
                 try await file.migrateLegacyStateIfNeeded(snapshot: snapshot, progress: progress)
             } catch {
                 reportFailure(title: "Couldn’t move the library to iCloud", message: error.localizedDescription)
             }
+        }
+    }
+
+    private func moveLibraryIntoCloudIfNeeded() async throws {
+        try await write(saving: false) { snapshot in
+            try await self.importer.moveIntoCloudIfNeeded(snapshot) ?? snapshot
         }
     }
 }

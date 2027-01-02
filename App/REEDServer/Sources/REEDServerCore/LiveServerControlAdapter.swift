@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import REEDCore
 
@@ -238,7 +239,11 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
     }
 
     public func copyToPasteboard(_ text: String) async {
-        await ServerDesktopAdapter.copyToPasteboard(text)
+        await MainActor.run {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
     }
 
     public func openCloudFolder() async throws {
@@ -250,7 +255,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Expected folder at \(target.path)"
             )
         }
-        let opened = await ServerDesktopAdapter.openInWorkspace(target)
+        let opened = await MainActor.run {
+            NSWorkspace.shared.open(target)
+        }
         if !opened {
             throw ServerControlError(
                 summary: "Finder could not open the REED iCloud folder.",
@@ -276,7 +283,9 @@ public final class LiveServerControlAdapter: ServerControlPort, @unchecked Senda
                 technicalDetail: "Neither \(logFile.path) nor \(logsFolder.path) exists."
             )
         }
-        let opened = await ServerDesktopAdapter.openInWorkspace(target)
+        let opened = await MainActor.run {
+            NSWorkspace.shared.open(target)
+        }
         if !opened {
             throw ServerControlError(
                 summary: "macOS could not open the REED server logs.",

@@ -235,10 +235,11 @@ struct ServerClient: ServerPort {
         let suggestedExtension = response.suggestedFilename.map { filename in
             URL(filePath: filename).pathExtension
         } ?? ""
-        return try ServerTempFileStore.moveDownloadedVideo(
-            from: downloadedFileURL,
-            suggestedExtension: suggestedExtension
-        )
+        let destinationVideoURL = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString)
+            .appendingPathExtension(suggestedExtension.isEmpty ? "mp4" : suggestedExtension)
+        try FileManager.default.moveItem(at: downloadedFileURL, to: destinationVideoURL)
+        return destinationVideoURL
     }
 
     func retryCaptions(for url: URL, connection: ServerConnection) async throws -> ServerJob {
@@ -308,7 +309,7 @@ struct ServerClient: ServerPort {
         do {
             try accept(response, data: Data())
         } catch {
-            ServerTempFileStore.removeTempFile(at: tempFileURL)
+            try? FileManager.default.removeItem(at: tempFileURL)
             throw error
         }
         return (tempFileURL, response)

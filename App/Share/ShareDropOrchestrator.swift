@@ -98,8 +98,18 @@ final class ShareDropOrchestrator {
         guard let imageData else {
             return false
         }
-        return ShareTempFileAdapter.writeTemporaryImage(imageData, fileExtension: fileExtension) { url in
-            try inbox.drop(file: url)
+        let temporaryURL = FileManager.default.temporaryDirectory
+            .appending(path: "shared-\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+        do {
+            try imageData.write(to: temporaryURL, options: .atomic)
+            defer {
+                try? FileManager.default.removeItem(at: temporaryURL)
+            }
+            try inbox.drop(file: temporaryURL)
+            return true
+        } catch {
+            return false
         }
     }
 

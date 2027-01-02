@@ -17,17 +17,7 @@ struct REEDApp: App {
         let server = ServerLink()
         let imports = ImportJobs(library: library, server: server)
         let lifecycle = AppLifecycleCoordinator(library: library, imports: imports)
-        let syncPort = AppSyncPort(
-            isCheckingImports: {
-                lifecycle.isCheckingImports
-            },
-            requestSync: {
-                lifecycle.requestSync()
-            },
-            sync: {
-                await lifecycle.sync()
-            }
-        )
+        let syncPort = AppSyncPort(driver: lifecycle)
         _library = State(initialValue: library)
         _server = State(initialValue: server)
         _imports = State(initialValue: imports)

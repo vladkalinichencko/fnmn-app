@@ -1,32 +1,38 @@
 import Foundation
 import Observation
 
+@MainActor
+protocol AppSyncDriving: AnyObject {
+    var isCheckingImports: Bool {
+        get
+    }
+    func requestSync()
+    @discardableResult
+    func sync() async -> Task<Void, Never>
+}
+
 @MainActor @Observable
 final class AppSyncPort {
-    private let checkRunning: @MainActor () -> Bool
-    private let requestSyncHandler: @MainActor () -> Void
-    private let syncHandler: @MainActor () async -> Task<Void, Never>
+    private weak var driver: (any AppSyncDriving)?
 
-    init(
-        isCheckingImports: @escaping @MainActor () -> Bool = { false },
-        requestSync: @escaping @MainActor () -> Void = {},
-        sync: @escaping @MainActor () async -> Task<Void, Never> = { Task {} }
-    ) {
-        self.checkRunning = isCheckingImports
-        self.requestSyncHandler = requestSync
-        self.syncHandler = sync
+    init(driver: (any AppSyncDriving)? = nil) {
+        self.driver = driver
     }
 
     var isCheckingImports: Bool {
-        checkRunning()
+        driver?.isCheckingImports ?? false
     }
 
     func requestSync() {
-        requestSyncHandler()
+        driver?.requestSync()
     }
 
     @discardableResult
     func sync() async -> Task<Void, Never> {
-        await syncHandler()
+        guard let driver else {
+            return Task {
+            }
+        }
+        return await driver.sync()
     }
 }

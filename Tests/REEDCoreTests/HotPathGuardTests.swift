@@ -50,11 +50,14 @@ final class HotPathGuardTests: XCTestCase {
     func testLibraryImporterDoesNotHashFolderNamesInsideWriteClosure() throws {
         let importerURL = try AppSources.file(named: "LibraryImporter.swift")
         let source = try String(contentsOf: importerURL, encoding: .utf8)
-        let pruneBody = try XCTUnwrap(declarationBody("private func pruneMissingItems(", in: source))
-        let writeBody = try XCTUnwrap(declarationBody("try await write(true)", in: pruneBody))
+        let computeBody = try XCTUnwrap(declarationBody("private func computeMissingItemIDs(", in: source))
+        XCTAssertTrue(
+            computeBody.contains("Task.detached"),
+            "computeMissingItemIDs must compute folder hashes off the main actor"
+        )
         XCTAssertFalse(
-            writeBody.contains("folderName("),
-            "pruneMissingItems must compute folder hashes off the main actor before entering write(true)"
+            source.contains("write("),
+            "LibraryImporter must return plain data instead of entering a write closure"
         )
     }
 
@@ -395,10 +398,14 @@ final class HotPathGuardTests: XCTestCase {
     }
 
     func testLibrarySyncReadsStatesOutsideWriteLock() throws {
-        let source = try String(contentsOf: AppSources.file(named: "LibrarySync.swift"), encoding: .utf8)
-        let method = try XCTUnwrap(declarationBody("private func readArticleStates(host: Host)", in: source))
-        let writeRange = try XCTUnwrap(method.range(of: "host.write("))
-        let readRange = try XCTUnwrap(method.range(of: "scanItemsFolder()"))
+        let syncSource = try String(contentsOf: AppSources.file(named: "LibrarySync.swift"), encoding: .utf8)
+        let modelSyncSource = try String(contentsOf: AppSources.file(named: "LibraryModel+Sync.swift"), encoding: .utf8)
+        let readBody = try XCTUnwrap(declarationBody("func readArticleStates(", in: syncSource))
+        XCTAssertTrue(readBody.contains("scanItemsFolder()"))
+        XCTAssertFalse(syncSource.contains("write("))
+        let applyBody = try XCTUnwrap(declarationBody("private func syncArticleStates(", in: modelSyncSource))
+        let readRange = try XCTUnwrap(applyBody.range(of: "readArticleStates("))
+        let writeRange = try XCTUnwrap(applyBody.range(of: "write(saving: true)"))
         XCTAssertLessThan(readRange.lowerBound, writeRange.lowerBound)
     }
 

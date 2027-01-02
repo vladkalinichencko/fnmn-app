@@ -101,8 +101,8 @@ private final class ConflictQueryBox {
                 format: "%K == TRUE",
                 NSMetadataUbiquitousItemHasUnresolvedConflictsKey
             )
-            token = MetadataNotificationAdapter.observe(
-                name: .NSMetadataQueryDidFinishGathering,
+            token = NotificationCenter.default.addObserver(
+                forName: .NSMetadataQueryDidFinishGathering,
                 object: query,
                 queue: .main
             ) { [weak self] _ in
@@ -138,7 +138,7 @@ private final class ConflictQueryBox {
         }
         self.continuation = nil
         if let token {
-            MetadataNotificationAdapter.remove(token)
+            NotificationCenter.default.removeObserver(token)
             self.token = nil
         }
         query.stop()
@@ -156,8 +156,8 @@ private final class MetadataQueryBox {
         let metadataQuery = NSMetadataQuery()
         metadataQuery.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         metadataQuery.predicate = NSPredicate(value: true)
-        let updateToken = MetadataNotificationAdapter.observe(
-            name: .NSMetadataQueryDidUpdate,
+        let updateToken = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidUpdate,
             object: metadataQuery,
             queue: .main
         ) { [weak self] notification in
@@ -175,8 +175,8 @@ private final class MetadataQueryBox {
                 }
             }
         }
-        let finishToken = MetadataNotificationAdapter.observe(
-            name: .NSMetadataQueryDidFinishGathering,
+        let finishToken = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidFinishGathering,
             object: metadataQuery,
             queue: .main
         ) { [weak self] _ in
@@ -225,7 +225,7 @@ private final class MetadataQueryBox {
         query?.stop()
         query = nil
         for token in tokens {
-            MetadataNotificationAdapter.remove(token)
+            NotificationCenter.default.removeObserver(token)
         }
         tokens = []
     }

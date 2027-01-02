@@ -2,6 +2,16 @@ import AppKit
 import REEDServerCore
 import SwiftUI
 
+@MainActor
+final class REEDServerAppDelegate: NSObject, NSApplicationDelegate {
+    let coordinator = ServerCoordinator(port: LiveServerControlAdapter())
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        coordinator.bootstrapOnLaunch()
+    }
+}
+
 @main
 struct REEDServerApp: App {
     @NSApplicationDelegateAdaptor(REEDServerAppDelegate.self) private var appDelegate

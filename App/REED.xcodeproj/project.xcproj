@@ -70,7 +70,6 @@
       "children": [
         { "path": "Share/ShareViewController.swift", "index": true, "target-membership": [ "Share/compile-sources" ] },
         { "path": "Share/ShareDropOrchestrator.swift", "index": true, "target-membership": [ "Share/compile-sources" ] },
-        { "path": "Share/ShareTempFileAdapter.swift", "index": true, "target-membership": [ "Share/compile-sources" ] },
         { "path": "REED/Import/ImportActivityAttributes.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         { "path": "Activity/ImportActivityWidget.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         { "path": "REED/Widget/WidgetSnapshot.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
@@ -85,7 +84,6 @@
           ],
         },
         { "path": "REED/Store/ImageFiles.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
-        { "path": "REED/Store/ImageMemoryWatcher.swift", "index": true, "target-membership": [ "Activity/compile-sources" ] },
         { "path": "Activity/Info.plist" },
         { "path": "Share/Info.plist" },
       ],

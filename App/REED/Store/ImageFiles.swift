@@ -42,14 +42,18 @@ enum ImageFiles {
             #endif
             cache.totalCostLimit = memoryBudget
             latestByURL.totalCostLimit = memoryBudget
-            memoryWarning = ImageMemoryWatcher.observeMemoryWarning { [weak self] in
+            memoryWarning = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
                 self?.clearMemoryCache()
             }
         }
 
         deinit {
             if let memoryWarning {
-                ImageMemoryWatcher.removeObserver(memoryWarning)
+                NotificationCenter.default.removeObserver(memoryWarning)
             }
         }
 

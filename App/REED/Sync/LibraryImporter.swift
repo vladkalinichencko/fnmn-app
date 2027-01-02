@@ -1,17 +1,19 @@
-import REEDCore
 import Foundation
+import REEDCore
 
 enum Original: Equatable {
     case web(URL)
     case file(URL)
 }
 
+struct ItemFolderScan: Sendable {
+    let changed: [URL]
+    let pending: [URL]
+    let missingItemIDs: Set<String>
+}
+
 @MainActor
 final class LibraryImporter {
-    typealias Write = (
-        _ saving: Bool, _ next: @escaping @MainActor (LibrarySnapshot) async throws -> LibrarySnapshot
-    ) async throws -> Void
-
     private let file: LibraryFile
     private let storagePort: any LibraryStoragePort
 
@@ -31,41 +33,32 @@ final class LibraryImporter {
         storagePort.stopAccessingActiveRoot()
     }
 
-    func store(archive: URL, write: Write) async throws -> String {
-        var itemID: String?
-        try await write(false) { [file] snapshot in
-            let result = try await file.storeArticle(archive: archive, into: snapshot)
-            itemID = result.itemID
-            return result.snapshot
-        }
-        guard let itemID else {
-            throw CancellationError()
-        }
-        return itemID
+    func store(
+        archive: URL,
+        into snapshot: LibrarySnapshot
+    ) async throws -> (itemID: String, snapshot: LibrarySnapshot) {
+        try await file.storeArticle(archive: archive, into: snapshot)
     }
 
-    @discardableResult
-    func storePlaceholder(for source: Original, write: Write) async throws -> String {
-        let package: ImportPackage
-        let original: URL?
+    func preparePlaceholder(for source: Original) async throws -> (package: ImportPackage, original: URL?) {
         switch source {
         case let .web(url):
-            package = .link(url)
-            original = nil
+            return (.link(url), nil)
         case let .file(url):
-            package = try await file.package(ofFile: url)
-            original = url
+            return (try await file.package(ofFile: url), url)
         }
+    }
 
-        var itemID = package.material.id
-        try await write(false) { [file] snapshot in
-            if let existing = snapshot.existingID(for: package.material) {
-                itemID = existing
-                return snapshot
-            }
-            return try await file.storeMade(package, into: snapshot, original: original)
+    func storePlaceholder(
+        _ package: ImportPackage,
+        original: URL?,
+        into snapshot: LibrarySnapshot
+    ) async throws -> (itemID: String, snapshot: LibrarySnapshot) {
+        if let existing = snapshot.existingID(for: package.material) {
+            return (existing, snapshot)
         }
-        return itemID
+        let updated = try await file.storeMade(package, into: snapshot, original: original)
+        return (package.material.id, updated)
     }
 
     func adopt(_ folder: URL) async throws {
@@ -85,151 +78,72 @@ final class LibraryImporter {
         storagePort.startObservingChanges(onChange: onChange)
     }
 
-    func moveIntoCloudIfNeeded(_ snapshot: LibrarySnapshot, write: Write) async throws {
+    func moveIntoCloudIfNeeded(_ snapshot: LibrarySnapshot) async throws -> LibrarySnapshot? {
         guard await file.holdsMaterialsInApp(snapshot) else {
-            return
+            return nil
         }
-        try await write(false) { [file] currentSnapshot in
-            try await file.moveIntoCloud(currentSnapshot)
-        }
+        return try await file.moveIntoCloud(snapshot)
     }
 
-    func refreshCatalog(in folder: URL?, write: Write) async throws -> Bool {
+    func refreshCatalog(in folder: URL?, into snapshot: LibrarySnapshot) async throws -> LibrarySnapshot? {
         guard let folder else {
-            return false
+            return nil
         }
-
-        var catalogChanged = false
-        try await write(true) { [file] snapshot in
-            guard let updatedSnapshot = try await file.applyBrowserCatalogIfChanged(from: folder, into: snapshot) else {
-                return snapshot
-            }
-            catalogChanged = true
-            return updatedSnapshot
-        }
-        return catalogChanged
+        return try await file.applyBrowserCatalogIfChanged(from: folder, into: snapshot)
     }
 
-    func readChangedItemFolders(
+    func scanChangedItems(
         in folder: URL?,
-        scannedPackages: [LibraryFile.ScannedPackageEntry]? = nil,
-        onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
-        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
-        write: @escaping Write,
-        checkpointEvery: Int = 10
-    ) async throws -> [URL] {
+        snapshot: LibrarySnapshot,
+        scannedPackages: [LibraryFile.ScannedPackageEntry]? = nil
+    ) async throws -> ItemFolderScan {
         guard folder != nil else {
-            return []
+            return ItemFolderScan(changed: [], pending: [], missingItemIDs: [])
         }
-        let scan = try await file.changedItemFolders(in: currentSnapshot(), scannedPackages: scannedPackages)
-        await requestPendingDownloads(scan.pending)
-        let failureMessages = try await applyChangedPackages(
-            scan.changed,
-            onStep: onStep,
-            checkpointEvery: checkpointEvery,
-            write: write
-        )
-        try await pruneMissingItems(
-            presentFolderNames: scan.presentFolderNames,
-            currentSnapshot: currentSnapshot,
-            write: write
-        )
-        guard failureMessages.isEmpty else {
-            throw DeliverySyncError.failed(failureMessages.joined(separator: "; "))
-        }
-        return scan.pending
-    }
-
-    private func requestPendingDownloads(_ pendingURLs: [URL]) async {
-        for pendingURL in pendingURLs {
+        let scan = try await file.changedItemFolders(in: snapshot, scannedPackages: scannedPackages)
+        for pendingURL in scan.pending {
             try? await storagePort.requestDownload(of: pendingURL)
         }
+        let missingItemIDs = await computeMissingItemIDs(
+            presentFolderNames: scan.presentFolderNames,
+            articles: snapshot.articles
+        )
+        return ItemFolderScan(
+            changed: scan.changed,
+            pending: scan.pending,
+            missingItemIDs: missingItemIDs
+        )
     }
 
-    private func applyChangedPackages(
-        _ packageURLs: [URL],
-        onStep: @escaping @MainActor (ImportStep) -> Void,
-        checkpointEvery: Int,
-        write: @escaping Write
-    ) async throws -> [String] {
-        var batch: [PreparedDelivery] = []
-        var failureMessages: [String] = []
-        for (index, packageURL) in packageURLs.enumerated() {
-            if Task.isCancelled {
-                break
-            }
-            onStep(.reading(index, of: packageURLs.count))
-            do {
-                batch.append(try await file.prepareItemFolder(packageURL))
-                if batch.count >= checkpointEvery {
-                    try await commitPreparedBatch(batch, write: write)
-                    batch = []
-                }
-            } catch {
-                failureMessages.append("\(packageURL.deletingLastPathComponent().lastPathComponent): \(error.localizedDescription)")
-            }
-        }
-        if !batch.isEmpty {
-            try await commitPreparedBatch(batch, write: write)
-        }
-        return failureMessages
+    func prepareItemFolder(_ packageURL: URL) async throws -> PreparedDelivery {
+        try await file.prepareItemFolder(packageURL)
     }
 
-    private func commitPreparedBatch(_ batch: [PreparedDelivery], write: @escaping Write) async throws {
-        try await write(true) { snapshot in
-            var updated = snapshot
-            for item in batch {
-                updated = try await self.file.applyPreparedDelivery(item, into: updated)
-            }
-            return updated
+    func applyPreparedBatch(
+        _ batch: [PreparedDelivery],
+        into snapshot: LibrarySnapshot
+    ) async throws -> LibrarySnapshot {
+        var updated = snapshot
+        for item in batch {
+            updated = try await file.applyPreparedDelivery(item, into: updated)
         }
-    }
-
-    private func pruneMissingItems(
-        presentFolderNames: Set<String>,
-        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
-        write: @escaping Write
-    ) async throws {
-        guard !presentFolderNames.isEmpty else {
-            return
-        }
-        let deliveryItemIDs = currentSnapshot().articles.compactMap { entry in
-            entry.delivery != nil ? entry.material.id : nil
-        }
-        let missingItemIDs = await Task.detached(priority: .utility) {
-            Set(
-                deliveryItemIDs.filter { itemID in
-                    !presentFolderNames.contains(PerArticleStateStore.folderName(for: itemID))
-                }
-            )
-        }.value
-        guard !missingItemIDs.isEmpty else {
-            return
-        }
-        try await write(true) { snapshot in
-            var updated = snapshot
-            updated.articles.removeAll { entry in
-                entry.delivery != nil && missingItemIDs.contains(entry.material.id)
-            }
-            return updated
-        }
+        return updated
     }
 
     func readChangedDeliveries(
         in folder: URL?,
-        onStep: @escaping @MainActor (ImportStep) -> Void = { _ in },
-        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
-        write: @escaping Write
-    ) async throws -> [URL] {
-        let target = LibraryDeliveries(file: file, currentSnapshot: currentSnapshot, write: write, onStep: onStep)
+        snapshot: LibrarySnapshot,
+        onStep: @escaping @MainActor (ImportStep) -> Void = { _ in }
+    ) async throws -> (prepared: [PreparedDelivery], pending: [URL]) {
         guard let folder else {
-            return []
+            return ([], [])
         }
+        let target = LibraryDeliveries(file: file, snapshot: snapshot, onStep: onStep)
         let syncResult = await DeliverySync.run(target, in: folder, storage: storagePort)
         guard syncResult.failures.isEmpty else {
             throw DeliverySyncError.failed(syncResult.failures.joined(separator: "; "))
         }
-        return syncResult.pending
+        return (target.prepared, syncResult.pending)
     }
 
     func originalFiles(in folder: URL) async throws -> [String: URL] {
@@ -239,63 +153,56 @@ final class LibraryImporter {
         }
         return Dictionary(keyedFileURLs, uniquingKeysWith: { first, _ in first })
     }
+
+    private func computeMissingItemIDs(
+        presentFolderNames: Set<String>,
+        articles: [ArticleEntry]
+    ) async -> Set<String> {
+        guard !presentFolderNames.isEmpty else {
+            return []
+        }
+        let deliveryItemIDs = articles.compactMap { entry in
+            entry.delivery != nil ? entry.material.id : nil
+        }
+        return await Task.detached(priority: .utility) {
+            Set(
+                deliveryItemIDs.filter { itemID in
+                    !presentFolderNames.contains(PerArticleStateStore.folderName(for: itemID))
+                }
+            )
+        }.value
+    }
 }
 
 @MainActor
 final class LibraryDeliveries: DeliveryTarget {
     let subfolder = "deliveries"
     private let file: LibraryFile
-    private let currentSnapshot: @MainActor () -> LibrarySnapshot
-    private let write: LibraryImporter.Write
+    private let snapshot: LibrarySnapshot
     private let onStep: @MainActor (ImportStep) -> Void
-    private let checkpointEvery: Int
-    private var pending: [PreparedDelivery] = []
+    private(set) var prepared: [PreparedDelivery] = []
 
     init(
         file: LibraryFile,
-        currentSnapshot: @escaping @MainActor () -> LibrarySnapshot,
-        write: @escaping LibraryImporter.Write,
-        onStep: @escaping @MainActor (ImportStep) -> Void,
-        checkpointEvery: Int = 10
+        snapshot: LibrarySnapshot,
+        onStep: @escaping @MainActor (ImportStep) -> Void
     ) {
         self.file = file
-        self.currentSnapshot = currentSnapshot
-        self.write = write
+        self.snapshot = snapshot
         self.onStep = onStep
-        self.checkpointEvery = checkpointEvery
     }
 
     func changed(_ archives: [URL]) async throws -> [URL] {
-        let changedBatch = try await file.changedDeliveries(archives, in: currentSnapshot())
+        let changedBatch = try await file.changedDeliveries(archives, in: snapshot)
         return changedBatch.deliveries
     }
 
     func add(_ archive: URL, index: Int, total: Int) async throws {
         onStep(.reading(index, of: total))
-        let prepared = try await file.prepareCloudDelivery(archive)
-        pending.append(prepared)
-        if pending.count >= checkpointEvery {
-            try await publish()
-        }
+        let item = try await file.prepareCloudDelivery(archive)
+        prepared.append(item)
     }
 
     func finish(_ archives: [URL]) async throws {
-        try await publish()
-    }
-
-    private func publish() async throws {
-        guard !pending.isEmpty else {
-            return
-        }
-
-        let queuedDeliveries = pending
-        try await write(true) { snapshot in
-            var updatedSnapshot = snapshot
-            for preparedDelivery in queuedDeliveries {
-                updatedSnapshot = try await self.file.applyPreparedDelivery(preparedDelivery, into: updatedSnapshot)
-            }
-            return updatedSnapshot
-        }
-        pending = []
     }
 }
